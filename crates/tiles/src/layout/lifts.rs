@@ -7,6 +7,10 @@
 //! depends only on the seed and the hex, so a ridge of several tiles is not
 //! level, and the same tile is as high whatever the map round it.
 //!
+//! A tile the map gives a height (`height` lines, `TileMap::heights`) is a hill of that many metres whether it is
+//! raised or not, and its kind's `rise` and the seeded factor are not asked: the number is read, not computed, so an
+//! edit of a kind changes no height and a tile with no number costs what it did. A height of 0 is no hill, and none on water, which stands at 0 whatever the tile was given.
+//!
 //! A raised tile of a kind that stands as downs (chalk, slate: `Land::downs`) is no hill of its own: it is part of a
 //! down (`downs`), whose height grows with how deep the tile lies in its raised area, and has no random factor.
 
@@ -98,10 +102,26 @@ fn is_sea(map: &TileMap, hex: Hex) -> bool {
     map.kind_at(hex).is_some_and(TileKind::is_sea)
 }
 
-/// The raised tiles of `map` and the amplitude of each: every one but those of a kind that stands as downs.
+/// The hills of `map` and the amplitude of each: the tiles with a height, at that height, and every other raised tile
+/// but those of a kind that stands as downs.
 pub(super) fn raised(map: &TileMap, grounds: &Grounds, seed: u64) -> Vec<Hill> {
+    let measured: BTreeMap<Hex, f64> = map
+        .heights()
+        .filter(|(hex, _)| {
+            down_at(map, *hex).is_none() && map.kind_at(*hex).is_some_and(|kind| !kind.is_water())
+        })
+        .collect();
+    let given = measured
+        .iter()
+        .filter(|(_, metres)| **metres > 0.0)
+        .map(|(hex, amplitude)| Hill {
+            hex: *hex,
+            amplitude: *amplitude,
+        });
     map.lifted()
-        .filter(|(hex, lift)| *lift == Lift::Raised && down_at(map, *hex).is_none())
+        .filter(|(hex, lift)| {
+            *lift == Lift::Raised && down_at(map, *hex).is_none() && !measured.contains_key(hex)
+        })
         .map(|(hex, _)| {
             let rises: Vec<f64> = (0..6)
                 .filter_map(|corner| grounds.ground(hex, corner))
@@ -119,6 +139,7 @@ pub(super) fn raised(map: &TileMap, grounds: &Grounds, seed: u64) -> Vec<Hill> {
                 amplitude: mean * (LOWEST_FACTOR + (HIGHEST_FACTOR - LOWEST_FACTOR) * unit),
             }
         })
+        .chain(given)
         .collect()
 }
 

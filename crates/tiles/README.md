@@ -74,6 +74,12 @@ the paths and after them when written) says it is five days since a storm, which
 beach follow ("A sandy beach has a bar, a trough and muis"); a map without it is the beach as it was before the
 line existed. `storm` is not the code of a kind.
 
+The lines `height <row> <column> <metres>` (`height 126 54 14.46`, one for each tile that has a number, in any order
+among the other lines and after the rows) give the ground of a tile a surveyed height, from 0 to 1000 m to the
+centimetre: see "Surveyed heights" below. Row and column are as the rows of the text count them, so **a text with
+height lines stays where it is read**, as one with ways does, and is written with the `at` line. `height` is not the
+code of a kind. A number may stand on a tile of any kind, water too: it is used where the tile is ground.
+
 A code may be followed, with no space, by a **mark**: `+` raises the tile and `-` lowers it, `he+` a
 raised heath tile and `pa-` a lowered pasture tile. Land can carry a mark, and so can a dike and a willow
 lane (a raised line carries the ridge across); open water (lake, sea), a pond and a water line (stream,
@@ -1383,6 +1389,52 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 ## Decisions that look wrong and are right
 
 - **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
+- **Surveyed heights: a number on a tile is read, not computed** (`height` lines, `TileMap::heights`,
+  `layout/lifts.rs`; `atrium-cli tiles heights`; 2026-12-20, Pascal: "as large and as true as possible" for Texel).
+  `art/map/tiles/texel.map` (150 m a tile) and `texel-75m.map` carry the island's real ground height per tile from
+  AHN4's 5 m ground model (CC0), written by `atrium-cli tiles heights --ahn <folder of M5_<SHEET>.TIF> --map <file>
+  [--tile-metres 150]`. The sheets stay out of the repository (65 MB; the page and the 14 sheet names are in
+  `docs/texel-real-heights-plan.md`); only the numbers are in the map file. What was decided, and what each cost:
+  1. **The map is fitted to the Dutch grid (RD) by a check, not by hand** (`cli/src/tiles/heights.rs`, `fit`). The map was
+     read off a picture and has no coordinates, so the shift is found by the agreement of the data's land mask with the
+     map's tiles, coarse over the whole data (100 m steps), then fine (15 m); the tile length is the command's
+     `--tile-metres`, and 135 to 165 m were tried: 150 is the best. The agreement as the command counts it (`judge`) is
+     the share of land tiles *the sheets reach* that have data (99.3 % for `texel.map`, 99.1 % for the 75 m map) and the
+     share of sea tiles *without data, or with data beside a land tile* (97.9 % and 95.8 %); it **stops below 90 % on
+     either** and writes nothing. Both amendments came from a first count that stopped at 94.7 % land and 86.8 % sea
+     (the plan's plain count, with the 13 sheets the plan names): of the 405 land tiles without data 358 lay north of their
+     top edge (y = 575 000: Eierland and De Cocksdorp), which sheet `04DZ2` (x 115 000 to 120 000, y 575 000 to 581 250) now
+     covers, so the maps are made from 14 sheets; and of the 183 sea tiles with data 155 touch land, 20 are two
+     tiles off, 8 three: the picture put the coast up to a tile from the true one, which is no fault of the fit.
+     Not "tightened" to a number: the plain count is still printed on the `# fit` line. Two tiles off or more, 28 sea
+     tiles, are the tidal flats measured at low tide and the picture's coast.
+  2. **A tile's height is the mean of the data's pixels inside its hexagon** (the layout's own hexagons, `Place::at`), and a
+     tile with under half of its ground in the data has none, so it keeps the generator's (a number on 7 884 of
+     8 005 land tiles: 64 lie where AHN has no sheet, x 110 000 to 115 000 north of y = 575 000, and 57 have no data). Averaging loses peaks: the dunes' 24.7 m peak is
+     21.5 m a tile at 75 m and the 150 m map's highest tile is 16.5 m; the Hoge Berg (15.6 m at its top) is 14.5 m. A known gap.
+  3. **The datum**: `Heights` are metres above the water, 0 everywhere, and all inland water stands at one level, so NAP 0
+     is the water and a tile's mean is cut at 0 (**land below the sea is not drawn**: the polders' 0 to -1.9 m are a flat
+     0 to 0.4 m). Of `texel.map`'s crop tiles 82 % are under 0.5 m, 406 of them cut; the rest are the higher fields
+     of the island's east, up to 4.3 m. The datum is not moved: the lowest land would need the sea to stand higher than the
+     lakes and ditches, which a single water level cannot give.
+  4. **How a number enters the hills**: a tile with a number is a hill of that many metres (`lifts::raised`), in place of its
+     kind's `Land::rise` times the seeded factor, raised with no `+`; a `+` on it changes nothing, a number of 0 is no hill
+     (on a raised tile too: the survey says it is level), and a raised tile of a kind that stands as downs keeps the
+     downs' rule. The kernel is a hill one tile wide (`R = SPACING`, 29.44 m): the map is drawn in proportion and not at
+     real size (a tile of 150 m stands as 29.44 m, "lengths 1 to 5.1"), so the island is drawn about five times
+     narrower than it is and its hills are **about five times steeper than the real ones** (the Hoge Berg's 14.5 m
+     stands over three tiles, about 90 m, where it is 450 m). A map at real scale, tiles of 29.44 m, would carry the
+     same numbers true. Neighbouring numbered tiles are one ridge by the rule of the hills (their weighted mean, no
+     crease), so a stretch of dunes is a ridge and not a row of bumps.
+  5. **The share code (format 6) holds the kinds only**: a map with heights is not shareable by code until the format
+     says so (`TileMap::shared` leaves them out without a word, `from_shared` gives none).
+  6. **Cost per change**: a number is read, not computed. An edit of a kind changes no height line (`with_tiles` keeps a
+     number on every tile that is still there, whatever it is painted: on water it is kept and not used, because water
+     stands at 0 (`lifts::raised`), and it applies again when the tile is ground; only a tile taken away loses its
+     number), and a tile with no number costs what it did. The map has more hills than a hand-marked one (7 884 instead of about a thousand);
+     a point still asks seven tiles. Not measured on its own.
+  The check over the real sheets is `the_texel_map_agrees_with_the_real_sheets` in `cli/src/tiles/heights.rs`, which runs
+  when `ATRIUM_AHN_FOLDER` names the folder of the sheets and is skipped otherwise.
   `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
   grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
   dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
@@ -3803,6 +3855,11 @@ pools); they do not yet.
   the thrift, sea campion, heather and gorse, and the turf's winter brown. The wall is the published 12 m at every
   height of cliff, where photographs show it a quarter to a half of the cliff's whole height: half of plain slate's
   24 m, but an eighth of a 100 m headland. A sheltered coast's lower wall (the figures give none) is not told from
+- Surveyed heights (the entry of that name under "Decisions that look wrong and are right"). The north-west corner of Texel
+  (64 land tiles, x 110 000 to 115 000 north of y = 575 000) is in no AHN sheet and has the generator's heights; land below the
+  sea is not drawn (cut at 0); a tile's mean loses the peaks (24.7 m is 21.5 m at 75 m a tile); a map drawn in proportion
+  has its hills about five times too steep; a map with heights has no share code; and a coast a tile off the true one
+  (the picture's) is kept as drawn: the heights there are those of the tile's own hexagon.
   an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
   paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
   rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where

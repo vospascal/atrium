@@ -10,6 +10,7 @@ use crate::kinds::{rules, Role};
 use crate::layout::height::Hill;
 use crate::layout::links::Links;
 use crate::layout::{ground, lifts};
+use crate::place::Place;
 use crate::point::smoothstep;
 use crate::random::Random;
 
@@ -667,4 +668,66 @@ fn the_summary_of_the_hills_map_says_how_high_the_dunes_stand() {
         relief.highest
     );
     assert!(relief.lowest > -1.5, "{}", relief.lowest);
+}
+
+/// Pasture all round, the tile at row 2, column 2 given `middle`, and the line that follows it.
+fn with_a_height(middle: &str, lines: &str) -> TileMap {
+    let mut text = String::new();
+    for row in 0..5 {
+        text.push_str(if row % 2 == 1 { " " } else { "" });
+        for column in 0..5 {
+            text.push_str(if (row, column) == (2, 2) {
+                middle
+            } else {
+                "pa"
+            });
+            text.push(' ');
+        }
+        text.push('\n');
+    }
+    TileMap::parse(&format!("{text}{lines}")).unwrap()
+}
+
+#[test]
+fn a_tile_with_a_height_is_a_hill_of_that_height_raised_or_not_whatever_the_seed_and_the_kind() {
+    let place = Place::new(2, 2);
+    let hex = place.hex();
+    for text in ["pa", "pa+", "he", "sa+"] {
+        let map = with_a_height(text, "height 2 2 7.5\n");
+        for seed in [1, 2, 99] {
+            let hills = hills_of(&map, seed);
+            assert_eq!(hills.len(), 1, "{text} seed {seed}");
+            assert_eq!(
+                (hills[0].hex, hills[0].amplitude),
+                (hex, 7.5),
+                "{text} seed {seed}"
+            );
+        }
+    }
+    // a tile with no number is what it was: no mark no hill, a mark the kind's rise times the factor
+    assert!(hills_of(&with_a_height("pa", ""), 1).is_empty());
+    let marked = hills_of(&with_a_height("sa+", ""), 1);
+    assert_eq!(marked.len(), 1);
+    assert_ne!(marked[0].amplitude, 7.5);
+    // a number on water is kept and not used: no hill while the tile is water, and the hill again when it is not
+    let flooded = with_a_height("la", "height 2 2 7.5\n");
+    assert!(hills_of(&flooded, 1).is_empty());
+    let dry = flooded.painted(place, TileKind::Pasture);
+    assert_eq!(hills_of(&dry, 1)[0].amplitude, 7.5);
+    // a number of 0 is no hill, and is none on a raised tile either: the survey says it is level
+    assert!(hills_of(&with_a_height("sa+", "height 2 2 0\n"), 1).is_empty());
+}
+
+#[test]
+fn the_ground_stands_the_height_of_its_number_at_the_middle_of_the_tile() {
+    let map = with_a_height("pa", "height 2 2 7.5\n");
+    let plain = Layout::new(&without_marks(&map), 1);
+    let layout = Layout::new(&map, 1);
+    let middle = Place::new(2, 2).hex().centre();
+    assert!((added(&layout, &plain, middle) - 7.5).abs() < 0.05);
+    // the tiles beside it have none
+    for direction in 0..6 {
+        let beside = Place::new(2, 2).hex().neighbour(direction).centre();
+        assert!(added(&layout, &plain, beside).abs() < 0.05);
+    }
 }

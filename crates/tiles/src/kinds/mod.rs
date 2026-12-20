@@ -162,8 +162,14 @@ impl TileKind {
         }
     }
 
+    /// Whether the kind is water of any sort (the sea, a lake, a pond, a ditch, a canal, a stream): it stands
+    /// at the water's level, so it cannot be raised or lowered, and a height it was given is not used. Everything else is ground.
+    pub fn is_water(self) -> bool {
+        rules(self).role.water().is_some()
+    }
+
     /// Whether the kind is the sea, open water whose bed is the sea's.
-    pub(crate) fn is_sea(self) -> bool {
+    pub fn is_sea(self) -> bool {
         matches!(rules(self).role, Role::OpenWater(bed) if bed.sea)
     }
 

@@ -7,6 +7,7 @@ use std::fmt;
 use crate::hex::Hex;
 use crate::kinds::{rules, TileKind};
 use crate::lift::Lift;
+use crate::place::Place;
 use crate::way::{Way, WAY_WORD};
 use crate::TilesError;
 
@@ -31,9 +32,10 @@ impl Tile {
 /// leaves every other tile where it was, so a map can grow to the north and
 /// the west of its corner and its tiles there have negative rows and columns.
 /// A map also holds the paths a person drew (`ways`), whether it has the path the generator
-/// makes, and how many days it is since a storm (`days_since_storm`, which the muis of its beaches
-/// follow). Two maps are equal when they have the same tiles at the same places, the same ways
-/// and the same say about the generated path and about the storm.
+/// makes, how many days it is since a storm (`days_since_storm`, which the muis of its beaches
+/// follow) and the heights it is told of its ground (`heights`). Two maps are equal when they have the
+/// same tiles at the same places, the same ways, heights and the same say about the generated path and
+/// about the storm.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TileMap {
     tiles: BTreeMap<Hex, Tile>,
@@ -44,6 +46,13 @@ pub struct TileMap {
     /// How many days it is since a storm, if the map says: the bar and the muis of a sandy beach
     /// follow it (`layout/height/bar_state.rs`). `None`: not said, the beach as the generator makes it.
     days_since_storm: Option<u32>,
+    /// The height of the ground of some tiles, in centimetres, read from a survey: a tile with a number
+    /// stands as a hill of that height in place of its kind's `rise` times the seeded factor
+    /// (`layout/lifts.rs`). A number belongs to the tile and not to its kind: it stays through any change
+    /// of kind (`with_tiles`), water included, where it is not used (water stands at 0) and comes back
+    /// when the tile is ground again. Only a tile that is not there has none, so a text never holds a
+    /// number on no tile.
+    heights: BTreeMap<Hex, u32>,
 }
 
 /// The column of a hex in the text form ("odd-r": odd rows sit half a hex to the right).
@@ -76,8 +85,26 @@ impl TileMap {
     /// the line `path off` when the path the generator makes was erased. A line `storm 5` says it is
     /// five days since a storm (a whole number of days, once), which the bar and the muis of a sandy
     /// beach follow; it too comes after the rows, in any order with the paths.
+    ///
+    /// A line `height <row> <column> <metres>` after the rows gives the ground of a tile a height
+    /// (`height 40 17 12.5`, the place as the rows are counted, the metres from 0): in place of its kind's
+    /// rise it stands that high (`TileMap::heights`). The tile must be there (on water the number is kept and not used), and the number is
+    /// from 0 up to 1000. A map with such lines stays where it is read, as one with ways does: the
+    /// numbers say rows and columns of the text.
     pub fn parse(text: &str) -> Result<TileMap, TilesError> {
+        TileMap::read(text, false)
+    }
+
+    /// The map from its text form with every tile at the row and column the text writes it at, even when
+    /// the rows start with a row of no hexes: the places a `height` line names, for a command that writes
+    /// such lines for a map that has none yet. `parse` moves a map with no ways and no heights to its corner.
+    pub fn parse_where_written(text: &str) -> Result<TileMap, TilesError> {
+        TileMap::read(text, true)
+    }
+
+    fn read(text: &str, where_written: bool) -> Result<TileMap, TilesError> {
         let mut tiles = BTreeMap::new();
+        let mut heights: Vec<(usize, i32, i32, u32)> = Vec::new();
         let mut ways = Vec::new();
         let mut generated_path = true;
         let mut days_since_storm = None;
@@ -93,6 +120,7 @@ impl TileMap {
             if first_word == Some(WAY_WORD)
                 || first_word == Some(PATH_WORD)
                 || first_word == Some(STORM_WORD)
+                || first_word == Some(HEIGHT_WORD)
             {
                 if row == 0 {
                     return Err(TilesError::new(format!(
@@ -105,6 +133,11 @@ impl TileMap {
                     ways.push(Way::read(line).map_err(|why| {
                         TilesError::new(format!("line {}: {why}", line_index + 1))
                     })?);
+                } else if first_word == Some(HEIGHT_WORD) {
+                    let (row, column, centimetres) = read_height(line).map_err(|why| {
+                        TilesError::new(format!("line {}: {why}", line_index + 1))
+                    })?;
+                    heights.push((line_index + 1, row, column, centimetres));
                 } else if first_word == Some(STORM_WORD) {
                     if days_since_storm.is_some() {
                         return Err(TilesError::new(format!(
@@ -164,7 +197,21 @@ impl TileMap {
                 known_codes()
             )));
         }
-        let map = if origin.is_some() || !ways.is_empty() {
+        let mut held = BTreeMap::new();
+        for (line, row, column, centimetres) in heights {
+            let hex = hex_at(row, column);
+            if !tiles.contains_key(&hex) {
+                return Err(TilesError::new(format!(
+                    "line {line}: there is no tile at row {row}, column {column} to have a height"
+                )));
+            }
+            if held.insert(hex, centimetres).is_some() {
+                return Err(TilesError::new(format!(
+                    "line {line}: the tile at row {row}, column {column} has a height already"
+                )));
+            }
+        }
+        let map = if where_written || origin.is_some() || !ways.is_empty() || !held.is_empty() {
             TileMap::at_their_places(tiles)
         } else {
             TileMap::from_tiles(tiles)
@@ -173,6 +220,7 @@ impl TileMap {
             ways,
             generated_path,
             days_since_storm,
+            heights: held,
             ..map
         })
     }
@@ -185,17 +233,28 @@ impl TileMap {
             ways: Vec::new(),
             generated_path: true,
             days_since_storm: None,
+            heights: BTreeMap::new(),
         }
     }
 
-    /// This map with `tiles` in place of its own, its ways and its say about the generated path and
-    /// the storm kept: what a change of a tile by hand gives. There must be at least one tile.
+    /// This map with `tiles` in place of its own, its ways, its say about the generated path and the
+    /// storm and its heights kept: what a change of a tile by hand gives. A height stays with its tile
+    /// whatever its kind, water included (it is not used there, and is again when the tile is ground): an
+    /// edit of a kind changes no height, only a tile that is no longer there loses its number. There must be
+    /// at least one tile.
     pub(crate) fn with_tiles(&self, tiles: BTreeMap<Hex, Tile>) -> TileMap {
+        let heights = self
+            .heights
+            .iter()
+            .filter(|(hex, _)| tiles.contains_key(hex))
+            .map(|(hex, centimetres)| (*hex, *centimetres))
+            .collect();
         TileMap {
             tiles,
             ways: self.ways.clone(),
             generated_path: self.generated_path,
             days_since_storm: self.days_since_storm,
+            heights,
         }
     }
 
@@ -206,6 +265,7 @@ impl TileMap {
             ways,
             generated_path: self.generated_path,
             days_since_storm: self.days_since_storm,
+            heights: self.heights.clone(),
         }
     }
 
@@ -232,6 +292,59 @@ impl TileMap {
     /// How many days it is since a storm, if the map says (`storm <days>` in its text).
     pub fn days_since_storm(&self) -> Option<u32> {
         self.days_since_storm
+    }
+
+    /// Every tile, as the place the text form counts it and its kind, in a fixed order. A `height` line
+    /// can name any of them.
+    pub fn places(&self) -> impl Iterator<Item = (Place, TileKind)> + '_ {
+        self.tiles
+            .iter()
+            .map(|(hex, tile)| (Place::of(*hex), tile.kind))
+    }
+
+    /// The heights the map says of its ground, in metres, tile by tile in a fixed order (`height` lines).
+    pub(crate) fn heights(&self) -> impl Iterator<Item = (Hex, f64)> + '_ {
+        self.heights
+            .iter()
+            .map(|(hex, centimetres)| (*hex, f64::from(*centimetres) / 100.0))
+    }
+
+    /// `text` with a `height` line for each of `heights` (a place and metres from 0, to a centimetre), after
+    /// everything else it says: the rest of the text, its rows and comments included, stays as it is, and so does
+    /// every `height` line of a place not in `heights` (a tile that is water now keeps its number). A line for a
+    /// place in `heights` is replaced. A number out of range is refused as `parse` refuses it.
+    pub fn set_height_lines(text: &str, heights: &[(Place, f64)]) -> Result<String, TilesError> {
+        let mut replaced: String = text
+            .lines()
+            .filter(|line| {
+                let mut words = line.split_whitespace();
+                if words.next() != Some(HEIGHT_WORD) {
+                    return true;
+                }
+                let place = words
+                    .next()
+                    .zip(words.next())
+                    .and_then(|(row, column)| Some((row.parse().ok()?, column.parse().ok()?)));
+                !place.is_some_and(|(row, column)| {
+                    heights
+                        .iter()
+                        .any(|(set, _)| (set.row(), set.column()) == (row, column))
+                })
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        for (place, metres) in heights {
+            let centimetres = centimetres_of(*metres).map_err(|why| {
+                TilesError::new(format!(
+                    "the height of row {}, column {}: {why}",
+                    place.row(),
+                    place.column()
+                ))
+            })?;
+            replaced.push_str(&height_line(Place::of(place.hex()), centimetres));
+            replaced.push('\n');
+        }
+        Ok(replaced)
     }
 
     /// The paths drawn on the map, in the order they were drawn.
@@ -307,6 +420,57 @@ const PATH_OFF: &str = "path off";
 /// The word that starts the line saying how many days it is since a storm: `storm 5`. No kind has this
 /// code either.
 pub(crate) const STORM_WORD: &str = "storm";
+
+/// The word that starts a line giving a tile's ground a height: `height 40 17 12.5`. No kind has this code either.
+pub(crate) const HEIGHT_WORD: &str = "height";
+/// The highest ground a line may give, in metres: well over any in the Netherlands, so a typo of a digit is caught.
+const HIGHEST_GROUND: f64 = 1000.0;
+
+/// A height in metres as whole centimetres, or why it cannot be one.
+fn centimetres_of(metres: f64) -> Result<u32, String> {
+    if !metres.is_finite() || !(0.0..=HIGHEST_GROUND).contains(&metres) {
+        return Err(format!(
+            "{metres} is not from 0 to {HIGHEST_GROUND} metres: nothing stands below the water, which is 0"
+        ));
+    }
+    Ok((metres * 100.0).round() as u32)
+}
+
+/// The row, column and centimetres a line `height <row> <column> <metres>` says, or what is wrong with it.
+fn read_height(line: &str) -> Result<(i32, i32, u32), String> {
+    let words: Vec<&str> = line.split_whitespace().skip(1).collect();
+    let wrong = || {
+        format!(
+            "`{line}` does not give a tile a height: write `{HEIGHT_WORD} <row> <column> <metres>`, as in `{HEIGHT_WORD} 40 17 12.5`"
+        )
+    };
+    let [row, column, metres] = words.as_slice() else {
+        return Err(wrong());
+    };
+    let (Ok(row), Ok(column), Ok(metres)) = (
+        row.parse::<i32>(),
+        column.parse::<i32>(),
+        metres.parse::<f64>(),
+    ) else {
+        return Err(wrong());
+    };
+    Ok((
+        row,
+        column,
+        centimetres_of(metres).map_err(|why| format!("`{line}`: {why}"))?,
+    ))
+}
+
+/// The line that gives the tile at `place` the height of `centimetres`.
+fn height_line(place: Place, centimetres: u32) -> String {
+    format!(
+        "{HEIGHT_WORD} {} {} {}.{:02}",
+        place.row(),
+        place.column(),
+        centimetres / 100,
+        centimetres % 100
+    )
+}
 
 /// The days a line `storm <days>` says, or what is wrong with it.
 fn read_storm(line: &str) -> Result<u32, String> {
@@ -389,7 +553,8 @@ impl fmt::Display for TileMap {
     /// lowered tile is written with every column three characters wide, so the
     /// marks line up and a person can edit it; one without is written as it
     /// always was. The ways follow the rows, a line each, then `path off` if the
-    /// generated path was erased, then `storm <days>` if the map says so.
+    /// generated path was erased, then `storm <days>` if the map says so, then a `height` line for each
+    /// tile that has one; a map with heights says where it lies, as one with ways does.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let rows = self.tiles.keys().map(|hex| hex.r);
         let (first_row, last_row) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
@@ -400,7 +565,8 @@ impl fmt::Display for TileMap {
         );
         // A map in its corner is written as it always was; one that is not says where it lies, and
         // so does one with ways, whose points are metres on the grid.
-        if (first_row, first_column) != (0, 0) || !self.ways.is_empty() {
+        if (first_row, first_column) != (0, 0) || !self.ways.is_empty() || !self.heights.is_empty()
+        {
             writeln!(formatter, "{ORIGIN_WORD} {first_row} {first_column}")?;
         }
         let marked = self.lifted().next().is_some();
@@ -435,6 +601,15 @@ impl fmt::Display for TileMap {
         }
         if let Some(days) = self.days_since_storm {
             writeln!(formatter, "{STORM_WORD} {days}")?;
+        }
+        let mut heights: Vec<(Place, u32)> = self
+            .heights
+            .iter()
+            .map(|(hex, centimetres)| (Place::of(*hex), *centimetres))
+            .collect();
+        heights.sort();
+        for (place, centimetres) in heights {
+            writeln!(formatter, "{}", height_line(place, centimetres))?;
         }
         Ok(())
     }
@@ -746,5 +921,113 @@ mod tests {
         );
         let message = TileMap::parse("pa ..+\n").unwrap_err().to_string();
         assert!(message.contains("write `..`"), "{message}");
+    }
+
+    const WITH_HEIGHTS: &str = "# an island\n..  ..  ..\n  pa  sa+ la\npa  wo  se\nheight 1 0 0.35\nheight 2 1 12.5\nheight 1 1 7\n";
+
+    #[test]
+    fn height_lines_are_read_to_the_centimetre_in_place_and_written_back_the_same() {
+        let map = TileMap::parse(WITH_HEIGHTS).unwrap();
+        // the first row holds no tile and the map stays where it is read, as one with ways does
+        assert_eq!(map.kind_at(hex_at(1, 0)), Some(TileKind::Pasture));
+        let mut heights: Vec<_> = map
+            .heights()
+            .map(|(hex, metres)| (Place::of(hex), metres))
+            .collect();
+        heights.sort_by_key(|(place, _)| *place);
+        assert_eq!(
+            heights,
+            [
+                (Place::new(1, 0), 0.35),
+                (Place::new(1, 1), 7.0),
+                (Place::new(2, 1), 12.5)
+            ]
+        );
+        let written = map.to_string();
+        assert!(written.starts_with("at 1 0\n"), "{written}");
+        assert!(written.ends_with("height 2 1 12.50\n"), "{written}");
+        assert_eq!(TileMap::parse(&written).unwrap(), map);
+        // a map without them is moved to its corner and written as it always was
+        let plain = TileMap::parse("..  pa\npa  pa\n").unwrap();
+        assert!(!plain.to_string().contains("height") && !plain.to_string().contains("at "));
+    }
+
+    #[test]
+    fn a_height_line_that_is_wrong_says_which_line_and_why() {
+        for (text, wanted) in [
+            ("pa pa\nheight 0 0\n", "does not give a tile a height"),
+            ("pa pa\nheight 0 0 high\n", "does not give a tile a height"),
+            ("pa pa\nheight 0 0 -0.5\n", "nothing stands below the water"),
+            ("pa pa\nheight 0 0 5000\n", "is not from 0 to 1000"),
+            ("pa pa\nheight 0 0 NaN\n", "is not from 0 to 1000"),
+            (
+                "pa pa\nheight 4 0 3\n",
+                "there is no tile at row 4, column 0",
+            ),
+            (
+                "pa pa\nheight 0 0 3\nheight 0 0 4\n",
+                "has a height already",
+            ),
+            ("height 0 0 3\npa pa\n", "comes before the first row"),
+        ] {
+            let message = TileMap::parse(text).unwrap_err().to_string();
+            assert!(message.contains(wanted), "{text:?}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_height_stays_with_its_tile_through_any_edit_of_its_kind_water_included() {
+        let map = TileMap::parse(WITH_HEIGHTS).unwrap();
+        let place = Place::new(2, 1);
+        let heights = |map: &TileMap| map.heights().count();
+        assert_eq!(heights(&map), 3);
+        let wood = map.painted(place, TileKind::Heath);
+        assert_eq!(wood.heights().count(), 3);
+        assert!(wood
+            .heights()
+            .any(|(hex, metres)| hex == place.hex() && metres == 12.5));
+        let marked = map.marked(place, Some(Lift::Raised)).unwrap();
+        assert_eq!(marked.heights().count(), 3);
+        // water keeps it too (it is not used there), and the ground it was painted from has it back
+        let flooded = map.painted(place, TileKind::Lake);
+        assert_eq!(flooded.heights().count(), 3);
+        let dry = flooded.painted(place, TileKind::Pasture);
+        assert_eq!(
+            dry.heights().collect::<Vec<_>>(),
+            map.heights().collect::<Vec<_>>()
+        );
+        // written, a map with a number on water parses again
+        assert!(flooded.to_string().contains("height 2 1 12.50"));
+        assert_eq!(TileMap::parse(&flooded.to_string()).unwrap(), flooded);
+        // a tile that is taken away takes its number with it
+        assert_eq!(map.erased(Place::new(1, 1)).unwrap().heights().count(), 2);
+    }
+
+    #[test]
+    fn setting_the_height_lines_of_a_text_keeps_its_rows_comments_and_the_lines_of_other_tiles() {
+        let text = "# keep me\n..  ..\npa  sa\npath off\nheight 1 0 9\n";
+        let replaced =
+            TileMap::set_height_lines(text, &[(Place::new(1, 0), 1.234), (Place::new(1, 1), 0.0)])
+                .unwrap();
+        assert_eq!(
+            replaced,
+            "# keep me\n..  ..\npa  sa\npath off\nheight 1 0 1.23\nheight 1 1 0.00\n"
+        );
+        let map = TileMap::parse(&replaced).unwrap();
+        assert_eq!(map.heights().count(), 2);
+        assert!(!map.has_generated_path());
+        // the line of a tile that is not among those set stays, as it is
+        let kept = TileMap::set_height_lines(text, &[(Place::new(1, 1), 2.0)]).unwrap();
+        assert!(kept.contains("height 1 0 9\n") && kept.ends_with("height 1 1 2.00\n"));
+        assert!(TileMap::set_height_lines(text, &[(Place::new(1, 0), -1.0)]).is_err());
+        // read where written, a map with no lines yet is at the places its rows say
+        let in_place = TileMap::parse_where_written("..  ..\npa  sa\n").unwrap();
+        assert_eq!(in_place.kind_at(hex_at(1, 0)), Some(TileKind::Pasture));
+        assert_eq!(
+            TileMap::parse("..  ..\npa  sa\n")
+                .unwrap()
+                .kind_at(hex_at(0, 0)),
+            Some(TileKind::Pasture)
+        );
     }
 }

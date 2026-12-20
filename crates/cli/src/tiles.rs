@@ -4,11 +4,16 @@
 
 use atrium_tiles::{Coast, Layout, PatchSize, Picks, Start, TileKind, TileMap, View};
 
+mod ahn;
+mod heights;
+
 const USAGE: &str = "\
 usage: atrium-cli tiles (--map <file> [--share <columns>x<rows>] | --pick <kind>=<n>,... [--raise <n>]
                         [--lower <n>] [--patches calm|mixed] | --start <columns>x<rows> | --code <code>)
                         [--coast dutch|chalk|cornish]
                         --out <file.svg|file.glb|file.map> [--seed <n>] [--view top|tilted]
+       atrium-cli tiles heights --ahn <folder> --map <file> [--tile-metres <m>] [--out <file>]
+                        (real ground heights of a map's tiles from the AHN model: `tiles heights --help`)
 
 Lay a hex map out and draw it as an SVG outline, or write it as a 3D model (.glb): merged regions with organic outlines, what
 stands where two kinds meet, lakes, the sea, ponds, streams, ditches, canals, dikes and willow
@@ -334,6 +339,9 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
 }
 
 pub fn main(arguments: &[String]) -> i32 {
+    if arguments.first().map(String::as_str) == Some("heights") {
+        return heights::main(&arguments[1..]);
+    }
     let arguments = match parse(arguments) {
         Ok(Some(arguments)) => arguments,
         Ok(None) => {
