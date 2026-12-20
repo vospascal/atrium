@@ -423,7 +423,18 @@ coasts) found three faults pictures had not shown: a stream in two pieces, a cov
 the headland's fork. Tiles README, "The chalk coast", "The Cornish coast", "The share code".
 
 Open, for Pascal: the look of both (two pictures sent, 44x36 seed 1 from the sea); the haven's mouth has no shingle
-bar; the lighthouse and the engine house are not placed; no key or tool makes another start map in a running window.
+bar; the lighthouse and the engine house are not placed.
+
+Then (2026-12-20): another start map in a running window or headless world: the `start` tool (size, coast, seed, each
+left as it is when left out; `discard` to lose changes) and the keys `M` (next seed, shift previous) and `C` (next
+coast); a map with changes of its own is refused. Map-app README, "Another start map".
+Tried in the window through the control channel: Dutch 30x26 to Cornish 44x36, flat tiles at once, the whole map
+after its layout. For the second or two between, lines of the map before show over the flat tiles.
+
+Tooling for the next landscape, not built (from the cost measurement of 2026-12-20, `AGENTS.md`, "What a round
+costs"): a coast's numbers in a data file the app reads again, so tuning one needs no build; one picture of many
+seeds as flat tiles (`atrium-cli tiles`), for judging twelve maps at a look; the shore line, the band behind it and
+fields by noise shared between coasts when a third one needs them.
 
 ## A chalk coast (2026-12-19, round 1 built)
 

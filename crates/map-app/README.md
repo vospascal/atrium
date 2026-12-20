@@ -3564,6 +3564,12 @@ The seed travels with each map (`Rebuild::seed`, `Layouts::set_seed`, `Pipeline:
 out the map before lay out the next of another seed: the chunks still in flight from the old map are dropped by the
 fingerprint plan as after any edit.
 
+**The trees of a chunk stand again when the last chunk of a revision has come** (`Screen::stands_beside`: the
+chunks that arrived and the eight beside each). A chunk's trees stood the moment it arrived, their shadows draped
+over what its neighbours held then; after a new start map the neighbours were still the old map's, and a Dutch wood's
+shadow lay over a chalk cliff's heights as a grey sheet in the air (Pascal saw them after `C`). The same gap was there
+for every edit, too small to see. It costs a second standing of the changed chunks and their neighbours per change.
+
 ### The days since a storm (2026-12-18)
 
 How many muis of a sandy beach are open, and where its bar lies and how high, follow how long ago the last storm was
