@@ -133,3 +133,37 @@ Before committing a change that can alter a sound (engine, preset, recipe, scene
 run `cargo run --release -p atrium-cli -- goldens`. A golden proves a sound unchanged, not
 right: bless an intended change with `--bless <name> --reason "…"` in the same commit, never
 to silence a failure you have not understood. See `goldens/README.md`.
+
+## What a round costs: sessions, helpers, checks, records
+
+Measured on 2026-12-20 from the transcript of the session that built the chalk and Cornish coasts
+(Pascal: "it takes lot of tokens ... what is holding us back"). Of 282 million effective tokens,
+115 went to 39 helper agents (97 of them to the 31 on Opus), 100 to reading the conversation again
+at every one of 4,750 steps (250,000 tokens of history a step, 39 compactions), 40 to rebuilding
+the context and to the instructions, and 27 to the work itself: code, commands, thinking, command
+output, 743 pictures. So the cost of a round is decided by where it runs, far more than by how the
+code is written.
+
+- **One task, one session.** A task begins in a fresh session and ends with its commit. The
+  handover is what the repository already says: `docs/work-queue.md`, the crate README, the code.
+  If a task cannot be started from those, the record is what is missing; fix that, do not carry the
+  conversation. A lead session that plans a task hands it to a fresh session with a brief, and does
+  not build it in a context of 200,000 tokens.
+- **Helpers on the cheapest model that can do it.** Sonnet for building, Haiku for mechanical
+  work (renames, moving files, drawing pictures). Opus only when Pascal asks for it, for that round.
+- **A brief is the design, decided.** One goal, the files and functions to build on, the points
+  that are easy to get wrong with the reason, and the command that says it is done. A helper that
+  has to find the design out reads the whole crate to do it.
+- **Checks before pictures.** For anything a seed or a hand can vary, write the check over many
+  maps first (four sizes, forty seeds: `crates/tiles/src/start/tests.rs` is the model) and look at
+  pictures after it passes. Three faults of the new coasts showed on 1 map in 160 and in no picture
+  anyone had looked at.
+- **Text before pictures, one picture before many.** A map as text and a count of its kinds answer
+  most questions about a generator and cost a hundredth of a render. When a picture is needed, one
+  of the smallest map that shows the thing.
+- **The quick test while working, the whole suite once.** `cargo test -p <crate> <module>::` in
+  the loop (the start tests take under a second), the crate's whole suite before the report.
+- **A record says the decision, not the round.** A README entry is what was decided, what it cost
+  to learn and what is still missing; the work queue gets a few lines. The story of how it was found
+  belongs nowhere. A commit message says what changed and why in a few lines; the README holds the
+  rest.
