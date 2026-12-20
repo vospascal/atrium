@@ -34,8 +34,8 @@ map area at that point; the window starts tilted 50 degrees, north up, with the 
 `--coast` says which coast the start map is, for the window, a picture, `mcp` and `call` alike: `dutch` (the
 default), `chalk` (downs, a white cliff with a bay and ledges, a haven) or `cornish` (slate cliffs, a headland,
 coves, a wooded creek). The rules are the generator's (tiles README, "Start maps"); the `P` key's command names
-the coast when it is not the Dutch one. A coast is chosen when the app starts: there is no key or tool that
-makes another start map in a running window, as there is none for the size or the seed.
+the coast when it is not the Dutch one. The size, coast and seed are the app's to start with; the `start` tool and
+the `M` and `C` keys make another start map in a running window ("Another start map", below).
 
 ### Controls
 
@@ -3542,7 +3542,7 @@ crate would need").
 
 ### The tools, and one implementation each
 
-`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `storm`, `bench` (`commands/`). A tool is
+`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `storm`, `start`, `bench` (`commands/`). A tool is
 written once against `World` (`world.rs`), which the window (`app/world.rs`) and the headless world
 (`headless.rs`, the same offscreen renderer `--picture` uses) implement; the channel carries the tool's name and
 its arguments and the window runs the tool on its own thread, so the bridged and the headless answer are one
@@ -3551,6 +3551,18 @@ that did the same thing (`W`, the wind keys) call the same change as the `world`
 the window writes a picture and a text line (camera, wind, time) under the write root and prints the
 `--picture ... --view ... --tilt ... --turn ... --time ... --wind ...` command that redraws it
 (`snapshot.rs`; a test reads the command back with the real parser).
+
+### Another start map (2026-12-20)
+
+One implementation, `Session::start_again`, reached by the **`start` tool** (`atrium-map call start '{"coast":
+"cornish","seed":2,"columns":44,"rows":36}'`; what is left out stays as the map's start has it, `{}` only reads) and
+by the keys **`M`** (the next seed, shift-`M` the one before, not under 1) and **`C`** (the next coast of
+`Coast::ALL`). `N` was taken by `spawn`, so the seed is on `M`. The revision goes on, the history is emptied (undo
+does not cross it), the whole new map is in view and shows as flat hexagons until its blueprint arrives. A map that
+differs from its own start map is refused with a note; only the tool's `discard: true` loses changes, no key does.
+The seed travels with each map (`Rebuild::seed`, `Layouts::set_seed`, `Pipeline::set_seed`) so the threads that laid
+out the map before lay out the next of another seed: the chunks still in flight from the old map are dropped by the
+fingerprint plan as after any edit.
 
 ### The days since a storm (2026-12-18)
 

@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, stats, storm,
-    view, way, world_state,
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, start, stats,
+    storm, view, way, world_state,
 };
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
@@ -40,6 +40,7 @@ pub(super) fn call(
         Tool::Way => way::run(world, arguments),
         Tool::EraseWay => erase_way::run(world, arguments),
         Tool::Storm => storm::run(world, arguments),
+        Tool::Start => start::run(world, arguments),
         Tool::Choose => choose::run(world, arguments),
         Tool::Drag => drag::run(world, arguments),
         Tool::Stats => stats::run(world, arguments),
@@ -62,6 +63,7 @@ impl Tool {
             Tool::Way => "way",
             Tool::EraseWay => "erase_way",
             Tool::Storm => "storm",
+            Tool::Start => "start",
             Tool::Choose => "choose",
             Tool::Drag => "drag",
             Tool::Stats => "stats",
@@ -84,6 +86,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Way => "Draw a path",
         Tool::EraseWay => "Erase a path",
         Tool::Storm => "Days since a storm",
+        Tool::Start => "Another start map",
         Tool::Choose => "Choose a tool",
         Tool::Drag => "Drag the pointer",
         Tool::Stats => "What a frame costs",
@@ -149,6 +152,12 @@ pub fn description(tool: Tool) -> &'static str {
             wide muis; from five to fourteen days the beach is as the generator always made it, and so it is when the map says \
             nothing; from fourteen days to six weeks of calm the bar welds onto the beach, lower and nearer, and most muis fill \
             in. One step of the undo history, as a paint is. The answer has the days now.",
+        Tool::Start => "Replace the map by another start map of the same world, window or headless: `columns` and `rows` (at \
+            least 20 by 16), `coast` (dutch, chalk or cornish) and `seed`, each staying as the map's present start has it when \
+            left out; with none given it only reads them. A map that has no start (one tile) is taken for 30 by 26 of the \
+            Dutch coast. Refused, and the map as it was, when the map has changes of its own (it differs from its start map): \
+            `discard` true starts another anyway. The undo history is emptied, undo does not cross from one start map to \
+            another, and the whole new map is in view. The answer has the columns, rows, coast and seed now, and the revision.",
         Tool::Choose => "Choose a row of the palette as a click on it does: a tool (raise, lower, level, erase, footpath, track, \
             erase path) or a kind of tile (pasture, wood, lake, ...). With footpath or track a left drag over the map draws a \
             path, free and smoothed, and a click starts a straight one that the next click ends; with erase path a left drag \
@@ -280,6 +289,17 @@ pub fn schema(tool: Tool) -> Value {
             },
             "additionalProperties": false,
         }),
+        Tool::Start => json!({
+            "type": "object",
+            "properties": {
+                "columns": {"type": "integer", "minimum": 20, "description": "columns of hexes; stays as it is when left out"},
+                "rows": {"type": "integer", "minimum": 16, "description": "rows of hexes; stays as it is when left out"},
+                "coast": {"type": "string", "enum": ["dutch", "chalk", "cornish"], "description": "the coast; stays as it is when left out"},
+                "seed": {"type": "integer", "minimum": 0, "description": "the seed of the start map and of its layout; stays as it is when left out"},
+                "discard": {"type": "boolean", "description": "true: start another map although this one has changes of its own, which are lost"},
+            },
+            "additionalProperties": false,
+        }),
         Tool::Choose => json!({
             "type": "object",
             "properties": {
@@ -394,6 +414,7 @@ pub fn example(tool: Tool) -> Value {
         }
         Tool::EraseWay => json!({"at": [320, -335], "radius": 4}),
         Tool::Storm => json!({"days": 1}),
+        Tool::Start => json!({"coast": "cornish", "seed": 2, "columns": 44, "rows": 36}),
         Tool::Choose => json!({"choice": "footpath"}),
         Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
         Tool::Stats => json!({"parts": true}),

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use atrium_tiles::{Start, TileKind};
+use atrium_tiles::{Place, Start, TileKind, TileMap};
 use serde_json::{json, Value};
 
 use super::channel::client::Connection;
@@ -149,6 +149,7 @@ mod protocol {
                 "way",
                 "erase_way",
                 "storm",
+                "start",
                 "choose",
                 "drag",
                 "stats",
@@ -778,6 +779,156 @@ mod tools {
                 Err(commands::ToolError::InvalidParams(_))
             ));
         }
+    }
+
+    /// A headless world on the Dutch start map of 20 by 16, seed 1, not laid out.
+    fn small_dutch_context(name: &str) -> Context {
+        let roots = Roots::new(None, Some(&scratch(name))).unwrap();
+        let source = MapSource {
+            start: Start::new(20, 16).unwrap(),
+            start_size: (20, 16),
+            ..start_map()
+        };
+        let world = Headless::new(
+            &source,
+            (640, 400),
+            1.0,
+            Choice::Kind(TileKind::Pasture),
+            false,
+            2,
+        )
+        .unwrap();
+        Context::headless(roots, Box::new(world))
+    }
+
+    fn chalk_tiles(context: &mut Context) -> u64 {
+        let map = ask(context, Tool::Map, json!({"water_features": false}));
+        map["counts"]["chalk"].as_u64().unwrap_or(0)
+    }
+
+    #[test]
+    fn start_replaces_the_map_by_another_start_map_and_refuses_to_lose_a_hand_made_change() {
+        let mut context = small_dutch_context("start");
+        let first = ask(&mut context, Tool::Start, json!({}));
+        assert_eq!(
+            (
+                first["columns"].clone(),
+                first["rows"].clone(),
+                first["coast"].clone(),
+                first["seed"].clone()
+            ),
+            (json!(20), json!(16), json!("dutch"), json!(1))
+        );
+        assert_eq!(first["changed"], false);
+        assert_eq!(chalk_tiles(&mut context), 0);
+        assert!(context.mode().contains("a 20x16 dutch start map, seed 1"));
+
+        let chalk = ask(
+            &mut context,
+            Tool::Start,
+            json!({"coast": "chalk", "columns": 30, "rows": 26, "seed": 3}),
+        );
+        assert_eq!(chalk["changed"], true);
+        assert!(chalk["revision"].as_u64() > first["revision"].as_u64());
+        assert_eq!(
+            (
+                chalk["columns"].clone(),
+                chalk["rows"].clone(),
+                chalk["coast"].clone(),
+                chalk["seed"].clone()
+            ),
+            (json!(30), json!(26), json!("chalk"), json!(3))
+        );
+        assert!(chalk_tiles(&mut context) > 0, "the map is of chalk now");
+        let map = ask(&mut context, Tool::Map, json!({"water_features": false}));
+        assert_eq!(
+            (map["seed"].clone(), map["size"]["rows"]["last"].clone()),
+            (json!(3), json!(25))
+        );
+        assert!(
+            context.mode().contains("a 30x26 chalk start map, seed 3"),
+            "{}",
+            context.mode()
+        );
+        // another start map is another map: undo does not cross it
+        assert_eq!(ask(&mut context, Tool::Undo, json!({}))["changed"], false);
+
+        // what is left out stays, and a hand-made change is not lost to a call without `discard`
+        ask(
+            &mut context,
+            Tool::Paint,
+            json!({"tool": "wood", "row": 8, "column": 10}),
+        );
+        let refused = context.call(Tool::Start, json!({"seed": 4})).unwrap_err();
+        assert!(
+            refused.message().contains("has changes"),
+            "{}",
+            refused.message()
+        );
+        assert_eq!(
+            ask(&mut context, Tool::Map, json!({"water_features": false}))["seed"],
+            3
+        );
+        let kept = ask(
+            &mut context,
+            Tool::Start,
+            json!({"seed": 4, "discard": true}),
+        );
+        assert_eq!(
+            (
+                kept["coast"].clone(),
+                kept["columns"].clone(),
+                kept["seed"].clone()
+            ),
+            (json!("chalk"), json!(30), json!(4))
+        );
+        for wrong in [
+            json!({"coast": "atlantis"}),
+            json!({"columns": 5}),
+            json!({"depth": 1}),
+        ] {
+            assert!(matches!(
+                context.call(Tool::Start, wrong),
+                Err(commands::ToolError::InvalidParams(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn the_m_and_c_keys_step_the_seed_and_the_coast_and_leave_hand_work_alone() {
+        use crate::control::keys::{step_coast, step_seed};
+        use crate::control::world::World;
+        let source = MapSource {
+            start: Start::new(20, 16).unwrap(),
+            start_size: (20, 16),
+            ..start_map()
+        };
+        let mut world = Headless::new(
+            &source,
+            (640, 400),
+            1.0,
+            Choice::Kind(TileKind::Pasture),
+            false,
+            2,
+        )
+        .unwrap();
+        assert_eq!(step_seed(&mut world, false).unwrap(), 2);
+        assert_eq!(step_seed(&mut world, true).unwrap(), 1);
+        assert_eq!(step_seed(&mut world, true).unwrap(), 1, "not under 1");
+        let coasts: Vec<_> = (0..4)
+            .map(|_| step_coast(&mut world).unwrap().name())
+            .collect();
+        assert_eq!(coasts, ["chalk", "cornish", "dutch", "chalk"]);
+        assert_eq!(world.source().start.coast().name(), "chalk");
+        assert_eq!(world.map(), &TileMap::started(&world.source().start, 1));
+        let painted = world
+            .paint(Place::new(8, 10), Choice::Kind(TileKind::Wood))
+            .unwrap();
+        assert!(painted.changed);
+        let revision = world.revision();
+        assert!(step_seed(&mut world, false).is_err());
+        assert!(step_coast(&mut world).is_err());
+        assert_eq!((world.revision(), world.source().seed), (revision, 1));
     }
 
     #[test]

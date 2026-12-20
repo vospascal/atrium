@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use atrium_tiles::{Lift, Place, Start, TileKind, TileMap, Way};
 
+use crate::extent;
 use crate::history::{History, Step};
 use crate::hover::Hover;
 use crate::palette::Choice;
@@ -56,6 +57,8 @@ struct WayErasing {
 #[derive(Debug, PartialEq)]
 pub struct Refresh {
     pub revision: u64,
+    /// The seed the map is laid out with: another map's start has another.
+    pub seed: u64,
     pub map: TileMap,
 }
 
@@ -159,6 +162,11 @@ impl Session {
 
     pub fn map(&self) -> &TileMap {
         &self.map
+    }
+
+    /// The seed of the start map and of the layout of the map.
+    pub fn seed(&self) -> u64 {
+        self.seed
     }
 
     /// What the title says after the choice and the code, if anything: the last thing the session
@@ -296,6 +304,27 @@ impl Session {
             return Ok(());
         }
         self.replaced_by_hand(self.map.with_days_since_storm(days))
+    }
+
+    /// Another start map in place of the map, in the same session: the revision goes on from where it was, so
+    /// that what was asked of older revisions stays older. Every place of the map before and of the new one
+    /// shows as a flat hexagon until a blueprint of it arrives. The history is emptied: undo does not cross
+    /// from one start map to another. Refused while a stroke or a drag of the eraser is going on.
+    pub fn start_again(&mut self, start: Start, seed: u64) -> Result<(), String> {
+        if self.is_gesturing() {
+            return Err("a stroke is being drawn: let the button go first".into());
+        }
+        let map = TileMap::started(&start, seed);
+        let places: Vec<Place> = extent::tiles(&self.map)
+            .into_iter()
+            .chain(extent::tiles(&map))
+            .collect();
+        self.note = None;
+        self.history = History::default();
+        self.start = Some(start);
+        self.seed = seed;
+        self.changed(map, places);
+        Ok(())
     }
 
     /// `map` in place of the map by an edit that changes no tile: one step of the history.
@@ -655,6 +684,7 @@ impl Session {
         self.refresh_requested = Some(self.revision);
         Some(Refresh {
             revision: self.revision,
+            seed: self.seed,
             map: self.map.clone(),
         })
     }
@@ -1458,5 +1488,75 @@ mod tests {
         session.undo();
         session.path_release(&nothing_near);
         assert_eq!(session.map.ways().len(), 3);
+    }
+
+    #[test]
+    fn another_start_map_is_the_same_session_with_the_history_emptied_and_every_tile_shown_flat() {
+        let first = Start::new(20, 16).unwrap();
+        let mut session = Session::new(
+            Some(first),
+            1,
+            TileMap::started(&first, 1),
+            Choice::Kind(TileKind::Wood),
+        );
+        session.press(centre(8, 10), false);
+        session.release();
+        let before = session.revision();
+        let refresh = session.next_refresh().unwrap();
+        assert_eq!(refresh.seed, 1);
+        session.blueprint_arrived(refresh.revision);
+        assert!(session.flat_hexes().is_empty());
+
+        let second = Start::new(24, 18)
+            .unwrap()
+            .with_coast(atrium_tiles::Coast::Chalk);
+        session.start_again(second, 3).unwrap();
+        let started = TileMap::started(&second, 3);
+        assert_eq!(session.map(), &started);
+        assert_eq!(session.seed(), 3);
+        assert_eq!(
+            session.share_code,
+            Some(started.shared(&second, 3)),
+            "the share code is of the new start"
+        );
+        assert!(
+            session.revision() > before,
+            "the revision goes on, never back"
+        );
+        assert_eq!(session.next_refresh().map(|refresh| refresh.seed), Some(3));
+        session.undo();
+        assert_eq!(session.note(), Some("nothing to undo"));
+        assert_eq!(session.map(), &started);
+        let shown: BTreeSet<Place> = session
+            .flat_hexes()
+            .iter()
+            .map(|hex| {
+                let corners = hex.corners.len() as f64;
+                Place::at(
+                    hex.corners.iter().map(|corner| corner.0).sum::<f64>() / corners,
+                    hex.corners.iter().map(|corner| corner.1).sum::<f64>() / corners,
+                )
+            })
+            .collect();
+        for place in extent::tiles(&started) {
+            assert!(shown.contains(&place), "{place:?} is shown flat");
+        }
+        session.blueprint_arrived(session.revision());
+        assert!(session.flat_hexes().is_empty());
+    }
+
+    #[test]
+    fn another_start_map_is_refused_while_a_stroke_is_going_on() {
+        let first = Start::new(20, 16).unwrap();
+        let mut session = Session::new(
+            Some(first),
+            1,
+            TileMap::started(&first, 1),
+            Choice::Kind(TileKind::Wood),
+        );
+        session.press(centre(8, 10), false);
+        let revision = session.revision();
+        assert!(session.start_again(first, 2).is_err());
+        assert_eq!((session.revision(), session.seed()), (revision, 1));
     }
 }

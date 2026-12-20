@@ -954,6 +954,21 @@ impl Screen {
         }
     }
 
+    /// The whole of a page that covers `extent` in view, at the angles the camera has: another start map
+    /// is shown from the moment it is chosen, not once its page has arrived. Nothing before the first
+    /// page, which is fitted as the opening says.
+    pub fn fitted_to(&mut self, extent: MetreRect) {
+        let area = self.map_area();
+        if let Some(camera) = self.camera {
+            self.camera = Some(Camera::fitted(
+                extent,
+                area,
+                camera.tilt_degrees(),
+                camera.turn_degrees(),
+            ));
+        }
+    }
+
     /// The ground at a point of the window, in metres east and north, which
     /// is where the ray through the pixel meets the surface: what a click, a
     /// stroke and a hover are over. Nothing before there is a camera, and nothing
@@ -1052,6 +1067,27 @@ impl Screen {
         self.terrain
             .trees(piece)
             .map(|trees| Stand::of(trees, &self.terrain))
+    }
+
+    /// The trees of the chunks in `arrived` and of the chunks beside them, standing on the ground as it is
+    /// when all of them have come. A chunk's trees stand when it arrives, on what its neighbours hold
+    /// then, and their shadows and the slope under the trees at its edge reach into the neighbours: where
+    /// the neighbours are still of another map (`Session::start_again`: a chalk cliff under a Dutch
+    /// wood) a shadow was draped over a cliff and stood in the air as a sheet. Chunks with no trees are
+    /// left out.
+    pub fn stands_beside(&self, arrived: &[Piece]) -> Vec<(Piece, Stand)> {
+        let mut pieces = BTreeSet::new();
+        for piece in arrived {
+            for column in piece.column() - 1..=piece.column() + 1 {
+                for row in piece.row() - 1..=piece.row() + 1 {
+                    pieces.insert(Piece::new(column, row));
+                }
+            }
+        }
+        pieces
+            .into_iter()
+            .filter_map(|piece| self.stand(piece).map(|stand| (piece, stand)))
+            .collect()
     }
 
     /// The outlines of the chunks that are shown on the screen, as the paper
@@ -2213,23 +2249,31 @@ pub(crate) mod tests {
     /// A screen showing the start map's chunks with their heights.
     fn screen_with_relief() -> Screen {
         let mut screen = screen();
-        let pieces: BTreeSet<Piece> = crate::fixtures::started_pieces()
-            .fingerprints()
-            .map(|(piece, _)| piece)
-            .collect();
-        let west = pieces
+        show(&mut screen, crate::fixtures::started_pieces(), 0);
+        screen
+    }
+
+    /// `pieces` as the page of `revision`, its chunks arriving one after the other as the window gets them.
+    /// Returns the trees each chunk stood with as it came.
+    fn show(
+        screen: &mut Screen,
+        pieces: &atrium_tiles::Pieces,
+        revision: u64,
+    ) -> Vec<(Piece, Option<Stand>)> {
+        let on_page: BTreeSet<Piece> = pieces.fingerprints().map(|(piece, _)| piece).collect();
+        let west = on_page
             .iter()
             .map(|piece| piece.corner().0)
             .fold(f64::MAX, f64::min);
-        let east = pieces
+        let east = on_page
             .iter()
             .map(|piece| piece.corner().0 + 128.0)
             .fold(f64::MIN, f64::max);
-        let south = pieces
+        let south = on_page
             .iter()
             .map(|piece| piece.corner().1 - 128.0)
             .fold(f64::MAX, f64::min);
-        let north = pieces
+        let north = on_page
             .iter()
             .map(|piece| piece.corner().1)
             .fold(f64::MIN, f64::max);
@@ -2239,12 +2283,46 @@ pub(crate) mod tests {
             east,
             north,
         };
-        screen.page_arrived(0, extent, pieces.clone(), &[]);
-        for piece in pieces {
-            let land = Land::of(crate::fixtures::started_pieces(), piece).unwrap();
-            assert!(screen.chunk_arrived(piece, &land));
+        screen.page_arrived(revision, extent, on_page.clone(), &[]);
+        on_page
+            .into_iter()
+            .map(|piece| {
+                let land = Land::of(pieces, piece).unwrap();
+                assert!(screen.chunk_arrived(piece, &land));
+                (piece, screen.stand(piece))
+            })
+            .collect()
+    }
+
+    /// A start map shown over the start map of another coast: the trees stand on the ground of the new
+    /// map when every chunk has come, as they do on a screen that was shown the new map alone. A tree's
+    /// shadow reaches into its neighbours, and those were of the other map when the chunk came: a Dutch
+    /// wood's shadow stood on a chalk cliff as a sheet in the air (the window, 2026-12-20, `M` and `C`).
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn the_trees_of_a_map_shown_over_another_stand_on_the_new_ground() {
+        use atrium_tiles::{Coast, Layout, Start, TileMap};
+        let start = Start::new(20, 16).unwrap();
+        let chalk = Layout::new(&TileMap::started(&start.with_coast(Coast::Chalk), 3), 3).pieces();
+        let mut over = screen();
+        show(&mut over, &chalk, 0);
+        let arriving = show(&mut over, crate::fixtures::started_pieces(), 1);
+        let arrived: Vec<Piece> = arriving.iter().map(|(piece, _)| *piece).collect();
+        let mut alone = screen();
+        show(&mut alone, crate::fixtures::started_pieces(), 0);
+        let mut stale = 0;
+        for (piece, stand) in over.stands_beside(&arrived) {
+            assert_eq!(Some(&stand), alone.stand(piece).as_ref(), "{piece:?}");
         }
-        screen
+        for (piece, stood) in &arriving {
+            if stood != &alone.stand(*piece) {
+                stale += 1;
+            }
+        }
+        assert!(
+            stale > 0,
+            "the trees that stood as the chunks came were not all right, or the test shows nothing"
+        );
     }
 
     /// Where the start map's sea is, in the west: the piece with the most water in it is near it.

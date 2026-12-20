@@ -133,6 +133,15 @@ impl Layouts {
         Layouts { seed, before: None }
     }
 
+    /// Lay out the maps that follow from `seed`. What the newest layout handed on belongs to a layout of
+    /// the seed before, so it is dropped when the seed is another.
+    pub fn set_seed(&mut self, seed: u64) {
+        if seed != self.seed {
+            self.seed = seed;
+            self.before = None;
+        }
+    }
+
     /// The layout of `map`, for `Pipeline::rebuild_laid`.
     pub fn of(&mut self, map: &TileMap) -> Laying {
         match Layout::timed_ahead(map, self.seed, self.before.take()) {
@@ -169,6 +178,17 @@ impl Pipeline {
             newest: None,
             kept: None,
             produced: Fingerprints::new(),
+        }
+    }
+
+    /// Cut the maps that follow from `seed`. What is kept of the newest layout, and its pieces, belong to a
+    /// layout of the seed before, so they are dropped when the seed is another. What each chunk handed over
+    /// was drawn from stays: the plan drops the chunks of the map before by it as it does after any edit.
+    pub fn set_seed(&mut self, seed: u64) {
+        if seed != self.seed {
+            self.seed = seed;
+            self.kept = None;
+            self.newest = None;
         }
     }
 
@@ -382,6 +402,30 @@ mod tests {
         assert_eq!(drawn.len(), page.len());
         assert!(dropped.is_empty());
         assert!(drawn.len() > 4);
+        assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
+    }
+
+    #[test]
+    #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
+    fn a_rebuild_after_another_seed_is_a_fresh_pipeline_of_that_seed() {
+        let mut pipeline = Pipeline::new(SEED, 2);
+        let mut page = Page::new();
+        rebuild(&mut pipeline, &mut page, started_map());
+        let before: Vec<_> = pipeline.pieces().unwrap().fingerprints().collect();
+        pipeline.set_seed(SEED + 1);
+        rebuild(&mut pipeline, &mut page, started_map());
+        let mut fresh = Pipeline::new(SEED + 1, 2);
+        rebuild(&mut fresh, &mut Page::new(), started_map());
+        let after: Vec<_> = pipeline.pieces().unwrap().fingerprints().collect();
+        let fresh: Vec<_> = fresh.pieces().unwrap().fingerprints().collect();
+        assert_ne!(
+            after, before,
+            "another seed lays the same map out differently"
+        );
+        assert_eq!(
+            after, fresh,
+            "the pieces and fingerprints are those of a pipeline made with the new seed"
+        );
         assert_every_chunk_is_its_piece_drawn_afresh(&pipeline, &page);
     }
 

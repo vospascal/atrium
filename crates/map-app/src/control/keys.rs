@@ -1,6 +1,8 @@
 //! What the keys do to the world, written as the changes the `world` tool makes, so that a key and the
 //! tool are one implementation: the key asks `World::change_state` for what the tool asks it for.
 
+use atrium_tiles::{Coast, Start, TileMap};
+
 use crate::by_size::{Quality, Steps};
 use crate::control::world::{Spawn, StateChange, World};
 use crate::debug_view::DebugView;
@@ -126,6 +128,52 @@ pub fn step_storm(world: &mut dyn World, back_to_none: bool) -> Result<Option<u3
     };
     world.set_days_since_storm(next)?;
     Ok(next)
+}
+
+/// What `M` and `C` step through: the start map the map is made from, and its seed or its coast. Nothing a hand
+/// has changed is lost to a key: a map that differs from its own start map is refused, as the `start` tool
+/// refuses without `discard`.
+fn start_stepped(
+    world: &mut dyn World,
+    step: impl FnOnce(Start, (usize, usize), u64) -> (Start, u64),
+) -> Result<(Start, u64), String> {
+    let source = world.source();
+    let (start, size, seed) = match source.blank {
+        Some(_) => return Err("the map is not a start map: no key changes it".into()),
+        None => (source.start, source.start_size, source.seed),
+    };
+    if *world.map() != TileMap::started(&start, seed) {
+        return Err("the map has changes of its own: another start map would lose them".into());
+    }
+    let (start, seed) = step(start, size, seed);
+    world.start_again(start, size, seed)?;
+    Ok((start, seed))
+}
+
+/// `M`: the next seed of the start map, the same size and coast; with shift the seed before, not under 1.
+/// Returns the seed now.
+pub fn step_seed(world: &mut dyn World, back: bool) -> Result<u64, String> {
+    start_stepped(world, |start, _, seed| {
+        let seed = if back {
+            seed.saturating_sub(1).max(1)
+        } else {
+            seed + 1
+        };
+        (start, seed)
+    })
+    .map(|(_, seed)| seed)
+}
+
+/// `C`: the start map of the next coast, in the order of `Coast::ALL` and the first again after the last, the
+/// same size and seed. Returns the coast now.
+pub fn step_coast(world: &mut dyn World) -> Result<Coast, String> {
+    start_stepped(world, |start, _, seed| {
+        let coasts = Coast::ALL;
+        let at = coasts.iter().position(|coast| *coast == start.coast());
+        let next = coasts[at.map_or(0, |at| (at + 1) % coasts.len())];
+        (start.with_coast(next), seed)
+    })
+    .map(|(start, _)| start.coast())
 }
 
 /// `H`: the day's clock on to the next whole hour, the sun and the tide together (`daytime.rs`), from

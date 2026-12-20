@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Pieces, Stretch};
+use atrium_tiles::{Piece, Pieces, Stretch};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -94,7 +94,8 @@ pub fn run(
         survey: None,
         timings,
         started: Instant::now(),
-        blueprint_worker: BlueprintWorker::spawn(source.seed, threads, forward(&proxy)),
+        blueprint_worker: BlueprintWorker::spawn(threads, forward(&proxy)),
+        chunks_arrived: Vec::new(),
         palette_worker: PaletteWorker::spawn(forward(&proxy)),
         detail_worker: DetailWorker::spawn(threads, forward(&proxy)),
 
@@ -183,6 +184,8 @@ struct App {
     timings: bool,
     started: Instant,
     blueprint_worker: BlueprintWorker,
+    /// The chunks that have come since the last `Event::Drawn`.
+    chunks_arrived: Vec<Piece>,
     palette_worker: PaletteWorker,
     detail_worker: DetailWorker,
     /// The pieces of the map the page shows, and its revision, which the detail is drawn from.
@@ -424,6 +427,21 @@ impl ApplicationHandler<Event> for App {
                             Err(why) => self.session.say(why),
                         }
                     }
+                    // `M`: the next seed of the start map, with shift the one before; `C`: the next coast. A map
+                    // with changes of its own is not replaced, and the title says so
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("m") {
+                        let shift = self.modifiers.shift_key();
+                        match keys::step_seed(self, shift) {
+                            Ok(seed) => println!("start map of seed {seed}"),
+                            Err(why) => self.session.say(why),
+                        }
+                    }
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("c") {
+                        match keys::step_coast(self) {
+                            Ok(coast) => println!("start map of the {} coast", coast.name()),
+                            Err(why) => self.session.say(why),
+                        }
+                    }
                     // `L`: the levels by size on the screen, and everything in full
                     if !command && !event.repeat && character.eq_ignore_ascii_case("l") {
                         if let Ok(on) = keys::toggle_by_size(self) {
@@ -561,6 +579,7 @@ impl App {
             Event::Chunk { piece, drawn } => {
                 let land = &drawn.land;
                 if self.screen.chunk_arrived(piece, land) {
+                    self.chunks_arrived.push(piece);
                     if let Some(window) = &mut self.window {
                         let started = Instant::now();
                         window.renderer.set_chunk(piece, &drawn.levels);
@@ -576,7 +595,16 @@ impl App {
                     }
                 }
             }
-            Event::Drawn { revision, times } => self.drawn(revision, times),
+            Event::Drawn { revision, times } => {
+                // the trees stood as each chunk came; now the ground beside each is the new map's
+                let arrived = std::mem::take(&mut self.chunks_arrived);
+                if let Some(window) = &mut self.window {
+                    for (piece, stand) in self.screen.stands_beside(&arrived) {
+                        window.renderer.set_trees(piece, &stand);
+                    }
+                }
+                self.drawn(revision, times);
+            }
             Event::Detail {
                 revision,
                 piece,
@@ -901,8 +929,12 @@ impl App {
             self.edit_times.push((self.seen_revision, Instant::now()));
         }
         if let Some(refresh) = self.session.next_refresh() {
-            self.blueprint_worker
-                .rebuild(refresh.revision, refresh.map, self.screen.visible());
+            self.blueprint_worker.rebuild(
+                refresh.revision,
+                refresh.seed,
+                refresh.map,
+                self.screen.visible(),
+            );
         }
         let wanted = (self.session.choice(), self.screen.palette_scale());
         if self.window.is_some()

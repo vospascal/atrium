@@ -144,6 +144,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   V             the tide an hour later, from high water to low water and back; shift-V high water
   S             the days since a storm one step on (nothing said, 1, 28, 56 days), shift-S nothing said again: an
                 edit of the map, which the bar and the muis of a sandy beach follow (the storm tool)
+  M             another start map: the next seed, shift-M the one before (not under 1); C: the next coast.
+                Not where the map has changes of its own: the title says so (the start tool, with discard)
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   U             vsync off and on: off, the window draws as fast as it can and the stats panel's frames a
@@ -162,7 +164,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
 
-const DEFAULT_START: (usize, usize) = (30, 26);
+/// The columns and rows of the start map when none are asked for.
+pub(crate) const DEFAULT_START: (usize, usize) = (30, 26);
 
 /// The control channel and the folders the tools are held to, which the window takes.
 #[derive(Debug, Clone, PartialEq, Default)]

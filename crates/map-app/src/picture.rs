@@ -297,7 +297,7 @@ pub fn run(
             pictures: &state.pictures,
             details: &state.details,
             map,
-            seed: state.seed,
+            seed: state.session.seed(),
             chunked: &image,
             request,
             flat_hexes: &flat_hexes,

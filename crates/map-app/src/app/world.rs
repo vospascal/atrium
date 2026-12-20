@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Layout, Place, TileMap, Way};
+use atrium_tiles::{Layout, Place, Start, TileMap, Way};
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::ModifiersState;
@@ -16,6 +16,7 @@ use crate::control::world::{
     Drag, EditOutcome, PointerInfo, Shot, ShotRequest, Spawn, StateChange, TimeState, WayErase,
     WindState, World, WorldState,
 };
+use crate::extent;
 use crate::gesture;
 use crate::offscreen;
 use crate::palette::Choice;
@@ -63,7 +64,7 @@ impl World for App {
         // on this thread, which takes about as long as a refresh does
         let pieces = match &self.pieces {
             Some((held, pieces)) if *held == revision => pieces.clone(),
-            _ => Arc::new(Layout::new(self.session.map(), self.source.seed).pieces()),
+            _ => Arc::new(Layout::new(self.session.map(), self.session.seed()).pieces()),
         };
         let survey = Arc::new(Survey::new(pieces));
         self.survey = Some((revision, survey.clone()));
@@ -337,6 +338,26 @@ impl World for App {
     fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<EditOutcome, String> {
         let before = self.session.revision();
         self.session.set_days_since_storm(days)?;
+        Ok(self.edit_outcome(before))
+    }
+
+    fn start_again(
+        &mut self,
+        start: Start,
+        start_size: (usize, usize),
+        seed: u64,
+    ) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.start_again(start, seed)?;
+        self.source = MapSource {
+            start,
+            start_size,
+            seed,
+            blank: None,
+            file: self.source.file.take(),
+        };
+        self.survey = None;
+        self.screen.fitted_to(extent::page_of(self.session.map()));
         Ok(self.edit_outcome(before))
     }
 

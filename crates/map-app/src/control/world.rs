@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use atrium_tiles::{Place, TileMap, Way};
+use atrium_tiles::{Place, Start, TileMap, Way};
 use serde::Serialize;
 
 use crate::by_size::Steps;
@@ -206,7 +206,13 @@ pub trait World {
         match (&source.file, source.blank) {
             (Some(file), _) => format!("file {}, seed {}", file.display(), source.seed),
             (None, Some(kind)) => format!("one {} tile, seed {}", kind.name(), source.seed),
-            (None, None) => format!("a start map, seed {}", source.seed),
+            (None, None) => format!(
+                "a {}x{} {} start map, seed {}",
+                source.start_size.0,
+                source.start_size.1,
+                source.start.coast().name(),
+                source.seed
+            ),
         }
     }
     fn map(&self) -> &TileMap;
@@ -257,6 +263,15 @@ pub trait World {
     /// Says how many days it is since a storm, or nothing (`None`): an edit of the map, as the bar and the
     /// muis of a sandy beach follow it.
     fn set_days_since_storm(&mut self, days: Option<u32>) -> Result<EditOutcome, String>;
+    /// Another start map in place of the map, shown whole; the revision goes on, and the history is
+    /// emptied (`Session::start_again`). `start_size` is the columns and rows `start` was made from (a
+    /// `Start` does not say them), kept in the world's source. Refused while a stroke is being drawn.
+    fn start_again(
+        &mut self,
+        start: Start,
+        start_size: (usize, usize),
+        seed: u64,
+    ) -> Result<EditOutcome, String>;
     fn screenshot(&mut self, request: &ShotRequest) -> Result<Shot, String>;
     /// What a frame of the view costs and draws (`stats.rs`); with `parts`, what each part of it costs
     /// is measured first by drawing the frame without it (`bench::profile::parts`), which holds the

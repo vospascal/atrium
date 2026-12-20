@@ -85,6 +85,9 @@ pub enum Event {
 
 struct Rebuild {
     revision: u64,
+    /// The seed the map is laid out with: it travels with the map, so a map of another seed is laid out
+    /// by the threads that laid the one before out.
+    seed: u64,
     map: TileMap,
     visible: Option<Sight>,
 }
@@ -108,7 +111,6 @@ pub struct BlueprintWorker {
 
 impl BlueprintWorker {
     pub fn spawn(
-        seed: u64,
         threads: usize,
         deliver: impl Fn(Event) + Send + Clone + 'static,
     ) -> BlueprintWorker {
@@ -124,18 +126,19 @@ impl BlueprintWorker {
         let (laid, layouts) = mpsc::sync_channel(0);
         thread::Builder::new()
             .name("layout".into())
-            .spawn(move || layout_loop(Layouts::new(seed), inbox, laid))
+            .spawn(move || layout_loop(Layouts::new(0), inbox, laid))
             .expect("a thread starts");
         thread::Builder::new()
             .name("blueprint".into())
-            .spawn(move || blueprint_loop(Pipeline::new(seed, threads), layouts, deliver))
+            .spawn(move || blueprint_loop(Pipeline::new(0, threads), layouts, deliver))
             .expect("a thread starts");
         BlueprintWorker { requests }
     }
 
-    pub fn rebuild(&self, revision: u64, map: TileMap, visible: Option<Sight>) {
+    pub fn rebuild(&self, revision: u64, seed: u64, map: TileMap, visible: Option<Sight>) {
         let _ = self.requests.send(Rebuild {
             revision,
+            seed,
             map,
             visible,
         });
@@ -149,6 +152,7 @@ fn layout_loop(mut layouts: Layouts, inbox: Receiver<Rebuild>, laid: SyncSender<
         let Some(request) = newest(requests) else {
             continue;
         };
+        layouts.set_seed(request.seed);
         let laying = layouts.of(&request.map);
         if laid.send(LaidOut { request, laying }).is_err() {
             return;
@@ -160,9 +164,11 @@ fn blueprint_loop(mut pipeline: Pipeline, layouts: Receiver<LaidOut>, deliver: i
     while let Ok(LaidOut { request, laying }) = layouts.recv() {
         let Rebuild {
             revision,
+            seed,
             map,
             visible,
         } = request;
+        pipeline.set_seed(seed);
         let result = pipeline.rebuild_laid(
             &map,
             laying,
@@ -289,6 +295,7 @@ mod tests {
     fn of_many_requests_only_the_newest_is_done() {
         let request = |revision: u64, text: &str| Rebuild {
             revision,
+            seed: 1,
             map: map(text),
             visible: None,
         };

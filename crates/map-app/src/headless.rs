@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium_tiles::{Layout, Piece, Place, TileMap, Way};
+use atrium_tiles::{Layout, Piece, Place, Start, TileMap, Way};
 
 use crate::camera::CameraView;
 use crate::clock::Clock;
@@ -50,7 +50,6 @@ pub struct Headless {
     pub details: Details,
     /// The map the page shown is of.
     pub map: Option<TileMap>,
-    pub seed: u64,
     pub threads: usize,
     /// `--seams`: the page is compared with the generator's drawing, which has no trees standing.
     pub seams: bool,
@@ -89,7 +88,6 @@ impl Headless {
             pictures: Pictures::new(),
             details: Details::new(),
             map: None,
-            seed: source.seed,
             threads,
             seams,
             source: source.clone(),
@@ -127,7 +125,7 @@ impl Headless {
             Some((held, pieces)) if *held == revision => pieces.clone(),
             _ => {
                 let survey = Arc::new(Survey::new(Arc::new(
-                    Layout::new(self.session.map(), self.seed).pieces(),
+                    Layout::new(self.session.map(), self.session.seed()).pieces(),
                 )));
                 self.survey = Some((revision, survey.clone()));
                 survey
@@ -477,6 +475,26 @@ impl World for Headless {
         Ok(self.outcome(before))
     }
 
+    fn start_again(
+        &mut self,
+        start: Start,
+        start_size: (usize, usize),
+        seed: u64,
+    ) -> Result<EditOutcome, String> {
+        let before = self.session.revision();
+        self.session.start_again(start, seed)?;
+        self.source = MapSource {
+            start,
+            start_size,
+            seed,
+            blank: None,
+            file: self.source.file.take(),
+        };
+        self.survey = None;
+        self.screen.fitted_to(extent::page_of(self.session.map()));
+        Ok(self.outcome(before))
+    }
+
     fn stats(&mut self, parts: bool) -> Result<crate::stats::Stats, String> {
         self.draw_now()?;
         let draws = self.frame_list();
@@ -565,7 +583,9 @@ pub fn refresh(
     };
     if !allow_patch {
         // a pipeline that has drawn nothing draws every piece
-        state.pipeline = Pipeline::new(state.seed, state.threads);
+        state.pipeline = Pipeline::new(refresh.seed, state.threads);
+    } else {
+        state.pipeline.set_seed(refresh.seed);
     }
     let revision = refresh.revision;
     let mut laid = None;
@@ -598,6 +618,7 @@ pub fn refresh(
         state.details.remove(piece);
     }
     let drawn = arrived.len();
+    let arrived_pieces: Vec<Piece> = arrived.iter().map(|(piece, _)| *piece).collect();
     let mut meshes = Duration::ZERO;
     let mut trees = Duration::ZERO;
     for (piece, drawn) in arrived {
@@ -628,6 +649,12 @@ pub fn refresh(
                     .next()
                     .unwrap_or_else(|| unreachable!("a chunk has levels")),
             );
+        }
+    }
+    // the trees stood as each chunk came; now the ground beside each is the new map's
+    if !state.seams {
+        for (piece, stand) in state.screen.stands_beside(&arrived_pieces) {
+            renderer.set_trees(piece, &stand);
         }
     }
     state.session.blueprint_arrived(revision);
