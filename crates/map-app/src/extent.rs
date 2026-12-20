@@ -4,9 +4,8 @@
 //! the window cannot fit the view to them. The tiles' corners and the margin
 //! the generator draws round them are what it fits to.
 //!
-//! The map is read in its text form, the one stable way out of `TileMap` that
-//! says where every tile is: `at <row> <column>` if the first row is not row 0,
-//! then a line per row of tokens, `..` for no hex.
+//! The tiles are asked of the map itself (`TileMap::places`), not read out of its text: the lines after the rows
+//! (`way`, `storm`, `height`) are not rows of tiles, and read as such they put tiles under the map, one row for each.
 
 use atrium_tiles::{Place, TileMap};
 
@@ -17,30 +16,8 @@ const MARGIN: f64 = 6.0;
 
 /// Every place of the map that has a tile.
 pub fn tiles(map: &TileMap) -> Vec<Place> {
-    let text = map.to_string();
-    let mut lines = text.lines().peekable();
-    let (mut first_row, mut first_column) = (0, 0);
-    if let Some(origin) = lines.peek().and_then(|line| line.strip_prefix("at ")) {
-        let numbers: Vec<i32> = origin
-            .split_whitespace()
-            .filter_map(|number| number.parse().ok())
-            .collect();
-        if let [row, column] = numbers[..] {
-            (first_row, first_column) = (row, column);
-            lines.next();
-        }
-    }
-    let mut places = Vec::new();
-    for (row, line) in lines.enumerate() {
-        for (column, token) in line.split_whitespace().enumerate() {
-            if token != ".." {
-                places.push(Place::new(
-                    first_row + row as i32,
-                    first_column + column as i32,
-                ));
-            }
-        }
-    }
+    let mut places: Vec<Place> = map.places().map(|(place, _)| place).collect();
+    places.sort();
     places
 }
 
@@ -114,6 +91,18 @@ mod tests {
         let after = page_of(&grown);
         assert!(after.west < before.west && after.north > before.north);
         assert_eq!((after.east, after.south), (before.east, before.south));
+    }
+
+    #[test]
+    fn the_lines_after_the_rows_are_no_tiles_and_leave_the_page_as_it_is() {
+        let plain = TileMap::parse("pa pa\n pa pa\n").unwrap();
+        let with_lines = TileMap::parse(
+            "pa pa\n pa pa\nheight 0 0 1.5\nheight 1 1 2\nway footpath 1,-1 5,-5\nstorm 3\n",
+        )
+        .unwrap();
+        assert_eq!(tiles(&with_lines), tiles(&plain));
+        assert_eq!(page_of(&with_lines), page_of(&plain));
+        assert_eq!(tiles(&with_lines).len(), 4);
     }
 
     #[test]
