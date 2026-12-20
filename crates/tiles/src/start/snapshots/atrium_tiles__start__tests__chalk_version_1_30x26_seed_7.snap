@@ -1,0 +1,30 @@
+---
+source: crates/tiles/src/start/tests.rs
+expression: "TileMap::started(&start, seed).to_string()"
+---
+pa  pa  pa  pa  pa  pa  wo  wo  wo  wo  wo  wo  ch+ ch+ ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch+ ch+ se  se  se  se  se
+  pa  pa  pa  pa  pa  wo  wo  wo  wo  wo  wo  ch+ ch+ ch+ ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch+ ch+ se  se  se  se  se  se
+ha  ha  pa  pa  pa  pa  wo  wo  wo  wo  wo  pa  ch+ ch+ ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch+ ch+ se  se  se  se  se
+  ha  ha  ha  pa  me  me  wo  wo  wo  pa  pa  ch+ ch+ ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ma  ma  se  se  se  se  se  se
+ha  ha  ha  me  me  st  wo  wo  wo  pa  pa  pa  ch+ me  ch  ch  ch  ch  ch+ ma  ma  ma  ma  ma  se  se  se  se  se  se
+  me  me  me  st  st  st  st  wo  wo  pa  me  me  me  me  me  me  me  ma  ma  se  se  se  se  se  se  se  se  se  se  se
+st  me  st  st  me  me  me  st  wo  me  me  st  st  st  st  st  st  st  st  se  ma  ma  ma  ma  ma  se  se  se  se  se
+  st  st  me  me  pa  pa  me  st  st  st  st  me  me  me  me  me  st  ma  ma  ma  ma  ma  ch+ ch+ ch+ se  se  se  se  se
+me  me  me  ha  ha  ha  ha  me  me  me  me  me  ch+ ch  ch  me  me  me  ma  ma  ch+ ch+ ch+ ch+ ch+ se  se  se  se  se
+  ha  ha  wo  ha  ha  ha  ha  pa  pa  pa  pa  ch+ ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch+ se  se  se  se  se
+pa  wo  wo  wo  ha  ha  ha  pa  pa  pa  pa  ch+ ch+ ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se
+  cr  wo  wo  wo  pa  pa  pa  pa  pa  pa  cr  ch+ ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se
+cr  cr  wo  wo  pa  pa  pa  pa  pa  pa  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se
+  cr  cr  wo  pa  pa  pa  pa  pa  pa  cr  cr  ch+ ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se  se
+cr  cr  pa  pa  pa  pa  pa  pa  pa  pa  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ se  se  se  se  se  se  se
+  cr  cr  pa  pa  pa  pa  pa  pa  pa  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch  se  se  se  se  se  se  se  se
+cr  cr  pa  pa  pa  pa  pa  pa  pa  pa  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se  se
+  pa  pa  pa  pa  pa  pa  pa  pa  pa  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se
+pa  ha  ha  pa  pa  pa  pa  pa  pa  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ se  se  se  se
+  pa  ha  ha  pa  cr  wo  wo  wo  wo  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ se  se  se  se  se
+pa  ha  ha  pa  cr  cr  wo  wo  wo  wo  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ se  se  se  se
+  pa  ha  pa  cr  cr  wo  wo  wo  wo  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch- se  se  se  se  se
+pa  pa  pa  pa  cr  cr  wo  wo  wo  wo  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch- ch- se  se  se  se
+  pa  pa  pa  cr  cr  cr  cr  wo  cr  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch- ch- se  se  se  se  se
+pa  pa  pa  pa  cr  cr  cr  cr  cr  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch- ch- se  se  se  se  se
+  pa  pa  pa  cr  cr  cr  cr  cr  cr  cr  cr  ch  ch  ch  ch  ch  ch  ch  ch+ ch+ ch+ ch+ ch+ ch- ch- se  se  se  se  se

@@ -9,12 +9,12 @@
 use crate::hex::Hex;
 use crate::kinds::TileKind;
 
-use super::axis::Axis;
+use super::super::axis::Axis;
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side};
+use super::super::noise::Dice;
 use super::belts::Belts;
-use super::canvas::Canvas;
 use super::dikes::Dikes;
-use super::frame::{Frame, Side};
-use super::noise::Dice;
 use super::places::{LakeSize, Place, Placer};
 use super::river::River;
 

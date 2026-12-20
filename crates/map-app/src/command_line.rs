@@ -3,20 +3,21 @@
 
 use std::path::PathBuf;
 
-use atrium_tiles::{Place, Start, TileKind, Way, WayKind};
+use atrium_tiles::{Coast, Place, Start, TileKind, Way, WayKind};
 
 use crate::camera;
 use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
-use crate::requests::{pair, MapSource, Paint, PictureRequest, ViewRequest};
+use crate::requests::{coast_named, pair, MapSource, Paint, PictureRequest, ViewRequest};
 use crate::wind::Wind;
 
 const USAGE: &str = "\
-usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--file <path.map>]
+usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|chalk|cornish] [--seed <n>]
+                   [--file <path.map>]
                    [--timings] [--threads <n>] [--no-water]
                    [--control <port|0>] [--read-root <dir>] [--write-root <dir>]
-       atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--seed <n>] [--file <path>]
+       atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--coast ...] [--seed <n>] [--file <path>]
                    [--read-root <dir>] [--write-root <dir>]       the tools over MCP on standard input and output
        atrium-map call <tool> '<json>' [--connect [<port>]] [map and root options as mcp]
                                                                  one tool from a shell, the result as JSON
@@ -26,12 +27,15 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--
                   [--pointer <east>,<north> [--placing]]
                   [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
                   [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]... [--storm <days>]
-                  [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--seed ...]
+                  [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--coast ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
                   [--quality low|medium|high] [--no-plants] [--no-trees] [--no-birds] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
                   [--world-scale <0.5 to 1>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
+  --coast      which coast the start map is: dutch (the default: an estuary with dunes and polders), chalk
+               (downs cut off by white cliffs, with a bay, a landslip and a river's valley) or cornish
+               (slate cliffs with heath over them, a headland, coves and a wooded tidal creek)
   --blank      begin from one tile of a kind (default pasture) at row 0, column 0, laid out with
                --seed, instead of a start map; there is then no share code in the title
   --seed       the seed of the start map and of the layout (default 1)
@@ -200,6 +204,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         return crate::control::command::parse(arguments).map(Command::Remote);
     }
     let mut start = DEFAULT_START;
+    let mut coast = Coast::default();
     let mut seed = 1;
     let mut file = None;
     let mut timings = false;
@@ -249,6 +254,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 start_given = true;
                 start = pair(&value("--start")?, 'x', "--start", "<columns>x<rows>")?;
             }
+            "--coast" => coast = coast_named(&value("--coast")?)?,
             "--blank" => {
                 // the kind is optional: a word that is not an option is the kind
                 let kind = match arguments.next_if(|next| !next.starts_with("--")) {
@@ -582,7 +588,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         ));
     }
     let source = MapSource {
-        start: Start::new(start.0, start.1).map_err(|why| why.to_string())?,
+        start: Start::new(start.0, start.1)
+            .map_err(|why| why.to_string())?
+            .with_coast(coast),
         start_size: start,
         seed,
         file,
@@ -951,6 +959,27 @@ mod tests {
         assert_eq!(source.start, Start::new(44, 36).unwrap());
         assert_eq!(source.seed, 7);
         assert_eq!(source.file, Some(PathBuf::from("a/b.map")));
+    }
+
+    #[test]
+    fn a_coast_is_read_for_the_start_map_and_one_that_is_no_coast_names_the_coasts() {
+        let Ok(Command::Window { source, .. }) =
+            parse_words(&["--start", "44x36", "--coast", "cornish"])
+        else {
+            panic!("a window");
+        };
+        assert_eq!(
+            source.start,
+            Start::new(44, 36).unwrap().with_coast(Coast::Cornish)
+        );
+        let Ok(Command::Window { source, .. }) = parse_words(&["--coast", "chalk"]) else {
+            panic!("a window");
+        };
+        assert_eq!(source.start.coast(), Coast::Chalk);
+        let error = parse_words(&["--coast", "norway"]).unwrap_err();
+        for name in ["dutch", "chalk", "cornish", "norway"] {
+            assert!(error.contains(name), "{error}");
+        }
     }
 
     #[test]

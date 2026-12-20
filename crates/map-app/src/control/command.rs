@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 
-use atrium_tiles::{Start, TileKind};
+use atrium_tiles::{Coast, Start, TileKind};
 use serde_json::Value;
 
 use super::channel::port_file;
@@ -20,7 +20,7 @@ use super::roots::Roots;
 use crate::headless::Headless;
 use crate::palette::Choice;
 use crate::parallel;
-use crate::requests::{pair, MapSource};
+use crate::requests::{coast_named, pair, MapSource};
 
 const DEFAULT_START: (usize, usize) = (30, 26);
 
@@ -61,7 +61,7 @@ const USAGE: &str = "\
 usage: atrium-map mcp [options]
        atrium-map call <tool> '<json arguments>' [options]
   --connect [<port>]   drive the window with --control (the port, or found in <write root>/control-port)
-  --start <columns>x<rows> | --blank [<kind>], --seed <n>, --file <path>
+  --start <columns>x<rows> | --blank [<kind>], --coast dutch|chalk|cornish, --seed <n>, --file <path>
                        the map of a headless world (default: the 30x26 start map, seed 1)
   --read-root <dir>    the only folder the tools read from (default: the repository)
   --write-root <dir>   the only folder the tools write to (default: target/map-app/mcp)
@@ -81,6 +81,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Remote, Stri
         (None, None)
     };
     let mut size = DEFAULT_START;
+    let mut coast = Coast::default();
     let (mut seed, mut file, mut blank, mut source_given) = (1, None, None, false);
     let (mut connect, mut read_root, mut write_root) = (None, None, None);
     let mut threads = parallel::default_threads();
@@ -103,6 +104,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Remote, Stri
             "--start" => {
                 source_given = true;
                 size = pair(&value("--start")?, 'x', "--start", "<columns>x<rows>")?;
+            }
+            "--coast" => {
+                source_given = true;
+                coast = coast_named(&value("--coast")?)?;
             }
             "--blank" => {
                 source_given = true;
@@ -150,7 +155,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Remote, Stri
     }
     let serve = Serve {
         source: MapSource {
-            start: Start::new(size.0, size.1).map_err(|why| why.to_string())?,
+            start: Start::new(size.0, size.1)
+                .map_err(|why| why.to_string())?
+                .with_coast(coast),
             start_size: size,
             seed,
             file,
@@ -297,6 +304,8 @@ mod tests {
             "{\"east\":1,\"north\":2}",
             "--start",
             "20x16",
+            "--coast",
+            "chalk",
             "--seed",
             "3",
         ])
@@ -309,6 +318,7 @@ mod tests {
         );
         assert!(serve.source_given);
         assert_eq!((serve.source.start_size, serve.source.seed), ((20, 16), 3));
+        assert_eq!(serve.source.start.coast(), atrium_tiles::Coast::Chalk);
         let Ok(Remote::Call { arguments, .. }) = parse_words(&["call", "pointer"]) else {
             panic!("call");
         };

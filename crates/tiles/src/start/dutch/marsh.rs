@@ -7,9 +7,9 @@
 use crate::hex::Hex;
 use crate::kinds::TileKind;
 
+use super::super::canvas::Canvas;
+use super::super::noise::Dice;
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::noise::Dice;
 
 const SALT_MARSH: u64 = 0x4D415253;
 

@@ -6,8 +6,8 @@
 
 use crate::kinds::TileKind;
 
+use super::super::canvas::Canvas;
 use super::belts::{Belts, BEACH, FOREDUNE};
-use super::canvas::Canvas;
 
 pub(super) fn paint(canvas: &mut Canvas, belts: &Belts) {
     let frame = *canvas.frame();

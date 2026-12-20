@@ -18,12 +18,12 @@ use std::collections::BTreeSet;
 use crate::hex::Hex;
 use crate::kinds::{rules, Class, Role, TileKind};
 
-use super::axis::Axis;
+use super::super::axis::Axis;
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side, Site};
+use super::super::noise::{field, Dice};
 use super::belts::Belts;
-use super::canvas::Canvas;
 use super::dikes::{Dikes, SETBACK};
-use super::frame::{Frame, Side, Site};
-use super::noise::{field, Dice};
 use super::polder::{self, Polder};
 use super::river::River;
 use super::sand_country::MEADOW_STRIP;

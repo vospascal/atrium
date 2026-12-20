@@ -1,0 +1,20 @@
+---
+source: crates/tiles/src/start/tests.rs
+expression: "TileMap::started(&start, seed).to_string()"
+---
+se  se  se  se  ch+ ch+ ch+ ch+ ch  ch  ch  ch  ch+ pa  pa  cr  cr  cr  cr  cr
+  se  se  se  se  ma  ma  ma  ma  ma  me  ch  ch  pa  pa  pa  me  me  cr  cr  cr
+se  se  se  se  se  ma  ma  ma  se  st  me  me  me  me  me  me  st  me  me  cr
+  se  se  se  se  se  se  se  se  st  st  st  me  me  me  st  st  st  st  me  cr
+se  se  se  se  se  se  ma  ma  ma  ma  me  st  st  st  st  me  me  me  st  me
+  se  se  se  se  ma  ma  ch+ ch  ch  ch  me  me  st  me  me  pa  cr  wo  st  st
+se  se  se  se  se  ch+ ch+ ch+ ch  ch  ch  ch  me  me  pa  pa  pa  cr  wo  me
+  se  se  se  se  se  ch+ ch+ ch+ ch  ch  ch  ch  pa  pa  pa  pa  cr  wo  wo  cr
+se  se  se  se  se  se  se  ch  ch  ch  ch  ch  pa  pa  pa  pa  pa  wo  wo  wo
+  se  se  se  se  se  se  ch+ ch  ch  ch  ch  ch  pa  pa  pa  wo  wo  wo  wo  cr
+se  se  se  se  se  ch+ ch+ ch  ch  ch  ch  ch+ pa  pa  pa  wo  wo  wo  wo  wo
+  se  se  se  se  ch+ ch+ ch  ch  ch  ch  ch  ch+ pa  cr  wo  wo  wo  wo  wo  wo
+se  se  se  se  se  ch- ch+ ch+ ch  ch  ch  ch  cr  wo  wo  wo  wo  wo  wo  cr
+  se  se  se  se  ch- ch+ ch+ ch  ch  ch  ch  ch  wo  wo  wo  wo  cr  cr  cr  cr
+se  se  se  se  se  ch- ch- ch+ ch+ ch  ch  ch  ch  wo  wo  wo  cr  cr  cr  cr
+  se  se  se  se  ch- ch- ch+ ch+ ch  ch  ch  ch  wo  wo  wo  cr  cr  cr  cr  cr

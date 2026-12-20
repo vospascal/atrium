@@ -12,7 +12,12 @@ use super::way_code::Paths;
 use crate::api::{column_of, hex_at, Tile, TileMap};
 use crate::kinds::TileKind;
 use crate::lift::Lift;
-use crate::start::START_VERSION;
+use crate::start::Coast;
+
+/// The start version of the codes the tests forge: the Dutch coast's, coast number 0.
+fn start_version() -> u64 {
+    Coast::Dutch.version()
+}
 use crate::way::{Way, WayKind};
 use crate::{Place, Start};
 
@@ -109,15 +114,16 @@ fn a_start_map_shared_with_its_own_start_and_seed_is_a_short_code_that_reads_bac
         let map = TileMap::started(&start, seed);
         let code = map.shared(&start, seed);
         longest = longest.max(characters(&code));
-        // 14 characters for a seed under 8 and 15 for one under 64 (44 or 48 bits of header, 5 of
-        // paths, 4 of the days since a storm and the checksum, in characters of five bits): a seed
-        // under 8 is 4 bits and under 64 is 8. It was 12 for both in format 1, which had one number
-        // for how far a map reaches and not three, 12 and 13 in format 2, which had no paths, and
-        // 13 and 14 in format 3, which had no days since a storm.
+        // 15 characters for a seed under 8 and 16 for one under 64 (44 or 48 bits of header, 5 of
+        // paths, 4 of the days since a storm, 4 of the coast and the checksum, in characters of
+        // five bits): a seed under 8 is 4 bits and under 64 is 8. It was 12 for both in format 1,
+        // which had one number for how far a map reaches and not three, 12 and 13 in format 2,
+        // which had no paths, 13 and 14 in format 3, which had no days since a storm, and 14 and
+        // 15 in formats 4 and 5, which had no coast.
         assert!(characters(&code) <= 16, "seed {seed}: {code}");
         assert_eq!(TileMap::from_shared(&code).unwrap(), map, "seed {seed}");
     }
-    assert_eq!(longest, 15);
+    assert_eq!(longest, 16);
 }
 
 #[test]
@@ -251,7 +257,7 @@ fn every_kind_with_every_mark_it_can_carry_reads_back_and_the_kind_numbers_are_t
     for kind in TileKind::ALL {
         assert!(KINDS.contains(&kind), "{kind:?} has no number in a code");
     }
-    assert_eq!(FORMAT_VERSION, 5);
+    assert_eq!(FORMAT_VERSION, 6);
     let mut text = String::new();
     for kind in KINDS {
         let code = crate::kinds::rules(kind).code;
@@ -369,8 +375,10 @@ fn forged(header: [u64; 9], body: impl FnOnce(&mut BitWriter)) -> String {
         writer.write_number(number);
     }
     body(&mut writer);
-    // no paths: the generated path is not erased and no way is drawn; no days since a storm
+    // no paths: the generated path is not erased and no way is drawn; no days since a storm; the
+    // Dutch coast
     writer.write(0, 1);
+    writer.write_number(0);
     writer.write_number(0);
     writer.write_number(0);
     format::seal(writer)
@@ -378,7 +386,7 @@ fn forged(header: [u64; 9], body: impl FnOnce(&mut BitWriter)) -> String {
 
 /// The header of an honest code of a 20 by 16 start at seed 1 with this many changes.
 fn header(changes: u64) -> [u64; 9] {
-    [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, 0, 0, changes]
+    [FORMAT_VERSION, start_version(), 20, 16, 1, 0, 0, 0, changes]
 }
 
 #[test]
@@ -387,7 +395,7 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
     let map = TileMap::started(&start, 1);
     let honest = Code {
         format_version: FORMAT_VERSION,
-        start_version: START_VERSION,
+        start_version: start_version(),
         columns: 20,
         rows: 16,
         seed: 1,
@@ -395,10 +403,11 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
         changes: Vec::new(),
         paths: Paths::default(),
         days_since_storm: None,
+        coast: 0,
     };
     assert_eq!(TileMap::from_shared(&format::encode(&honest)).unwrap(), map);
     let older = format::encode(&Code {
-        start_version: START_VERSION - 1,
+        start_version: start_version() - 1,
         ..honest.clone()
     });
     let message = TileMap::from_shared(&older).unwrap_err().to_string();
@@ -407,7 +416,7 @@ fn a_code_with_another_start_version_is_refused_with_the_message_about_an_older_
         "{message}"
     );
     let newer = format::encode(&Code {
-        start_version: START_VERSION + 1,
+        start_version: start_version() + 1,
         ..honest.clone()
     });
     let message = TileMap::from_shared(&newer).unwrap_err().to_string();
@@ -437,7 +446,10 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
     };
     // A start of 5 by 5.
     refused(
-        forged([FORMAT_VERSION, START_VERSION, 5, 5, 1, 0, 0, 0, 0], |_| {}),
+        forged(
+            [FORMAT_VERSION, start_version(), 5, 5, 1, 0, 0, 0, 0],
+            |_| {},
+        ),
         "at least 20 columns by 16 rows",
     );
     // A change at a row no map has.
@@ -484,7 +496,7 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
         }),
         "leaves the tile as the start map has it",
     );
-    // More bits than the code says, after its paths and its days since a storm.
+    // More bits than the code says, after its paths, its days since a storm and its coast.
     let mut writer = BitWriter::default();
     for number in header(0) {
         writer.write_number(number);
@@ -492,8 +504,19 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
     writer.write(0, 1);
     writer.write_number(0);
     writer.write_number(0);
+    writer.write_number(0);
     writer.write(0b1, 3);
     refused(format::seal(writer), "more in it than it says");
+    // A coast number that is no coast.
+    let mut writer = BitWriter::default();
+    for number in header(0) {
+        writer.write_number(number);
+    }
+    writer.write(0, 1);
+    writer.write_number(0);
+    writer.write_number(0);
+    writer.write_number(Coast::ALL.len() as u64);
+    refused(format::seal(writer), "a coast this program does not have");
     // Every tile taken away.
     let everywhere = |writer: &mut BitWriter| {
         for _ in 0..20 * 16 {
@@ -503,7 +526,7 @@ fn a_start_the_start_maps_refuse_a_position_off_the_map_a_tile_that_is_no_kind_a
     };
     refused(
         forged(
-            [FORMAT_VERSION, START_VERSION, 20, 16, 1, 0, 0, 0, 320],
+            [FORMAT_VERSION, start_version(), 20, 16, 1, 0, 0, 0, 320],
             everywhere,
         ),
         "no tiles",
@@ -579,20 +602,21 @@ fn a_map_whose_north_row_and_west_column_were_erased_is_shared_as_those_tiles_an
 #[test]
 fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_this() {
     // The layout is frozen by this: a change to it that is not a new format version fails here.
-    // It does not depend on the start rules, which `START_VERSION` and the fingerprints in
-    // `start/tests.rs` freeze, so the versions are written out. A code is refused when its start
-    // version is not `START_VERSION`, so this one is made again, and only its version field and
-    // the checksum at the end differ, when the start version is raised (1 to 2 when the foredune
-    // stopped being a column of raised tiles: the second and the last group of the text changed).
+    // It does not depend on the start rules, which each coast's `VERSION` and the snapshots of
+    // the start tests freeze, so the versions are written out. A code is refused when its start
+    // version is not its coast's, so this one is made again, and only its version field and
+    // the checksum at the end differ, when the chalk coast's version is raised.
     // Format 2 (2026-12-09) counts how far a map reaches to the north and the west as well as to
     // the east, so the known code has a tile two rows north and one column west of the start.
     // Format 3 (2026-12-13) holds the paths after the tiles: the known code has the generated path
     // erased and a track of four points. Format 4 (2026-12-18) holds the days since a storm after the
     // paths: the known code says 5. Format 5 (2026-12-19) has chalk and slate, kind numbers 22 and 23:
-    // the known code has a raised chalk tile.
+    // the known code has a raised chalk tile. Format 6 (2026-12-20) holds the coast of the start
+    // after the days, and the start version is that coast's own: the known code says 1, the chalk
+    // coast, at its version 1.
     let code = Code {
-        format_version: 5,
-        start_version: 5,
+        format_version: 6,
+        start_version: 1,
         columns: 30,
         rows: 26,
         seed: 7,
@@ -643,12 +667,13 @@ fn the_bit_layout_of_a_code_is_frozen_a_known_code_is_this_text_and_reads_as_thi
             .unwrap()],
         },
         days_since_storm: Some(5),
+        coast: 1,
     };
     assert_eq!(format::encode(&code), KNOWN_CODE);
     assert_eq!(format::decode(KNOWN_CODE).unwrap(), code);
 }
 
-const KNOWN_CODE: &str = "aqht6-wgka1-gqga1-b8n6j-b66v2-124na-qvmzz-tptwz-msjxc-wz8";
+const KNOWN_CODE: &str = "c7ht6-wgka1-gqga1-b8n6j-b66v2-124na-qvmzz-tptwz-msjxc-5hq9";
 
 /// A way drawn by hand from `from` to `to`: a wavering line, smoothed as the window smooths one.
 fn drawn_way(kind: WayKind, from: (f64, f64), to: (f64, f64)) -> Way {
@@ -729,7 +754,7 @@ fn a_code_with_a_way_into_open_water_or_of_no_kind_is_refused_in_words() {
     let code = |ways: Vec<Way>| {
         format::encode(&Code {
             format_version: FORMAT_VERSION,
-            start_version: START_VERSION,
+            start_version: start_version(),
             columns: 20,
             rows: 16,
             seed: 1,
@@ -740,6 +765,7 @@ fn a_code_with_a_way_into_open_water_or_of_no_kind_is_refused_in_words() {
                 ways,
             },
             days_since_storm: None,
+            coast: 0,
         })
     };
     let into = Way::new(
@@ -796,6 +822,51 @@ fn a_code_carries_the_days_since_a_storm_and_a_map_that_says_none_has_none() {
         .to_string();
     assert!(
         message.contains("too many to be a number of days"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_start_map_of_every_coast_is_shared_with_its_coast_and_reads_back_the_same_map() {
+    for coast in Coast::ALL {
+        let start = start(30, 26).with_coast(coast);
+        for seed in 1..=SEEDS {
+            let map = TileMap::started(&start, seed);
+            let code = map.shared(&start, seed);
+            assert!(characters(&code) <= 16, "{coast:?} seed {seed}: {code}");
+            assert_eq!(
+                TileMap::from_shared(&code).unwrap(),
+                map,
+                "{coast:?} seed {seed}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_start_version_of_a_code_is_its_coasts_own_so_one_coasts_rules_refuse_no_other_coasts_codes()
+{
+    // A code of the chalk coast that says the Dutch coast's version is not a chalk code of this
+    // program: the version is read against the coast the code names.
+    let chalk = |start_version: u64| {
+        TileMap::from_shared(&format::encode(&Code {
+            format_version: FORMAT_VERSION,
+            start_version,
+            columns: 20,
+            rows: 16,
+            seed: 1,
+            reach: Reach::default(),
+            changes: Vec::new(),
+            paths: Paths::default(),
+            days_since_storm: None,
+            coast: Coast::Chalk.number(),
+        }))
+    };
+    assert!(chalk(Coast::Chalk.version()).is_ok());
+    assert_ne!(Coast::Chalk.version(), Coast::Dutch.version());
+    let message = chalk(Coast::Dutch.version()).unwrap_err().to_string();
+    assert!(
+        message.contains("version of the start maps") && message.contains("of the chalk coast"),
         "{message}"
     );
 }

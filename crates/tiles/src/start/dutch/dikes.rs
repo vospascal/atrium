@@ -16,11 +16,11 @@ use std::collections::{BTreeSet, VecDeque};
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
 
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side, Site};
+use super::super::noise::field;
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::frame::{Frame, Side, Site};
 use super::marsh::Marsh;
-use super::noise::field;
 use super::river::River;
 
 const SALT_FORELAND: u64 = 0x464F5245;

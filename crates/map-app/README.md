@@ -8,7 +8,8 @@ drawing, resvg to turn the generator's SVG into a picture. ("Blueprint" is the p
 the generator's drawing as the window shows it; the session and the worker still say so.)
 
 ```text
-atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--seed <n>] [--file <path.map>] [--timings] [--threads <n>]
+atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|chalk|cornish] [--seed <n>] [--file <path.map>]
+           [--timings] [--threads <n>]
 atrium-map --picture <out.png> [--size <w>x<h>] [--scale <f>] [--view <east>,<north>,<metres across>]
            [--tilt <degrees>] [--turn <degrees>] [--pointer <east>,<north>]
            [--paint <row>,<column>=<kind or tool>]... [--choose <kind or tool>]
@@ -29,6 +30,12 @@ overall and within 2 px of a border. It draws no trees and takes the crowns out 
 and `track`, 3 m; any number, in order) and `--no-generated-path` erases the path the generator makes first: the
 same as the `way` and `erase_way` tools ("Drawn paths"). `--view` is the point looked at and the metres of ground across the
 map area at that point; the window starts tilted 50 degrees, north up, with the whole map in view.
+
+`--coast` says which coast the start map is, for the window, a picture, `mcp` and `call` alike: `dutch` (the
+default), `chalk` (downs, a white cliff with a bay and ledges, a haven) or `cornish` (slate cliffs, a headland,
+coves, a wooded creek). The rules are the generator's (tiles README, "Start maps"); the `P` key's command names
+the coast when it is not the Dutch one. A coast is chosen when the app starts: there is no key or tool that
+makes another start map in a running window, as there is none for the size or the seed.
 
 ### Controls
 
@@ -3525,7 +3532,7 @@ crate would need").
 - The window, with the channel on: `atrium-map --control 0` (0 is any free port; it is printed and written to
   `<write root>/control-port`, and the file is removed when the window closes). Off unless asked; loopback only.
 - MCP over stdio: `atrium-map mcp`. Bridged to a window with `--connect <port>` or `--connect` (the port is found
-  in the file); with a map given (`--start`, `--blank`, `--file`) it is headless on that map; with neither it
+  in the file); with a map given (`--start`, `--coast`, `--blank`, `--file`) it is headless on that map; with neither it
   uses a window whose port file it finds and else is headless on the 30x26 start map of seed 1. It says which on
   standard error and in the server's instructions. Standard output carries protocol only.
 - One tool from a shell: `atrium-map call <tool> '<json>' [--connect [port]] [map and root options]`, the

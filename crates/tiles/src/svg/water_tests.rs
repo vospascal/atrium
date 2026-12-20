@@ -266,7 +266,7 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // (it was 0x14cb_9fbf_4771_bdb6). And once more when the bulb fields got deeper colours and a purple bed
     // (`kinds/bulbs.rs`; it was 0x90e0_0d78_c5cf_c2a4): the pattern of the bulbs, four stripes for three. And
     // once more when a start map's bulbs were laid by whole parcels, a parcel being the strip between two
-    // ditches (`start/polder.rs`, start version 5; it was 0xe05a_4c84_e204_4150): which tiles are bulbs. And
+    // ditches (`start/dutch/polder.rs`, start version 5; it was 0xe05a_4c84_e204_4150): which tiles are bulbs. And
     // once more when each field of bulbs was drawn as the tiles lay it, its own beds along its own way on a
     // headland of soil, the rest of the region a pasture's grass, for a pattern one way over all of it
     // (`BulbFields::drawn`; it was 0x971a_b1a2_26b0_2bbd).

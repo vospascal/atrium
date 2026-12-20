@@ -2,11 +2,12 @@
 //! water, a path, trees, pools and reeds, and drawn as an SVG outline, from above
 //! or tilted, or written as a 3D model (glTF binary).
 
-use atrium_tiles::{Layout, PatchSize, Picks, Start, TileKind, TileMap, View};
+use atrium_tiles::{Coast, Layout, PatchSize, Picks, Start, TileKind, TileMap, View};
 
 const USAGE: &str = "\
 usage: atrium-cli tiles (--map <file> [--share <columns>x<rows>] | --pick <kind>=<n>,... [--raise <n>]
                         [--lower <n>] [--patches calm|mixed] | --start <columns>x<rows> | --code <code>)
+                        [--coast dutch|chalk|cornish]
                         --out <file.svg|file.glb|file.map> [--seed <n>] [--view top|tilted]
 
 Lay a hex map out and draw it as an SVG outline, or write it as a 3D model (.glb): merged regions with organic outlines, what
@@ -53,6 +54,11 @@ Metres, y up, the water at 0. The same map, seed and view always give the same f
                     side the sea is on, which bank has the marsh), the bends of the river, the
                     widths of the belts and where each place lies. The share code of the start
                     map, as it is, is printed too (see --code).
+  --coast <name>    with --start or --share: which coast the start map is. dutch (the default) is
+                    the estuary above; chalk is downs cut off at the sea by white cliffs, with a
+                    bay, dry valleys, a stretch slipped into ledges and a river's valley with a
+                    tidal creek; cornish is slate cliffs with heath over them, a headland, coves
+                    with a beach and a stream each, and a wooded tidal creek.
   --code <code>     instead of a file, picks or a start, the map a share code stands for: the start
                     map it was crafted from (a size and a seed are in the code) and the tiles that
                     differ from it. Reading ignores case, spaces and dashes and takes o for 0 and
@@ -192,6 +198,7 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
     let (mut map, mut picks, mut start, mut out, mut seed, mut view) =
         (None, None, None, None, 1u64, None);
     let (mut code, mut share) = (None, None);
+    let mut coast = None;
     let (mut raised, mut lowered, mut patches) = (None, None, None);
     let mut remaining = arguments.iter();
     while let Some(argument) = remaining.next() {
@@ -206,6 +213,15 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             "--map" => map = Some(value("--map")?),
             "--pick" => picks = Some(parse_picks(&value("--pick")?)?),
             "--start" => start = Some(parse_start("--start", &value("--start")?)?),
+            "--coast" => {
+                let name = value("--coast")?;
+                coast = Some(Coast::from_name(&name).ok_or_else(|| {
+                    format!(
+                        "--coast takes one of {}, not `{name}`",
+                        Coast::ALL.map(Coast::name).join(", ")
+                    )
+                })?);
+            }
             "--code" => code = Some(value("--code")?),
             "--share" => {
                 let size = value("--share")?;
@@ -296,6 +312,14 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             .lowered(lowered.unwrap_or(0))
             .patches(patches.unwrap_or_default())
     });
+    if coast.is_some() && start.is_none() && share.is_none() {
+        return Err(
+            "--coast goes with --start or --share: it says which coast the start map is".to_owned(),
+        );
+    }
+    let coast = coast.unwrap_or_default();
+    let start = start.map(|start: Start| start.with_coast(coast));
+    let share = share.map(|(start, size): (Start, String)| (start.with_coast(coast), size));
     Ok(Some(Arguments {
         map,
         picks,
@@ -638,6 +662,28 @@ mod tests {
             assert!(message.contains("--start"), "{text}: {message}");
             assert_eq!(main(&arguments(text)), 2, "{text}");
         }
+    }
+
+    #[test]
+    fn a_coast_goes_with_a_start_map_and_one_that_is_no_coast_names_the_coasts() {
+        let parsed = parse(&arguments("--start 30x26 --coast chalk --out a.svg"))
+            .expect("a coast")
+            .expect("not help");
+        assert_eq!(parsed.start.map(|start| start.coast()), Some(Coast::Chalk));
+        let plain = parse(&arguments("--start 30x26 --out a.svg"))
+            .expect("no coast")
+            .expect("not help");
+        assert_eq!(plain.start.map(|start| start.coast()), Some(Coast::Dutch));
+        let message = parse(&arguments("--start 30x26 --coast norway --out a.svg"))
+            .err()
+            .expect("no such coast");
+        for name in ["dutch", "chalk", "cornish", "norway"] {
+            assert!(message.contains(name), "{message}");
+        }
+        let message = parse(&arguments("--map a.map --coast chalk --out a.svg"))
+            .err()
+            .expect("a coast with a map");
+        assert!(message.contains("--coast goes with"), "{message}");
     }
 
     #[test]

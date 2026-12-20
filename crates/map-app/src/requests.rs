@@ -115,3 +115,15 @@ pub fn pair<T: std::str::FromStr>(
         .and_then(|(first, second)| Some((first.trim().parse().ok()?, second.trim().parse().ok()?)))
         .ok_or_else(|| format!("{option} wants {shape}, not `{text}`"))
 }
+
+/// The coast of `--coast <name>`.
+pub fn coast_named(name: &str) -> Result<atrium_tiles::Coast, String> {
+    atrium_tiles::Coast::from_name(name).ok_or_else(|| {
+        format!(
+            "--coast wants one of {}, not `{name}`",
+            atrium_tiles::Coast::ALL
+                .map(atrium_tiles::Coast::name)
+                .join(", ")
+        )
+    })
+}

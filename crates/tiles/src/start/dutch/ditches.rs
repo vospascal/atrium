@@ -11,8 +11,8 @@ use std::collections::BTreeMap;
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
 
+use super::super::canvas::Canvas;
 use super::belts::Belts;
-use super::canvas::Canvas;
 use super::polder::Polder;
 use super::river::River;
 

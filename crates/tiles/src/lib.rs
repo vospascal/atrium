@@ -68,7 +68,7 @@ pub use place::Place;
 pub use smoothing::{smoothed_line, SMOOTHING_METRES};
 pub use species::Species;
 pub use standing::{Growth, StandingTree};
-pub use start::Start;
+pub use start::{Coast, Start};
 pub use steps::StepTimes;
 pub use stretch::Stretch;
 pub use svg::{Pieces, View};

@@ -5,9 +5,9 @@
 
 use crate::kinds::TileKind;
 
+use super::super::canvas::Canvas;
+use super::super::noise::field;
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::noise::field;
 use super::river::River;
 
 const SALT_HEIGHT: u64 = 0x53484754;

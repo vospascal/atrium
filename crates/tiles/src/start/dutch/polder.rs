@@ -18,11 +18,11 @@ use crate::hex::Hex;
 use crate::kinds::TileKind;
 use crate::random::cell_unit;
 
-use super::axis::Axis;
+use super::super::axis::Axis;
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side, Site};
+use super::super::noise::Dice;
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::frame::{Frame, Side, Site};
-use super::noise::Dice;
 use super::river::River;
 
 const SALT_POLDER: u64 = 0x504F4C44;

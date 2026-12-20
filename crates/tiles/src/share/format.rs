@@ -14,6 +14,7 @@
 //! | each change: the gap from the one before, and the tile there | number, tile |
 //! | the paths: the generated path erased, and the ways drawn (`way_code`) | bit, numbers |
 //! | the days since a storm: 0 when the map does not say, else one more than the days | number |
+//! | the coast of the start: its number (`Coast::ALL`), 0 the Dutch | number |
 //! | zeros up to a whole number of characters | 0 to 4 |
 //! | checksum of everything above | 16 |
 //!
@@ -29,21 +30,20 @@ use super::checksum::{checksum, CHECKSUM_BITS};
 use super::tile_code;
 use super::way_code::{self, Paths};
 use crate::api::Tile;
-use crate::start::START_VERSION;
 use crate::TilesError;
 
 use super::base32::{self, CHARACTER_BITS};
 
 /// The version of this layout of bits. A code made by another one is refused.
-pub(super) const FORMAT_VERSION: u64 = 5;
+pub(super) const FORMAT_VERSION: u64 = 6;
 
 /// The most rows or columns a position can have: far beyond any map a person edits by hand, and
 /// what keeps a position's arithmetic far from overflowing.
 pub(super) const MOST_ROWS_OR_COLUMNS: u64 = 1 << 24;
 
 /// The fewest bits of a code: the nine numbers of the header at their smallest, the paths at their
-/// fewest (a bit and a number), the days since a storm, and the checksum.
-const FEWEST_BITS: usize = 9 * 4 + 1 + 4 + 4 + CHECKSUM_BITS as usize;
+/// fewest (a bit and a number), the days since a storm, the coast, and the checksum.
+const FEWEST_BITS: usize = 9 * 4 + 1 + 4 + 4 + 4 + CHECKSUM_BITS as usize;
 
 /// A tile that differs from the start's: where it is, and what stands there (`None`: no tile).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +76,8 @@ pub(super) struct Code {
     pub(super) changes: Vec<Change>,
     pub(super) paths: Paths,
     pub(super) days_since_storm: Option<u32>,
+    /// The number of the start's coast.
+    pub(super) coast: u64,
 }
 
 impl Code {
@@ -115,6 +117,7 @@ pub(super) fn encode(code: &Code) -> String {
     }
     way_code::write(&mut writer, &code.paths);
     writer.write_number(code.days_since_storm.map_or(0, |days| u64::from(days) + 1));
+    writer.write_number(code.coast);
     seal(writer)
 }
 
@@ -160,12 +163,6 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         )));
     }
     let start_version = reader.read_number()?;
-    if start_version != START_VERSION {
-        return Err(TilesError::new(format!(
-            "this code was made by {} version of the start maps (start version {start_version}, this program has {START_VERSION}): the same size and seed no longer make the map it was made from, so the code cannot be read",
-            if start_version < START_VERSION { "an older" } else { "a newer" }
-        )));
-    }
     let mut code = Code {
         format_version,
         start_version,
@@ -180,6 +177,7 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
         changes: Vec::new(),
         paths: Paths::default(),
         days_since_storm: None,
+        coast: 0,
     };
     if [code.reach.north, code.reach.west, code.reach.east]
         .iter()
@@ -214,6 +212,7 @@ pub(super) fn decode(text: &str) -> Result<Code, TilesError> {
             )
         })?),
     };
+    code.coast = reader.read_number()?;
     let left = reader.rest();
     if left.len() >= CHARACTER_BITS || left.iter().any(|bit| *bit) {
         return Err(TilesError::new(

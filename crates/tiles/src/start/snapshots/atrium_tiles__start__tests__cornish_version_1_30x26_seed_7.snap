@@ -1,0 +1,30 @@
+---
+source: crates/tiles/src/start/tests.rs
+expression: "TileMap::started(&start, seed).to_string()"
+---
+ha  cr  cr  ha  pa  pa  pa  me  pa  wo  wo  cr  ha  he+ wo  wo  wo  wo  wo  wo  sl+ sl+ sl+ sl+ se  se  se  se  se  se
+  wo  wo  wo  wo  me  wo  pa  pa  ha  wo  cr  ha  wo+ wo  wo  se  se  se  wo  wo  wo  sl+ sl+ se  se  se  se  se  se  se
+st  st  st  st  st  me  wo  wo+ pa  ha  ha  wo+ wo+ wo  se  se  se  se  se  se  wo  wo  sl+ se  se  se  se  se  se  se
+  me  me  me  me  st  st  ma  wo  wo+ wo+ wo+ wo  wo  se  se  se  se  se  se  se  se  sl+ se  se  se  se  se  se  se  se
+ha  pa  pa  pa  me  me  st  ma  ma  ma  ma  wo  se  se  se  wo  wo  wo  wo  se  se  se  se  se  se  se  se  se  se  se
+  pa  pa  pa  ha  ha  ma  st  st  st  se  se  se  se  wo  wo  wo  wo  wo  wo  se  se  se  se  se  se  se  se  se  se  se
+pa  pa  pa  ha  ha  ha  ma  ma  st  st  se  se  wo  wo  wo  he  he  sl  sl  wo  wo  se  se  se  se  se  se  se  se  se
+  pa  pa  pa  pa  ha  ha  wo+ ma  ma  ma  wo  wo  wo+ he  he  he  he  sl  sl+ wo  wo  sl+ se  se  se  se  se  se  se  se
+me  wo  wo  me  pa  pa  ha  cr  wo+ wo+ wo+ wo+ me  pa  he  he  he  sl  sl  sl+ sl+ wo  sl+ se  se  se  se  se  se  se
+  me  wo  wo  pa  pa  ha  cr  cr  ha  ha  pa  me  me  pa  he+ he+ he+ sl  sl  sl+ sl+ sl+ se  se  se  se  se  se  se  se
+me  wo  wo  pa  ha  ha  cr  cr  ha  pa  pa  pa  pa  pa  he+ he+ he+ sl  sl  sl+ sl+ sl+ se  se  se  se  se  se  se  se
+  pa  wo  pa  ha  cr  cr  ha  ha  pa  pa  pa  ha  ha  he+ he+ he+ sl  sl  sl  sa  sa  se  se  se  se  se  se  se  se  se
+me  pa  pa  ha  cr  wo  wo  ha  ha  pa  pa  he  wo  wo  wo  sl  sl  sl  sl  sa  se  se  se  se  se  se  se  se  se  se
+  pa  pa  pa  wo  wo  st  wo  wo  pa  he  he  st  st  st  st  st  sl  st  st  se  se  se  se  se  se  se  se  se  se  se
+ha  pa  pa  wo  st  st  st  st  wo  ha  st  st  wo  sl  sl  st  st  st  st  se  se  se  se  se  se  se  se  se  se  se
+  ha  pa  wo  st  wo  wo  wo  st  st  st  wo  wo  he+ he+ sl  sl  sl  sl  sa  sa  se  se  se  se  se  se  se  se  se  se
+cr  pa  wo  st  wo  pa  pa  wo  st  wo  wo  pa  he  he+ he+ sl  sl  sl  sl  sl+ sa  sa  se  se  se  se  se  se  se  se
+  st  st  st  wo  ha  ha  ha  wo  wo  wo  me  me  he  he  sl  sl  sl  sl  sl  sl+ sl+ se  se  se  se  se  se  se  se  se
+cr  st  wo  wo  pa  wo  wo  wo  wo  wo  wo  pa  he  he  he  sl  sl  sl  sl  sl+ sl+ sl+ se  se  se  se  se  se  se  se
+  pa  wo  me  pa  wo  wo  wo  wo  wo  wo  pa  ha  he  he+ sl  sl  sl  sl  sl+ sl+ sl+ se  se  se  se  se  se  se  se  se
+ha  pa  me  me  pa  wo  wo  wo  wo  ha  pa  ha  he  he+ he+ sl  sl  sl  sl+ sl+ sl+ sl+ sl+ sl+ se  se  se  se  se  se
+  pa  me  me  me  pa  pa  cr  cr  ha  pa  ha  cr  he+ he+ he+ sl  sl  sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl+ se  se  se  se
+pa  pa  me  me  me  pa  ha  cr  ha  pa  pa  pa  ha  he+ he+ sl  sl  sl+ sl+ sl+ sl+ sl+ sl+ sl+ se  se  se  se  se  se
+  pa  me  me  me  pa  pa  cr  cr  pa  pa  pa  pa  wo  he+ he+ sl  sl  sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl+ se  se  se  se
+pa  me  me  me  pa  pa  ha  cr  ha  pa  pa  pa  pa  wo  he+ he+ sl  sl+ sl+ sl+ sl+ sl+ se  se  se  se  se  se  se  se
+  pa  me  me  pa  cr  cr  cr  cr  ha  pa  pa  pa  pa  he+ he+ sl  sl  sl+ sl+ sl+ sl+ sl+ se  se  se  se  se  se  se  se

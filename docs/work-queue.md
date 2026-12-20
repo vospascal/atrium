@@ -408,6 +408,23 @@ Next, his asks, in this order unless he says otherwise:
    floor sloping instead of in level steps (tiles README, "A channel's water stays in it"): built 2026-12-13,
    committed.
 
+## Start maps of the rock coasts (2026-12-20, built)
+
+Pascal started a 70 by 70 start map and asked how to get the other cliffs ("does standaard stuff how can we get other
+clifs or what ever"), then "Yes, add it" and "finish it off". Built: a start map is of a coast, `--coast
+dutch|chalk|cornish` on the app (window, `--picture`, `mcp`, `call`) and on `atrium-cli tiles` (`Start::with_coast`,
+`Coast`). The Dutch start is what it was, to the tile (its three snapshots did not change, its version is still 5).
+The chalk coast: a haven with a tidal creek, a long cliff whose height keeps level and slopes, a bay, hanging dry
+valleys, a slipped stretch, hills on the plateau, farmland behind. The Cornish coast: slate cliffs and heath, a
+headland, one to four coves each with a pocket beach and a stream, a wooded tidal creek with a marsh at its head,
+small fields. Each coast has its own start version, so tuning one refuses no other coast's share codes; the share
+code is format 6 (it holds the coast; older codes are refused). Tests over 320 maps (four sizes, forty seeds, both
+coasts) found three faults pictures had not shown: a stream in two pieces, a cove with no sand, a pond of sea in
+the headland's fork. Tiles README, "The chalk coast", "The Cornish coast", "The share code".
+
+Open, for Pascal: the look of both (two pictures sent, 44x36 seed 1 from the sea); the haven's mouth has no shingle
+bar; the lighthouse and the engine house are not placed; no key or tool makes another start map in a running window.
+
 ## A chalk coast (2026-12-19, round 1 built)
 
 Pascal: "experimenting with other coast lines", a new tile kind, "Real Dover, up to 100 m", "make it like these 4"

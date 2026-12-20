@@ -7,9 +7,9 @@ use crate::hex::Hex;
 use crate::kinds::TileKind;
 use crate::lift::Lift;
 
+use super::super::canvas::Canvas;
+use super::super::noise::{field, Dice};
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::noise::{field, Dice};
 
 const SALT_HEIGHT: u64 = 0x44484754;
 const SALT_COVER: u64 = 0x44434F56;

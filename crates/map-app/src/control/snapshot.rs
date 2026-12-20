@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use atrium_tiles::Coast;
+
 use crate::by_size::{Quality, Steps};
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
@@ -20,7 +22,8 @@ pub struct Snapshot {
 
 /// Where the map the picture is of comes from, as options of the command line.
 pub struct MapOptions {
-    /// `--start 30x26 --seed 1`, `--blank wood --seed 1` or `--file path`.
+    /// `--start 30x26 --seed 1` (with `--coast chalk` for a coast that is not the default one),
+    /// `--blank wood --seed 1` or `--file path`.
     pub options: String,
 }
 
@@ -33,10 +36,14 @@ impl MapOptions {
             (_, Some(file)) => format!("--file {}", file.display()),
             _ => match source.blank {
                 Some(kind) => format!("--blank {} --seed {}", kind.name(), source.seed),
-                None => format!(
-                    "--start {}x{} --seed {}",
-                    source.start_size.0, source.start_size.1, source.seed
-                ),
+                None => {
+                    let (columns, rows) = source.start_size;
+                    let coast = match source.start.coast() {
+                        Coast::Dutch => String::new(),
+                        other => format!(" --coast {}", other.name()),
+                    };
+                    format!("--start {columns}x{rows}{coast} --seed {}", source.seed)
+                }
             },
         };
         MapOptions { options }
@@ -361,6 +368,14 @@ mod tests {
         assert_eq!(
             MapOptions::of(&source, 0, Some(Path::new("/x/edited.map"))).options,
             "--start 20x16 --seed 3"
+        );
+        let chalk = MapSource {
+            start: source.start.with_coast(Coast::Chalk),
+            ..source
+        };
+        assert_eq!(
+            MapOptions::of(&chalk, 0, None).options,
+            "--start 20x16 --coast chalk --seed 3"
         );
     }
 }

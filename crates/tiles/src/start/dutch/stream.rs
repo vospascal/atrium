@@ -8,10 +8,10 @@
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
 
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side};
+use super::super::noise::{field, Dice};
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::frame::{Frame, Side};
-use super::noise::{field, Dice};
 use super::river::River;
 
 const SALT_STREAM: u64 = 0x5354524D;

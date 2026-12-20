@@ -32,7 +32,7 @@ the seed and prints it as text; save that, edit it by hand, and give it back wit
 is used for both the arranging and the layout (default 1). The extension of `--out` chooses what is written:
 `.svg` is the drawing, `.glb` the 3D model and `.map` the map as text (from any source, with no layout made);
 any other extension is an argument error that names all three, and `--view` with a `.glb` or a `.map` is one
-too (a model and a text have no view). `--start 30x26` makes a start map, see "Start maps" (it also prints the share code of that map, see
+too (a model and a text have no view). `--start 30x26` makes a start map, see "Start maps" (`--coast dutch|chalk|cornish` says of which coast, the Dutch one when it is not given; it also prints the share code of that map, see
 "The share code"). `--code <code>` reads a share code back into a map (the fourth source; it takes no `--raise`, `--lower` or
 `--patches`, the code stands for a finished map, marks and all); `--map <file> --share 30x26 --seed 7` prints the code of the
 map as changes on the start map of that size and seed. With `--code`, `--seed` is the seed of the layout only: the code holds the map,
@@ -464,7 +464,7 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   (`foredune::at` takes only the sea chains that have this ground on a side). (4) The sand's own wander is damped over the face and the crest
   (80 percent) so the ridge is a ridge, and over the beach by the square of its height over the level, because
   the first version's 2.2 m of wander put the 1 m of beach under the water. The *start maps* no longer mark the column of
-  tiles behind the beach as raised (`start/coast.rs` paints sand): the height makes the dune, and a hill on top of it
+  tiles behind the beach as raised (`start/dutch/coast.rs` paints sand): the height makes the dune, and a hill on top of it
   stacked to 12 m. That changed every start map, so `START_VERSION` is 2 and the three fingerprints were taken again.
   (5) A tile the user raises on the foredune does not stack on it either, and it cost a second look: the hills sum on top
   of the ground, so a raised sand tile on the ridge made 16 to 19 m (a crest of 7 to 10 m and a hill of 8 m times 0.75 to
@@ -1048,7 +1048,14 @@ seeds 1 to 8. The tests hold ceilings with room (10, 3, 4, 16, 16).
 ## Start maps
 
 `TileMap::started(&Start::new(columns, rows)?, seed)` (and `atrium-cli tiles --start 30x26 --seed 7`) makes a
-map of a whole Dutch estuary landscape from nothing but a size and a seed: the sea on one side, a river that winds
+map of a whole landscape from nothing but a size, a coast and a seed. A start is of one of three coasts
+(`Start::with_coast`, `Coast::Dutch`, `Chalk`, `Cornish`; `--coast` on the command lines), and each coast is its own
+set of rules in its own folder: "The Dutch coast" (the default, and what the rest of this section is about until the
+next heading says otherwise), "The chalk coast" and "The Cornish coast" below.
+
+### The Dutch coast
+
+A whole Dutch estuary landscape: the sea on one side, a river that winds
 from the sand country into it with a mouth that widens over the dunes, a salt marsh behind its own dike, beach,
 foredune and dune valley, a wood belt, bulb fields, two polders with ditches every third line, a canal, a peat lake
 with a ring of hay land, an orchard, a willow lane, a wiel behind a river dike, and in the sand country a stream
@@ -1070,7 +1077,7 @@ round them ("tulip fields are mostly not close to the beach, they are more inlan
 strip nearest the dunes, as on the old dune sand of the Bollenstreek, and on a map this compressed that read as tulips behind
 the beach. Measured over the 120 test maps: every map has bulb fields, none beside the sea, sand, the wood belt or the marsh, and
 their neighbours are grass 3175 times against 331 for crop and orchard. And a wiel is given up on a map it would leave without a
-ditch (`dispatch.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
+ditch (`dutch/plan.rs`): a wiel keeps the ditches one tile away, and on one 20x16 map that was the only ditch of the polder.
 
 A bulb field lies in beds 4 m wide: pink, yellow, purple and red, deep as a field in flower is (Pascal 2026-12-17, of
 pictures of fields in bands of colour: "deeper color"; they were three pale ones). `TileKind::beds` says their width, their
@@ -1127,22 +1134,27 @@ so a consumer that grows a field's crop on a field's ground asks here too: the m
 stops the wheat, its margin and its wheel tracks at the foot. A crop's fields themselves are not cut by a dike, as the
 bulbs' are, so a field's tramlines run on under the slope; the consumer leaves them off it.
 
-`START_VERSION` (in `entry.rs`) is written into every share code. A test freezes the text of the start map of three (size, seed) pairs
-as snapshots (`src/start/snapshots/`, kept with `insta`, the crate's one development dependency); when it fails, the start rules changed
-what a seed makes, and `START_VERSION` has to be raised in the same change (that is what the comment on the test says), because every code
-made before it would otherwise read back as a different map. The version is in each snapshot's name, so raising it asks for new snapshots
-(`INSTA_UPDATE=always cargo test -p atrium-tiles the_start_maps_are_what`) and the old files are deleted with it. They were three FNV-1a
-fingerprints until 2026-12-09: a fingerprint says that a map changed, a snapshot shows the rows and tiles that moved, which is what was
-looked for by hand each time the start rules changed.
+**The start version is each coast's own** (`VERSION` in `dutch/mod.rs`, `chalk/mod.rs`, `cornish/mod.rs`; the Dutch
+coast's is 5, the two rock coasts' 1, and `START_VERSION` in this file's history is the Dutch one). It is written into
+every share code of that coast. A test per coast freezes the text of a few start maps as snapshots (three Dutch ones in
+`src/start/dutch/snapshots/`, two of each rock coast in `src/start/snapshots/`, kept with `insta`, the crate's one
+development dependency); when one fails, that coast's rules changed what a seed makes, and its `VERSION` has to be raised
+in the same change (that is what the comment on the test says), because every code made before it would otherwise read
+back as a different map. The version is in each snapshot's name, so raising it asks for new snapshots
+(`INSTA_UPDATE=always cargo test -p atrium-tiles the_start_maps`) and the old files are deleted with it. They were
+three FNV-1a fingerprints until 2026-12-09: a fingerprint says that a map changed, a snapshot shows the rows and tiles
+that moved, which is what was looked for by hand each time the start rules changed. *One version for all coasts was
+the first design and lasted an afternoon* (2026-12-20): the rock coasts are new and will be tuned, and each tuning
+would have refused every code of a Dutch map, whose rules had not changed.
 
 **Why.** The map is where the hand crafting of a landscape begins, not where it ends: the seed makes a start, the
 person changes tiles by hand (`--out start.map`, edit, `--map start.map`), and later such a map is shared. So a start has to
 be a whole landscape at the first look, with every kind of the vocabulary in its place, and plain text that reads
-back as the same map (it is a `TileMap`, no new type is kept). The only new public surface is `Start` and `TileMap::started`;
+back as the same map (it is a `TileMap`, no new type is kept). The only public surface is `Start`, `Coast` and `TileMap::started`;
 everything under `src/start/` is private.
 
-**The plane.** All of it is planned on one canonical plane in tile units (x east, y south, the sea in the west, the
-marsh and the large polder in the north) and mirrored at the one place where a hex is asked for (`frame.rs`): the
+**The plane.** Every coast is planned on one canonical plane in tile units (x east, y south, the sea in the west; on the
+Dutch coast the marsh and the large polder in the north) and mirrored at the one place where a hex is asked for (`frame.rs`): the
 seed picks whether the sea is west or east and whether the marsh bank and the large polder are north or south. The
 chain rules (dikes, canal, stream) walk the real grid and ask the frame which two directions lead toward the river,
 so a mirror never leaves a rule half done.
@@ -1153,12 +1165,12 @@ foredune one tile each, the wood belt one or two, the sand country about the eas
 left out on a small map; the axis of the ditches of each polder and the axis of the canal (always another one);
 the noise that shapes the dunes, the heath, the woods and the parcels.
 
-The rules, each in its own file, in the order `dispatch.rs` paints them (broad to particular, each over what the ones
-before it left):
+The Dutch rules, each in its own file under `dutch/`, in the order `dutch/plan.rs` paints them (broad to particular, each
+over what the ones before it left); the first row and the last are shared by every coast and lie in `start/` itself:
 
 | file | rule |
 | --- | --- |
-| `frame.rs`, `axis.rs`, `noise.rs`, `canvas.rs` | the mirrored plane, the three hex axes, the seeded noise and dice, the tiles with what is already claimed |
+| `frame.rs`, `axis.rs`, `noise.rs`, `canvas.rs` (in `start/`) | the mirrored plane, the three hex axes, the seeded noise and dice, the tiles with what is already claimed |
 | `belts.rs` | the widths of the north-south belts |
 | `coast.rs`, `dunes.rs` | sea, beach, the sand tile the foredune stands on (the height makes the dune: `layout/height/foredune.rs`); the dune valley (lowered sand, a few ponds that never touch), the lee (heath or sand by noise, raised by noise), the wood belt |
 | `polder.rs` | the fields of the two polders in parcels four tiles long, each the strip between two ditches, bulb fields by the whole parcel in a band inland among the grass |
@@ -1169,17 +1181,106 @@ before it left):
 | `canal.rs` | one straight canal from the rim to the river through the large polder, the only break in a dike |
 | `stream.rs` | a stream through the sand country to the river with carr and meadow beside it |
 | `ditches.rs` | a ditch on every third line of a polder's axis, wherever the land is still free, runs of at least three tiles |
-| `entry.rs`, `dispatch.rs` | `Start`, `TileMap::started`; the order the rules are asked in and nothing else |
+| `plan.rs` | the order the rules are asked in and nothing else |
+| `entry.rs`, `dispatch.rs` (in `start/`) | `Start`, `Coast`, `TileMap::started`; `dispatch.rs` is the one `match` on the coast (which rules, which version) |
+
+
+### The chalk coast
+
+`Start::new(columns, rows)?.with_coast(Coast::Chalk)` (`--coast chalk`): downs cut off at the sea by a white cliff, as
+between Seaford and Eastbourne and at Dover. It is made of what the layout already knows of chalk ("Chalk stands as
+downs" and what follows it): the start only says which tiles are chalk, which are raised and which lowered, and the
+heights, the cliff, its foot, the hanging valleys and the ledges come from the layout as they do for a map painted by
+hand. Along the coast, in an order the seed picks: a haven (a river's valley through the downs with a tidal creek in a
+salt marsh at its mouth, as the Cuckmere's), the long cliff with one bay and with dry valleys that hang over it, and
+at one end a stretch that has slipped into ledges. Behind the downs lies low farmland.
+
+| file (`chalk/`) | rule |
+| --- | --- |
+| `stretches.rs` | where along the coast the haven, the bay and the slipped stretch lie, and how wide each is |
+| `shore.rs` | the shore's line: a wander of 0.8 tiles over 11, points and bights of 4 % of the coast's length, the bay, a bight at the haven's mouth; the sea |
+| `downs.rs` | the chalk: a band of raised tiles behind the cliff 2 to 7 rings deep (a cliff of 40 m to Dover's 100 m), plain chalk behind it with hills of raised tiles 200 m across, the inland edge swinging over the farmland |
+| `slip.rs` | the slipped stretch: one then two tiles of lowered chalk at the sea |
+| `valleys.rs` | the bay's valley and others 10 to 15 tiles apart: a line of plain chalk through the raised band, some heading in the down |
+| `haven.rs` | the valley's floor (marsh as far as the tide reaches, meadow beyond), the creek (sea) and the stream that runs into it from the rim; a farmed tile left beside the sea becomes marsh |
+| `weald.rs` | the farmland behind the downs: crop, pasture, hay and woods by noise |
+| `plan.rs` | the order: farmland, downs, valleys, the haven's floor, the sea, the haven's water, the salt |
+
+Shared with the Cornish coast, in `start/`: `brow.rs` (how deep the raised band is along the coast) and `line.rs`
+(a winding line and the chain of tiles under it).
+
+**Decisions that look wrong and are right.**
+
+- *The band of raised chalk keeps one depth for 120 to 320 m, then changes over 90 to 180 m* (`brow.rs`), and is not
+  a noise. Pascal, of a cliff whose top went up and down with every tile: "it can stay at one height for longer time
+  or slope up or slowly down like in the example images". A noise gave a saw.
+- *The hills behind the cliff keep four tiles off the raised band.* A strip of plain chalk up to three tiles wide
+  between raised ones is a dry valley to the layout, cut down to hang over the cliff; hills nearer the band made
+  valleys nobody placed.
+- *The haven's banks are marsh, not meadow, as far as the sea reaches.* The sea beside grass or a crop is a sea dike
+  (`meet.rs`), which is right for a polder and wrong in a valley of the downs. The last rule turns whatever farmed
+  tile is left beside the sea into marsh, and a test over every size and seed finds none.
+- *A stream's chain is halved where it would pass over a tile* (`line.rs`). A line was sampled every quarter tile,
+  and where the creek bent sharply two samples lay two tiles apart: the stream was in two pieces, one of which began
+  in the middle of the map. Found by the test that every stream runs from the rim into the sea, on one map of 160.
+- *The creek and the stream are split from one chain.* They were walked apart, from the mouth to the tide's end and
+  from there to the rim, and the two ends did not always touch.
+
+**Known gaps.** The haven's mouth is marsh to the sea: the Cuckmere's has a shingle bar, and sand that ends at a
+river's mouth here gets a foredune. The lighthouse of the sketches is not placed (its model is not wired into the
+app). A chalk start has no path: the walking path is the layout's and comes with any map.
+
+### The Cornish coast
+
+`Start::new(columns, rows)?.with_coast(Coast::Cornish)` (`--coast cornish`): slate cliffs with heath over them, a
+headland, one to four coves each with a pocket beach and a stream, and a wooded tidal creek with a marsh at its head,
+as the Helford's side creeks; small fields behind. As with chalk the start says only which tiles are what ("Slate
+stands as downs as chalk does", "A short shore of sand held between two shoulders of higher ground is a pocket
+beach"): the layout makes the wall, the beach between its shoulders and the creek's mud.
+
+| file (`cornish/`) | rule |
+| --- | --- |
+| `stretches.rs` | where along the coast the creek, the headland and the coves lie: a stretch of about 260 m each (West Penwith's coves lie a few hundred metres to a kilometre apart, `docs/cornwall-coast-figures.md`) |
+| `shore.rs` | the shore's line with its coves; the headland, a ridge three tiles wide that bends toward its tip and forks there; the sea, and sea the land closes off made land |
+| `cliffs.rs` | slate in a band behind the shore, raised 1 to 7 rings deep by the same brow as chalk's, the whole headland raised; a belt of heath behind it |
+| `farmland.rs` | small fields by noise: pasture, hay, meadow, a little crop, a few woods |
+| `creek.rs` | the creek: 80 m wide at its mouth, 40 m at its head, winding to half the land's width; woods on its banks, marsh at its head, a stream into it from the rim; a farmed tile left beside its water becomes wood |
+| `coves.rs` | a stream down each cove's valley, plain slate beside it so the valley is cut through the cliff, its banks wooded in places; sand at the cove's head where the land meets the sea |
+| `plan.rs` | the order: farmland, cliffs and heath, the creek's valley, the coves' valleys, the sea, the creek's water, the coves' water and beaches, the banks' wood |
+
+**Decisions that look wrong and are right.**
+
+- *The coves' streams lean away from the creek as they go inland, each more than the one before.* They were
+  parallel, which drew a comb of wooded stripes over the farmland; and a stream that leaned toward the creek ran
+  into its bend and ended there, with its upper half a second stream that began at nothing.
+- *A cove's beach is the land at the sea across the cove's head, whatever the shore's line says.* It was the tiles
+  within 1.3 of the line, and on a small map the sea's tiles fell so that a cove had no sand, or the sand lay on the
+  headland's flank with no shoulder. The beach has to be short and held between higher shoulders to be a pocket
+  beach to the layout, so a test asks that of every beach.
+- *Sea that the land closes off becomes raised slate* (`shore::close_pools`). Between the two points of the
+  headland's fork a small map can leave one tile of sea that touches no other: a pond of salt water 30 m up.
+- *Wood on the creek's banks, and few woods elsewhere.* The first maps had woods by noise everywhere and wooded
+  banks along every stream, and nothing read as the creek. The creek's woods are what say where it is.
+
+**Known gaps.** The streams do not join each other. No engine house stands on the cliff (its model is not wired
+into the app). There are no stacks or reefs off the headland, and no harbour in a cove.
+
+**The tests of the rock coasts** (`start/tests.rs`) run over four sizes (20x16 to 70x70) and forty seeds of each
+coast, 320 maps: the same start and seed make the same map; no grass and no crop lies beside the sea; the sea is one
+water and every stream runs from the rim into it; a chalk coast has a high cliff, a slip and a valley's mouth at the
+sea, a marsh and farmland; a Cornish coast has a cliff, a beach at the sea with a shoulder of slate at every beach,
+a wooded bank, a marsh, heath and a headland; and a layout of each is made.
 
 ## The share code
 
 `TileMap::shared(&start, seed)` gives a short text and `TileMap::from_shared(code)` gives the map back (the CLI: `--share`, `--code`).
-**What is in a code is a start map's size and seed, and the tiles that differ from it** (a changed kind or mark, a tile taken away,
+**What is in a code is a start map's size, coast and seed, and the tiles that differ from it** (a changed kind or mark, a tile taken away,
 a tile added, also outside the start's rectangle on any side). It is not the map: a start map of 30x26 is 780 tiles and a code of it is 12
 or 13 characters, because the other end can make the start from the seed. The price is that a code dies when the start rules change what a
 seed makes; it is paid in the open: every code carries `START_VERSION`, `from_shared` refuses a code of another start version ("made by an
 older version of the start maps") or another format version in plain words, and there is no layer that reads old codes (the project keeps
-no compatibility layer). The frozen snapshots of `start/tests.rs` are what makes forgetting to raise the version a failing test.
+no compatibility layer). The start version is the code's coast's own ("Start maps"), so a change to one coast's rules refuses that
+coast's codes and no other's. The frozen snapshots of the start tests are what makes forgetting to raise a version a failing test.
 
 The text is Crockford base32 in lower case in groups of five with `-`; reading ignores case, spaces and dashes and takes `o` for `0` and
 `i`, `l` for `1`. Under it is a bit string, written by `share/bits.rs`:
@@ -1191,9 +1292,16 @@ The text is Crockford base32 in lower case in groups of five with `-`; reading i
 | per change: the tile | 5 bits kind (0 no tile; 1..23 by the frozen `KINDS` table in `tile_code.rs`) and 2 bits mark (none, raised, lowered; 3 is refused) |
 | the paths (`way_code.rs`): whether the generated path is erased, how many ways, and per way its kind (by the frozen `WAY_KINDS`, footpath 0, track 1), its points beyond two, and its points in whole decimetres: the first as it is, the second as the step from it, every later one as how much its step differs from the one before | 1 bit, then varints; a point's two numbers folded (0, -1, 1, -2 as 0, 1, 2, 3) and in groups of 1 bit |
 | the days since a storm: 0 when the map does not say, else one more than the days | a varint |
+| the coast of the start map: its place in `Coast::ALL` (Dutch 0, chalk 1, Cornish 2; a number past the last is refused as a coast this program does not have) | a varint |
 | zeros up to a multiple of 5 bits, then a CRC-16/CCITT (poly 0x1021, init 0xFFFF) over every bit before it, the zeros included | 16, then the group of five bits is done |
 
-This is format 5 (2026-12-19): it has chalk and slate, kind numbers 22 and 23, at the end of `KINDS`. The layout
+This is format 6 (2026-12-20): it holds the coast of the start map after the days since a storm, and the start
+version in the header is that coast's own. Every code grew by 4 bits, a character at most (an unchanged 30x26 start map
+of a seed under 8 is 15 characters), and every code made before is refused, as with each raise. The coast is in the code and not in
+the seed because a code names the rules that make its start: a seed that also picked the coast would have changed
+what every seed makes.
+
+Format 5 (2026-12-19) has chalk and slate, kind numbers 22 and 23, at the end of `KINDS`. The layout
 of the bits is as format 4's; the version was raised because a code with chalk in it read by format 4 would be
 refused as "no kind of tile", and the header rule of `tile_code.rs` says a new kind is a new format. It refuses
 every code made before, as each raise has. Slate came in the same round as chalk, before format 5 was ever
@@ -3070,7 +3178,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   dunes' end westwards, so the river and the sea are one water with no land tile between the last river tile and the sea;
   the coast rule only draws the beach and foredune around it. The test of the river reaching the sea asks for a path of
   open water from the opposite rim to the sea.
-- **The plan is kept for the tests only.** `Plan` and `Built` in `dispatch.rs` exist in test builds, so the tests ask
+- **The plan is kept for the tests only.** `Plan` and `Built` of the Dutch start (`start/dutch/plan.rs`) exist in test builds, so the tests ask
   "what did the seed decide" (the canal, the streams, the dikes, the decoys) instead of guessing it back from tiles;
   a normal build discards it.
 

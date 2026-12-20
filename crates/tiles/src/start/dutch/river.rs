@@ -12,10 +12,10 @@
 
 use crate::kinds::TileKind;
 
+use super::super::canvas::Canvas;
+use super::super::frame::{Frame, Side, Site};
+use super::super::noise::Dice;
 use super::belts::Belts;
-use super::canvas::Canvas;
-use super::frame::{Frame, Side, Site};
-use super::noise::Dice;
 
 const SALT_BENDS: u64 = 0x42454E44;
 

@@ -6,8 +6,8 @@
 //! a wood belt, the polders, and in the eastern third the sand country. The
 //! bulb fields are a band inside the polders, inland, with grass on both sides.
 
-use super::frame::{Frame, Site};
-use super::noise::{field, Dice};
+use super::super::frame::{Frame, Site};
+use super::super::noise::{field, Dice};
 
 const SALT_BELTS: u64 = 0x42454C54;
 const SALT_COAST: u64 = 0x434F4153;
