@@ -420,15 +420,18 @@ drawn 29.44 m), so its hills are about five times steeper than the real ones. A 
 Next: the sea dike's foot from the data; Texel's kind map again from TOP10NL by the command below (the land use half is built).
 
 **The four Wadden islands, from TOP10NL and AHN4 (2026-12-21, built; not looked at by Pascal yet).** `art/map/tiles/vlieland.map`
-(3 740 tiles), `terschelling.map` (6 617), `ameland.map` (4 686) and `schiermonnikoog.map` (3 797), 150 m a tile, each with `height`
-lines (1 910, 4 172, 2 691, 2 092). The kinds are made by `atrium-cli tiles landuse --box <RD box> --data <folder> --out <file>
+(3 739 tiles), `terschelling.map` (6 616), `ameland.map` (4 685) and `schiermonnikoog.map` (3 792), 150 m a tile, each with `height`
+lines (1 907, 4 162, 2 686, 2 089). The kinds are made by `atrium-cli tiles landuse --box <RD box> --data <folder> --out <file>
 [--fetch]` from TOP10NL's `terrein_vlak` and `waterdeel_vlak` (PDOK, CC-BY; one kind a tile by the largest share; the map's second line
 says where it lies on the Dutch grid), the heights by `tiles heights` as for Texel, which now reads that line. Agreement with AHN
-(land with data / sea agreeing): Vlieland 98.9 / 99.6 %, Terschelling 99.1 / 97.9 %, Ameland 100.0 / 95.8 %, Schiermonnikoog 99.5 /
+(land with data / sea agreeing): Vlieland 98.9 / 99.6 %, Terschelling 99.1 / 99.8 %, Ameland 100.0 / 95.6 %, Schiermonnikoog 99.5 /
 97.5 %; a picture of each seen (the whole island, tilt 50; Vlieland's takes 10 s in all). Sources, boxes, sheets and the two
 commands to remake a map: `docs/wadden-islands-plan.md`. Built after: a sea tile whose data lies under 1 m is a drying flat and
-agrees (the Wadden flats were measured at low tide), and `tiles heights --at`. Known gaps (tiles README, "The Wadden islands"):
-no salt marsh (the kwelders are pasture and get a sea dike), no dikes, ditches, roads or villages, the tidal flats are sea, the dunes'
+agrees (the Wadden flats were measured at low tide), and `tiles heights --at`. **Then the sand and green were made right with LGN2025** (the same day; `tiles landuse --lgn <LGN2025.tif>`, CC BY 4.0, a
+5 m class grid asked only where TOP10NL says grass or sand: kwelder is marsh, grassy dune is pasture, dune scrub and heath are heath;
+Vlieland's sand tiles 1 543 to 1 042, marsh 0 to 152; the four maps rebuilt, the agreement with AHN unchanged; tiles README,
+"The Wadden islands", decision 6; Pascal saw Terschelling in the window, the others only as counts). Known gaps (tiles README, "The Wadden islands"):
+no dikes, ditches, roads or villages (LGN has the buildings and roads; there is no village kind), the tidal flats are sea, the dunes'
 heights are tile means (Terschelling's highest 25.4 m), sandbanks are not drawn. Not tried: the app's window on these maps (pictures
 only), a bench scenario, a number for an edit's cost (Terschelling is 6 617 tiles against Texel's 9 557, 6 s load).
 

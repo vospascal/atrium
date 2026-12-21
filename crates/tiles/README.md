@@ -1434,14 +1434,14 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      a point still asks seven tiles. Not measured on its own.
   The check over the real sheets is `the_texel_map_agrees_with_the_real_sheets` in `cli/src/tiles/heights.rs`, which runs
   when `ATRIUM_AHN_FOLDER` names the folder of the sheets and is skipped otherwise.
-  `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
-- **The Wadden islands: the kind map is made from TOP10NL's land use by a command, and the heights fit it by its header**
+- **The Wadden islands: the kind map is made from TOP10NL's land use and LGN's classes by a command, and the heights fit it by its header**
   (`atrium-cli tiles landuse`, `cli/src/tiles/landuse.rs` and `vector.rs`; `art/map/tiles/{vlieland,terschelling,ameland,
   schiermonnikoog}.map`, 150 m a tile; 2026-12-21, Pascal: "can we also do vlieland and terschelling and ameland and
   schiermonnikoog"; the plan and the sources are in `docs/wadden-islands-plan.md`). `texel.map` was read off a picture by a
   script that is lost; these are made by a command that stays, from the Kadaster's TOP10NL (CC-BY 4.0, PDOK's OGC API: the
-  polygons of `terrein_vlak` and `waterdeel_vlak` in RD, fetched with `--fetch` into a scratch folder), then given heights by
-  `tiles heights` from AHN4. What was decided, and what each cost to learn:
+  polygons of `terrein_vlak` and `waterdeel_vlak` in RD, fetched with `--fetch` into a scratch folder) and Wageningen's LGN
+  (CC BY 4.0, `--lgn LGN2025.tif`, decision 6), then given heights by `tiles heights` from AHN4. What was decided, and what each
+  cost to learn:
   1. **A tile is the kind with the largest share of its cells, counted by kind and not by data class.** The polygons are
      painted on a raster of 10 m cells (water over ground, even-odd, `vector.rs`), each cell goes to the layout's own
      hexagon (`Place::at`), and the class table (`landuse.rs`, `Class`) maps `duin` and `zand` both to sand, `heide` to heath,
@@ -1467,18 +1467,32 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      data far from land. 131 and 263 of those are flats (mean under 1 m NAP); the 80 and 42 left are the sandbanks and the
      neighbouring islands' ends. The rule can only raise a count, so Texel's numbers (counted before it, 99.3 % and 97.9 %) are
      not lower; they were not counted again, the sheets being gone. The flats stay sea, and their heights are not used.
-  5. **Known gaps.** No salt marsh: TOP10NL has no marsh class, the kwelders are `grasland`, and a grass tile at the sea gets the
-     layout's sea dike (193 pasture tiles of Terschelling, 138 of Ameland, 127 of Schiermonnikoog and 27 of Vlieland touch the sea);
-     no dikes, ditches, canals, roads or villages (a line of 2 to 8 m is never the largest share of a tile of 150 m, and there
-     is no village kind: a village is pasture); `waterloop` polygons wide enough to win a tile are lakes, not canals; the
+  5. **Known gaps.** No dikes, ditches, canals, roads or villages (a line of 2 to 8 m is never the largest share of a tile of 150 m,
+     and there is no village kind: a village is pasture, though LGN has the buildings and roads); `waterloop` polygons wide enough to win a tile are lakes, not canals; the
      tidal flats are sea; the heights of the dunes are the tile's mean (Vlieland's highest is 37.1 m, Terschelling's 25.4 m,
      Ameland's 17.8 m, Schiermonnikoog's 11.7 m) and land below the sea is cut at 0, as for Texel; the sandbanks and the
      neighbouring islands' ends are not drawn; the map is in proportion, so hills are about five times too steep.
   The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
-  folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 740 (Vlieland), 6 617 (Terschelling),
-  4 686 (Ameland) and 3 797 (Schiermonnikoog), all under Texel's 9 557.
+  6. **LGN tells the dunes and the salt marsh apart, and only that** (`landuse.rs`, `refined`; Pascal 2026-12-21: "the sand and green
+     part is a bit different" from Google's map, and TOP10NL has no salt marsh and only one `duin` class). The national grid of land use
+     (`lgn.rs` reads `LGN2025.tif`, 56 000 x 65 000 pixels of 5 m, 375 MB LZW-packed: only the 512-pixel tiles a lookup reaches
+     are unpacked, about 150 of 13 970 for an island). TOP10NL still draws the land, the sea and the lakes, the wood, heath and crop;
+     LGN is asked only for the cells TOP10NL calls grass or sand: class 30 (kwelder) is marsh whatever TOP10NL says; of what
+     TOP10NL calls dune or sand, 31 and 35 (open sand) stay sand, 32 and the grasses (low dune vegetation) are pasture, 33, 34 and
+     36 to 38 (dune scrub, dune heath, heath) are heath, and the woods are wood. A cell is looked up at its centre, so a
+     10 m cell is the pixel its middle falls in. On Vlieland this moves 188 000 of 8.8 million cells: sand 1 543 tiles to
+     1 042, pasture 157 to 486, marsh 0 to 152. The table is one function and is where a different look is chosen (dune grass as
+     meadow, scrub as wood). The file is not in the repository (a download link by e-mail from lgn.nl, CC BY 4.0, attribution in
+     the map's first line); the real-grid check is `the_national_grid_unpacks_to_classes_of_the_legend` (`ATRIUM_LGN_FILE`).
+     What it cost to learn: the LZW code width rises one code later in the unpacking than in the packing (the unpacking is
+     one table entry behind), and a test that packs with the same rule proves nothing about a file written by another encoder,
+     so the unpacking was checked on the national file itself before anything was built on it. The licence text of the download
+     (`licentie.txt`, CC BY 4.0) is the one that counts: lgn.nl's page says CC-BY-SA, and the 4TU record CC BY.
+  folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 739 (Vlieland), 6 616 (Terschelling),
+  4 685 (Ameland) and 3 792 (Schiermonnikoog), all under Texel's 9 557.
 - **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
   grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
+  `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
   dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
   five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
   to two smaller lobes, 40 to 75 % of it, their middles out on its edge, each turned up to 40 degrees from it.
@@ -3902,9 +3916,9 @@ pools); they do not yet.
   sea is not drawn (cut at 0); a tile's mean loses the peaks (24.7 m is 21.5 m at 75 m a tile); a map drawn in proportion
   has its hills about five times too steep; a map with heights has no share code; and a coast a tile off the true one
   (the picture's) is kept as drawn: the heights there are those of the tile's own hexagon.
-- The Wadden islands (the entry "The Wadden islands: the kind map is made from TOP10NL's land use" under "Decisions that look wrong and are
-  right"): no salt marsh, dikes, ditches, roads or villages; the tidal flats are sea; sandbanks are not drawn; the dunes' heights are
-  tile means.
+- The Wadden islands (the entry "The Wadden islands: the kind map is made from TOP10NL's land use and LGN's classes" under "Decisions that
+  look wrong and are right"): no dikes, ditches, roads or villages (LGN has buildings and roads, there is no kind for a village); the
+  tidal flats are sea; sandbanks are not drawn; the dunes' heights are tile means.
   an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
   paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
   rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where

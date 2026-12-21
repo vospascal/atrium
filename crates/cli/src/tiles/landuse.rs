@@ -17,11 +17,12 @@ use std::process::Command;
 use atrium_tiles::{Place, TileKind};
 
 use super::heights::Frame;
+use super::lgn::Lgn;
 use super::vector::{self, Raster};
 
 pub(super) const USAGE: &str = "\
 usage: atrium-cli tiles landuse --box <west,south,east,north> --data <folder> --out <file.map>
-                                [--tile-metres <metres>] [--margin <tiles>] [--fetch] [--name <text>]
+                                [--tile-metres <metres>] [--margin <tiles>] [--fetch] [--name <text>] [--lgn <file.tif>]
 
   --box <w,s,e,n>          the stretch to map, in RD metres (the Dutch grid): it must hold the whole island
                            and its sea
@@ -31,6 +32,8 @@ usage: atrium-cli tiles landuse --box <west,south,east,north> --data <folder> --
   --tile-metres <metres>   how long a tile is in the world, centre to centre (default 150)
   --margin <tiles>         how many tiles of sea are kept around the land (default 5)
   --name <text>            what the first comment line of the map calls it
+  --lgn <file.tif>         the national land-use grid (LGN2025.tif, from lgn.nl, CC BY 4.0): where TOP10NL says grass
+                           or sand, it says salt marsh, open sand, dune grass, dune heath or heath
 
 A tile is the kind that most of its ground is, by TOP10NL's land use (docs/wadden-islands-plan.md, the class
 table); a tile no data covers, and the sea and the drying flats, are sea. Only the largest piece of land of the
@@ -59,11 +62,13 @@ struct Arguments {
     margin: u32,
     fetch: bool,
     name: String,
+    lgn: Option<PathBuf>,
 }
 
 fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
     let (mut area, mut data, mut out, mut tile_metres, mut margin) = (None, None, None, 150.0, 5);
     let (mut fetch, mut name) = (false, String::from("a map from TOP10NL"));
+    let mut lgn = None;
     let mut words = arguments.iter();
     while let Some(word) = words.next() {
         let mut value = |name: &str| {
@@ -90,6 +95,7 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
             "--data" => data = Some(PathBuf::from(value("--data")?)),
             "--out" => out = Some(PathBuf::from(value("--out")?)),
             "--name" => name = value("--name")?,
+            "--lgn" => lgn = Some(PathBuf::from(value("--lgn")?)),
             "--fetch" => fetch = true,
             "--tile-metres" => {
                 tile_metres = value("--tile-metres")?
@@ -114,6 +120,7 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
         margin,
         fetch,
         name,
+        lgn,
     }))
 }
 
@@ -142,7 +149,15 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     if arguments.fetch {
         fetch(arguments.area, &arguments.data)?;
     }
-    let cover = cover(arguments.area, &arguments.data)?;
+    let mut cover = cover(arguments.area, &arguments.data)?;
+    if let Some(path) = &arguments.lgn {
+        let mut lgn = Lgn::open(path)?;
+        let changed = refine(&mut cover, &mut lgn)?;
+        println!(
+            "# LGN changed {changed} cells of {} by its classes",
+            cover.columns * cover.rows
+        );
+    }
     println!(
         "# raster {} x {} cells of {CELL} m",
         cover.columns, cover.rows
@@ -153,7 +168,13 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     let made = clean(&mut tiles, arguments.margin, &frame);
     println!("{}", made.report());
     println!("{}", land_extent(&tiles, &frame));
-    let written = text(&tiles, &frame, &arguments.name, arguments.area);
+    let written = text(
+        &tiles,
+        &frame,
+        &arguments.name,
+        arguments.area,
+        arguments.lgn.is_some(),
+    );
     if let Some(parent) = arguments
         .out
         .parent()
@@ -245,19 +266,22 @@ enum Class {
     Wood,
     Heath,
     Sand,
+    /// Salt marsh: only LGN says so.
+    Marsh,
     Sea,
     Lake,
 }
 
 impl Class {
     /// The classes a tile is chosen from, in the order a tie goes to the first.
-    const COUNTED: [Class; 8] = [
+    const COUNTED: [Class; 9] = [
         Class::Grass,
         Class::Crop,
         Class::Orchard,
         Class::Wood,
         Class::Heath,
         Class::Sand,
+        Class::Marsh,
         Class::Lake,
         Class::Sea,
     ];
@@ -271,6 +295,7 @@ impl Class {
             Class::Wood => Some(TileKind::Wood),
             Class::Heath => Some(TileKind::Heath),
             Class::Sand => Some(TileKind::Sand),
+            Class::Marsh => Some(TileKind::Marsh),
             Class::Sea => Some(TileKind::Sea),
             Class::Lake => Some(TileKind::Lake),
         }
@@ -303,6 +328,42 @@ impl Class {
     }
 }
 
+/// What LGN's class says of a cell TOP10NL calls `before`, or `before` where LGN says nothing more:
+/// a kwelder is salt marsh whatever TOP10NL calls it (grass), and what TOP10NL calls dune or sand is told apart
+/// by LGN's dune classes, as the green and the sand of a map are.
+fn refined(before: Class, lgn_class: u16) -> Class {
+    match (before, lgn_class) {
+        (Class::Grass | Class::Sand, 30) => Class::Marsh,
+        (Class::Sand, 31 | 35) => Class::Sand,
+        // dunes with low vegetation (marram, grass) and the grass of the coast
+        (Class::Sand, 32 | 45 | 46 | 47 | 1 | 321..=323) => Class::Grass,
+        // dunes with high vegetation (scrub) and the heaths
+        (Class::Sand, 33 | 34 | 36..=38 | 331..=333) => Class::Heath,
+        (Class::Sand, 11 | 12 | 20 | 22 | 40 | 43) => Class::Wood,
+        _ => before,
+    }
+}
+
+/// Every cell TOP10NL calls grass or sand, looked up in LGN at its centre; how many changed class.
+fn refine(cover: &mut Raster<Class>, lgn: &mut Lgn) -> Result<usize, String> {
+    let mut changed = 0;
+    for row in 0..cover.rows {
+        for column in 0..cover.columns {
+            let before = cover.get(column, row);
+            if !matches!(before, Class::Grass | Class::Sand) {
+                continue;
+            }
+            let (east, north) = cover.centre(column, row);
+            let after = refined(before, lgn.class_at(east, north)?);
+            if after != before {
+                cover.set(column, row, after);
+                changed += 1;
+            }
+        }
+    }
+    Ok(changed)
+}
+
 /// The raster of the box: the ground first and the water over it; what no polygon covers is the sea.
 fn cover(area: (f64, f64, f64, f64), data: &Path) -> Result<Raster<Class>, String> {
     let mut raster = Raster::new(area, CELL, Class::Sea);
@@ -321,7 +382,7 @@ fn cover(area: (f64, f64, f64, f64), data: &Path) -> Result<Raster<Class>, Strin
 /// The kind of each tile the raster reaches: the class with the most cells in the tile's hexagon, a tile
 /// of only ignored cells being pasture (a yard, a street, a village).
 fn kinds(cover: &Raster<Class>, frame: &Frame) -> HashMap<Place, TileKind> {
-    let mut counts: HashMap<Place, [u32; 8]> = HashMap::new();
+    let mut counts: HashMap<Place, [u32; 9]> = HashMap::new();
     let mut whole: HashSet<Place> = HashSet::new();
     for row in 0..cover.rows {
         for column in 0..cover.columns {
@@ -341,7 +402,7 @@ fn kinds(cover: &Raster<Class>, frame: &Frame) -> HashMap<Place, TileKind> {
 }
 
 /// The kind of a tile with these cell counts (in the order of `Class::COUNTED`).
-fn tile_kind(counts: Option<&[u32; 8]>) -> TileKind {
+fn tile_kind(counts: Option<&[u32; 9]>) -> TileKind {
     let mut best: Option<(u32, usize)> = None;
     for (index, count) in counts.into_iter().flatten().enumerate() {
         if *count > 0 && best.is_none_or(|(most, _)| *count > most) {
@@ -539,6 +600,7 @@ fn text(
     frame: &Frame,
     name: &str,
     area: (f64, f64, f64, f64),
+    with_lgn: bool,
 ) -> String {
     let rows = tiles.keys().map(|place| place.row());
     let (first_row, last_row) = (rows.clone().min().unwrap_or(0), rows.max().unwrap_or(0));
@@ -550,8 +612,13 @@ fn text(
     // A shift by an even number of rows keeps which rows sit half a tile to the east.
     let first_row = first_row - first_row.rem_euclid(2);
     let (east, north) = frame.centre_of(Place::new(first_row, first_column));
+    let sources = if with_lgn {
+        "TOP10NL (Kadaster, CC-BY 4.0) and LGN (CC BY 4.0 Wageningen Environmental Research)"
+    } else {
+        "TOP10NL (Kadaster, CC-BY 4.0)"
+    };
     let mut text = format!(
-        "# {name}: one tile is {} m. Made by `atrium-cli tiles landuse` from TOP10NL (Kadaster, CC-BY 4.0), box {:.0},{:.0},{:.0},{:.0} (RD).\n{FRAME_COMMENT}{east:.0},{north:.0}. Villages and roads are pasture: there is no kind for them.\n",
+        "# {name}: one tile is {} m. Made by `atrium-cli tiles landuse` from {sources}, box {:.0},{:.0},{:.0},{:.0} (RD).\n{FRAME_COMMENT}{east:.0},{north:.0}. Villages and roads are pasture: there is no kind for them.\n",
         frame.tile_metres, area.0, area.1, area.2, area.3
     );
     for row in first_row..=last_row {
@@ -598,11 +665,51 @@ mod tests {
 
     #[test]
     fn a_tile_is_the_class_with_most_cells_and_a_tile_of_ignored_cells_is_pasture() {
-        // The order of `Class::COUNTED`: grass, crop, orchard, wood, heath, sand, lake, sea.
-        assert_eq!(tile_kind(Some(&[1, 0, 0, 5, 0, 4, 0, 3])), TileKind::Wood);
-        assert_eq!(tile_kind(Some(&[0, 0, 0, 0, 0, 3, 0, 3])), TileKind::Sand);
-        assert_eq!(tile_kind(Some(&[0; 8])), TileKind::Pasture);
+        // The order of `Class::COUNTED`: grass, crop, orchard, wood, heath, sand, marsh, lake, sea.
+        assert_eq!(
+            tile_kind(Some(&[1, 0, 0, 5, 0, 4, 0, 0, 3])),
+            TileKind::Wood
+        );
+        assert_eq!(
+            tile_kind(Some(&[0, 0, 0, 0, 0, 3, 0, 0, 3])),
+            TileKind::Sand
+        );
+        assert_eq!(tile_kind(Some(&[0; 9])), TileKind::Pasture);
         assert_eq!(tile_kind(None), TileKind::Pasture);
+        assert_eq!(
+            tile_kind(Some(&[2, 0, 0, 0, 0, 1, 3, 0, 0])),
+            TileKind::Marsh
+        );
+    }
+
+    #[test]
+    fn lgn_tells_salt_marsh_and_the_dunes_apart_and_changes_nothing_else() {
+        // a kwelder is marsh whether TOP10NL calls it grass or sand
+        assert_eq!(refined(Class::Grass, 30), Class::Marsh);
+        assert_eq!(refined(Class::Sand, 30), Class::Marsh);
+        // what TOP10NL calls dune: open sand stays sand, grassy dune is grass, scrub and heath are heath, wood is wood
+        assert_eq!(refined(Class::Sand, 31), Class::Sand);
+        assert_eq!(refined(Class::Sand, 32), Class::Grass);
+        assert_eq!(refined(Class::Sand, 33), Class::Heath);
+        assert_eq!(refined(Class::Sand, 34), Class::Heath);
+        assert_eq!(refined(Class::Sand, 11), Class::Wood);
+        // grass that is not a kwelder stays what TOP10NL says (a dune class under grass is a boundary pixel)
+        assert_eq!(refined(Class::Grass, 32), Class::Grass);
+        assert_eq!(refined(Class::Grass, 31), Class::Grass);
+        // water, wood, heath and crop are TOP10NL's and are not looked up
+        for class in [
+            Class::Sea,
+            Class::Lake,
+            Class::Wood,
+            Class::Heath,
+            Class::Crop,
+        ] {
+            for lgn_class in [30, 31, 32, 17] {
+                assert_eq!(refined(class, lgn_class), class);
+            }
+        }
+        // a class that is not in LGN (0, outside the grid) changes nothing
+        assert_eq!(refined(Class::Sand, 0), Class::Sand);
     }
 
     #[test]
@@ -687,7 +794,7 @@ mod tests {
         ] {
             tiles.insert(Place::new(row, column), kind);
         }
-        let written = text(&tiles, &frame, "a test", (0.0, 0.0, 1.0, 1.0));
+        let written = text(&tiles, &frame, "a test", (0.0, 0.0, 1.0, 1.0), false);
         let map = TileMap::parse_where_written(&written).expect("the text is a map");
         let read: HashMap<(i32, i32), TileKind> = map
             .places()

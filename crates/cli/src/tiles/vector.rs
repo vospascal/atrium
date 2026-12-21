@@ -150,6 +150,10 @@ impl<T: Copy> Raster<T> {
         self.cells[row * self.columns + column]
     }
 
+    pub(super) fn set(&mut self, column: usize, row: usize, value: T) {
+        self.cells[row * self.columns + column] = value;
+    }
+
     /// The RD point of a cell's centre.
     pub(super) fn centre(&self, column: usize, row: usize) -> (f64, f64) {
         (

@@ -7,6 +7,7 @@ use atrium_tiles::{Coast, Layout, PatchSize, Picks, Start, TileKind, TileMap, Vi
 mod ahn;
 mod heights;
 mod landuse;
+mod lgn;
 mod vector;
 
 const USAGE: &str = "\
