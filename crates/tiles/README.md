@@ -1066,7 +1066,8 @@ from the sand country into it with a mouth that widens over the dunes, a salt ma
 foredune and dune valley, a wood belt, bulb fields, two polders with ditches every third line, a canal, a peat lake
 with a ring of hay land, an orchard, a willow lane, a wiel behind a river dike, and in the sand country a stream
 with carr and meadow, a duck decoy, a bog and a sand drift. A size is at least 20 columns by 16 rows and at most
-as many hexes as the arranging lays out (`MOST_HEXES`); `Start::new` says which when it is not.
+ten thousand hexes (`MOST_HEXES` in `start/entry.rs`, its own number since 2026-12-20; the arranging of `--pick`
+keeps its 5000); `Start::new` says which when it is not.
 
 Three rules came from looking at the pictures, and each has a test over the same seeds and sizes as the other start tests: a
 wiel has no ditch, canal or stream tile next to it (the ditches give way to it, as they do to every claimed tile, and keep one tile clear
@@ -3412,9 +3413,14 @@ Things that look wrong and are right:
   old row scan kept the first it met; the cells meet edges in another order, so the first is said outright.
 - **A region is asked through its own rows, not through the ground finder.** They agree except for a point
   exactly on a boundary, and "the same bytes" has no "except".
-- **The most hexes of a start map stays 5000.** The generator is no longer what stops a bigger map, but every
-  edit still lays the whole map out and cuts it again (0.9 s of the 0.9 to 1.8 s an edit takes at 70x70 in the
-  app), and the app holds every chunk: 2.5 GB at 70x70, of which the generator's part is a tenth.
+- **The most hexes of a start map is ten thousand, and it is the app's number, not the generator's.** It was
+  the arranging's 5000 until 2026-12-20 (Pascal, after the app was measured at 100x100: "Raise to 10,000"). The
+  generator makes ten times that, but every edit still lays the whole map out and cuts it again (0.46 s of the
+  0.49 s a usual tile takes at 70x70 in the app, 0.87 of 0.93 s at 100x100), and the app holds every chunk:
+  2.4 GB at 70x70 and 4.2 GB at 100x100, of which the generator's part is a tenth. The arranging of `--pick`
+  keeps 5000, which is its own reason: it looks at every hex for each one it places. The start tests run at
+  100x100 on the three coasts; the Dutch shore wobbles by 0.22 of the sea's width, so the check of the sea belt
+  allows that and not a fixed two tiles.
 
 ### What one painted tile changes (2026-12-10)
 

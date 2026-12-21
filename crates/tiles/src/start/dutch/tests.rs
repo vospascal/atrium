@@ -16,7 +16,7 @@ use crate::layout::Origin;
 use crate::parallel::in_parallel;
 use crate::{Start, TileMap};
 
-const SIZES: [(usize, usize); 3] = [(20, 16), (30, 26), (44, 36)];
+const SIZES: [(usize, usize); 4] = [(20, 16), (30, 26), (44, 36), (100, 100)];
 /// How many seeds each property is run over.
 const SEEDS: u64 = 40;
 
@@ -58,7 +58,7 @@ fn touches_open_water(kinds: &BTreeMap<Hex, TileKind>, hex: Hex) -> bool {
 // The entry.
 
 #[test]
-fn a_start_needs_twenty_columns_and_sixteen_rows_and_no_more_hexes_than_arranged_lays_out() {
+fn a_start_needs_twenty_columns_and_sixteen_rows_and_no_more_than_ten_thousand_hexes() {
     assert!(Start::new(20, 16).is_ok());
     for (columns, rows) in [(19, 16), (20, 15), (0, 0), (5, 100)] {
         let message = Start::new(columns, rows).unwrap_err().to_string();
@@ -68,8 +68,8 @@ fn a_start_needs_twenty_columns_and_sixteen_rows_and_no_more_hexes_than_arranged
             "{message}"
         );
     }
-    assert!(Start::new(100, 50).is_ok());
-    for (columns, rows) in [(100, 51), (usize::MAX, 16), (5001, 16)] {
+    assert!(Start::new(100, 100).is_ok());
+    for (columns, rows) in [(100, 101), (usize::MAX, 16), (10001, 16)] {
         let message = Start::new(columns, rows).unwrap_err().to_string();
         assert!(
             message.contains("too many hexes"),
@@ -859,8 +859,11 @@ fn the_sea_and_the_dunes_are_about_a_tenth_of_the_width_each_with_a_floor_of_two
                 .iter()
                 .take_while(|kind| **kind == TileKind::Sea)
                 .count();
+            // The shore is drawn 0.2 under to 0.6 over the tenth and wobbles by 0.22 of that
+            // (`Belts::draw`), and a row of whole tiles is one tile off at most.
             assert!(
-                (sea as f64) >= tenth - 1.5 && (sea as f64) <= tenth + 2.0,
+                (sea as f64) >= 0.78 * (tenth - 0.2) - 1.0
+                    && (sea as f64) <= 1.22 * (tenth + 0.6) + 1.0,
                 "{columns}x{rows} seed {seed}: {sea} sea tiles"
             );
             // Then sand (the beach and the foredune), then the dunes, then the wood belt.

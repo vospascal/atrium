@@ -1,7 +1,6 @@
 //! The public entry to the start maps: how big one is, and `TileMap::started`.
 
 use crate::api::TileMap;
-use crate::arrange::MOST_HEXES;
 use crate::TilesError;
 
 use super::dispatch;
@@ -10,6 +9,11 @@ use super::dispatch;
 /// coast (sea, beach, dunes, a wood) leave no room for a polder and the sand country.
 const MIN_COLUMNS: usize = 20;
 const MIN_ROWS: usize = 16;
+
+/// The most hexes of a start map. The generator is not what sets it (it makes a hundred thousand
+/// tiles): every edit lays the whole map out and cuts it again, about a second at this many in the
+/// map app, which holds every chunk (`README.md`, "How long it takes as the map grows").
+const MOST_HEXES: usize = 10_000;
 
 /// Which coast a start map is: what landscape the seed lays out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -77,7 +81,7 @@ pub struct Start {
 
 impl Start {
     /// A Dutch start map of `columns` by `rows` hexes: at least 20 columns and 16 rows,
-    /// and no more hexes than `TileMap::arranged` lays out (5000).
+    /// and no more than ten thousand hexes (`MOST_HEXES`).
     pub fn new(columns: usize, rows: usize) -> Result<Start, TilesError> {
         if columns < MIN_COLUMNS || rows < MIN_ROWS {
             return Err(TilesError::new(format!(

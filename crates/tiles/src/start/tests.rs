@@ -9,7 +9,7 @@ use crate::kinds::{rules, Class, Role, TileKind};
 use crate::lift::Lift;
 use crate::{Coast, Layout, Start, TileMap};
 
-const SIZES: [(usize, usize); 4] = [(20, 16), (30, 26), (44, 36), (70, 70)];
+const SIZES: [(usize, usize); 5] = [(20, 16), (30, 26), (44, 36), (70, 70), (100, 100)];
 /// How many seeds each property is run over.
 const SEEDS: u64 = 40;
 const ROCK_COASTS: [Coast; 2] = [Coast::Chalk, Coast::Cornish];

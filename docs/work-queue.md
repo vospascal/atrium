@@ -98,7 +98,7 @@ One wood tile painted in the middle of a start map, seed 1, release, this Mac, 1
 | 60x50 | 3000 | 165 | 704 ms | 1479 ms | 23 | 231 ms | 2.43 s | 7.2 ms | 209 MB |
 | 70x70 | 4900 | 270 | 1056 ms | 2719 ms | 114 | 973 ms | 4.83 s | 10.0 ms | 321 MB |
 
-70x70 is the largest start map there is (the arranger's 5000 hexes); its first load is 6.3 s. What the table
+70x70 was the largest start map then (the arranger's 5000 hexes; ten thousand since 2026-12-20); its first load is 6.3 s. What the table
 shows:
 
 - **Layout and pieces are the wait, and they grow with the whole map**: 0.59 ms a tile at 320 tiles, 0.77 ms a
@@ -118,8 +118,23 @@ maps past the cap. The tables are in `crates/tiles/README.md`, "How long it take
 the generator makes 100 thousand tiles and nothing breaks, in 4.9 minutes and 8.0 GB (50 thousand: 1.5 minutes,
 4.0 GB; 10 thousand: 10 s, 0.9 GB). Choosing the kinds is 48 ms of that. Five steps take nearly all of it and
 grow far faster than the map: `notes`, `scatter`, `shading`, `path` and the writing of the pieces; `relief`
-nearly keeps pace (why each grew so: round 2, below). The cap stays 5000 until an edit on a bigger map
-is bearable. Not measured: the app at these sizes (it would hold every chunk).
+nearly keeps pace (why each grew so: round 2, below). The cap stayed 5000 until an edit on a bigger map
+was bearable. Not measured then: the app at these sizes (it holds every chunk).
+
+**The app at 100x100, measured on 2026-12-20, and the cap raised to ten thousand hexes** (a picture, not
+the window; Dutch coast, seed 1, one wood tile painted, `--patched --timings`, one run):
+
+| start map | chunks | first load (layout, pieces, read and draw, upload) | a painted tile | frame, whole map | the app's own count | the system has | most footprint |
+|---|---|---|---|---|---|---|---|
+| 70x70 | 270 | 1.98 s | 0.49 s (4 chunks) | 6.9 ms | 0.93 GB | 2.4 GB | 3.0 GB |
+| 100x100 | 524 | 3.44 s | 0.93 s (14 chunks) | 8.2 ms | 1.64 GB | 4.2 GB | 5.7 GB |
+
+Nothing breaks, and the page is exactly the same as every chunk drawn afresh. Twice the tiles is 1.7 times the
+load, 1.9 times the edit (layout and pieces are 0.87 s of it, whatever the tile) and 1.8 times the memory.
+On Pascal's word ("Raise to 10,000") a start map is now at most ten thousand hexes, its own number in
+`start/entry.rs` (the arranging of `--pick` keeps 5000), and the start tests run at 100x100 on the three coasts.
+Pascal, in the window at 100x100 the same day: "oh thats nice, very fast". Not measured: the window, the rock
+coasts in the app, a walk, a path.
 
 His word after it: "We should also optimize for memory bit soon as well". Memory has a number now (about
 90 KB a tile in the generator; about 1.2 MB a chunk in the app, for every chunk) and is in the order below.
@@ -331,7 +346,7 @@ waits for now that it is not the pictures; the pictures' sizes as powers of two 
 the next kinds of things through `by_size.rs` as they come (each says its size and its forms), the trees'
 shadows and the held trees by distance, the far view from one texel per tile. (4, the rest) the same numbers per cell can say which
 pieces' shading, heights, notes and sheet text are unchanged, and the layout's own steps (borders, pools) are
-whole still; the four carriers are bounded when they are what is left. (6) lift the 5000 hexes and make the
+whole still; the four carriers are bounded when they are what is left. (6) lift the ten thousand hexes (5000 until 2026-12-20) and make the
 shelter map in tiles.
 
 ## Sand: the tide and ripples (2026-12-13, built, not committed)
