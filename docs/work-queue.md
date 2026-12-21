@@ -408,6 +408,30 @@ Next, his asks, in this order unless he says otherwise:
    floor sloping instead of in level steps (tiles README, "A channel's water stays in it"): built 2026-12-13,
    committed.
 
+**The heights are the real ground now (2026-12-20, built; not looked at by Pascal yet).** Both maps carry `height <row>
+<column> <metres>` lines (7,884 of 8,005 land tiles of `texel.map`, 31,291 of 31,833 of `texel-75m.map`) from AHN4's 5 m
+ground model, 14 sheets (the plan's 13 and `04DZ2` for the north end), written by `atrium-cli tiles heights --ahn <folder>
+--map <file> [--tile-metres 150]` (the sheets are not in the repository; the plan `docs/texel-real-heights-plan.md` names
+them and where to fetch them). The fit to RD is by agreement, which the command reports and stops below 90 % on:
+`texel.map` land 99.3 % of the tiles the sheets reach, sea 97.9 %; the Hoge Berg's tile is 14.5 m. Known gaps (tiles README,
+"Surveyed heights"): 121 land tiles keep the generator's heights (64 in the north-west corner, where AHN has no sheet, and
+57 with no data); land below the sea is cut at 0; a tile's mean loses the peaks; and the map is in proportion (a tile 150 m,
+drawn 29.44 m), so its hills are about five times steeper than the real ones. A map with heights has no share code.
+Next: the sea dike's foot from the data; Texel's kind map again from TOP10NL by the command below (the land use half is built).
+
+**The four Wadden islands, from TOP10NL and AHN4 (2026-12-21, built; not looked at by Pascal yet).** `art/map/tiles/vlieland.map`
+(3 740 tiles), `terschelling.map` (6 617), `ameland.map` (4 686) and `schiermonnikoog.map` (3 797), 150 m a tile, each with `height`
+lines (1 910, 4 172, 2 691, 2 092). The kinds are made by `atrium-cli tiles landuse --box <RD box> --data <folder> --out <file>
+[--fetch]` from TOP10NL's `terrein_vlak` and `waterdeel_vlak` (PDOK, CC-BY; one kind a tile by the largest share; the map's second line
+says where it lies on the Dutch grid), the heights by `tiles heights` as for Texel, which now reads that line. Agreement with AHN
+(land with data / sea agreeing): Vlieland 98.9 / 99.6 %, Terschelling 99.1 / 97.9 %, Ameland 100.0 / 95.8 %, Schiermonnikoog 99.5 /
+97.5 %; a picture of each seen (the whole island, tilt 50; Vlieland's takes 10 s in all). Sources, boxes, sheets and the two
+commands to remake a map: `docs/wadden-islands-plan.md`. Built after: a sea tile whose data lies under 1 m is a drying flat and
+agrees (the Wadden flats were measured at low tide), and `tiles heights --at`. Known gaps (tiles README, "The Wadden islands"):
+no salt marsh (the kwelders are pasture and get a sea dike), no dikes, ditches, roads or villages, the tidal flats are sea, the dunes'
+heights are tile means (Terschelling's highest 25.4 m), sandbanks are not drawn. Not tried: the app's window on these maps (pictures
+only), a bench scenario, a number for an edit's cost (Terschelling is 6 617 tiles against Texel's 9 557, 6 s load).
+
 ## Start maps of the rock coasts (2026-12-20, built)
 
 Pascal started a 70 by 70 start map and asked how to get the other cliffs ("does standaard stuff how can we get other

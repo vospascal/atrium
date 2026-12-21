@@ -1388,7 +1388,6 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
 
 ## Decisions that look wrong and are right
 
-- **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
 - **Surveyed heights: a number on a tile is read, not computed** (`height` lines, `TileMap::heights`,
   `layout/lifts.rs`; `atrium-cli tiles heights`; 2026-12-20, Pascal: "as large and as true as possible" for Texel).
   `art/map/tiles/texel.map` (150 m a tile) and `texel-75m.map` carry the island's real ground height per tile from
@@ -1436,6 +1435,49 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   The check over the real sheets is `the_texel_map_agrees_with_the_real_sheets` in `cli/src/tiles/heights.rs`, which runs
   when `ATRIUM_AHN_FOLDER` names the folder of the sheets and is skipped otherwise.
   `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
+- **The Wadden islands: the kind map is made from TOP10NL's land use by a command, and the heights fit it by its header**
+  (`atrium-cli tiles landuse`, `cli/src/tiles/landuse.rs` and `vector.rs`; `art/map/tiles/{vlieland,terschelling,ameland,
+  schiermonnikoog}.map`, 150 m a tile; 2026-12-21, Pascal: "can we also do vlieland and terschelling and ameland and
+  schiermonnikoog"; the plan and the sources are in `docs/wadden-islands-plan.md`). `texel.map` was read off a picture by a
+  script that is lost; these are made by a command that stays, from the Kadaster's TOP10NL (CC-BY 4.0, PDOK's OGC API: the
+  polygons of `terrein_vlak` and `waterdeel_vlak` in RD, fetched with `--fetch` into a scratch folder), then given heights by
+  `tiles heights` from AHN4. What was decided, and what each cost to learn:
+  1. **A tile is the kind with the largest share of its cells, counted by kind and not by data class.** The polygons are
+     painted on a raster of 10 m cells (water over ground, even-odd, `vector.rs`), each cell goes to the layout's own
+     hexagon (`Place::at`), and the class table (`landuse.rs`, `Class`) maps `duin` and `zand` both to sand, `heide` to heath,
+     `bos`, `populieren` and `griend` to wood, `grasland`, `dodenakker`, `braakliggend` and `bebouwd gebied` to pasture,
+     `akkerland` to crop, the orchards and nurseries to orchard, `zee`, `droogvallend` and no polygon at all to sea, `meer, plas`
+     and `waterloop` to lake. Beach and dune are one count, so a thin island with sea on both sides is not cut by a
+     sea share that beats each of its parts. `overig`, railway, jetties and rock revetments say nothing about the ground and are
+     not counted; a tile of only those is pasture (a village street).
+  2. **The sea is what no polygon covers, and it is cleaned to one water.** Of the land only the largest piece stays; a piece of
+     100 tiles or more besides it (another island, the mainland) is not written at all, a smaller one (a sandbank) is sea;
+     sea that no edge of the data reaches is a lake; tiles farther than 5 from land are not written. The first
+     Ameland box lay on the mainland (islands' positions guessed from longitude were several km off), and the first Vlieland box
+     ended where the land went on (the Vliehors's sand runs to RD y = 579 865, 1.1 km past its edge): the test over the committed maps
+     (`each_island_is_one_land_in_one_sea_with_no_hole...`) finds a land tile with a missing neighbour, and the command prints
+     `# land lies in RD ...` and the pieces it left out with where they are, so a wrong box shows in text.
+  3. **The map carries its frame, and `tiles heights` reads it** (the second line, `# Row 0 column 0 is at RD <east>,<north>`; `--at`
+     says it by hand). The shift search that fitted Texel settled 1.3 km off on Schiermonnikoog, a long thin island whose land
+     agrees with the data along its whole length at many shifts: land 95 % and sea 80 %, and no heights written. With
+     the frame given the agreement is 99.5 % of the land, and the search is kept only for a map read off a picture.
+  4. **A sea tile whose data lies under high water is a drying flat, and agrees** (`FLATS_UNDER_NAP`, 1 m, in `heights.rs`
+     `judge`). AHN measured the Wadden flats at low tide and TOP10NL calls them sea (`droogvallend`), and the model's sea is at
+     high water: Ameland's sea agreed 88.9 % and Schiermonnikoog's 81.7 %, under the 90 % stop, with 211 and 305 sea tiles with
+     data far from land. 131 and 263 of those are flats (mean under 1 m NAP); the 80 and 42 left are the sandbanks and the
+     neighbouring islands' ends. The rule can only raise a count, so Texel's numbers (counted before it, 99.3 % and 97.9 %) are
+     not lower; they were not counted again, the sheets being gone. The flats stay sea, and their heights are not used.
+  5. **Known gaps.** No salt marsh: TOP10NL has no marsh class, the kwelders are `grasland`, and a grass tile at the sea gets the
+     layout's sea dike (193 pasture tiles of Terschelling, 138 of Ameland, 127 of Schiermonnikoog and 27 of Vlieland touch the sea);
+     no dikes, ditches, canals, roads or villages (a line of 2 to 8 m is never the largest share of a tile of 150 m, and there
+     is no village kind: a village is pasture); `waterloop` polygons wide enough to win a tile are lakes, not canals; the
+     tidal flats are sea; the heights of the dunes are the tile's mean (Vlieland's highest is 37.1 m, Terschelling's 25.4 m,
+     Ameland's 17.8 m, Schiermonnikoog's 11.7 m) and land below the sea is cut at 0, as for Texel; the sandbanks and the
+     neighbouring islands' ends are not drawn; the map is in proportion, so hills are about five times too steep.
+  The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
+  folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 740 (Vlieland), 6 617 (Terschelling),
+  4 686 (Ameland) and 3 797 (Schiermonnikoog), all under Texel's 9 557.
+- **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
   grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
   dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
   five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
@@ -3860,6 +3902,9 @@ pools); they do not yet.
   sea is not drawn (cut at 0); a tile's mean loses the peaks (24.7 m is 21.5 m at 75 m a tile); a map drawn in proportion
   has its hills about five times too steep; a map with heights has no share code; and a coast a tile off the true one
   (the picture's) is kept as drawn: the heights there are those of the tile's own hexagon.
+- The Wadden islands (the entry "The Wadden islands: the kind map is made from TOP10NL's land use" under "Decisions that look wrong and are
+  right"): no salt marsh, dikes, ditches, roads or villages; the tidal flats are sea; sandbanks are not drawn; the dunes' heights are
+  tile means.
   an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
   paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
   rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where

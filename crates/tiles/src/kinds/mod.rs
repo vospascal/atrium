@@ -173,6 +173,11 @@ impl TileKind {
         matches!(rules(self).role, Role::OpenWater(bed) if bed.sea)
     }
 
+    /// The two letters the text form of a map writes the kind as (`pa` for pasture, `se` for the sea).
+    pub fn code(self) -> &'static str {
+        rules(self).code
+    }
+
     /// The kind written as `code` in the text form of a map.
     pub(crate) fn from_code(code: &str) -> Option<TileKind> {
         TileKind::ALL
