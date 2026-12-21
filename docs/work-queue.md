@@ -417,7 +417,7 @@ them and where to fetch them). The fit to RD is by agreement, which the command 
 "Surveyed heights"): 121 land tiles keep the generator's heights (64 in the north-west corner, where AHN has no sheet, and
 57 with no data); land below the sea is cut at 0; a tile's mean loses the peaks; and the map is in proportion (a tile 150 m,
 drawn 29.44 m), so its hills are about five times steeper than the real ones. A map with heights has no share code.
-Next: the sea dike's foot from the data; Texel's kind map again from TOP10NL by the command below (the land use half is built).
+Next: the sea dike's foot from the data. (Texel's kind map was made again by the command below, and is told of in the paragraph after the Wadden islands.)
 
 **The four Wadden islands, from TOP10NL and AHN4 (2026-12-21, built; not looked at by Pascal yet).** `art/map/tiles/vlieland.map`
 (3 739 tiles), `terschelling.map` (6 616), `ameland.map` (4 685) and `schiermonnikoog.map` (3 792), 150 m a tile, each with `height`
@@ -434,6 +434,16 @@ Vlieland's sand tiles 1 543 to 1 042, marsh 0 to 152; the four maps rebuilt, the
 no dikes, ditches, roads or villages (LGN has the buildings and roads; there is no village kind), the tidal flats are sea, the dunes'
 heights are tile means (Terschelling's highest 25.4 m), sandbanks are not drawn. Not tried: the app's window on these maps (pictures
 only), a bench scenario, a number for an edit's cost (Terschelling is 6 617 tiles against Texel's 9 557, 6 s load).
+
+**Texel and three small islands by the same command (2026-12-21; Pascal: "you can do those as well"; Pascal has not seen them in the window).**
+`texel.map` and `texel-75m.map` are made again from TOP10NL and LGN2025 (box `98000,546000,132000,582000`, 7 842 land tiles at 150 m and
+30 917 at 75 m, agreement with AHN 99.6 / 99.1 % and 99.5 / 97.1 %, every land tile has a number but 28 and 154; the real-sheet test passes,
+the Hoge Berg tile is 12 to 16 m): the old ones were read off a picture and are in git (`79f32897`). What the old Texel had that the new one
+has not: its 213 dike tiles and 98 canals (the layout makes the sea dike where grass meets the sea; a canal narrower than a tile is not in
+the data), 132 damp tiles and the raised `+` marks (the heights are real now), and 1 443 sand tiles (now 313: the dunes are LGN's low
+dune vegetation, pasture, as on Google's map). New: salt marsh (175 tiles), and every land tile is in an AHN sheet (the old map's north-west corner was not). `griend.map` (122 tiles), `rottumeroog.map` (237) and `rottumerplaat.map` (1 019), all 75 m a tile, are kinds only: AHN has no sheet of
+them (the store answers 403 for AHN3 to 6), so their heights are the generator's and the map has no `height` lines. Not done: the
+Zuiderduintjes (86 tiles at 75 m, under 100, so sea), Texel's villages and roads.
 
 ## Start maps of the rock coasts (2026-12-20, built)
 

@@ -1,0 +1,29 @@
+# Rottumeroog: one tile is 75 m. Made by `atrium-cli tiles landuse` from TOP10NL (Kadaster, CC-BY 4.0) and LGN (CC BY 4.0 Wageningen Environmental Research), box 232000,612000,241000,623000 (RD).
+# Row 0 column 0 is at RD 232825,618453. Villages and roads are pasture: there is no kind for them.
+.. .. .. .. .. .. .. .. .. .. se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+ .. .. .. .. .. .. .. se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+.. .. .. .. .. .. se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+ .. .. .. .. .. se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+.. .. .. .. .. se se se se se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+ .. .. .. .. se se se se se se se se sa sa se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+.. .. .. .. se se se se se se sa se se se sa sa se se se se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+ .. .. .. se se se se se sa sa se se se se se sa sa sa se se se se se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. .. .. ..
+.. .. .. se se se se se sa se se pa pa sa sa sa la la sa sa sa se se se se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. .. .. ..
+ .. .. se se se se se sa sa sa sa pa pa ma pa pa sa sa sa sa sa sa sa ma se se se se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. .. .. ..
+.. .. se se se se se sa sa se sa sa sa pa ma ma pa pa sa sa sa sa sa ma ma ma ma ma ma se se se se se se se se se se se se se se se se se .. .. .. .. .. .. .. ..
+ .. se se se se se sa sa se se sa sa pa pa pa ma ma ma ma sa ma ma sa ma ma ma ma ma ma ma sa sa sa sa se se se se se se se se se se se se se .. .. .. .. .. .. ..
+.. .. se se se se se sa se se se sa sa pa pa pa pa ma ma ma ma ma ma ma ma ma ma ma ma ma ma pa sa sa sa sa sa sa se se se se se se se se se se se .. .. .. .. ..
+ .. se se se se se sa se se se se sa sa pa pa pa pa pa ma ma ma ma ma ma ma ma ma ma ma ma ma ma sa sa sa sa sa sa sa se se se se se se se se se se se .. .. .. ..
+.. se se se se se sa se se se se se sa sa sa sa ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma sa sa sa sa sa sa se se se se se se se se se .. .. ..
+ se se se se se sa se se se se se se se se se sa sa ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma ma sa sa sa sa sa sa sa se se se se se se se se .. .. ..
+.. se se se se se se se se se se se se se se se se se sa ma ma ma ma se se ma ma ma ma ma ma ma ma ma ma sa se se se sa se sa sa sa sa se se se se se se se .. ..
+ .. se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se ma se se se se se se se se se se sa sa sa sa se se se se se se .. ..
+.. .. se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se sa sa sa sa se se se se se ..
+ .. .. se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se sa sa sa sa se se se se se ..
+.. .. .. se se se se se se .. .. .. .. se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se sa sa se se se se se
+ .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se se sa se se se se se
+.. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se .. .. .. .. .. se se se se se se se se se se se se se se
+ .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se se se se se se se ..
+.. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se se se se se se ..
+ .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se se se .. ..
+.. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. .. se se se se se se .. ..

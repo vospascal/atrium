@@ -813,7 +813,15 @@ mod tests {
     }
 
     /// The four maps in `art/map/tiles/`, as the command and `tiles heights` made them.
-    const ISLANDS: [&str; 4] = ["vlieland", "terschelling", "ameland", "schiermonnikoog"];
+    const ISLANDS: [&str; 5] = [
+        "vlieland",
+        "terschelling",
+        "ameland",
+        "schiermonnikoog",
+        "texel",
+    ];
+    /// Islands the AHN has no sheet of: kinds only, no `height` lines (75 m a tile).
+    const SMALL_ISLANDS: [&str; 3] = ["griend", "rottumeroog", "rottumerplaat"];
 
     fn island(name: &str) -> (String, HashMap<Place, TileKind>) {
         let path = format!(
@@ -885,6 +893,35 @@ mod tests {
                     "{name}: {kind:?} alone in the sea at {place:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_small_islands_are_one_land_in_one_sea_with_no_hole_and_have_no_heights() {
+        for name in SMALL_ISLANDS {
+            let (text, tiles) = island(name);
+            let land: HashSet<Place> = tiles
+                .iter()
+                .filter(|(_, kind)| !kind.is_water())
+                .map(|(place, _)| *place)
+                .collect();
+            let sea: HashSet<Place> = tiles
+                .iter()
+                .filter(|(_, kind)| kind.is_sea())
+                .map(|(place, _)| *place)
+                .collect();
+            assert!(land.len() > 100, "{name}: {} land tiles", land.len());
+            assert_eq!(pieces(&land).len(), 1, "{name}: one piece of land");
+            assert_eq!(pieces(&sea).len(), 1, "{name}: one water of sea");
+            for place in &land {
+                for next in neighbours(*place) {
+                    assert!(tiles.contains_key(&next), "{name}: a hole beside {place:?}");
+                }
+            }
+            assert!(
+                !text.lines().any(|line| line.starts_with("height ")),
+                "{name}: the AHN has no sheet of it, so a height line is made up"
+            );
         }
     }
 }

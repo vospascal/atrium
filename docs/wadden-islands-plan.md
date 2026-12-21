@@ -107,6 +107,12 @@ Rerunning both on the fetched data gives the committed files byte for byte (chec
 3. `tiles heights` agreement (90 % or more on land and on sea) and the height table.
 4. One picture per island.
 
+## Texel and the small islands (added the same day)
+
+Texel: `--box 98000,546000,132000,582000`, 12 AHN sheets, at 150 m and at 75 m (`--tile-metres 75`; `tiles heights` too).
+Griend `--box 140000,581000,151000,591000`, Rottumeroog `232000,612000,241000,623000`, Rottumerplaat `222500,612000,232500,623000`, all at 75 m
+and without heights: AHN has no sheet of them (the store answers 403). The Rottums are two maps because one map keeps one land.
+
 ## Not in this task (known gaps, said again in the README)
 
 Villages and roads (no kind; a village is pasture or whatever the data's other polygons around it say), ditches and

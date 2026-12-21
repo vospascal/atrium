@@ -1438,7 +1438,7 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
   (`atrium-cli tiles landuse`, `cli/src/tiles/landuse.rs` and `vector.rs`; `art/map/tiles/{vlieland,terschelling,ameland,
   schiermonnikoog}.map`, 150 m a tile; 2026-12-21, Pascal: "can we also do vlieland and terschelling and ameland and
   schiermonnikoog"; the plan and the sources are in `docs/wadden-islands-plan.md`). `texel.map` was read off a picture by a
-  script that is lost; these are made by a command that stays, from the Kadaster's TOP10NL (CC-BY 4.0, PDOK's OGC API: the
+  script that is lost (made again the same day by this command: decision 7); these are made by a command that stays, from the Kadaster's TOP10NL (CC-BY 4.0, PDOK's OGC API: the
   polygons of `terrein_vlak` and `waterdeel_vlak` in RD, fetched with `--fetch` into a scratch folder) and Wageningen's LGN
   (CC BY 4.0, `--lgn LGN2025.tif`, decision 6), then given heights by `tiles heights` from AHN4. What was decided, and what each
   cost to learn:
@@ -1472,7 +1472,6 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      tidal flats are sea; the heights of the dunes are the tile's mean (Vlieland's highest is 37.1 m, Terschelling's 25.4 m,
      Ameland's 17.8 m, Schiermonnikoog's 11.7 m) and land below the sea is cut at 0, as for Texel; the sandbanks and the
      neighbouring islands' ends are not drawn; the map is in proportion, so hills are about five times too steep.
-  The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
   6. **LGN tells the dunes and the salt marsh apart, and only that** (`landuse.rs`, `refined`; Pascal 2026-12-21: "the sand and green
      part is a bit different" from Google's map, and TOP10NL has no salt marsh and only one `duin` class). The national grid of land use
      (`lgn.rs` reads `LGN2025.tif`, 56 000 x 65 000 pixels of 5 m, 375 MB LZW-packed: only the 512-pixel tiles a lookup reaches
@@ -1489,11 +1488,20 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      so the unpacking was checked on the national file itself before anything was built on it. The licence text of the download
      (`licentie.txt`, CC BY 4.0) is the one that counts: lgn.nl's page says CC-BY-SA, and the 4TU record CC BY.
   folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 739 (Vlieland), 6 616 (Terschelling),
+  7. **Texel again, and three islands without heights** (same day, Pascal: "you can do those as well"). `texel.map` and `texel-75m.map`
+     are replaced by the command's (the old ones are in git, `79f32897`, and had 213 dike and 98 canal tiles, 132 damp and the raised
+     marks, none of which the data gives: the layout draws the sea dike where grass meets the sea, and a canal under a tile wide is not
+     a polygon); its sand is 313 tiles and not 1 443 because LGN calls Texel's dunes low dune vegetation, as Google's map shows them green.
+     `griend.map`, `rottumeroog.map` and `rottumerplaat.map` (75 m a tile, 122, 237 and 1 019 tiles) have no height lines: the AHN store has
+     no sheet of them (403 for AHN3 to 6), and a map without heights is moved
+     to its corner and takes the generator's. The Rottums are two islands because one map keeps one land: a piece of under 100 tiles besides
+     the island (the Zuiderduintjes, 86 at 75 m) is sea, and one of 100 or more is not written.
+  The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
   4 685 (Ameland) and 3 792 (Schiermonnikoog), all under Texel's 9 557.
 - **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
-  grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
   `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
   dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
+  grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
   five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
   to two smaller lobes, 40 to 75 % of it, their middles out on its edge, each turned up to 40 degrees from it.
   One ellipse a drift read as regular stripes; with the lobes the outlines are irregular (Pascal: "keep the
@@ -3905,12 +3913,6 @@ pools); they do not yet.
 
 ## Known gaps
 
-- Slate (round 1 of the Cornish coast, 2026-12-19). The wall and the slope are one tone and one turf: the rock's
-  zones (dark at the water, orange lichen on the ledges, pale grey crags higher up, `docs/coast-look-references.md`
-  section 7) are the look round's, and so are the outcrops through the turf of the slope that the sketches show,
-  the thrift, sea campion, heather and gorse, and the turf's winter brown. The wall is the published 12 m at every
-  height of cliff, where photographs show it a quarter to a half of the cliff's whole height: half of plain slate's
-  24 m, but an eighth of a 100 m headland. A sheltered coast's lower wall (the figures give none) is not told from
 - Surveyed heights (the entry of that name under "Decisions that look wrong and are right"). The north-west corner of Texel
   (64 land tiles, x 110 000 to 115 000 north of y = 575 000) is in no AHN sheet and has the generator's heights; land below the
   sea is not drawn (cut at 0); a tile's mean loses the peaks (24.7 m is 21.5 m at 75 m a tile); a map drawn in proportion
@@ -3925,6 +3927,12 @@ pools); they do not yet.
   chalk, heath and marsh meet, the scarp leans 1.06 within 3 m of the point (`AT_A_JUNCTION`).
 
 - Chalk (rounds 1 and 2 of the chalk coast, 2026-12-19). The cliff is a plain face: no ledges stepping down to the
+- Slate (round 1 of the Cornish coast, 2026-12-19). The wall and the slope are one tone and one turf: the rock's
+  zones (dark at the water, orange lichen on the ledges, pale grey crags higher up, `docs/coast-look-references.md`
+  section 7) are the look round's, and so are the outcrops through the turf of the slope that the sketches show,
+  the thrift, sea campion, heather and gorse, and the turf's winter brown. The wall is the published 12 m at every
+  height of cliff, where photographs show it a quarter to a half of the cliff's whole height: half of plain slate's
+  24 m, but an eighth of a 100 m headland. A sheltered coast's lower wall (the figures give none) is not told from
   shingle (the ledges sketch), fallen blocks only as the heaps at its foot (`height/blocks.rs`), no notch and no overhang; the platform is the bed's slope only, with
   none of its channels (0.4 to 1 m deep), weed zones or boulder arcs. The map app paints the face, its soil band, its
   splash zone and a shingle foot itself (map app README, "The face"), the foot as wide as the shore's plan makes it
