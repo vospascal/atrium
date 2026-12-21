@@ -433,7 +433,7 @@ Vlieland's sand tiles 1 543 to 1 042, marsh 0 to 152; the four maps rebuilt, the
 "The Wadden islands", decision 6; Pascal saw Terschelling in the window, the others only as counts). Known gaps (tiles README, "The Wadden islands"):
 no dikes, ditches, roads or villages (LGN has the buildings and roads; there is no village kind), the tidal flats are sea, the dunes'
 heights are tile means (Terschelling's highest 25.4 m), sandbanks are not drawn. Not tried: the app's window on these maps (pictures
-only), a bench scenario, a number for an edit's cost (Terschelling is 6 617 tiles against Texel's 9 557, 6 s load).
+only), a bench scenario, a number for an edit's cost (Terschelling is 6 616 tiles against Texel's 9 557, 6 s load).
 
 **Texel and three small islands by the same command (2026-12-21; Pascal: "you can do those as well"; Pascal has not seen them in the window).**
 `texel.map` and `texel-75m.map` are made again from TOP10NL and LGN2025 (box `98000,546000,132000,582000`, 7 842 land tiles at 150 m and
