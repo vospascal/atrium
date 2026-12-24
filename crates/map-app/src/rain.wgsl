@@ -22,10 +22,12 @@ const RAIN_NEAREST: f32 = 0.6;
 // widths in pixels and how much of a streak is seen. By eye.
 const RAIN_WIDTH: f32 = 1.7;
 const RAIN_WALK_SEEN: f32 = 0.65;
-const RAIN_VEIL_SEEN: f32 = 0.5;
+const RAIN_VEIL_SEEN: f32 = 0.7;
+// a stroke of the veil is this much wider than a streak of a walk
+const RAIN_VEIL_WIDER: f32 = 1.2;
 // from above: a stroke's length and how far it runs down the screen in one go, pixels; how often it does, a
 // second; how high over the water level the strokes are, metres for each metre of the depth looked at
-const RAIN_VEIL_LENGTH: f32 = 17.0;
+const RAIN_VEIL_LENGTH: f32 = 22.0;
 const RAIN_VEIL_RUN: f32 = 70.0;
 const RAIN_VEIL_RATE: f32 = 1.7;
 const RAIN_VEIL_HEIGHT: f32 = 0.04;
@@ -124,7 +126,7 @@ fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) insta
         return streak;
     }
     let side = normalize(cross(tail - head, point - eye));
-    streak.clip = project(point + side * (corner.x * 0.5 * RAIN_WIDTH * depth / view.plants.x));
+    streak.clip = project(point + side * (corner.x * 0.5 * RAIN_WIDTH * select(RAIN_VEIL_WIDER, 1.0, walking) * depth / view.plants.x));
     streak.place = corner;
     streak.seen = seen;
     return streak;
