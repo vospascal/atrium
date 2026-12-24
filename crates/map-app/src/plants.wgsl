@@ -220,6 +220,29 @@ const PASTURE_STRAY_FLOWERS: f32 = 0.006;
 const PASTURE_FAR_HEAD_FROM: f32 = 0.35;
 const PASTURE_FAR_HEAD_WIDER: f32 = 1.5;
 const PASTURE_WORN_GRASS: f32 = 0.25;
+// slate's cliff turf (`CLIFF_TURF`): a blade of grass up to this many times the grazed height; a flower of a drift, its
+// height in metres, on this share of the places in the middle of one; a gorse bush draws its tufts in from this many
+// times its radius, this much wider than a grass tuft, on this share of them a flower
+const CLIFF_SWARD_TALLEST: f32 = 2.8;
+const CLIFF_BLADE_SHADE: f32 = 0.18;
+const CLIFF_IN_FLOWER: f32 = 0.85;
+// thrift and campion grow in cushions and red fescue in tussocks: one in each cell of a lattice this many metres across, on
+// this share of the places off a drift, this wide at most, its blades drawn in from this many times its radius, a
+// fescue's tussock this tall; a flower's head this much wider than a meadow's, standing for a cluster
+const CUSHION_SPACING: f32 = 0.75;
+const CUSHION_SHARE: f32 = 0.45;
+const CUSHION_WIDEST: f32 = 0.7;
+const CUSHION_GATHER: f32 = 1.5;
+const FESCUE_TALL: f32 = 0.24;
+// over the tallest cushion or flower (`LING_TALL` and its spread)
+const CLIFF_TALLEST: f32 = 0.4;
+const CLIFF_HEAD_WIDER: f32 = 2.2;
+const THRIFT_TALL: f32 = 0.16;
+const CAMPION_TALL: f32 = 0.13;
+const LING_TALL: f32 = 0.28;
+const GORSE_GATHER: f32 = 1.5;
+const GORSE_WIDTH: f32 = 2.2;
+const GORSE_BLOOM: f32 = 0.3;
 const SPIKED_TUSSOCKS: f32 = 0.55;
 const SPIKE_STEMS: f32 = 0.12;
 const SPIKE_TALLER: f32 = 1.3;
@@ -629,6 +652,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let tulip = form == TULIP;
     let salt_meadow = form == SALT_MEADOW;
     let pasture = form == PASTURE;
+    let cliff = form == CLIFF_TURF;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -683,6 +707,39 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             return made;
         }
     }
+    var place_on_cliff = CliffPlace(0.0, 0.0, 0.0, 0.0, 0.0);
+    var gorse = vec4<f32>(0.0, 0.0, 9.0, 0.0);
+    if (cliff) {
+        gorse = cliff_gorse(foot.xy);
+        // nothing here is taller than the turf's cushions but gorse: where those are too small to see, no more is asked
+        if (gorse.z >= GORSE_GATHER && CLIFF_TALLEST * scale < view.plants.z) {
+            return made;
+        }
+        if (slate_crag(foot.xy, length(vec2<f32>(up_east, up_north))) > 0.5) {
+            return made;
+        }
+        if (gorse.z < GORSE_GATHER) {
+            // drawn in to the bush, on the ground as it slopes there
+            let radius = mix(GORSE_LEAST, GORSE_MOST, 0.5);
+            let shift = -gorse.xy * gorse.z * radius * (1.0 - 1.0 / GORSE_GATHER);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+            gorse.z = gorse.z / GORSE_GATHER;
+        }
+        place_on_cliff = cliff_place(foot.xy);
+        let cushioned = max(place_on_cliff.thrift, place_on_cliff.campion) > 0.15;
+        bush = bush_at(foot.xy, 1.0, CUSHION_SPACING, select(CUSHION_SHARE, 1.0, cushioned),
+            CUSHION_WIDEST * CUSHION_GATHER, 1953u);
+        if (bush.size > 0.0 && gorse.z >= 1.0) {
+            let shift = -bush.out * bush.far * 0.5 * CUSHION_WIDEST * bush.size * (CUSHION_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
+    let cushion = cliff && bush.size > 0.0 && gorse.z >= 1.0;
+    let in_gorse = cliff && gorse.z < 1.0;
+    // the drift that is most here, and which: 0 thrift, 1 sea campion, 2 heather
+    let drift = max(place_on_cliff.thrift, max(place_on_cliff.campion, place_on_cliff.heather));
+    let drifted = select(select(2.0, 1.0, place_on_cliff.campion >= place_on_cliff.heather), 0.0,
+        place_on_cliff.thrift >= max(place_on_cliff.campion, place_on_cliff.heather));
     let heather = heath && bush.size > 0.0;
     // a stem of cotton grass with its white head: in a tussock that holds them up, or alone in a hollow
     let cotton = bog
@@ -749,7 +806,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
     let in_bloom = select(grown.z, PASTURE_STRAY_FLOWERS
         + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x, pasture);
-    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog) || cotton;
+    let cliff_bloom = cliff && unit(first) < select(CLIFF_IN_FLOWER * drift, GORSE_BLOOM, in_gorse);
+    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog) || cotton || cliff_bloom;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
@@ -806,6 +864,21 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             height = whole * PASTURE_HEIGHT * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
         }
     }
+    if (cliff) {
+        if (in_gorse) {
+            height = GORSE_HEIGHT * (0.65 + 0.35 * unit(second)) * (0.35 + 0.65 * sqrt(1.0 - gorse.z * gorse.z));
+        } else if (cushion) {
+            // a dome: tallest in the middle
+            let dome = 0.45 + 0.55 * sqrt(1.0 - bush.far * bush.far);
+            let kind_tall = select(select(select(LING_TALL, CAMPION_TALL, drifted > 0.5), THRIFT_TALL, drifted < 0.5),
+                FESCUE_TALL, drift < 0.15);
+            height = kind_tall * (0.75 + 0.5 * unit(second)) * dome;
+        } else if (flower) {
+            height = select(select(LING_TALL, CAMPION_TALL, drifted > 0.5), THRIFT_TALL, drifted < 0.5) * (0.7 + 0.6 * unit(second));
+        } else {
+            height = grown.y * mix(0.8, CLIFF_SWARD_TALLEST, unit(second) * unit(second));
+        }
+    }
     if (rush) {
         // shorter towards the tussock's edge, as the stems there lean out
         height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
@@ -813,7 +886,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (height * scale < view.plants.z) {
         return made;
     }
-    let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft);
+    let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft) * select(1.0, GORSE_WIDTH, in_gorse)
+        * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -864,6 +938,12 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             // a stiff stem leans out little
             lean = lean * REED_LEAN + bush.out * BLADE_LEAN_MIDDLE * bush.far;
         }
+    }
+    if (cushion) {
+        lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
+    }
+    if (in_gorse) {
+        lean = lean * REED_LEAN + gorse.xy * mix(0.1, 0.7, gorse.z);
     }
     if (pasture_tuft) {
         lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
@@ -925,6 +1005,19 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // lilac is a spike of flowers up its stem, the others a head on theirs
         head = vec4<f32>(select(own, pasture_flower(bloom) * (1.0 + 2.0 * shade), flower), select(EVEN_BLADE, select(1.0, 3.0, bloom > 1.5 && !far), flower));
     }
+    if (cliff) {
+        tint = cliff_tint(foot.xy, place_on_cliff, colour, 1.0 / scale);
+        own = colour * tint * (1.0 + (unit(plant_hash(fourth + 11u)) - 0.5) * 2.0 * CLIFF_BLADE_SHADE);
+        let bloom_colour = select(select(LING_COLOUR, CAMPION_COLOUR, drifted > 0.5), THRIFT_HEAD, drifted < 0.5);
+        if (in_gorse) {
+            own = GORSE_DEEP * (1.0 + 2.5 * shade);
+        }
+        // heather's spike up its stem, thrift's and campion's heads on theirs
+        head = vec4<f32>(
+            select(own, select(bloom_colour, GORSE_GOLD, in_gorse) * (1.0 + 2.0 * shade), flower),
+            select(EVEN_BLADE, select(1.0, 3.0, !in_gorse && drifted > 1.5 && !far), flower),
+        );
+    }
     if (cotton) {
         own = MOOR_GREEN * (1.0 + shade);
         head = vec4<f32>(COTTON_WHITE, 1.0);
@@ -958,7 +1051,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
     // (a pasture's grass has no mounds: grazed, its patches are its ground's)
     var mound = vec4<f32>(0.0, 0.0, 1.0, 0.0);
-    if (!pasture) {
+    if (!pasture && !cliff) {
         mound = mound_at(foot.xy);
     }
     var surface = mound.xyz;
@@ -966,6 +1059,13 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // lit as its bush's dome faces, so a bush or a tussock shades as one round mass
         let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
         surface = normalize(vec3<f32>(bush.out * bush.far * select(TUFT_RELIEF, BUSH_RELIEF, heather), rise));
+    }
+    if (cushion) {
+        surface = normalize(vec3<f32>(bush.out * bush.far * TUFT_RELIEF, sqrt(max(1.0 - bush.far * bush.far, 0.0))));
+    }
+    if (in_gorse) {
+        let rise = sqrt(max(1.0 - gorse.z * gorse.z, 0.0));
+        surface = normalize(vec3<f32>(gorse.xy * gorse.z * BUSH_RELIEF, rise));
     }
     if (wheat || tulip) {
         // a field of wheat, and a bed of tulips, is level at its top, lit as the ground under it is, with no mounds
@@ -999,7 +1099,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         | select(0u, IS_STUBBLE, stubble)
         | select(0u, IS_FLOWER, flower)
         | select(0u, IS_TULIP, tulip)
-        | select(0u, IS_PASTURE, pasture)
+        // (a cliff's flowers are drawn as a pasture's are: a head from afar, heather's spike)
+        | select(0u, IS_PASTURE, pasture || cliff)
         | (u32(leaf_up * 65535.0) << 16u);
     made.size = vec2<f32>(height, width);
     made.lean = lean;

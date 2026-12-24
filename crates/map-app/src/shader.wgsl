@@ -314,6 +314,159 @@ fn pasture_tint(world: vec2<f32>, place: PasturePlace, own: vec3<f32>, footprint
     return tint;
 }
 
+// Slate's cliff-top turf (the `CLIFF_TURF` form of the plants), by eye from the sketches of the Cornish coast
+// (`docs/sketches/cornwall-*-wide.png`): short grazed grass that is mottled dry and deep, cushions of thrift and sea
+// campion and mats of heather in drifts, gorse in low wind-cut bushes, and bare crags through it. Its ground and what
+// grows on it ask the same functions, so a drift's tint is under its flowers and nothing grows on a crag.
+// The turf against the drawing's fill (113, 109, 72): the sketches' turf measured 123..149, 121..141, 72..92.
+const CLIFF_TONE: vec3<f32> = vec3<f32>(1.29, 1.28, 1.27);
+const CLIFF_DRY: f32 = 7.0;
+const CLIFF_DRY_TINT: vec3<f32> = vec3<f32>(1.14, 1.06, 0.95);
+const CLIFF_DEEP_TINT: vec3<f32> = vec3<f32>(0.84, 0.90, 0.82);
+const CLIFF_GRAIN: f32 = 0.3;
+// tussocky mottles in the turf, this size and this much either way, and a drift's flower heads in clusters
+const CLIFF_CLUMP: f32 = 1.3;
+const CLIFF_CLUMP_TONE: f32 = 0.1;
+const CLIFF_HEADS: f32 = 0.55;
+// thrift's heads are a brighter pink than the drift's blush
+const THRIFT_HEAD: vec3<f32> = vec3<f32>(0.96, 0.66, 0.76);
+const CLIFF_GRAIN_TONE: f32 = 0.11;
+// Thrift (pink, cushions), sea campion (white) and heather (mauve) each in drifts, one drift at most in a cell this many
+// metres across, on this share of the cells, of thrift on this share of them, of campion on this, else of heather; how
+// much of the ground takes their colour from far.
+const DRIFT_CELL: f32 = 8.0;
+const DRIFT_SHARE: f32 = 0.75;
+const DRIFT_OF_THRIFT: f32 = 0.45;
+const DRIFT_OF_CAMPION: f32 = 0.2;
+const THRIFT_COLOUR: vec3<f32> = vec3<f32>(0.80, 0.56, 0.62);
+const CAMPION_COLOUR: vec3<f32> = vec3<f32>(0.92, 0.90, 0.82);
+const LING_COLOUR: vec3<f32> = vec3<f32>(0.56, 0.40, 0.50);
+const CLIFF_BLUSH: f32 = 0.42;
+// Gorse (*Ulex europaeus*, on a sea cliff cut low by the wind, about 1 m): a clump of up to three bushes in a cell this
+// many metres across, on this share of the cells, each of this radius in metres.
+const GORSE_CELL: f32 = 24.0;
+const GORSE_SHARE: f32 = 0.4;
+const GORSE_LEAST: f32 = 0.9;
+const GORSE_MOST: f32 = 1.9;
+const GORSE_DEEP: vec3<f32> = vec3<f32>(0.25, 0.31, 0.16);
+const GORSE_GOLD: vec3<f32> = vec3<f32>(0.76, 0.62, 0.14);
+const GORSE_FLECK: f32 = 0.35;
+// Crags and slabs of bare slate through the turf: patches longer across the beds' strike than along it, thicker the
+// steeper the slope (from the turf's own 45 degrees at the wall), this big in metres.
+const CRAG_LONG: f32 = 15.0;
+const CRAG_ACROSS: f32 = 6.0;
+const CRAG_FLAT: f32 = 0.76;
+const CRAG_STEEP: f32 = 0.62;
+
+struct CliffPlace {
+    dry: f32,
+    deep: f32,
+    thrift: f32,
+    campion: f32,
+    heather: f32,
+}
+
+// What is at `world`: how dry or deep the turf is, and how far in a drift, an ellipse with a ragged edge in a share of the
+// cells of a turned lattice.
+fn cliff_place(world: vec2<f32>) -> CliffPlace {
+    // dry where a noise is high and deep where it is low
+    let moisture = pasture_noise(world / CLIFF_DRY, 1831u);
+    var place = CliffPlace(smoothstep(0.55, 0.8, moisture), smoothstep(0.55, 0.78, 1.0 - moisture), 0.0, 0.0, 0.0);
+    let at = vec2<f32>(0.88 * world.x - 0.47 * world.y, 0.47 * world.x + 0.88 * world.y) / DRIFT_CELL;
+    let cell = vec2<i32>(floor(at));
+    if (moss_hash(cell, 1851u) >= DRIFT_SHARE) {
+        return place;
+    }
+    let radius = mix(0.25, 0.45, moss_hash(cell, 1852u));
+    let middle = radius + (1.0 - 2.0 * radius) * vec2<f32>(moss_hash(cell, 1853u), moss_hash(cell, 1854u));
+    let turn = 6.2831853 * moss_hash(cell, 1855u);
+    let out = fract(at) - middle;
+    let long_way = dot(out, vec2<f32>(cos(turn), sin(turn)));
+    let short_way = dot(out, vec2<f32>(-sin(turn), cos(turn))) * 1.8;
+    let far = length(vec2<f32>(long_way, short_way)) / radius;
+    // the ragged edge moves it by less than this
+    if (far > 1.2) {
+        return place;
+    }
+    let in_it = 1.0 - smoothstep(0.45, 1.0, far + 0.7 * (pasture_noise(world / 1.3, 1856u) - 0.2));
+    let kind = moss_hash(cell, 1857u);
+    if (kind < DRIFT_OF_THRIFT) {
+        place.thrift = in_it;
+    } else if (kind < DRIFT_OF_THRIFT + DRIFT_OF_CAMPION) {
+        place.campion = in_it;
+    } else {
+        place.heather = in_it;
+    }
+    return place;
+}
+
+// The nearest gorse bush to `world`: in xy the way out from its middle, z how far out as a share of its radius (2 where
+// none is near), w its own number.
+fn cliff_gorse(world: vec2<f32>) -> vec4<f32> {
+    let cell = vec2<i32>(floor(world / GORSE_CELL));
+    var best = vec4<f32>(0.0, 0.0, 9.0, 0.0);
+    if (moss_hash(cell, 1881u) >= GORSE_SHARE) {
+        return best;
+    }
+    let clump = (vec2<f32>(cell) + 0.25 + 0.5 * vec2<f32>(moss_hash(cell, 1882u), moss_hash(cell, 1883u))) * GORSE_CELL;
+    for (var bush = 0u; bush < 3u; bush++) {
+        let salt = 1890u + 5u * bush;
+        let middle = clump + (vec2<f32>(moss_hash(cell, salt), moss_hash(cell, salt + 1u)) - 0.5) * 6.0;
+        let radius = mix(GORSE_LEAST, GORSE_MOST, moss_hash(cell, salt + 2u));
+        let out = world - middle;
+        let distance = length(out);
+        let far = distance / radius + 0.3 * (pasture_noise(world / 0.7, salt + 3u) - 0.5);
+        if (far < best.z) {
+            best = vec4<f32>(out / max(distance, 0.001), far, moss_hash(cell, salt + 4u));
+        }
+    }
+    return best;
+}
+
+// What the turf's colour, `own`, is multiplied by at `world`, which is `place`, where a pixel is `footprint` metres
+// across.
+fn cliff_tint(world: vec2<f32>, place: CliffPlace, own: vec3<f32>, footprint: f32) -> vec3<f32> {
+    var tint = CLIFF_TONE;
+    tint = tint * mix(vec3<f32>(1.0), CLIFF_DRY_TINT, place.dry * detail_seen(CLIFF_DRY, footprint));
+    tint = tint * mix(vec3<f32>(1.0), CLIFF_DEEP_TINT, place.deep * detail_seen(CLIFF_DRY, footprint));
+    // a drift's colour where its flowers are too small to see, less where they are
+    let blush = CLIFF_BLUSH * mix(1.0, 0.35, detail_seen(0.1, footprint));
+    tint = mix(tint, THRIFT_COLOUR / own, place.thrift * blush);
+    tint = mix(tint, CAMPION_COLOUR / own, place.campion * blush * 0.7);
+    tint = mix(tint, LING_COLOUR / own, place.heather * blush * 1.3);
+    let clumps_seen = detail_seen(CLIFF_CLUMP, footprint);
+    if (clumps_seen > 0.0) {
+        tint = tint * (1.0 + (pasture_noise(world / CLIFF_CLUMP, 1913u) - 0.5) * 2.0 * CLIFF_CLUMP_TONE * clumps_seen);
+    }
+    // the drifts' heads in clusters, the pale specks of the sketches
+    let heads_seen = detail_seen(CLIFF_HEADS, footprint) * step(0.001, place.thrift + place.campion);
+    if (heads_seen > 0.0) {
+        let heads = smoothstep(0.62, 0.78, pasture_noise(world / CLIFF_HEADS, 1917u)) * heads_seen * 0.6;
+        tint = mix(tint, (THRIFT_COLOUR * 1.15) / own, heads * place.thrift);
+        tint = mix(tint, CAMPION_COLOUR / own, heads * place.campion);
+    }
+    let grain_seen = detail_seen(CLIFF_GRAIN, footprint);
+    if (grain_seen > 0.0) {
+        tint = tint * (1.0 + (pasture_noise(world / CLIFF_GRAIN, 1911u) - 0.5) * 2.0 * CLIFF_GRAIN_TONE * grain_seen);
+    }
+    return tint;
+}
+
+// How much of the ground at `world`, whose slope is `slope`, is a crag of bare slate, 0 or 1 but for a soft edge.
+fn slate_crag(world: vec2<f32>, slope: f32) -> f32 {
+    // turned to lie along the sketches' beds, and drawn out
+    let turned = vec2<f32>(0.78 * world.x + 0.62 * world.y, -0.62 * world.x + 0.78 * world.y);
+    let at = turned / vec2<f32>(CRAG_LONG, CRAG_ACROSS);
+    let start = mix(CRAG_FLAT, CRAG_STEEP, smoothstep(0.15, 0.9, slope));
+    let broad = 0.72 * pasture_noise(at, 1921u);
+    // the broken edge adds less than 0.28: most ground has no crag near
+    if (broad + 0.28 < start) {
+        return 0.0;
+    }
+    let shape = broad + 0.28 * pasture_noise(turned / 2.0 + 7.0, 1922u);
+    return smoothstep(start, start + 0.025, shape);
+}
+
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.
 fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;

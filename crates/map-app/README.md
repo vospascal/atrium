@@ -598,10 +598,9 @@ Round 1 of the Cornish coast (the sketches `docs/sketches/cornwall-tin-coast-wid
 slope of 45 degrees over it. The app needed one row and nothing else:
 
 - **Slate is a row of the palette and of the plants**, the palette from `TileKind::ALL`, its ground the duller
-  olive-brown `#716d48` of photographs of the cliff tops, and in `plants::ROWS` the same low turf as chalk's, 6 cm
-  with 4 in 100 tufts in flower (a cliff top's maritime grassland is short and grazed). No new form: its thrift,
-  heather and gorse are a later round's. Its bare rock (`#6f5f52`) and where nothing grows come as chalk's do, from
-  the kind's `Bare` (`TileKind::bare_from`, 1.25 for slate). The plants shader's two tables grew by the row.
+  olive-brown `#716d48` of photographs of the cliff tops. Its turf, crags and slabs are "The sketches' slate" below.
+  Its bare rock (`#6f5f52`) and where nothing grows come as chalk's do, from the kind's `Bare` (`TileKind::bare_from`,
+  1.25 for slate).
 - **The scenarios** `slate-bluff-tiles` (plain slate at a ragged shore, pasture and heath behind) and
   `slate-headland-tiles` (a ridge three tiles wide raised from plain slate at its neck, forking at its tip) are new.
   No approved picture of another scenario changed.
@@ -638,9 +637,7 @@ the whole frame): `slate-bluff-tiles` 3.2 to 3.3 ms before, 3.6 after; `slate-he
 `chalk-cliff-tiles` 3.5 to 3.7 and 3.6 to 3.7. A slate wall costs what a chalk face does; chalk does not pay for the
 lichen's patches.
 
-Not built: the outcrops and crags through the slope's turf the sketches and photographs show (the generator's slope is
-smooth turf to 1.25); the slate's cleavage (the beds only); zawns, stacks and reefs; the orange lichen keyed to ledge
-tops rather than to height; heather, gorse and thrift.
+Not built: zawns, stacks and reefs; the orange lichen keyed to ledge tops rather than to height.
 
 **The wall's toe is the wall** (2026-12-20). Where the sea meets the wall the edge was teeth as high as the wall: a
 triangle of the mesh is one rock, its first corner's, and the sea's samples beside a wall with no foot had none, so
@@ -653,6 +650,26 @@ the place on the map, and on a wall a place is metres of height, so the water's 
 the mesh's triangles. The rock debug view shows the face the sea covers at high tide in slate blue, apart from the
 white of the face above it. Left: the brow's edge of the bare rock under the turf steps with the samples, and a
 bigger sea's swash does not climb the wall.
+
+#### The sketches' slate (2026-12-24)
+
+After `docs/sketches/cornwall-*-wide.png` and their measured colours (turf 123 to 149, 121 to 141, 72 to 92; rock
+median about 124, 116, 100 with crevices about 75 and faces about 170):
+
+- **The turf is its own form** (`plants::Form::CliffTurf`): short blades, red fescue and flowers in cushions
+  (`CUSHION_*`), drifts of thrift, sea campion and heather, gorse about 1 m high (`plants::GORSE_HEIGHT`). The drifts,
+  bushes and crags are functions of the world's metres in `shader.wgsl` (`cliff_place`, `cliff_gorse`, `slate_crag`)
+  that the ground and the plants both ask, as pasture's are, so a bush's colour is under its shoots and nothing grows on
+  a crag. They show from as far as a tuft is too small as the ground's colour (`cliff_tint`).
+- **The ground's colour is chosen by hue, not by a mark on the mesh.** The varyings are near their limit, and the rock
+  byte already says slate; the drawing's fill and its shades keep their hue, a path's earth does not.
+- **Crags** through the turf and on the slope, more the steeper, are painted as the wall is, lit on one edge and shaded
+  on the other. **Slabs** (`slate_slabs`, colours in `water.look`, the rest constants by eye) break the face into tilted
+  blocks with crevices and orange lichen.
+- All of it is by eye against the sketches but the heights. Chalk and every other kind are untouched.
+- Scenario: `slate-turf-close-tiles`.
+- Left: the drawing's contour lines and their labels cross the turf (the sketches have none), the sea's foam rings
+  and the creek's mud are the water's, the sketches' rounded knolls are the generator's heights.
 
 ### Trees that stand (2026-12-10)
 

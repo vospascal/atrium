@@ -427,12 +427,12 @@ chalk_shingle_light = 0.86 0.84 0.78
 # median of the crags and boulders measured at Gurnard's Head, Pentire and the Crowns (#afa68d, #9c8a6c, #a79e95,
 # #a29082: #a59784, P section 7).
 # range: 0 to 1
-slate_face = 0.65 0.59 0.52
+slate_face = 0.62 0.57 0.48
 
 # Slate low on its wall, over the splash zone: the rock's own dark brown-grey (the dark hornfels and slate, P section
 # 7), so that half way up a wall of 12 m it is the Rumps' brown-grey walls (#6f5f52, P).
 # range: 0 to 1
-slate_lower = 0.31 0.28 0.26
+slate_lower = 0.43 0.41 0.37
 
 # How high over the water the slate's own dark has gone over into its pale crust, in metres: the pale grey is the
 # crags high on the slope (P section 7), so a 12 m wall is darker than half way to it at its top.
@@ -451,25 +451,25 @@ slate_soil = 0.29 0.24 0.18
 # A bed of harder sandstone or siltstone in the slate, standing out paler along the steep bedding ("pale buff-weathering
 # slates", F section 2).
 # range: 0 to 1
-slate_bed = 0.55 0.52 0.47
+slate_bed = 0.56 0.52 0.45
 
 # How much of a bed's colour the slate takes where it covers the pixel.
 # range: 0 to 1
-slate_bed_strength = 0.35
+slate_bed_strength = 0.25
 
 # The black of the wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in
 # sun at the Crowns, P section 7).
 # range: 0 to 1
-slate_splash_dark = 0.20 0.19 0.18
+slate_splash_dark = 0.23 0.23 0.23
 
 # The orange lichen over the black, on the ledges' tops (#6f5b3d to #7a633e as medians at the Crowns, P section 7).
 # range: 0 to 1
-slate_splash_lichen = 0.46 0.37 0.24
+slate_splash_lichen = 0.50 0.40 0.22
 
 # How much of the band over the black the orange lichen covers, in patches, the dark rock between: from above they
 # read as orange flecks on dark rock (P section 7). By eye.
 # range: 0 to 1
-slate_lichen_patches = 0.45
+slate_lichen_patches = 0.4
 
 # How much of the shingle is light cobbles of the rock.
 # range: 0 to 0.5

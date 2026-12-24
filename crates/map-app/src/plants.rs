@@ -124,6 +124,11 @@ pub const PASTURE_DAISY_HEIGHT: f64 = 0.13;
 /// And its cuckoo flowers, which stand close together as a low bush of lilac (0.3 to 0.5 m in Heukels' Flora).
 pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
 
+/// How tall a cliff top's gorse stands, in metres: *Ulex europaeus* grows to 2 m or more, cut down to about 1 m by the
+/// sea wind (by eye). It does not count towards how far a block of slate is asked (`tallest_of`): with it, four times
+/// the tufts were made in a far view, and from there the ground paints the bushes.
+pub const GORSE_HEIGHT: f64 = 1.1;
+
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
 fn tallest_of(growth: Growth) -> f64 {
     if ROWS[growth.row].3 == Form::Pasture {
@@ -161,10 +166,10 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // harebell in it (Natural England, lowland calcareous grassland); the share of flowers by eye. None grows
     // where the chalk is too steep for turf (`TileKind::bare_from`, in `land.rs`).
     (TileKind::Chalk, 0.06, 0.04, Form::Grass),
-    // slate's cliff-top turf, for now the same low turf as chalk's: the maritime grassland of a cliff top is short
-    // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
-    // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
-    (TileKind::Slate, 0.06, 0.04, Form::Grass),
+    // slate's cliff-top turf: the maritime grassland of a cliff top is short and grazed (H7's mat is 2 to 3 cm,
+    // `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion, heather and gorse are the shader's, in
+    // their own drifts. None grows where the slate is too steep for turf (`bare_from`).
+    (TileKind::Slate, 0.06, 0.0, Form::CliffTurf),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -214,6 +219,11 @@ pub enum Form {
     /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
     /// hardly any grass.
     Pasture = 9,
+    /// Slate's cliff-top turf (the sketches of the Cornish coast, `docs/sketches/cornwall-*-wide.png`): short grazed
+    /// grass, cushions of thrift and sea campion and mats of heather in drifts, low gorse, and no tuft on a crag of
+    /// bare slate. The drifts, bushes and crags are functions of the world's metres in `shader.wgsl`, asked by the
+    /// ground too.
+    CliffTurf = 10,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is

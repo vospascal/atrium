@@ -1,0 +1,13 @@
+shows:  Slate's cliff-top turf seen near on real tiles: short grazed grass with thrift, sea campion and heather in drifts, low gorse and crags of bare slate, above the wall into the sea
+scene:  tiles
+seed:   1
+map:
+  sl sl sl sl
+   sl sl sl sl
+  sl sl sl sl
+   se se se se
+camera: view=50,-30,70 tilt=55 turn=0
+wind:   4,225
+hour:   14
+times:  0
+sketch: docs/sketches/cornwall-headland-wide.png crop=0.2,0.2,0.6,0.6
