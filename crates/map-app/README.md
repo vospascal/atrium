@@ -707,8 +707,6 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
     top): anything that runs on at one spacing does. Small blocks read as rubble.
   - **The facet's contrast and the turf's hang are held down by `a_face_of_rock_has_no_posts_or_planks_standing_in_it`**:
     on side walls seen nearly edge on, long turf tongues and strong facets stand as upright stripes.
-  - **Three of them to choose from**, `slate_variant` in `water.look` (1 closest to the sketches, 2 lighter and
-    calmer, 3 more cracks and contrast): settings of one stone, the two not chosen go with the look key.
 - **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
   `slate_splash_dark` 0.42 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
   with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
@@ -3308,6 +3306,62 @@ hummock 139, 125, 75, the damp margin 153, 144, 83), with sedge tussocks and her
 - **Known gaps.** The water does not mirror the alders, which is most of what makes the sketch's water read as
   water. The roots, the trunks and the round shadow discs are the trees'. A fern is a broader, greener tuft, not
   a frond. A path crosses the water as dry earth; a real one would be a bank or planks.
+
+## The wind over the land (2026-12-24)
+
+The crops, the small plants and the trees move in the map's wind (`wind.rs`). Nothing moves in a calm
+(`--wind 0`). Looked at with `windy-wheat-close-tiles`, `windy-wheat-wide-tiles` and `windy-wood-edge-tiles`. The gust
+field and a tree's sway are in `wind.wgsl`, which the map's shaders and the pass that casts the trees' shadows are
+both built with.
+
+- **One gust field** (`gust_in` in `wind.wgsl`, `gust_at` and `wind_at` in `shader.wgsl`): the wind at a place is 0.55 to 1.5 times the wind at
+  10 m, in gusts that travel downwind at 0.8 of it. They are fronts, longer across the wind (130 m) than along it
+  (24 m), bent, going evenly from light to dark, their shape changing on the way. The sizes, the lull and the peak
+  are by eye; the
+  speed follows Finnigan's convection velocity of about 1.8 times the wind at the canopy's top (1979; Dupont and
+  others 2010 find 1.5), with the wind at the top of wheat taken as 0.45 of the 10 m wind. They are carried by the
+  distance the air has gone (`wind::Travel`, in `View::wind.w`), so a changed speed does not move them.
+- **Waves over a stand** (honami, `wave_at`): Py, de Langre and Moulia (J. Fluid Mech. 568, 2006) measured wheat
+  0.68 m tall swinging at 2.0 to 3.0 Hz, the canopy waving at about that rate in any wind, waves 1 to 4 canopy
+  heights long, longer in more wind (1.4 m and 3.1 m/s in one record). Here: 0.85 m wheat at 2.2 Hz, waves of
+  `h * (1 + 0.6 U_top / (f h))`, held to 1 to 4 heights. A wave is stronger in a gust;
+  from 10 m/s the trains break into shorter patches and the crests are bent less (by eye).
+- **A bent ear is paler** (`wheat_light`), so gusts and waves are bands of light, and the ground of a crop carries
+  the same from where no stem is drawn (`grown_and_built`). By eye. A gust is as much lighter as `gust_shade` says:
+  the lull is darker by at most 0.6 of what the gust is lighter, and in little wind the whole of it is weak, full
+  from 9 m/s. Grass, meadow and damp land carry the same gusts at a sixth of it (`grass_light`), on the ground and
+  on each tuft.
+- **How far a plant gives** is by eye: a share of its height, grass the most of a light stem (`wind_lean` in
+  `plants.wgsl`), wheat deeper (to 0.7), flowers and reeds as grass, rush, cliff turf and marram less than half,
+  tulips a quarter, heather hardly. A short cut stem and straw on the ground hardly or not at all.
+- **Trees** bend about the foot of their trunk (`tree_sway` in `wind.wgsl`), at `8 / height` Hz and conifers at
+  `6 / height`: read off the open-grown broadleaves and the conifers of the data synthesis "The motion of trees in
+  the wind" (Biogeosciences preprint bg-2020-427, figure 2: about 0.8 Hz at 10 m, 0.25 Hz at 30 m). When they move
+  is the Beaufort scale's land descriptions: leaves and twigs in constant motion at 3.4 to 5.4 m/s, small branches
+  to 7.9, small trees swaying to 10.7, large branches to 13.8, whole trees from 13.9. How far is by eye: the top
+  to 13 % of the height (small trees more), and the limbs besides, each after the next, to 11 % of the crown's radius
+  (`LIMB_REACH`, a smooth field over the crown, so nothing tears); leaves flutter harder in a strong wind. A conifer gives 0.4 of a broadleaf, the Lombardy poplar bends at its top
+  (`Shape::curve`), a willow's strands are carried downwind and swing. At the wood's edge of `windy-wood-edge-tiles` (17.45 pixels a
+  metre at 960x640) the edge of whole crowns goes to and fro 0.3 pixels (0.02 m) at 4 m/s, 8 to 16 (0.4 to 0.9 m)
+  at 10 and 18 to 30 (1.1 to 1.7 m) at 18.
+- **The sun's shadows sway with their crowns** (`vs_shadow`): the shadow's crown is moved as far as the tree
+  shader moves the crown's middle. The pass is told the wind and the time (`PassPlan::in_wind`); a landmark's
+  caster has a growth of -1 and stands still.
+
+### Decisions that look wrong and are right
+
+- The waves' length is from the wind at 10 m and not from the gust at the place: a length that changes under a
+  travelling gust makes the pattern swim.
+- A wave too small to see is not asked (`wheat_light`); the gusts stay.
+- The front of a gust is bent by two sines and not by noise: every lookup of noise there is paid at each pixel of a
+  field (four of them cost 0.2 ms more).
+
+### Known gaps
+
+- The shadow drawn under a tree when there is no sun's pass, and the soft shade on the ground under a crown, stand
+  still. A sun's shadow takes its crown's sway but not its limbs' own moving, and the trunk's shadow stands.
+- A gust that changes the wind's direction is not made: a new direction turns the pattern about the map's corner,
+  and a new speed changes the waves' length, so the small waves (not the gusts) jump.
 
 ## Day and night (2026-12-11)
 

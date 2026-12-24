@@ -62,8 +62,8 @@ struct View {
     // pixel is when a detail of one metre is still drawn in full, and when none of it is; the
     // second is always the larger
     detail: vec4<f32>,
-    // for what the wind moves on land: its speed in m/s and the way it goes, east and north;
-    // nothing while the world stands still (the clock is `water.x`)
+    // for what the wind moves on land: its speed in m/s, the way it goes, east and north, and how far its air has
+    // gone in metres (`wind::Travel`); nothing while the world stands still (the clock is `water.x`)
     wind: vec4<f32>,
     // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour
     weather: vec4<f32>,
@@ -102,6 +102,109 @@ fn vertex_screen(vertex: ScreenVertex) -> Fragment {
 // The steps, and every case of them, are settled and tested where the two numbers are made.
 fn detail_seen(metres: f32, footprint: f32) -> f32 {
     return 1.0 - smoothstep(metres * view.detail.x, metres * view.detail.y, footprint);
+}
+
+// ---- the wind over the land ----
+// The gust field and a tree's sway are in `wind.wgsl`, which the pass that casts the trees' shadows reads too.
+
+fn gust_at(world: vec2<f32>) -> f32 {
+    return gust_in(view.wind, world);
+}
+
+// The wind at `world` now, in m/s: nothing in a calm.
+fn wind_at(world: vec2<f32>) -> f32 {
+    return blows(view.wind.x, gust_at(world));
+}
+
+// A plant that waves swings at its own rate and the swings travel downwind as waves over its stand (honami, Py,
+// de Langre and Moulia 2006): from wave to wave is this far for plants `height` metres tall that swing
+// `frequency` times a second, one to four heights, longer in a stronger wind. The wind among the tops is about
+// `TOPS_WIND` of the wind at 10 m.
+const TOPS_WIND: f32 = 0.45;
+
+fn wave_length(height: f32, frequency: f32) -> f32 {
+    let reduced = TOPS_WIND * view.wind.x / (frequency * height);
+    return height * clamp(1.0 + 0.6 * reduced, 1.0, 4.0);
+}
+
+// Where in its swing a plant at `world` is, -1 to 1: one wave after another, their crests bent and uneven.
+fn wave_at(world: vec2<f32>, height: f32, frequency: f32, own: f32) -> f32 {
+    let way = view.wind.yz;
+    let long = wave_length(height, frequency);
+    let along = dot(world, way) - long * frequency * view.water.x;
+    let across = dot(world, vec2<f32>(-way.y, way.x));
+    let bent = crop_noise(vec2<f32>(along / (2.3 * long), across / (2.6 * long)) + 13.0);
+    // and they come in trains, strong here and hardly there
+    let train = crop_noise(vec2<f32>(along / (4.5 * long), across / (3.0 * long)) + 47.0);
+    // in a strong wind the trains break into shorter patches, or the crests stand in ranks, and the crests are bent
+    // less: their waves are longer there and a bend of the same share makes worms of them
+    let broken = smoothstep(10.0, 18.0, view.wind.x);
+    return sin(6.2831853 * fract(along / long + (0.55 - 0.25 * broken) * bent + own)) * smoothstep(-0.55 + 0.35 * broken, 0.45 + 0.15 * broken, train);
+}
+
+// Ripe wheat (0.85 m, swinging `WHEAT_SWING` times a second: Py and others measured 2.0 to 3.0 Hz on 0.68 m
+// wheat, and a taller stem swings slower): how far its ears are bent over, as a share of its height, from none in
+// still air and hardly any in a light breeze to `WHEAT_BENT` in a gale (by eye), more at a wave's crest.
+const WHEAT_HEIGHT: f32 = 0.85;
+const WHEAT_SWING: f32 = 2.2;
+const WHEAT_BENT: f32 = 0.7;
+const WHEAT_WAVE: f32 = 0.45;
+
+fn wheat_bend(speed: f32, wave: f32) -> f32 {
+    return WHEAT_BENT * smoothstep(1.5, 17.0, speed) * (1.0 + WHEAT_WAVE * wave);
+}
+
+// What a field of wheat's colour is multiplied by at `world` for how its ears are bent: a bent ear shows its paler
+// side, so gusts and waves are seen as bands of light going over the field (by eye). About the field's own colour
+// in the mean at any wind, and exactly that in still air. A wave too small to see is left out.
+const WHEAT_SHEEN: f32 = 0.45;
+// Of that, how much the gusts give by themselves: broad and much of it reads as the shadows of clouds, so most of
+// a gust is seen by its waves, which are stronger in it (by eye): `WHEAT_GUST_SHEEN` of bend more in a gust's
+// heart, from `GUST_WIND.y` m/s on. In a light breeze less: at the default wind a field seen from far is all but
+// even.
+const WHEAT_GUST_SHEEN: f32 = 0.36;
+const GUST_WIND: vec2<f32> = vec2<f32>(3.0, 9.0);
+// A lull is darker by this share of what a gust is lighter.
+const LULL_SHADE: f32 = 0.6;
+
+// A gust seen from far: -`LULL_SHADE` in a lull to 1 in its heart, and nothing in a calm.
+fn gust_shade(gust: f32) -> f32 {
+    let signed = 2.0 * gust - 1.0;
+    return max(signed, LULL_SHADE * signed) * mix(0.3, 1.0, smoothstep(GUST_WIND.x, GUST_WIND.y, view.wind.x));
+}
+
+fn wheat_light(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let speed = view.wind.x;
+    if (speed <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    // (asked only where it is seen: it costs as much as the gust does)
+    let seen = detail_seen(wave_length(WHEAT_HEIGHT, WHEAT_SWING), footprint);
+    var wave = 0.0;
+    if (seen > 0.0) {
+        wave = seen * wave_at(world, WHEAT_HEIGHT, WHEAT_SWING, 0.0);
+    }
+    let gust = gust_at(world);
+    let here = speed * mix(GUST_LULL, GUST_PEAK, gust);
+    let swell = wheat_bend(here, wave * (0.6 + 0.6 * gust)) - wheat_bend(here, 0.0);
+    let paler = WHEAT_GUST_SHEEN * gust_shade(gust) + swell;
+    return 1.0 + WHEAT_SHEEN * paler * vec3<f32>(0.75, 0.85, 1.0);
+}
+
+// What grass and meadow is multiplied by at `world` for the same gusts, far fainter than wheat, so that the wind
+// does not stop at a field of wheat's edge (by eye: `GRASS_SHEEN` of bend more in a gust's heart). Not
+// in a light wind, where nothing of it is to be seen on short grass: from `GRASS_WIND.x` to `GRASS_WIND.y` m/s on.
+const GRASS_SHEEN: f32 = 0.06;
+const GRASS_WIND: vec2<f32> = vec2<f32>(4.5, 9.0);
+
+fn grass_light(world: vec2<f32>) -> vec3<f32> {
+    let speed = view.wind.x;
+    let shown = smoothstep(GRASS_WIND.x, GRASS_WIND.y, speed);
+    if (shown <= 0.0) {
+        return vec3<f32>(1.0);
+    }
+    let paler = gust_shade(gust_at(world));
+    return 1.0 + GRASS_SHEEN * shown * paler * vec3<f32>(0.75, 0.85, 1.0);
 }
 
 // The way across the beds of a bulb field (east, north, of length 1) from the field's direction: so many of
@@ -942,23 +1045,6 @@ const SWATHE_TONE: f32 = 0.045;
 const DRILL_PASS: f32 = 3.0;
 const COMBINE_PASS: f32 = 9.0;
 const PASS_TONE: f32 = 0.025;
-
-fn crop_hash(cell: vec2<i32>) -> f32 {
-    var value = (bitcast<u32>(cell.x) * 1597334677u) ^ (bitcast<u32>(cell.y) * 3812015801u);
-    value = value * 2654435769u;
-    value = value ^ (value >> 15u);
-    return f32(value >> 8u) / 16777216.0;
-}
-
-// smooth noise from -1 to 1
-fn crop_noise(at: vec2<f32>) -> f32 {
-    let cell = vec2<i32>(floor(at));
-    let within = fract(at);
-    let eased = within * within * (3.0 - 2.0 * within);
-    let south = mix(crop_hash(cell), crop_hash(cell + vec2<i32>(1, 0)), eased.x);
-    let north = mix(crop_hash(cell + vec2<i32>(0, 1)), crop_hash(cell + vec2<i32>(1, 1)), eased.x);
-    return 2.0 * mix(south, north, eased.y) - 1.0;
-}
 
 // the streaks and passes along the rows at `world`, about 1; `long` is the rows' way, `footprint` a pixel's metres
 fn crop_streaks(world: vec2<f32>, long: vec2<f32>, footprint: f32, harvested: bool) -> f32 {

@@ -54,11 +54,15 @@ const OWN_SHADE: f32 = 0.07;
 const PATCH: f32 = 0.7;
 const PATCH_LEAN: f32 = 0.3;
 const OWN_LEAN: f32 = 0.15;
-// the wind: a wind of this many m/s lays the grass as far over as it goes (a share of its height),
-// and the gusts are waves this long that go with the wind at its speed
+// how a plant takes the wind (`wind_at`): a wind of `WIND_FOR_FULL_LEAN` m/s lays grass over as far as it goes, a
+// share of its height; a swaying blade is this much more and less over, as a share of that, at its own rate and in
+// waves over its stand (`wave_at`); each plant's swing is this much of a turn before or after its neighbours'. How
+// much of the grass's lean a stiffer plant takes and how fast each swings, in swings a second, is by eye
+// (the README, "The wind over the land").
 const WIND_FOR_FULL_LEAN: f32 = 25.0;
 const MOST_WIND_LEAN: f32 = 0.5;
-const GUST_LENGTH: f32 = 14.0;
+const GRASS_WAVE: f32 = 0.55;
+const OWN_PHASE: f32 = 0.18;
 // no tuft is on the sequence's own place, which has rows the eye finds: each is off it by up to this
 // share of the room it has (the distance between the tufts when it is the last one drawn)
 const OFF_ITS_PLACE: f32 = 1.0;
@@ -776,6 +780,41 @@ fn is_a(form: u32, wanted: u32) -> bool {
     return has(1u << wanted) && form == wanted;
 }
 
+// How far the wind lays a tuft of `form` at `foot` over now, downwind, as a share of its height; `own` 0 to 1 is
+// its own place in the swing.
+fn wind_lean(foot: vec2<f32>, form: u32, height: f32, own: f32, wheat: bool, stubble: bool) -> f32 {
+    let speed = wind_at(foot);
+    if (wheat) {
+        let wave = wave_at(foot, WHEAT_HEIGHT, WHEAT_SWING, (own - 0.5) * OWN_PHASE);
+        // a cut stem, short and stiff, hardly moves
+        return wheat_bend(speed, wave) * select(1.0, 0.08, stubble);
+    }
+    // how much of grass's lean it takes, and how often it swings
+    var takes = 1.0;
+    var rate = 1.6;
+    if (is_a(form, WILDFLOWER)) {
+        takes = 1.2;
+        rate = 1.3;
+    } else if (is_a(form, REED)) {
+        takes = 0.9;
+        rate = 1.0;
+    } else if (is_a(form, TULIP)) {
+        takes = 0.25;
+        rate = 2.8;
+    } else if (is_a(form, HEATHER)) {
+        takes = 0.15;
+        rate = 3.0;
+    } else if (is_a(form, MARRAM)) {
+        takes = 0.45;
+        rate = 1.8;
+    } else if (is_a(form, RUSHY) || is_a(form, CLIFF_TURF)) {
+        takes = 0.4;
+        rate = 2.2;
+    }
+    let wave = wave_at(foot, max(height, 0.2), rate, (own - 0.5) * 2.0 * OWN_PHASE);
+    return takes * MOST_WIND_LEAN * min(speed / WIND_FOR_FULL_LEAN, 1.0) * (0.75 + GRASS_WAVE * wave);
+}
+
 // tuft `tuft` of the chunk, `far` if it is to be one triangle
 fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // not seen until it is known to be
@@ -1272,13 +1311,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         * (1.0 - select(DIKE_SLIMMER * steep, 0.0, flower))
         * select(1.0, MEADOW_BLADE_WIDTH, wild && !flower)
         * select(1.0, SWARD_WIDTH, sward);
-    // which way its tip is from over its foot: its patch's way, its own, and the wind's
-    let wind_speed = view.wind.x;
-    let wind_way = view.wind.yz;
-    let gust = 0.5 + 0.5 * sin(6.2831853 * (dot(foot.xy, wind_way) - wind_speed * view.water.x) / GUST_LENGTH + 6.2831853 * unit(patch_seed));
+    // which way its tip is from over its foot: its patch's way, its own, and then the wind's
     var lean = vec2<f32>(cos(patch_turn), sin(patch_turn)) * PATCH_LEAN * unit(plant_hash(patch_seed + 1u))
-        + (vec2<f32>(unit(third), unit(fourth)) - 0.5) * 2.0 * OWN_LEAN
-        + wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
+        + (vec2<f32>(unit(third), unit(fourth)) - 0.5) * 2.0 * OWN_LEAN;
     if (flower) {
         lean = lean * 0.5;
     } else if (wild) {
@@ -1286,27 +1321,18 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         lean = lean + (vec2<f32>(unit(fifth), unit(sixth)) - 0.5) * 2.0 * MEADOW_LOOSE;
     }
     if (reed) {
-        // a stiff stem: its patch and its own lean much less, the wind as much
-        lean = (lean - wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust)) * REED_LEAN
-            + wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust)
-            + bush.out * bush.far * REED_FAN;
+        // a stiff stem: its patch and its own lean much less
+        lean = lean * REED_LEAN + bush.out * bush.far * REED_FAN;
         if (flower) {
             // an old plume nods over its own way, the stem bending most near its top
             let nod_turn = unit(plant_hash(fourth + 3u)) * 6.2831853;
             lean = lean + vec2<f32>(cos(nod_turn), sin(nod_turn)) * PLUME_NOD;
         }
     }
-    if (tulip) {
-        // a fleshy stem: its patch and its own lean much less, the wind as much
-        let wind_lean = wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
-        lean = (lean - wind_lean) * REED_LEAN + wind_lean;
-    }
-    if (wheat) {
-        // stiff stems: their patch and their own lean much less, the wind as much
-        let wind_lean = wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
-        lean = (lean - wind_lean) * REED_LEAN + wind_lean;
+    if (tulip || wheat) {
+        // stiff stems: their patch and their own lean much less
+        lean = lean * REED_LEAN;
         if (stubble) {
-            // a short cut stem hardly moves in the wind
             lean = lean * REED_LEAN;
         }
     }
@@ -1346,11 +1372,17 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // the sward hangs down the slope it grows on
         lean = lean - dike_gradient / max(length(dike_gradient), 0.0001) * steep * DIKE_LIE;
     }
+    // the wind, after all the plant's own shape, which it adds to; straw lying on the ground does not move
+    if (view.wind.x > 0.0 && !in_windrow) {
+        lean = lean + view.wind.yz * wind_lean(foot.xy, form, height, unit(sixth), wheat, stubble);
+    }
     // a crop field's margin has far more flowers than a meadow, and its own
     let margin = !wheat && grown.z > 0.75 * MARGIN_FLOWERS;
     var head = vec4<f32>(select(head_colour(unit(fourth)), margin_colour(unit(fourth)), margin), select(0.0, 1.0, flower));
 
     var tint = vec3<f32>(1.0);
+    // what a standing wheat stem and the ground under it are multiplied by for the wind (`wheat_light`)
+    var paler = vec3<f32>(1.0);
     // (a dike's grass has the pasture's colour, row 0)
     var colour = select(ROW_COLOURS[row], ROW_COLOURS[0], dike);
     if (reed) {
@@ -1447,6 +1479,13 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         if (stubble) {
             own = STUBBLE_STRAW * streaks * (1.0 + shade);
             head = vec4<f32>(own, 0.0);
+        } else {
+            // bent over in the wind it shows its paler side, as the ground under it does
+            paler = wheat_light(foot.xy, 1.0 / scale);
+            own = own * paler;
+            if (!poppy) {
+                head = vec4<f32>(head.rgb * paler, head.w);
+            }
         }
     }
     if (tulip) {
@@ -1567,7 +1606,14 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (wheat) {
         // (a crop's own ground, streaked as the ground's shader streaks it, is what it goes to)
-        tint = select(CROP_GROUND, STUBBLE_GROUND, stubble) * crop_streaks(foot.xy, long, 1.0 / scale, stubble);
+        tint = select(CROP_GROUND, STUBBLE_GROUND, stubble) * crop_streaks(foot.xy, long, 1.0 / scale, stubble) * paler;
+    }
+    // the wind's gusts over grass and meadow, on each tuft as on the ground under it
+    if (pasture || damp_tuft || meadow != 0u) {
+        let gusts = grass_light(foot.xy);
+        own = own * gusts;
+        head = vec4<f32>(head.rgb * gusts, head.w);
+        tint = tint * gusts;
     }
     var tint_or_beds = packed_colour(vec4<f32>(tint, 0.0));
     if (tulip) {

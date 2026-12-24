@@ -540,3 +540,70 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-24 `clouds-over-mixed-land-tiles@80.png`: Pascal approved the clouds' first look, 2026-12-24
 - 2026-12-24 `overcast-over-mixed-land-tiles@0.png`: Pascal approved the clouds' first look, 2026-12-24
 - 2026-12-24 `clouds-over-the-sea-tiles@0.png`: Pascal approved the clouds' first look, 2026-12-24
+- 2026-12-24 `a-carr-beside-pasture-and-wood-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `a-wood-and-a-meadow-at-low-quality-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `alders-in-a-carr-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `ao-trees-on-a-dike-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `birches-on-a-bog-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `bog-with-pools-by-heath-wide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `canal-into-lake-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `canal-with-a-bridge-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `clouds-over-mixed-land-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `clouds-over-mixed-land-tiles@40.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `clouds-over-mixed-land-tiles@80.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `clouds-over-the-sea-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `crowns-wood-and-orchard-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `damp-ground-with-rushes-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `damp-pasture-from-above-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `dike-beside-water-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `ditch-into-canal-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `ditch-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `dof-close-and-tilted-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `drift-sand-inland-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `evening-sun-on-a-wood-and-a-meadow-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `grass-at-a-wood-under-the-passes-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `gull-coming-into-sight-tiles@0.75.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `gull-flying-on-tiles@23.25.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `harvested-field-with-bales-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `harvested-fields-wide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `heather-on-a-heath-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `lake-closed-tiles-12ms@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `lake-closed-tiles-4ms@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `marram-on-a-dune-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `meadow-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `meadow-hay-and-pasture-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `orchard-rows-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `overcast-over-mixed-land-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pasture-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pasture-round-a-pond-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pines-on-a-heath-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pocket-beach-at-low-tide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pocket-beach-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `pond-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `reed-marsh-by-a-pond-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `reed-marsh-from-above-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `river-mouth-headland-tiles-8ms@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `sea-bay-tiles-8ms@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `slate-bluff-tiles@0.png`: Pascal chose the new slate stone and rocks, 2026-12-24
+- 2026-12-24 `slate-headland-tiles@0.png`: Pascal chose the new slate stone and rocks, 2026-12-24
+- 2026-12-24 `slate-turf-close-tiles@0.png`: Pascal chose the new slate stone and rocks, 2026-12-24
+- 2026-12-24 `slufter-at-high-tide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `stream-into-pond-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `swatches-every-kind-of-land-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tidal-creek-at-high-tide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tidal-creek-at-low-tide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tulip-field-edge-by-pasture-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tulip-fields-wide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tulips-by-a-ditch-and-a-dike-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `tulips-in-a-bulb-field-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `wheat-by-a-dike-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `wheat-by-a-ditch-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `wheat-fields-wide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `willows-lane-close-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24
+- 2026-12-24 `windy-wheat-close-tiles@2.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `windy-wheat-close-tiles@2.4.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `windy-wheat-wide-tiles@2.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `windy-wheat-wide-tiles@3.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `windy-wood-edge-tiles@2.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `windy-wood-edge-tiles@2.4.png`: Pascal approved the wind over the land, 2026-12-24
+- 2026-12-24 `zwin-at-low-tide-tiles@0.png`: plants and trees sway in the bench's wind; Pascal approved, 2026-12-24

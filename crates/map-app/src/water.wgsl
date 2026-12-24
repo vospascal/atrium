@@ -547,6 +547,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         drawn = select(CROP_GROUND, STUBBLE_GROUND, harvested)
             * crop_streaks(fragment.world, long, footprint, harvested)
             * crop_rows(fragment.world, long, footprint);
+        if (!harvested) {
+            drawn *= wheat_light(fragment.world, footprint);
+        }
     }
     // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
     var pasture = vec3<f32>(1.0);
@@ -615,6 +618,13 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     if (has(LOOK_MEADOW) && i32(fragment.rock) == MEADOW_MARK) {
         mossy = meadow_ground(mossy, colour, fragment, footprint);
+    }
+    // the wind's gusts over what grass there is (not a path's earth, which is redder than green)
+    let meadow_marked = i32(fragment.rock) == MEADOW_MARK || i32(fragment.rock) == DIKE_MARK;
+    let grassy = max(max(in_pasture, in_damp), select(0.0, fragment.cliff.z, meadow_marked))
+        * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
+    if (grassy > 0.0) {
+        mossy *= mix(vec3<f32>(1.0), grass_light(fragment.world), min(grassy, 1.0));
     }
     // a heath's ground, over the drawing's flat fill, its tile lines and its contours
     if (has(LOOK_HEATH) && i32(fragment.rock) == HEATH_MARK) {
@@ -2632,46 +2642,21 @@ const BED_STRIKE: vec3<f32> = vec3<f32>(-0.819, -0.574, 0.0);
 const BED_NORMAL: vec3<f32> = vec3<f32>(0.470, -0.671, 0.574);
 const BED_DIP: vec3<f32> = vec3<f32>(0.329, -0.470, -0.820);
 
-struct SlateStyle {
-    // what the whole stone is multiplied by
-    light: f32,
-    // how much the slabs' and the blocks' own tones differ
-    slab_tone: f32,
-    block_tone: f32,
-    // how much a block's face slopes from its lit side to its shaded one, and how much its two edges do
-    facet: f32,
-    rim: f32,
-    // how dark the cracks round the blocks are, and the deep gaps between some slabs: their share, their half width
-    // in metres at most and how dark
-    crack: f32,
-    gap_share: f32,
-    gap_width: f32,
-    gap_dark: f32,
-    grain: f32,
-    lichen: f32,
-}
-
-// TEMPORARY, to choose from (`slate_variant` in `water.look`): A close to the sketches, B a little lighter and calmer,
-// C with more cracks and contrast.
-fn slate_style(variant: i32) -> SlateStyle {
-    var style = SlateStyle(1.0, 0.15, 0.06, 0.26, 0.32, 0.66, 0.5, 0.5, 0.48, 0.05, 0.7);
-    if (variant == 2) {
-        style.light = 1.05;
-        style.block_tone = 0.07;
-        style.facet = 0.24;
-        style.rim = 0.24;
-        style.crack = 0.34;
-        style.gap_share = 0.3;
-    }
-    if (variant == 3) {
-        style.block_tone = 0.15;
-        style.facet = 0.42;
-        style.rim = 0.44;
-        style.crack = 0.66;
-        style.gap_share = 0.6;
-    }
-    return style;
-}
+// How much the slabs' and the blocks' own tones differ.
+const SLATE_SLAB_TONE: f32 = 0.15;
+const SLATE_BLOCK_TONE: f32 = 0.06;
+// How much a block's face slopes from its lit side to its shaded one, and how much its two edges do.
+const SLATE_FACET: f32 = 0.26;
+const SLATE_RIM: f32 = 0.32;
+// How dark the cracks round the blocks are, and the deep gaps between some slabs: their share, their half width in
+// metres at most and how dark.
+const SLATE_CRACK: f32 = 0.66;
+const SLATE_GAP_SHARE: f32 = 0.5;
+const SLATE_GAP_WIDTH: f32 = 0.5;
+const SLATE_GAP_DARK: f32 = 0.48;
+const SLATE_GRAIN: f32 = 0.05;
+// The share of the blocks with ochre lichen on their upper edges.
+const SLATE_LICHEN_SHARE: f32 = 0.7;
 
 // A slab's and a block's size in metres along the strike, across the beds and down the dip.
 const SLATE_SLAB: vec3<f32> = vec3<f32>(11.0, 3.6, 24.0);
@@ -2766,14 +2751,13 @@ const DRAWN_SHADE_FROM: f32 = 0.02;
 // In x what the rock's colour at `world` is multiplied by for its stone, in y how much of it is ochre lichen, in z how
 // much is grass in a pocket on a block's top.
 fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
-    let style = slate_style(i32(look_slate_variant() + 0.5));
     let seen = detail_seen(SLATE_SLAB.y, footprint);
     if (seen <= 0.0) {
         return vec3<f32>(1.0, 0.0, 0.0);
     }
     let slab = slate_cell(world, SLATE_SLAB, 0.75, 2601u);
     // (a slab's own tone goes sooner than its edges: on a wall seen nearly edge on, one squeezed slab stood as a post)
-    var tone = 1.0 + (slab.own.x - 0.5) * 2.0 * style.slab_tone * detail_seen(SLATE_SLAB.y, 2.0 * footprint);
+    var tone = 1.0 + (slab.own.x - 0.5) * 2.0 * SLATE_SLAB_TONE * detail_seen(SLATE_SLAB.y, 2.0 * footprint);
     var lichen = 0.0;
     var grass = 0.0;
     let block_seen = detail_seen(SLATE_BLOCK.y, footprint);
@@ -2785,8 +2769,8 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
         let across = clamp(dot(block.from_middle, slope) / 1.4, -1.0, 1.0);
         let edge = 1.0 - smoothstep(0.08, 0.3 + 0.25 * block.own.y, block.edge);
         let turned = clamp(1.6 * dot(block.outward, DRAWN_LIGHT), -1.0, 1.0);
-        tone += block_seen * ((block.own.x - 0.5) * 2.0 * style.block_tone + across * style.facet * 0.5
-            + edge * turned * style.rim * select(1.0, 0.6, turned > 0.0));
+        tone += block_seen * ((block.own.x - 0.5) * 2.0 * SLATE_BLOCK_TONE + across * SLATE_FACET * 0.5
+            + edge * turned * SLATE_RIM * select(1.0, 0.6, turned > 0.0));
         let crack = slate_line(0.04 + 0.09 * block.pair.y * block.pair.y, block.edge, footprint);
         // strong where slabs meet, faint or nearly gone in the middle of a face
         let busy = 1.0 - smoothstep(0.2, 1.6, slab.edge);
@@ -2798,11 +2782,11 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
             let off = abs(dot(block.from_middle, way) - (block.own.x - 0.5) * 1.2);
             split = slate_line(0.035 * (1.0 - smoothstep(0.1, 1.1, block.edge)), off, footprint);
         }
-        tone *= 1.0 - max(crack * strength, split) * style.crack * block_seen;
+        tone *= 1.0 - max(crack * strength, split) * SLATE_CRACK * block_seen;
         // ochre lichen along upper edges, and grass where a block's top holds soil
         let upper = (1.0 - smoothstep(0.1, 0.7, block.edge)) * max(block.outward.z, 0.0);
         let lichen_seen = detail_seen(0.55, footprint);
-        if (lichen_seen > 0.0 && upper > 0.05 && block.own.z < style.lichen) {
+        if (lichen_seen > 0.0 && upper > 0.05 && block.own.z < SLATE_LICHEN_SHARE) {
             let speckle = smoothstep(0.35, 0.75, value_noise3(world / 0.22, 2607u));
             lichen = smoothstep(0.5, 0.68, value_noise3(world / 0.9, 2605u)) * min(2.0 * upper, 1.0) * lichen_seen
                 * (0.35 + 0.65 * speckle);
@@ -2814,12 +2798,12 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
         }
     }
     // the few deep gaps, between slabs only, opening and closing along an edge
-    if (slab.pair.x < style.gap_share) {
+    if (slab.pair.x < SLATE_GAP_SHARE) {
         // (a wave along the edge, its length and place the edge's own)
         let along_edge = dot(world, vec3<f32>(0.62, 0.47, 0.63)) / (9.0 + 12.0 * slab.pair.y) + slab.pair.w;
         let open = smoothstep(0.05, 0.9, abs(fract(along_edge) - 0.5) * 2.0);
-        let gap = slate_line(style.gap_width * open * (0.4 + 0.6 * slab.pair.z), slab.edge, footprint);
-        tone = mix(tone, style.gap_dark, gap);
+        let gap = slate_line(SLATE_GAP_WIDTH * open * (0.4 + 0.6 * slab.pair.z), slab.edge, footprint);
+        tone = mix(tone, SLATE_GAP_DARK, gap);
         lichen *= 1.0 - gap;
     }
     // fine grain, quiet beside the cracks
@@ -2827,9 +2811,9 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
     if (grain_seen > 0.0) {
         let grit = vec3<i32>(floor(vec3<f32>(dot(world, BED_STRIKE), dot(world, BED_NORMAL), dot(world, BED_DIP) * 0.35)
             / 0.14));
-        tone += (slate_hash(grit, 2626u).x - 0.5) * 2.0 * style.grain * grain_seen;
+        tone += (slate_hash(grit, 2626u).x - 0.5) * 2.0 * SLATE_GRAIN * grain_seen;
     }
-    return vec3<f32>(mix(1.0, tone, seen) * style.light, lichen * 0.85 * seen, grass * seen);
+    return vec3<f32>(mix(1.0, tone, seen), lichen * 0.85 * seen, grass * seen);
 }
 
 // How big a patch of the splash zone's high band is, in metres: the orange lichen's patches on the ledges of a slate

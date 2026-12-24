@@ -320,7 +320,8 @@ impl Show {
 
     /// The scenario at `seconds` as a picture of the size the show has.
     pub fn picture(&mut self, seconds: f32, wind: Wind) -> Result<crate::image::Image, String> {
-        self.set_clock(seconds, wind);
+        self.screen.set_seconds(seconds);
+        self.screen.wind_since_the_start(wind);
         let (width, height) = self.size;
         let draws = self.draws();
         crate::offscreen::draw_to_image(&mut self.renderer, width, height, &draws)

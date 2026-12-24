@@ -80,6 +80,10 @@ struct Shape {
     tiers: bool,
     /// The leaves hang from each clump in strands, a weeping willow's (`strand_part`), not rosettes.
     hangs: bool,
+    /// How much it gives to the wind, as a share of a broadleaf's (`trees.wgsl`): conifers least.
+    give: f64,
+    /// How its bend grows up its height: 2 as a beam's, more for one that bends at its top.
+    curve: f64,
     /// The leaves: a tint of the drawing's crown colour, or their own, for leaves that are not green (a
     /// tint of green cannot make red: it only darkens towards brown).
     leaves: Colour,
@@ -112,6 +116,8 @@ const BROADLEAF: Shape = Shape {
     droop: 0.0,
     tiers: false,
     hangs: false,
+    give: 1.0,
+    curve: 2.0,
     leaves: Colour::Tint(SAME),
     bark: Bark::Furrowed(Colour::Tint(SAME)),
 };
@@ -135,6 +141,8 @@ const CONIFER: Shape = Shape {
     droop: 0.4,
     tiers: true,
     hangs: false,
+    give: 0.4,
+    curve: 2.0,
     leaves: Colour::Tint([0.72, 0.84, 0.9]),
     bark: Bark::Furrowed(Colour::Tint([0.9, 0.85, 0.85])),
 };
@@ -376,6 +384,7 @@ fn shape(species: Species) -> Shape {
             widest: 0.3,
             bottom: 0.55,
             top: 1.1,
+            curve: 3.5,
             clumps: 18,
             clump: 0.85,
             flatten: 0.9,
@@ -470,6 +479,7 @@ pub fn wgsl() -> String {
         "struct Species {{ leader: f32, fork_at: f32, trunk: f32, limbs: f32, limb_out: f32, \
          crown_from: f32, widest: f32, bottom: f32, top: f32, clumps: f32, clump: f32, \
          flatten: f32, ragged: f32, inside: f32, droop: f32, tiers: f32, hangs: f32, bark_kind: f32, \
+         give: f32, curve: f32, \
          leaves: vec4<f32>, bark: vec4<f32> }}"
     );
     let count = Species::ALL.len();
@@ -505,6 +515,8 @@ pub fn wgsl() -> String {
             f64::from(u8::from(shape.tiers)),
             f64::from(u8::from(shape.hangs)),
             bark_kind,
+            shape.give,
+            shape.curve,
         ]
         .map(|number| format!("{number:?}"))
         .join(", ");
@@ -515,8 +527,20 @@ pub fn wgsl() -> String {
         );
     }
     let _ = writeln!(text, ");");
+    // how a tree of `TreeInstance::growth` gives to the wind: how much of what a broadleaf does (none for what is
+    // no tree, a negative growth), and how its bend grows up it
+    let _ = writeln!(
+        text,
+        "fn tree_bend(growth: f32) -> vec2<f32> {{\n    if (growth < 0.0) {{\n        return vec2<f32>(0.0, 2.0);\n    }}\n    \
+         if (growth > 4.5) {{\n        let species = SPECIES[u32(growth - 5.0 + 0.5)];\n        \
+         return vec2<f32>(species.give, species.curve);\n    }}\n    \
+         let pine = growth > 0.5 && growth < 1.5;\n    return vec2<f32>(select(1.0, {PINE_GIVE:?}, pine), 2.0);\n}}"
+    );
     text
 }
+
+/// What a pine gives to the wind of what a broadleaf does (`Shape::give` for the species).
+const PINE_GIVE: f64 = 0.4;
 
 #[cfg(test)]
 mod tests {

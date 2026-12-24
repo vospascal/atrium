@@ -1,0 +1,15 @@
+shows:  Wheat fields in a fresh wind, seen wide: gusts going over them as bands of paler gold, long across the wind and uneven
+scene:  tiles
+seed:   2
+map:
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+  cr cr cr cr cr di pa pa
+   cr cr cr cr cr di pa pa
+camera: view=80,-130,230 tilt=35 turn=0
+wind:   10,250
+times:  2, 3
