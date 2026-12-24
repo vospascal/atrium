@@ -1142,8 +1142,7 @@ impl Surface {
     }
 
     /// The kind of rock that lies bare at `point` at a hard-rock cliff's foot (`reefs.rs`): a rib or an islet
-    /// that stands over the sea's bed, the floor of a gully or a rib's end at the face's foot, a boulder on the
-    /// sand. `None` elsewhere.
+    /// that stands over the sea's bed, a cove's shoulder, a boulder on the sand. `None` elsewhere.
     pub(crate) fn foot_rock(&self, point: Point) -> Option<TileKind> {
         if self.reefs.is_empty() {
             return None;
@@ -1161,23 +1160,12 @@ impl Surface {
                 .reefs
                 .iter()
                 .find(|(kind, figures)| {
-                    *kind == ground
-                        && (self.is_the_rocks_foot(point, ground)
-                            || self.is_a_shoulder(point, ground, figures))
+                    *kind == ground && self.is_a_shoulder(point, ground, figures)
                 })
                 .map(|(kind, _)| *kind),
             Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
         };
         kind
-    }
-
-    /// Whether `point`, on the hard rock `ground`, is low ground at the cliff's foot: the root of a rib.
-    fn is_the_rocks_foot(&self, point: Point, ground: TileKind) -> bool {
-        let reach = FOOT_OF_THE_WALL;
-        self.chains.index.nearest(point, reach, |chain| {
-            self.chains.borders_sea(chain) && self.chains.separates(chain, ground)
-        }) < reach
-            && self.height(point).is_some_and(|height| height < ROCK_UNDER)
     }
 
     /// Whether `point`, on the hard rock `ground`, is a cove's shoulder, bare rock that holds the sand: near the
@@ -1237,7 +1225,7 @@ impl Surface {
     }
 
     /// `height`, the ground's or the bed's at `point`, with the rock at the foot of a hard-rock cliff
-    /// (`reefs.rs`): ribs and islets over the sea's bed, ribs at the face's foot and boulders on the sand
+    /// (`reefs.rs`): ribs and islets over the sea's bed and boulders on the sand
     /// beside the rock.
     fn with_rocks(&self, point: Point, ground: TileKind, height: f64) -> f64 {
         let mut with = height;
@@ -1260,17 +1248,6 @@ impl Surface {
                 let across = self.across_the_beds(point, out, figures, off_the_rock);
                 let rock = reefs::rock_off_the_shore(figures, self.seed, point, out, across);
                 with = with.max(rock - fade * (rock - height).max(0.0));
-            } else if ground == *kind {
-                if self
-                    .chains
-                    .index
-                    .nearest(point, FOOT_OF_THE_WALL, off_the_rock)
-                    < FOOT_OF_THE_WALL
-                {
-                    with = with.max(reefs::rock_off_the_shore(
-                        figures, self.seed, point, 0.0, 1.0,
-                    ));
-                }
             } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
                 // the sand against the rock: the shoulders of a cove
                 let from_rock = self
@@ -1393,11 +1370,6 @@ impl Surface {
 const ROCK_FROM: f64 = 0.1;
 /// How high a boulder stands over the sand where it lies bare and not under it, in metres.
 const BOULDER_FROM: f64 = 0.35;
-/// Low ground of a hard rock near the sea is bare rock and no turf: under this many metres over high water (the
-/// sea works it), within the gully's depth and this much more of the shore.
-const ROCK_UNDER: f64 = 2.5;
-/// How far inland of the shore a rib's root stands against the wall, in metres.
-const FOOT_OF_THE_WALL: f64 = 6.0;
 
 /// The kinds with rock at their foot that the sea's shores of `chains` border, each once.
 fn reef_shores(chains: &[Chain]) -> Vec<(TileKind, &'static Reefs)> {
