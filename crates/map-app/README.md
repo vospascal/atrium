@@ -303,6 +303,17 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 - **A chunk is drawn from the sight, not from a rectangle.** The ground the screen shows is a quadrilateral
   once the camera is tilted; `chunks::nearest_first` orders by it and the detail asks for the chunks it
   touches and nothing more.
+- **A chunk out of sight has no mesh drawn** (`scene::draw_list`, `Camera::ground_sight`). The ground and its water
+  are one draw for each chunk, and every chunk the page held was drawn, so the frame followed the chunks held (14 to
+  16 microseconds each, 75 m Texel's 1894 chunks 25 ms at a 300 m view of 12) and not the chunks seen. Now a chunk
+  the screen cannot show is not drawn: that view is 3.0 ms, a tilted one of 421 chunks 7.0 ms, walking 534 chunks
+  10.9 ms, and 13 pictures are byte-identical to before. Looks wrong and is right: `Camera::sight` is not the
+  test, it ends at a far clip (3 km walking, 10 distances above) and ground past it still shows as the rows of
+  pixels at the horizon (the first cut lost 588 pixels of them); `ground_sight` goes on to the horizon, where a
+  straight screen edge ends where the edge crosses it, not where the corner above it points (a corner's azimuth left a
+  pixel of ground out at the left edge). The mesh stride of a chunk still comes from `sight`. Known gap: a
+  view that holds the whole map, or walks to a flat horizon, still draws a chunk each (75 m Texel whole: 30 ms);
+  that is for a far level of merged chunks (work queue, "What grows with map size").
 - **Six threads of worker, not one.** The layout, the pieces and their chunks, the detail (on a thread of
   its own), the fonts, the palette. Each takes only the newest request. A refresh in progress is not abandoned
   for a newer edit, and a map never laid out loses nothing, since the pieces drawn are compared with those
@@ -1481,6 +1492,14 @@ resolution, and each full-resolution pixel takes the four texels round it as muc
 nothing; a thing that stands saturates, which `ao_strength` then limits. A pixel with a neighbour farther by `ao_rim` is the
 rim of a thing and is not shaded (its foot is). Flat water, flat fields and the sea are exactly 1.
 
+**The occlusion comes in over its radius's pixels, not at one (2026-12-20).** It was none where the 4 m radius is under
+2 pixels and in full above, so from 2.4 km up (Texel, 3850 m across, tilt 35) the terrain's noise at 2 to 3 pixels, taken
+with six samples, was darker and blurred in the near half of the view and flat beyond it: a hard band across the whole
+frame, in a straight line because depth is constant along a row. It looked like the grass (the work queue said so) and
+was not: the picture is byte for byte the same with `--no-plants`, and the timings say 0 tufts; `--ao off` is what takes the
+band away. It now comes in with `smoothstep(2, 4, radius_pixels)` (`RADIUS_PIXELS_NONE`, `RADIUS_PIXELS_FULL`). 4 and not 8,
+since a close view of the start map has a radius of about 6 pixels and 8 would have weakened what Pascal approved.
+
 **What I looked at.** `target/map-app/mcp/passes/` (the pictures of the report) and the two approved scenarios
 `ao-trees-on-a-dike-tiles` (a wood, pasture, a dike and a canal: the ground at the trees' feet, along the dike and at the
 canal's banks is a little darker; the open pasture and the water are not) and `dof-close-and-tilted-tiles` (the tilt-shift:
@@ -1492,14 +1511,6 @@ faint at a dike and a bank and plain only at trees.
   above the ground is nearly as near as the ground looked at, so it stays in focus. A miniature that blurred by the
   screen's height would blur the crowns too; Pascal asked for the distance, and it is not yet seen by him.
 - **A scenario's `passes:` are its own.** A bench scenario that sets them shows them while it is shown and leaves
-**The occlusion comes in over its radius's pixels, not at one (2026-12-20).** It was none where the 4 m radius is under
-2 pixels and in full above, so from 2.4 km up (Texel, 3850 m across, tilt 35) the terrain's noise at 2 to 3 pixels, taken
-with six samples, was darker and blurred in the near half of the view and flat beyond it: a hard band across the whole
-frame, in a straight line because depth is constant along a row. It looked like the grass (the work queue said so) and
-was not: the picture is byte for byte the same with `--no-plants`, and the timings say 0 tufts; `--ao off` is what takes the
-band away. It now comes in with `smoothstep(2, 4, radius_pixels)` (`RADIUS_PIXELS_NONE`, `RADIUS_PIXELS_FULL`). 4 and not 8,
-since a close view of the start map has a radius of about 6 pixels and 8 would have weakened what Pascal approved.
-
   them to no other scenario (a first version leaked them into the next one and changed 22 approved pictures; the GPU
   test loads one after the other). What the person sets with `F`, `O` or `--dof` stays across scenarios as the water's
   settings do.
@@ -2560,6 +2571,18 @@ not shown being drawn without waiting for the display was not checked.
 
 ## Grass and flowers (2026-12-11)
 
+**The plants stop by the eye's height over the ground, and thin out before they do (2026-12-20).** Pascal's rule: full
+detail under about 250 m, the grass a ground texture from 250 to 500 m, past 500 m only the generator's picture.
+`plants::NONE_FROM_METRES` (500, the one number to tune; he said it may be low) is where none are drawn, and from half of it
+the share of each block's tufts falls with a smoothstep (`plants::share_at_height`, pure and tested), so the cloud thins and
+has no edge. The height is the eye's over the ground at the point looked at (`Screen::eye_above_ground`),
+a walking eye's 1.9 m is always full. At share 0 `draw_list` asks no
+`Draw::Plants` at all, so no chunk's plants are asked of the GPU. Before this the cut was per chunk, by `plants::asked` (a chunk whose
+tallest plant is under `Steps::thing` pixels at its nearest corner asks none), which is still there and is the cut by size
+at a given height. The tone beyond the cut is the chunk picture's own, which the plants' shader mixes to as a tuft gets
+small (`afar = drawing`, `detail_seen`), so there is no new pass for it; looked at on Texel at 560 and 700 m across tilt 50 (eye 349 and
+436 m) there is no step in the tone.
+
 The grasslands have their grass: tufts that stand on the ground, with flowers among them, in a shader of
 their own (`plants.rs` for the rule and the numbers, `plants.wgsl`, `plants_shader.rs` for the constants).
 The idea is from a standalone preview Pascal made in another session (`foliage-preview`: grass made each
@@ -2571,18 +2594,6 @@ heath, a marsh and a bog can follow as rows.
   that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
-**The plants stop by the eye's height over the ground, and thin out before they do (2026-12-20).** Pascal's rule: full
-detail under about 250 m, the grass a ground texture from 250 to 500 m, past 500 m only the generator's picture.
-`plants::NONE_FROM_METRES` (500, the one number to tune; he said it may be low) is where none are drawn, and from half of it
-the share of each block's tufts falls with a smoothstep (`plants::share_at_height`, pure and tested), so the cloud thins and
-has no edge. The height is the eye's over the ground at the point looked at (`Screen::eye_above_ground`, the same as the
-experiment `ATRIUM_WATER_BELOW_METRES` uses), a walking eye's 1.9 m is always full. At share 0 `draw_list` asks no
-`Draw::Plants` at all, so no chunk's plants are asked of the GPU. Before this the cut was per chunk, by `plants::asked` (a chunk whose
-tallest plant is under `Steps::thing` pixels at its nearest corner asks none), which is still there and is the cut by size
-at a given height. The tone beyond the cut is the chunk picture's own, which the plants' shader mixes to as a tuft gets
-small (`afar = drawing`, `detail_seen`), so there is no new pass for it; looked at on Texel at 560 and 700 m across tilt 50 (eye 349 and
-436 m) there is no step in the tone.
-
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
@@ -3401,8 +3412,9 @@ which the field (a sample a metre) cannot tell from 2 in 1.
   a blue band with a stair-stepped edge (the field's metre texels) along the whole shore at every tide, the sand
   beyond it dry at low water (Pascal: "the blue lines is weird"). `living`'s caller now takes water the drawing has where the
   field has none, with the field's water within 8 m (`water_beside`), for the foreshore's wet sand
-  (`land_strip`, `water.wgsl`): a bog's pool has no measured water beside it and keeps its blue. The 96 bench scenarios
-  are the same after it. The thin grey line that stayed along the strip's outer edge at low tide was the bed's mud, not water: the
+  (`land_strip`, `water.wgsl`): a bog's pool has no measured water beside it and keeps its blue. Three bench
+  scenarios with a sea dike lose their blue strip by it (`chalk-cliff-end-tiles`, `sandbanks-tiles`,
+  `slate-headland-tiles`); their approved pictures still show it, until Pascal approves the new ones. The thin grey line that stayed along the strip's outer edge at low tide was the bed's mud, not water: the
   sea's share falls to 0 with the water across the field's last texel, so that texel's bed was a river's mud; the bed
   reads the sea's share at its largest within a metre (`sea_nearby`). Left: a soft step in tone, with the field's stair
   edge, between the strip's sand and the wet sand beyond it, and the generator's drawing, which should not paint the sea there.

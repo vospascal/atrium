@@ -290,19 +290,21 @@ pub struct Frame<'a> {
     pub casters: &'a Arc<[TreeInstance]>,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
-    /// The ground the camera sees, which decides whose trees are drawn: a chunk's
-    /// ground is always drawn (the GPU cuts what is off the screen), a tree is
-    /// hundreds of triangles. `None` draws every chunk's trees, in full.
+    /// The ground the camera sees up to its far end, which decides whose trees are drawn (a tree is
+    /// hundreds of triangles) and how coarse a chunk's mesh is. `None` draws every chunk's trees, in full.
     pub sight: Option<&'a Sight>,
+    /// Every ground the screen can show, to the horizon (`Camera::ground_sight`): a chunk outside it has no
+    /// mesh drawn. `None` draws them all.
+    pub ground_sight: Option<&'a Sight>,
     /// From what size on the screen a thing, a line of it and its full form are drawn.
     pub steps: Steps,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
-    /// Whether the trees and their shadows are drawn.
-    pub trees: bool,
     /// The share of their tufts that is drawn at the eye's height (`plants::share_at_height`): none asked for
     /// when it is 0, so a far view has no plants' data asked of any chunk.
     pub plants_share: f64,
+    /// Whether the trees and their shadows are drawn.
+    pub trees: bool,
     /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
     pub light: Option<Light>,
     /// The walls along the sides of tiles with no tile beside them (`walls::triangles`), made again only when
@@ -446,7 +448,16 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             // the ground is nearer the camera than the paper under it, by no more than this
             let highest = frame.terrain.highest();
             for chunk in frame.chunks {
-                // the scale where the chunk is nearest; one out of sight is drawn as coarse as can be
+                // a chunk out of sight is not drawn: each one drawn costs the CPU its draw, so the frame would
+                // follow the chunks the page holds. The ground sight is the hull of the ground at the paper and at
+                // the highest relief, so every ground the screen shows is in it
+                if frame
+                    .ground_sight
+                    .is_some_and(|sight| !sight.sees(chunks::ground(chunk.piece)))
+                {
+                    continue;
+                }
+                // the scale where the chunk is nearest
                 let pixels_per_metre = frame.sight.map_or(f64::INFINITY, |sight| {
                     camera
                         .nearest_depth(sight, chunks::ground(chunk.piece))
@@ -935,6 +946,7 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
                     };
                     let scale = scale_of(square)?;
                     let tufts = plants::asked(f64::from(*tallest), scale, &frame.steps);
+                    let tufts = (f64::from(tufts) * frame.plants_share).ceil() as u32;
                     (tufts > 0).then_some(plants::Block {
                         index: block as u32,
                         tufts,
@@ -946,7 +958,6 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
                     })
                 })
                 .collect();
-                    let tufts = (f64::from(tufts) * frame.plants_share).ceil() as u32;
             let surface = if chunk.detailed {
                 Surface::Detail(chunk.piece)
             } else {
@@ -1133,6 +1144,7 @@ mod tests {
             birds: &[],
             walls: &[],
             sight: None,
+            ground_sight: None,
             single_piece: None,
             flat_hexes: flat,
             spots,
@@ -1144,6 +1156,7 @@ mod tests {
             stats: None,
             steps: Steps::ALL_IN_FULL,
             plants: true,
+            plants_share: 1.0,
             trees: true,
             light: None,
             water: None,
@@ -1156,7 +1169,6 @@ mod tests {
             surroundings: Vec::new(),
             world_scale: 1.0,
         }
-            plants_share: 1.0,
     }
 
     /// What each thing is.
@@ -1357,6 +1369,23 @@ mod tests {
             .any(|draw| matches!(draw, Draw::Water { .. })));
         // the rest is the same, so that a key press changes only how the ground is painted
         assert_eq!(&draws[2..], &without[1..]);
+    }
+
+    #[test]
+    fn a_chunk_out_of_sight_has_no_mesh_drawn() {
+        let camera = camera(50.0, 0.0);
+        let mut seen = frame(Some(&camera), &[], &[]);
+        // the sight is the first chunk's ground alone: 0..128 m east, 0..128 m north
+        let sight = Sight::of_rect(chunks::ground(CHUNKS[0].piece));
+        seen.ground_sight = Some(&sight);
+        let surfaces: Vec<Surface> = draw_list(&seen)
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Mesh { surface, .. } => Some(*surface),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(surfaces, [Surface::Chunk(CHUNKS[0].piece)]);
     }
 
     #[test]

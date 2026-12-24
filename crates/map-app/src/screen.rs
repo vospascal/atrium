@@ -1597,6 +1597,7 @@ impl Screen {
         single_piece: Option<MetreRect>,
     ) -> Vec<Draw> {
         let sight = self.visible();
+        let ground_sight = self.camera.as_ref().map(Camera::ground_sight);
         // the world is drawn, and judged by its size, at the pixels it is drawn in (`Draw::WorldScale`)
         let camera = self.camera.map(|camera| camera.scaled(self.world_scale));
         let walking = camera.as_ref().is_some_and(Camera::is_walking);
@@ -1639,6 +1640,7 @@ impl Screen {
                 .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
             birds: &birds,
             sight: sight.as_ref(),
+            ground_sight: ground_sight.as_ref(),
             walls: &walls,
             single_piece,
             flat_hexes,
@@ -1652,6 +1654,9 @@ impl Screen {
             steps: self.steps,
             world_scale: self.world_scale,
             plants: self.plants,
+            plants_share: self
+                .eye_above_ground()
+                .map_or(1.0, crate::plants::share_at_height),
             trees: self.trees,
             hover_through: hover::weaker(
                 &hover_light,
@@ -1669,9 +1674,6 @@ impl Screen {
                     self.frame_look.colour("surroundings_sea"),
                 );
                 self.surroundings
-            plants_share: self
-                .eye_above_ground()
-                .map_or(1.0, crate::plants::share_at_height),
                     .of((rim.to_vec(), land, sea), || {
                         crate::surroundings::triangles(rim, &self.terrain, land, sea)
                     })

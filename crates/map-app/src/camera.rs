@@ -60,6 +60,9 @@ const WALK_FOCUS_METRES: f64 = 20.0;
 /// Walking, what the camera sees ends this far away: past the far side of the start map.
 pub const WALK_FAR_METRES: f64 = 3000.0;
 
+/// How far a ray above the horizon is followed for `ground_sight`: past any map.
+const HORIZON_METRES: f64 = 1.0e6;
+
 /// How far under the eye the highest ground a ray can meet is taken (`sight_within`): any small
 /// height, so that a ray going down meets it close in front.
 const EYE_CLEARANCE: f64 = 0.01;
@@ -537,6 +540,51 @@ impl Camera {
     /// paper and the ground as high as the camera's relief.
     pub fn sight(&self) -> Sight {
         self.sight_within(FAR_DISTANCES)
+    }
+
+    /// Every ground the screen can show, out to the horizon: the sight without its far end, whose rays
+    /// above the horizon go on the way they point. It decides which chunks have their ground drawn; a
+    /// ground beyond `sight`'s far end is still seen, a row of pixels at the horizon.
+    pub fn ground_sight(&self) -> Sight {
+        let position = self.position();
+        let top = self.relief.min(position[2] - EYE_CLEARANCE).max(0.0);
+        let corners = [
+            (self.area.left, self.area.top),
+            (self.area.left + self.area.width, self.area.top),
+            (
+                self.area.left + self.area.width,
+                self.area.top + self.area.height,
+            ),
+            (self.area.left, self.area.top + self.area.height),
+        ];
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        for (x, y) in corners {
+            let (_, ray) = self.ray(x, y);
+            let heading = ray[0].hypot(ray[1]).max(1e-9);
+            for height in [0.0, top] {
+                points.push(self.plane_at(x, y, height).unwrap_or((
+                    position[0] + HORIZON_METRES * ray[0] / heading,
+                    position[1] + HORIZON_METRES * ray[1] / heading,
+                )));
+            }
+        }
+        // a straight edge of the screen is a straight line on the ground, and it ends at the horizon where the
+        // edge crosses it: not where the corner above the horizon points
+        let (forward, _, up) = self.axes();
+        if up[2].abs() > 1e-9 {
+            let horizon = self.area.centre().1 + forward[2] * self.focal() / up[2];
+            if horizon > self.area.top && horizon < self.area.top + self.area.height {
+                for x in [self.area.left, self.area.left + self.area.width] {
+                    let (_, ray) = self.ray(x, horizon);
+                    let heading = ray[0].hypot(ray[1]).max(1e-9);
+                    points.push((
+                        position[0] + HORIZON_METRES * ray[0] / heading,
+                        position[1] + HORIZON_METRES * ray[1] / heading,
+                    ));
+                }
+            }
+        }
+        Sight::new(convex_hull(points), self.target)
     }
 
     /// The ground the screen covers up to `far_distances` distances from the camera.
@@ -1406,6 +1454,58 @@ mod tests {
         };
         assert!(!cut.sees(beyond));
         assert!(camera.sight().sees(beyond));
+    }
+
+    #[test]
+    fn the_ground_sight_holds_the_sight_and_goes_on_to_the_horizon() {
+        let level = Camera::walking(page(), area(), (100.0, 100.0), 2.0, 90.0, 0.0);
+        let (sight, ground) = (level.sight(), level.ground_sight());
+        // north is straight ahead at turn 0: ground 10 km on, in the middle of the screen, is at the
+        // horizon, where `sight` ends at `WALK_FAR_METRES`
+        let horizon = MetreRect {
+            west: 90.0,
+            south: 10_000.0,
+            east: 110.0,
+            north: 10_020.0,
+        };
+        assert!(!sight.sees(horizon));
+        assert!(ground.sees(horizon));
+        // and nothing behind the person is, nor ground far to the side of what the screen holds
+        let behind = MetreRect {
+            west: 90.0,
+            south: -10_020.0,
+            east: 110.0,
+            north: -10_000.0,
+        };
+        assert!(!ground.sees(behind));
+        // every pixel of the screen that meets the ground, at any turn and tilt, shows ground that is in it
+        let area = area();
+        for (tilt, turn) in [(85.0, 0.0), (90.0, 70.0), (100.0, 200.0)] {
+            let camera = Camera::walking(page(), area, (100.0, 100.0), 2.0, tilt, turn);
+            let ground = camera.ground_sight();
+            for column in 0..=10 {
+                for row in 0..=10 {
+                    let (x, y) = (
+                        area.left + area.width * f64::from(column) / 10.0,
+                        area.top + area.height * f64::from(row) / 10.0,
+                    );
+                    // a ray a hair under the horizon meets the ground light years away
+                    let Some((east, north)) = camera
+                        .ground_at(x, y)
+                        .filter(|(east, north)| (east - 100.0).hypot(north - 100.0) < 100_000.0)
+                    else {
+                        continue;
+                    };
+                    let tiny = MetreRect {
+                        west: east - 0.01,
+                        south: north - 0.01,
+                        east: east + 0.01,
+                        north: north + 0.01,
+                    };
+                    assert!(ground.sees(tiny), "{tilt} {turn} {x},{y} at {east},{north}");
+                }
+            }
+        }
     }
 
     #[test]
