@@ -3668,10 +3668,11 @@ and richer the wet colours are (gentler than the measured half), the film of 0.4
 light under each rain and the haze's grey.
 
 **Cost** (GPU time of a frame at 2560x1720, this Mac, `--picture --timings`, the two weathers run in turn, the
-least of 9 to 11 runs): 30 mm/h against an overcast sky without rain costs 0.1 ms or less in a walk over water and
-in 900 m and 30 m views. The readings vary by several ms from run to run on this Mac with other work on it, so
-this is the floor of each, not an average. With no rain nothing of it is drawn, and every approved bench picture
-is drawn as before.
+least of 9 runs, after the merge with the wind and the storm, 2026-12-25): 30 mm/h against an overcast sky
+without rain costs 0.1 to 0.15 ms in a walk and in 900 m and 30 m views, and against a clear sky 0.2 to 0.35 ms.
+A clear sky costs 0.03 to 0.15 ms more than on the branch without the rain. With no rain nothing of the rain is
+drawn. The approved cloud pictures differ, because the clouds read from a picture are arranged otherwise (the
+size and softness are the same): they wait for a new approval.
 
 **Known gaps.** No puddles on land, no drips from leaves, no splashes on ground, rain does not fall through the
 surface of a roof or a crown any differently (a box of drops is round the eye whatever is over it). Drying takes
