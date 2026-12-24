@@ -121,6 +121,28 @@ pub(super) fn capped(surface: &Surface, point: Point, cliff: Cliff, height: f64)
     )
 }
 
+/// `height` cut by `cliff` where raised rock stands behind a sand beach at the sea (`back_wall.rs`): a cliff on
+/// the sand's level, with no foot, its face starting on the border.
+pub(super) fn behind_a_beach(surface: &Surface, point: Point, cliff: Cliff, height: f64) -> f64 {
+    let Some(walls) = surface.walls.as_ref() else {
+        return height;
+    };
+    let cliff = Cliff {
+        foot: 0.0,
+        foot_slope: 0.0,
+        ..cliff
+    };
+    let Some((distance, level)) = walls.nearest(point, distance_to(cliff, height + cliff.brow))
+    else {
+        return height;
+    };
+    // as at the sea, the rounding never takes the face's top down, nor the border off the sand's level
+    let round = cliff
+        .brow
+        .min((height - level - wall_height(cliff)).max(0.0));
+    smooth_min(height, level + profile(cliff, distance), round)
+}
+
 /// Whether `chain` is a shore of the sea with a ground with a cliff on its land side.
 fn is_a_cliff_shore(surface: &Surface, chain: usize) -> bool {
     surface.chains.borders_sea(chain) && surface.chains.separates_any(chain, has_a_cliff)

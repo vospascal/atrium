@@ -36,7 +36,8 @@
 //!
 //! A short shore of sand held between two shoulders of higher ground (a cove) has
 //! no foredune: its beach rises to a berm and stops (`pocket.rs`), and a bay
-//! between a cove and a coast has some of each, by how much of a pocket it is.
+//! between a cove and a coast has some of each, by how much of a pocket it is. Nor has a beach under raised
+//! rock (`back_wall.rs`).
 
 use crate::kinds::TileKind;
 use crate::point::{smoothstep, Point};
@@ -171,6 +172,11 @@ pub(super) fn at(surface: &Surface, point: Point, ground: TileKind, level: f64) 
     let pocket = surface.chains.pocket.as_ref().map_or(0.0, |shares| {
         pocket::across_from(surface, point, shore.distance, shares, sea)
     });
+    // under a wall behind the beach there is no foredune either (`back_wall.rs`)
+    let pocket = surface
+        .walls
+        .as_ref()
+        .map_or(pocket, |walls| pocket.max(walls.beach(point)));
     let crest = crest_height(noises);
     let crest_at = crest_distance(crest);
     let ridge = smoothstep(CALM_FROM, BEACH_RUN + FOOT_RAMP, shore.distance)

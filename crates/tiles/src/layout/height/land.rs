@@ -240,9 +240,10 @@ fn alone(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
         let down = land.downs.map_or(base, |downs| {
             downs::height(surface, point, ground, downs, base)
         });
-        let cut = land
-            .cliff
-            .map_or(down, |profile| cliff::capped(surface, point, profile, down));
+        let cut = land.cliff.map_or(down, |profile| {
+            let cut = cliff::capped(surface, point, profile, down);
+            cliff::behind_a_beach(surface, point, profile, cut)
+        });
         let shaped = hills::shape(surface, point, cut, over);
         // where the person has lowered chalk at the sea the ground has slipped, and stands in ledges (`ledges`)
         match land

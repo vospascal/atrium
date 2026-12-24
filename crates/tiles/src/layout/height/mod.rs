@@ -39,6 +39,7 @@
 //! runs on beyond it.
 
 mod arrivals;
+mod back_wall;
 mod bar_state;
 mod beach;
 mod bed;
@@ -244,6 +245,9 @@ pub(crate) struct Surface {
     hills: Hills,
     /// Where a down comes down to other land and to inland water, when the map has ground that stands as downs.
     scarps: Option<downs::Scarps>,
+    /// The borders where raised rock stands behind a sand beach at the sea (`back_wall.rs`), `None` when there
+    /// is none.
+    walls: Option<back_wall::BackWalls>,
     /// The dry valleys cut into the downs, when the map has one (`cuts.rs`).
     cuts: Option<cuts::Cuts>,
     /// How wide the foot of a cliff is along each shore of a kind with a cliff, when one has a foot (`foot.rs`).
@@ -470,7 +474,8 @@ impl Surface {
             seed,
             days_since_storm,
         );
-        let scarps = downs::Scarps::new(regions, chains, lines, &ponds, bounds);
+        let walls = back_wall::BackWalls::new(chains, &hills, bounds);
+        let scarps = downs::Scarps::new(regions, chains, lines, &ponds, walls.as_ref(), bounds);
         let mut highest_down = 0.0_f64;
         hills.each_down(|_, amplitude| highest_down = highest_down.max(amplitude));
         let cuts = cuts::Cuts::new(valleys, highest_down);
@@ -489,6 +494,7 @@ impl Surface {
             arrivals,
             hills,
             scarps,
+            walls,
             cuts,
             feet,
             platforms,
@@ -1185,6 +1191,19 @@ impl Surface {
             }) < figures.shoulder
     }
 
+    /// Whether the map has a wall behind a beach anywhere.
+    #[cfg(test)]
+    pub(crate) fn has_back_walls(&self) -> bool {
+        self.walls.is_some()
+    }
+
+    /// Whether a wall behind a beach is within `reach` of `point`: the rock there has no foot in the sea.
+    fn is_at_a_back_wall(&self, point: Point, reach: f64) -> bool {
+        self.walls
+            .as_ref()
+            .is_some_and(|walls| walls.nearest(point, reach).is_some())
+    }
+
     /// How far the shore near `point`, `out` metres from it, runs across the beds' strike: 1 where the
     /// ribs run straight out of it, 0 where it runs along them. The mean over the shore's parts that are
     /// about as near, so that it has no step where the nearest changes.
@@ -1248,7 +1267,9 @@ impl Surface {
                 let across = self.across_the_beds(point, out, figures, off_the_rock);
                 let rock = reefs::rock_off_the_shore(figures, self.seed, point, out, across);
                 with = with.max(rock - fade * (rock - height).max(0.0));
-            } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
+            } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune)
+                && !self.is_at_a_back_wall(point, figures.boulder_reach)
+            {
                 // the sand against the rock: the shoulders of a cove
                 let from_rock = self
                     .chains

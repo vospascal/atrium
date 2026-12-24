@@ -583,6 +583,25 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     sea). The 70 by 70 start map of seed 1 (not one the tests lay out; the app opens 30 by 26, which has none) has one of 17 m between heath: the dune behind it, up to 7.8 m, is a
     berm at 1.5 m over 3868 samples, the bar gone over 2884, and a raised sand tile there now stands its whole hill
     (`room` is 1 where no foredune stands). Left for the owner to decide (`layout/tests/pocket.rs` pins the one).
+- **Raised rock behind a sand beach at the sea ends in a cliff wall at the back of the beach, not in a grassy
+  scarp** (`height/back_wall.rs`, `cliff::behind_a_beach`, 2026-12-24, the first step of the Portrush Whiterocks coast:
+  `docs/irish-and-english-beach-figures.md` section 1). The rule, for any painted map and decided per stretch of
+  border: a border between a ground with a cliff (chalk, slate) and a ground with a foredune (sand) is a *wall* where
+  - the rock is **raised** there (the down adds `RAISED` m or more on the border): plain rock beside sand keeps its
+    scarp, and so does a dry valley between raised tiles, which is the way down to the beach; and
+  - the border is within `AT_THE_SEA` = 120 m of a shore of the sea and of sand: a beach a few tiles deep. Farther
+    back, and beside grass, crops, heath or a lake, it is the scarp as before; and
+  - that shore lies square enough off the border (more than 40 degrees): the rock is *behind* the beach. A border
+    running down to the sea, where a beach ends beside a headland, stays as it was.
+  - *The wall* stands on the sand's own level (3 m), with no foot: the face starts on the border (chalk's to the top,
+    slate's 12 m wall with its slope of head). A foot of 1 in 10 lay on the rock's tile and read as a green strip
+    under white rock. Where it stops, the next stretch's scarp takes it down over its own reach, so it has no end wall.
+  - *No foredune in front of it*: within `CLEAR` of a wall the beach rises to the pocket beach's berm and stops, and
+    the dune grows back farther along (`foredune.rs`). The bar and the muis of a long beach stay.
+  - *No reefs or boulders* at a wall: they are the foot of a wall in the sea. No fallen blocks either yet.
+  - By eye: the heights, the distances. Seen on photographs, no figure found: the sand lies flat to the white face at
+    Whiterocks and to the dark one at Ballybunion, with cobbles here and there.
+  - A map with no such border is the same to the last bit.
 - **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
   "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
   warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own

@@ -88,6 +88,7 @@ impl Prints {
             arrivals,
             hills,
             scarps,
+            walls,
             cuts,
             feet,
             platforms,
@@ -227,6 +228,27 @@ impl Prints {
             scarps.each_noted(&chain_makes, |low, high, made| {
                 noted.note(low, high, SCARP, made);
             });
+        }
+        // a wall behind a beach cuts the down as far as its face and slope run, and holds the foredune off the
+        // sand in front of it (`back_wall.rs`)
+        if let Some(walls) = walls {
+            let around = Point::new(WALL_REACH, WALL_REACH);
+            for segment in walls.segments() {
+                let low = Point::new(
+                    segment.start.x.min(segment.end.x),
+                    segment.start.y.min(segment.end.y),
+                );
+                let high = Point::new(
+                    segment.start.x.max(segment.end.x),
+                    segment.start.y.max(segment.end.y),
+                );
+                noted.note(
+                    low - around,
+                    high + around,
+                    WALL,
+                    text(&(segment.start, segment.end)),
+                );
+            }
         }
         // a dry valley is cut into the down as far as its gentler side rises to the highest down: each valley is noted
         // over all of that
@@ -493,6 +515,11 @@ const FOOT: u64 = 22;
 const PLATFORM: u64 = 23;
 const VALLEY: u64 = 24;
 const SLIPPED: u64 = 25;
+const WALL: u64 = 26;
+
+/// How far a wall behind a beach reaches, in metres: a slate wall and its slope of head up to 100 m over the
+/// sand, past the foredune it holds off (`back_wall.rs`).
+const WALL_REACH: f64 = 120.0;
 
 /// The numbers of the cells as they are being made.
 struct Noted {
