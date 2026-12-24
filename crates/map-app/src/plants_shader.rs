@@ -132,12 +132,12 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 16> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 17> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(
-            text.contains("const ROW_FORMS: array<u32, 16> = "),
+            text.contains("const ROW_FORMS: array<u32, 17> = "),
             "{text}"
         );
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");

@@ -976,6 +976,12 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         } else {
             height = whole * select(PASTURE_HEIGHT, DOWNLAND_HEIGHT, downland) * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
         }
+        if (orchard) {
+            if (flower && bloom < 1.5) {
+                height = whole * select(ORCHARD_BUTTERCUP_HEIGHT, ORCHARD_DAISY_HEIGHT, bloom > 0.5) * (0.75 + 0.5 * unit(second));
+            }
+            height = height * (1.0 - under * ORCHARD_UNDER_SHORTER);
+        }
     }
     if (cliff) {
         if (in_gorse) {
@@ -998,12 +1004,6 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
                 * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far)) * select(1.0, FERN_HEIGHT, fern);
         } else {
             height = SEDGE_GRASS_HEIGHT * (0.7 + 0.6 * unit(second));
-        }
-        if (orchard) {
-            if (flower && bloom < 1.5) {
-                height = whole * select(ORCHARD_BUTTERCUP_HEIGHT, ORCHARD_DAISY_HEIGHT, bloom > 0.5) * (0.75 + 0.5 * unit(second));
-            }
-            height = height * (1.0 - under * ORCHARD_UNDER_SHORTER);
         }
     }
     if (rush) {
