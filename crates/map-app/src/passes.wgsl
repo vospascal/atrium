@@ -334,7 +334,7 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     // glow and beams on it (seen walking, a lantern and its beams stand against the sky)
     if (z >= FAR_FROM && params.sky.w > 0.5) {
         let sky = min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0));
-        return vec4<f32>(min(sky + lamp_light(at, z), vec3<f32>(1.0)), base.a);
+        return vec4<f32>(min(clouds_over(sky, at, z) + lamp_light(at, z), vec3<f32>(1.0)), base.a);
     }
     var term = 1.0;
     if (z < FAR_FROM && params.ao.w > 0.5) {
@@ -359,7 +359,7 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let kept = exp(-3.912 * distance / params.haze.w);
         colour = mix(params.haze.rgb, colour, kept);
     }
-    colour = colour + lamp_light(at, z);
+    colour = clouds_over(colour, at, z) + lamp_light(at, z);
     return vec4<f32>(min(colour, vec3<f32>(1.0)), base.a);
 }
 
@@ -778,6 +778,44 @@ fn fs_ground_shadow(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32
     let soft = max(field.y * SUN_SPREAD / (level * level), 0.5 * pixel * towards.z / level);
     let shadow = smoothstep(-soft, max(soft, lift), field.x - moved.z);
     return vec4<f32>(shadow * field.w, 0.0, 0.0, 0.0);
+}
+
+// ---- the clouds ----
+//
+// The clouds themselves, where they hide nothing that is looked at: in the sky seen walking, and thin over the land
+// from high above their base. A cloud is where the field that casts the shadows is over its threshold.
+
+// the edge of a cloud seen is this much softer than its shadow's, and it is whiter than grey this far into it
+const CLOUD_SEEN_SOFTER: f32 = 2.0;
+const CLOUD_CORE_FROM: f32 = 0.03;
+const CLOUD_CORE_FULL: f32 = 0.13;
+// how far off a cloud's colour has faded into the sky by 1/e, in metres. By eye.
+const CLOUD_SEEN_METRES: f32 = 9000.0;
+const CLOUD_WHITE: vec3<f32> = vec3<f32>(0.97, 0.97, 0.955);
+const CLOUD_GREY: vec3<f32> = vec3<f32>(0.76, 0.79, 0.83);
+
+fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
+    if (params.clouds.look.w == 0.0) {
+        return colour;
+    }
+    let eye = params.position.xyz;
+    let sky = z >= FAR_FROM;
+    let way = world_at(at, select(z, 1.0, sky)) - eye;
+    let base = params.clouds.field.z;
+    let along = (base - eye.z) / way.z;
+    // from above the base the land is seen through the clouds; from under it only the sky holds them
+    if (!(along > 0.0) || (!sky && along >= 1.0)) {
+        return colour;
+    }
+    let value = cloud_field(eye.xy + way.xy * along, params.clouds.drift);
+    let edge = params.clouds.field.y * CLOUD_SEEN_SOFTER;
+    let there = smoothstep(params.clouds.field.x - edge, params.clouds.field.x + edge, value);
+    // near their height they fade, and thin over the land from above
+    let from_below = (1.0 - smoothstep(base - 300.0, base - 50.0, eye.z)) * frame_cloud_in_the_sky();
+    let from_above = smoothstep(base + 50.0, base + 600.0, eye.z) * frame_cloud_over_the_land();
+    let opacity = there * max(from_below, from_above) * exp(-length(way) * along / CLOUD_SEEN_METRES);
+    let core = smoothstep(params.clouds.field.x + CLOUD_CORE_FROM, params.clouds.field.x + CLOUD_CORE_FULL, value);
+    return mix(colour, mix(CLOUD_WHITE, CLOUD_GREY, core) * params.clouds.look.rgb, opacity);
 }
 
 // ---- depth of field ----

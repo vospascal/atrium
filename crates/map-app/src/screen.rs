@@ -1735,9 +1735,9 @@ impl Screen {
                     light.as_ref(),
                     Some(self.sky_colours().horizon),
                     lamps,
+                    clouds,
                 )
                 .map(|plan| {
-                    let plan = plan.with_clouds(clouds);
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     plan.with_ground_shadow(towards.and_then(|towards| {
                         self.ground_shadows

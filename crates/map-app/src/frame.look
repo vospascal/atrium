@@ -210,3 +210,12 @@ sector_metres = 20
 # measured light.
 # range: 0.01 to 10
 lamp_night_lux = 0.1
+
+# The clouds seen in the sky of a walk, from under them: how much of the sky behind a thick cloud hides.
+# range: 0 to 1
+cloud_in_the_sky = 0.92
+
+# The clouds seen over the land from high above their base, where they must not hide what is looked at: how much of
+# the land under a thick one hides.
+# range: 0 to 0.6
+cloud_over_the_land = 0.22

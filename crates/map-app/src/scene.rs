@@ -1337,6 +1337,7 @@ mod tests {
             None,
             None,
             [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
+            CloudWords::default(),
         );
         let draws = draw_list(&with);
         assert!(

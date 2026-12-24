@@ -42,6 +42,17 @@ const OVERCAST_LIGHT: f64 = 0.25;
 /// From this cover on the sun is lost all over, and by `OVERCAST_FULL` the light is that of an overcast sky.
 const OVERCAST_FROM: f64 = 0.75;
 const OVERCAST_FULL: f64 = 0.98;
+/// How much darker the clouds of an overcast sky are seen than a fair-weather cloud. By eye.
+const SEEN_OVERCAST: f32 = 0.82;
+/// Walking, and from above, the clouds are seen: from above only from this far over their base.
+const SEEN_FROM_OVER_THE_BASE: f64 = 50.0;
+
+/// Whether the clouds of `words` can be seen from an eye `up` metres high: in the sky of a walk, or over the
+/// land from above them.
+pub fn seen(words: &CloudWords, walking: bool, up: f64) -> bool {
+    words.look[3] > 0.0 && (walking || up > f64::from(words.field[2]) + SEEN_FROM_OVER_THE_BASE)
+}
+
 /// The colour of an overcast sky's light against a clear one's: a little cool. By eye.
 const OVERCAST_COLOUR: [f64; 3] = [0.98, 1.0, 1.03];
 
@@ -166,6 +177,9 @@ pub struct CloudWords {
     pub sun: [f32; 4],
     /// What a colour in the shadow of a cloud is multiplied by.
     pub shade: [f32; 4],
+    /// For the clouds that are seen (`passes.wgsl`): what the light of the hour and an overcast sky make of
+    /// their colour, and 1 when there is cloud.
+    pub look: [f32; 4],
 }
 
 impl CloudWords {
@@ -179,12 +193,25 @@ impl CloudWords {
         drawn: [f32; 3],
     ) -> CloudWords {
         let cover = weather.cover();
+        if cover == 0.0 {
+            return CloudWords::default();
+        }
+        let flat = overcast(cover) as f32;
+        let tint = light.map_or([1.0; 3], |light| light.tint);
+        let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat;
+        // what is seen of the clouds, at any hour
+        let seen = CloudWords {
+            field: [threshold(cover), SOFTNESS as f32, BASE_METRES as f32, 0.0],
+            drift: drift(wind, seconds),
+            look: [tint[0] * dull, tint[1] * dull, tint[2] * dull, 1.0],
+            ..CloudWords::default()
+        };
         let towards = match light {
             Some(light) => light.towards,
             None => Some(drawn),
         };
-        let Some(towards) = towards.filter(|_| cover > 0.0) else {
-            return CloudWords::default();
+        let Some(towards) = towards else {
+            return seen;
         };
         // the shadow a thing of the map takes now; the drawing's own light stands as high as its sun
         let thing_shade = match light {
@@ -192,20 +219,18 @@ impl CloudWords {
             None => sun::shade_shown(f64::from(drawn[2]).asin()).map(|share| share as f32),
         };
         let grey = sun::shown_of_share(OVERCAST_LIGHT) as f32;
-        let flat = overcast(cover) as f32;
         let shade = [0, 1, 2].map(|colour| {
             thing_shade[colour]
                 + (grey * OVERCAST_COLOUR[colour] as f32 - thing_shade[colour]) * flat
         });
         if shade == [1.0; 3] {
-            return CloudWords::default();
+            return seen;
         }
         CloudWords {
-            field: [threshold(cover), SOFTNESS as f32, BASE_METRES as f32, 1.0],
-            drift: drift(wind, seconds),
+            field: [seen.field[0], seen.field[1], seen.field[2], 1.0],
             sun: [towards[0], towards[1], towards[2], 0.0],
             shade: [shade[0], shade[1], shade[2], 0.0],
-            ..CloudWords::default()
+            ..seen
         }
     }
 
@@ -292,11 +317,10 @@ mod tests {
         );
         assert_eq!(none, CloudWords::default());
         let full = Weather::new(1.0, 0.0).unwrap();
+        // by night they cast nothing and are still there to see
         let night = Light::at(0.0);
-        assert_eq!(
-            CloudWords::of(full, Wind::default(), 0.0, Some(&night), [0.0; 3]),
-            CloudWords::default()
-        );
+        let dark = CloudWords::of(full, Wind::default(), 0.0, Some(&night), [0.0; 3]);
+        assert_eq!((dark.field[3], dark.look[3]), (0.0, 1.0));
         let words = CloudWords::of(full, Wind::default(), 0.0, Some(&Light::at(12.0)), [0.0; 3]);
         for step in 0..2000 {
             let point = [f64::from(step) * 61.0, f64::from(step % 17) * 83.0, 3.0];
@@ -304,6 +328,16 @@ mod tests {
         }
         // even, and a little cooler than grey
         assert!(words.shade[2] > words.shade[0] && words.shade[0] > 0.7);
+    }
+
+    #[test]
+    fn the_clouds_are_seen_in_a_walk_s_sky_and_from_above_them_and_not_between() {
+        let weather = Weather::new(0.5, 0.0).unwrap();
+        let words = CloudWords::of(weather, Wind::default(), 0.0, None, [0.0, 0.0, 1.0]);
+        assert!(seen(&words, true, 2.0));
+        assert!(!seen(&words, false, 750.0));
+        assert!(seen(&words, false, 1500.0));
+        assert!(!seen(&CloudWords::default(), true, 2.0));
     }
 
     #[test]

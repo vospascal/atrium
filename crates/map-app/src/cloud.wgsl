@@ -15,6 +15,8 @@ struct Clouds {
     sun: vec4<f32>,
     // what a colour in a cloud's shadow is multiplied by
     shade: vec4<f32>,
+    // for the clouds that are seen: what the light makes of their colour, and 1 when there is cloud
+    look: vec4<f32>,
 }
 
 fn cloud_hash(cell: vec2<i32>, salt: u32) -> f32 {
