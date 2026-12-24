@@ -221,13 +221,14 @@ Built (sizes by eye inside what the photographs show, except where a figure is a
   over high water at the cliff, lower and broken further out, **running up to 75 m out** (platforms of 50 to 300 m).
 - The only gullies are the gaps between the ribs; the wall itself is not cut.
 - Islets of 4 to 16 m long, awash to 2 m over high water, out to 55 m.
-- Boulders of **2 to 3 m across** (not 5 to 10 m) packed at the foot of the shoulders where sand meets rock.
+- Boulders of **4 to 6 m long** (larger than most measured, so that they are seen) close against the shoulders where
+  sand meets rock.
 - Bare rock over the cove's shoulders.
 
 Left out:
 
 - Tall stacks (10 to 48 m: Bedruthan, Gull Rock): a sheer rock standing alone needs its own walls in the mesh.
-- Boulders under 1 m: the heights are sampled every metre.
+- Boulders under 4 m long: from the map's height they were specks.
 - A weed band of its own colour: the dark band at the waterline does that work.
 - Granite's cuboid blocks and pillow lava's tubes: this foot is slate's.
 

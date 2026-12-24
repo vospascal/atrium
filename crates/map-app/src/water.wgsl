@@ -2660,14 +2660,14 @@ struct SlateStyle {
 // cracks, C broken into blocks.
 fn slate_style(variant: i32) -> SlateStyle {
     if (variant == 2) {
-        return SlateStyle(vec3<f32>(5.0, 3.2, 12.0), vec3<f32>(2.6, 1.6, 4.0), 0.11, 0.03, 0.14, 0.22, 0.8,
+        return SlateStyle(vec3<f32>(12.0, 3.2, 13.0), vec3<f32>(5.0, 1.7, 5.0), 0.11, 0.03, 0.14, 0.22, 0.8,
             0.3, 0.14, 0.45, 0.35, 0.05, 0.16, 0.05, 0.45, 0.7);
     }
     if (variant == 3) {
-        return SlateStyle(vec3<f32>(3.4, 1.8, 3.8), vec3<f32>(1.6, 0.9, 1.9), 0.18, 0.09, 0.18, 0.28, 0.4,
+        return SlateStyle(vec3<f32>(5.0, 1.7, 3.8), vec3<f32>(2.2, 0.9, 1.9), 0.18, 0.09, 0.18, 0.28, 0.4,
             0.55, 0.16, 0.48, 0.8, 0.25, 0.30, 0.09, 0.5, 0.3);
     }
-    return SlateStyle(vec3<f32>(3.0, 2.2, 11.0), vec3<f32>(1.4, 1.0, 3.2), 0.24, 0.05, 0.22, 0.36, 0.7,
+    return SlateStyle(vec3<f32>(8.0, 2.0, 11.0), vec3<f32>(2.8, 1.0, 3.4), 0.24, 0.05, 0.22, 0.36, 0.7,
         0.65, 0.22, 0.46, 0.65, 0.10, 0.27, 0.07, 0.65, 0.7);
 }
 
@@ -2680,6 +2680,20 @@ struct SlateCell {
     // its own numbers, and numbers of that edge, the same from both sides of it
     own: vec4<f32>,
     pair: vec4<f32>,
+}
+
+// Three numbers in 0 to 1 of a cell, in one round (pcg3d, Jarzynski and Olano 2020): a lattice asks them of sixteen
+// cells a pixel.
+fn slate_hash(cell: vec3<i32>, salt: u32) -> vec3<f32> {
+    var v = bitcast<vec3<u32>>(cell) * 1664525u + vec3<u32>(salt, 1013904223u, salt * 747796405u + 2891336453u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v = v ^ (v >> vec3<u32>(16u));
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) / 16777216.0;
 }
 
 // The cell of `world` in a lattice of cells `size` metres in the frame of the beds, each with its middle moved
@@ -2695,8 +2709,7 @@ fn slate_cell(world: vec3<f32>, size: vec3<f32>, spread: f32, salt: u32) -> Slat
     var neighbour = vec3<i32>(0);
     for (var corner = 0; corner < 8; corner = corner + 1) {
         let here = first + vec3<i32>(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
-        let moved = hash4(vec2<i32>(here.x, here.y * 7919 + here.z), salt);
-        let centre = vec3<f32>(here) + 0.5 + spread * (moved.xyz - 0.5);
+        let centre = vec3<f32>(here) + 0.5 + spread * (slate_hash(here, salt) - 0.5);
         let scaled = dot(at - centre, at - centre);
         if (scaled < nearest) {
             next = nearest;
@@ -2752,7 +2765,8 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec2<f32> {
         return vec2<f32>(1.0, 0.0);
     }
     let slab = slate_cell(world, style.slab, style.moved, 2601u);
-    var tone = 1.0 + (slab.own.x - 0.5) * 2.0 * style.slab_tone;
+    // (a slab's own tone goes sooner than its edges: on a wall seen nearly edge on, one squeezed slab stood as a post)
+    var tone = 1.0 + (slab.own.x - 0.5) * 2.0 * style.slab_tone * detail_seen(style.slab.y, 2.0 * footprint);
     // its top catches the light and the side under it is turned from it
     let near = 1.0 - smoothstep(0.0, style.rim * (0.5 + slab.own.y), slab.edge);
     tone += near * (max(slab.outward.z, 0.0) * style.top - max(-slab.outward.z, 0.0) * style.side);
@@ -2771,21 +2785,25 @@ fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec2<f32> {
     // the few deep gaps, between slabs only, opening and closing along an edge
     var gap = 0.0;
     if (slab.pair.x < style.gap_share) {
-        let open = smoothstep(0.35, 0.65, value_noise3(world / (1.0 + 3.0 * slab.pair.y), 2607u));
+        // (a wave along the edge, its length and place the edge's own)
+        let along_edge = dot(world, vec3<f32>(0.62, 0.47, 0.63)) / (2.0 + 5.0 * slab.pair.y) + slab.pair.w;
+        let open = smoothstep(0.2, 0.7, abs(fract(along_edge) - 0.5) * 2.0);
         gap = slate_line(style.gap_width * open * (0.4 + 0.6 * slab.pair.z), slab.edge, footprint);
     }
-    // grain within a face, in busy patches and calm ones
+    // grain within a face, on the busy slabs and not on the calm ones
     let grain_seen = detail_seen(0.35, footprint);
-    if (grain_seen > 0.0) {
-        let busy = smoothstep(0.35, 0.7, value_noise3(world / 5.0, 2608u));
-        tone += (value_noise3(world / 0.35, 2609u) - 0.5) * 2.0 * style.grain * busy * grain_seen;
+    if (grain_seen > 0.0 && slab.own.w > 0.5) {
+        let grit = vec3<i32>(floor(world / 0.35));
+        tone += (hash4(vec2<i32>(grit.x, grit.y * 7919 + grit.z), 2609u).x - 0.5) * style.grain * grain_seen;
     }
     tone = mix(tone, style.gap_dark, gap);
     tone *= 1.0 - crack * style.crack_dark;
     var lichen = 0.0;
     let lichen_seen = detail_seen(0.55, footprint);
-    if (lichen_seen > 0.0 && slab.own.z < style.lichen && slab.from_middle.z > 0.0) {
-        lichen = smoothstep(0.52, 0.66, value_noise3(world / 0.55, 2605u)) * max(near * max(slab.outward.z, 0.0), 0.25)
+    // along the upper edges of some slabs
+    let upper = near * max(slab.outward.z, 0.0);
+    if (lichen_seen > 0.0 && upper > 0.05 && slab.own.z < style.lichen) {
+        lichen = smoothstep(0.45, 0.62, value_noise3(world / 0.55, 2605u)) * min(2.0 * upper, 1.0)
             * (1.0 - gap) * lichen_seen;
     }
     return vec2<f32>(mix(1.0, tone, seen), lichen * 0.8 * seen);
@@ -3020,7 +3038,8 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // (under the bare slope there is no rock to hang over, and most of a down is)
     // (slate's turf too, its tongues over the wall's edge)
     let hangs = (has(LOOK_CHALK) && rock == CHALK_ROCK) || (has(LOOK_SLATE) && rock == SLATE_ROCK && !foot_rock);
-    if (hangs && slope > beds.brow.x - 0.2) {
+    // (over its tongues' reach the wall is bare either way)
+    if (hangs && slope > beds.brow.x - 0.2 && (rock == CHALK_ROCK || slope < beds.brow.x + CHALK_HANG + 0.2)) {
         bare = rock_bare(slope, beds.brow.x + chalk_overhang(fragment.world, face_height, footprint), fragment.world, slope_pixel, footprint);
     }
     var ground = colour;
@@ -3083,9 +3102,9 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // its buttresses, which end over the splash zone: the sea grinds the foot level, and nothing of their pattern runs
     // on through the algae into the shingle
     let over_the_splash = smoothstep(beds.brow.w, beds.brow.w + 3.0, height);
-    // (a low rock has no buttresses)
+    // (a low rock has no buttresses, and slate's slabs tell its form)
     var joints = vec4<f32>(0.0);
-    if (!foot_rock) {
+    if (!foot_rock && !(has(LOOK_SLATE) && rock == SLATE_ROCK)) {
         joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
     }
     face = face * (1.0 + joints.y);

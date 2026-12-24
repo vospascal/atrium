@@ -697,12 +697,22 @@ Their samples carry the face-height code `FOOT_ROCK_STEPS` (all six bits): bare 
 no buttresses. It is a code in the byte and not a forced steep slope: forced slopes that faced apart cancelled to flat
 ground between two samples and showed the drawing's blue sea in stairs, and drew dark strips on a face.
 
-- **Slabs strike as the ribs do** (215 degrees, dipping 55), long, with a cross joint at some ends only: a joint at
-  every end read as brickwork.
+- **Slate's stone is slabs as tilted planes** (`slate_slabs`; references in `docs/coast-look-references.md` section 7):
+  many-sided cells in the frame of the beds (strike 215, dip 55), each its own tone, pale along its top and dark on the
+  side under it, a few deep gaps between slabs, thin straight cracks between blocks. It replaced even, wavy, dark lines,
+  which read as wood grain; slate takes no ruled bands and no buttress shading over it. Cells are long along the
+  strike, or a flat top cuts them across and they read as cobbles.
+  - **Three of them to choose from**, `slate_variant` in `water.look` (1 close to the sketches, 2 calm, 3 blocky):
+    the two not chosen go, with the look key.
+  - **What it costs** is kept down: one hash of three numbers a cell (`slate_hash`), no smooth noise but the lichen's
+    on upper edges.
 - **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
-  `slate_splash_dark` 0.35 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
+  `slate_splash_dark` 0.42 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
   with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
-- **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides.
+- **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides. Where that leaves the
+  drawing's own water showing (a stream's mouth on the sand beside the rock) it is painted wet sand:
+  `no_flat_drawn_water_on_a_slate_coast` looks for that blue over twelve seeds. `rock_unmarked` reads the drawing
+  again, so a fix before the rock's paint is undone by it.
 - **Broken white water** lies in patches over the shallows within 11 m of a steep shore (`rock_surf`, by eye). Only on a
   map with slate, which the water's uniform is told (`WaterWorld::coast`): a shader built with every look has the code
   on a chalk or Dutch map too, and their pictures changed.
@@ -710,6 +720,11 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
   with it: `slate-headland-tiles` 10.0 to 11.1 ms a frame, of which about 0.8 is rock shaded where open water was and
   0.3 water and foam; `slate-bluff-tiles` 8.9 to 9.8, about half of each. The aim was 0.5 ms; the rest is the rock's
   area on the screen, so only less rock would give it.
+- The new stone costs 0.1 to 0.2 ms a frame more than the lines did (`slate-headland-tiles` 10.8 to 11.0,
+  `slate-bluff-tiles` 9.8 to 9.9).
+- Known gap: the wall's outline against sea and turf is stair-stepped. The heights are sampled every metre and a 12 m
+  wall of 75 degrees is about three samples across, so the waterline and the turf's edge follow the mesh's triangles;
+  only a finer mesh along walls would end it.
 
 ### The orchard's ground (2026-12-24)
 

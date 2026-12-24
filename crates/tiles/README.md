@@ -429,8 +429,8 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     strike they are short ledges.
   - *The wall itself is not cut.* The gaps between the ribs are the only gullies. A notch into the face stood spikes of
     rock into the turf; kept under the wall's top it was a thin line of water on the wall and could not be seen.
-  - *Shoulders*: slate within 26 m of the sea and of a cove's sand lies bare. *Boulders* 2 to 3 m across stand on the
-    sand within 14 m of the slate.
+  - *Shoulders*: slate within 26 m of the sea and of a cove's sand lies bare. *Boulders* 4 to 6 m long stand on the
+    sand within 9 m of the slate, few and close against it: small ones every few metres read as dark specks.
   - *Which samples are bare rock is told* (`Grounds::foot_rock`): a flat top of a rib has no slope to say it.
   - The cliff's own profile tests run without it (`Layout::bare_of_reefs`), and `tests/reefs.rs` checks over sizes and
     seeds that rock stands out of the sea, only near slate, and that chalk and Dutch maps are unchanged.
