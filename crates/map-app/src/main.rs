@@ -19,6 +19,7 @@ mod day_panel_svg;
 mod daytime;
 mod debug_view;
 mod detail;
+mod dike;
 mod extent;
 #[cfg(test)]
 mod fixtures;

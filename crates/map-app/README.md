@@ -2714,7 +2714,7 @@ heath, a marsh and a bog can follow as rows.
 
 - **A kind of ground is a row** (`plants::ROWS`): how tall what grows there stands and the share of its tufts
   that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 40 cm and 8 %, a cut hay field 7 cm of stubble, damp
-  grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
+  grassland 13 cm and 0.5 % between its rushes, a dike 20 cm and 1.5 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
@@ -2779,6 +2779,15 @@ heath, a marsh and a bog can follow as rows.
   colours until a picture from above showed that the pattern turned the other way than its text read (the ground is
   in a group turned upside down). `the_drawing_has_the_beds_and_the_headland_the_tiles_tell_of` asks the drawn
   pieces themselves that a bed is its colour and the headland soil where the tiles say.
+- **A dike is a pasture that rises** (2026-12-24, `plants::Form::Dike`, after `dijk-en-wiel-map.png`): its ground and
+  grass are the pasture's, patches, tufts and flowers, over the drawing's stripes and contour lines, and only the slope
+  turns them deeper green (`DIKE_SLOPE_TONE`), with fewer tufts and longer, slimmer blades lying down it. The look
+  fades over 7 m into the grass beside it, ragged (`dike.rs`; over a crop only across its margin). The slope is
+  smoothed over a few metres and broken up by noise: the mesh's own slope and three tones by it made a dike three flat
+  ribbons with hard edges, which is what the first try looked like. It is told to the shader in the rock's bytes
+  (`ground::DIKE_MARK`), which ground of no rock does not use. A path on a dike is trodden earth; none is laid for the
+  look. Cost: a dike's ground is a pasture's to shade, about 1 ms a frame more on a screen full of it.
+  Scenario: `dike-beside-water-tiles`.
 - **A dike is grass from foot to foot** (the tiles' `Grounds::on_a_dike`, 2026-12-18): its slopes' ground is the
   field's beside it, and the wheat grew up them. On a dike `Land::of` grows the dike's grass, greens the ground of a
   field that is not grass as the dune's grass does (`Ground::with_grass`), and keeps the wheat's margin and wheel

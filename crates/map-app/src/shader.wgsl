@@ -337,6 +337,30 @@ fn damp_tint(world: vec2<f32>, footprint: f32) -> vec3<f32> {
     return tint * (1.0 + (pasture_noise(world / DAMP_GRAIN, 1795u) - 0.5) * 2.0 * DAMP_GRAIN_TONE * detail_seen(DAMP_GRAIN, footprint));
 }
 
+// A dike is a pasture that rises (`dijk-en-wiel-map.png`, "Dijk & wiel"): its ground and grass are a pasture's, and
+// only how steep it is turns them deeper green. This is what a pasture's colour is multiplied by on a slope, at most:
+// the sketch's deeper green (135, 144, 83) over its level grass (159, 158, 93), and a little lighter on the side
+// turned to the light. The slope is the smoothed one (`dike.rs`), broken up by a slow noise so that no band of one
+// tone runs along the dike.
+const DIKE_SLOPE_TONE: vec3<f32> = vec3<f32>(0.81, 0.89, 0.88);
+const DIKE_LEVEL_TO: f32 = 0.03;
+const DIKE_SLOPE_FROM: f32 = 0.28;
+const DIKE_NOISE: f32 = 3.5;
+const DIKE_NOISE_SHARE: f32 = 0.6;
+const DIKE_SUNWARD: f32 = 0.04;
+
+// How much of a slope the ground at `world` is, 0 to 1, where `gradient` is its smoothed slope east and north.
+fn dike_steep(world: vec2<f32>, gradient: vec2<f32>) -> f32 {
+    let broken = 1.0 + (pasture_patches(world, DIKE_NOISE, 1763u) - 0.5) * 2.0 * DIKE_NOISE_SHARE;
+    return smoothstep(DIKE_LEVEL_TO, DIKE_SLOPE_FROM, length(gradient) * broken);
+}
+
+fn dike_tone(steep: f32, gradient: vec2<f32>) -> vec3<f32> {
+    let towards = view.light.xy / max(length(view.light.xy), 0.0001);
+    let sunward = 1.0 - DIKE_SUNWARD * steep * dot(gradient / max(length(gradient), 0.0001), towards);
+    return mix(vec3<f32>(1.0), DIKE_SLOPE_TONE, steep) * sunward;
+}
+
 fn pasture_noise(at: vec2<f32>, salt: u32) -> f32 {
     let cell = vec2<i32>(floor(at));
     let part = fract(at);

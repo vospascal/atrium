@@ -162,6 +162,8 @@ pub const RUSH_HEIGHT: f64 = 0.8;
 fn tallest_of(growth: Growth) -> f64 {
     match ROWS[growth.row].3 {
         Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
+        // a dike's tufts and blades are a pasture's, longer on its slope (`DIKE_LONGER` in `plants.wgsl`)
+        Form::Dike => growth.height.max(1.45 * PASTURE_TUFT_HEIGHT),
         Form::Downland => growth.height,
         Form::Rushy => growth.height.max(RUSH_HEIGHT),
         Form::Hay => growth.height.max(HAY_WINDROW_HEIGHT),
@@ -257,7 +259,7 @@ const ROWS: [(TileKind, f64, f64, Form); 17] = [
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, HAY_STUBBLE_HEIGHT, 0.0, Form::Hay),
     (TileKind::Damp, 0.13, 0.005, Form::Rushy),
-    (TileKind::Dike, 0.20, 0.04, Form::Grass),
+    (TileKind::Dike, 0.20, 0.015, Form::Dike),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),
     (TileKind::Sand, 0.8, 0.0, Form::Marram),
@@ -290,6 +292,9 @@ const ROWS: [(TileKind, f64, f64, Form); 17] = [
 pub enum Form {
     /// A tuft of grass, leaning as its patch does; its flowers are heads of meadow flowers.
     Grass = 0,
+    /// A dike's grass: a pasture's, tufts, patches and flowers, and on its slope deeper green, longer and lying
+    /// down it (`dike_tone` in `shader.wgsl`, which the ground's shader asks too).
+    Dike = 14,
     /// Reed: stiff upright stems, green; its flowers are last year's taller buff stems with a
     /// plume at the top, the colour of the drawing's marsh.
     Reed = 1,
@@ -1287,6 +1292,8 @@ mod tests {
         };
         assert!((tallest(TileKind::Pasture) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         const { assert!(PASTURE_FLOWER_HEIGHT <= PASTURE_TUFT_HEIGHT) };
+        // a dike's are a pasture's, longer on its slope
+        assert!((tallest(TileKind::Dike) - 1.45 * PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         // an orchard's grass is grazed as a pasture's, tufts and all
         assert!((tallest(TileKind::Orchard) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         let meadow = growth(TileKind::Meadow).unwrap().height;

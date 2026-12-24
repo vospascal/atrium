@@ -1,0 +1,12 @@
+shows:  A dike beside a lake, pasture behind it, as the dike sketch has it (`dijk-en-wiel-map.png`): the pasture runs up onto the dike with no line between them, its slopes deeper green than the crest, and the path on it, where there is one, trodden earth
+scene:  tiles
+seed:   3
+map:
+  pa pa pa dk la la
+   pa pa pa dk la la
+  pa pa pa dk la la
+   pa pa pa dk la la
+  pa pa pa dk la la
+camera: view=92,-50,85 tilt=52 turn=18
+wind:   4,225
+times:  0

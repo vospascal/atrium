@@ -8,7 +8,14 @@
 //! tracks the shader paints bare soil. And which samples are a bulb field, where the shader paints the leaves under
 //! its tulips and the grass of the paths between its beds.
 
+use crate::dike::DikeSample;
 use atrium_tiles::{Grounds, Heights, Piece};
+
+/// What a sample near a dike holds in place of a rock's number and face height: no rock (its low two bits are 0)
+/// and a face height that means nothing without one. The shader tells such ground by it (`DIKE_MARK` in
+/// `water.wgsl`). The mesh takes it flat, from a triangle's first corner, so it reaches past where the dike's share
+/// is 0.
+pub const DIKE_MARK: u8 = 4;
 
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
@@ -328,6 +335,29 @@ impl Ground {
         }
     }
 
+    /// The ground with the samples near a dike (`dike::near`) marked as such (`DIKE_MARK`), their share of the
+    /// dike's look where a cliff's foot is told and their smoothed slope in place of their own, for the shader's
+    /// grass tones; after `with_rock`, and a sample of a rock keeps its rock.
+    pub fn with_dike(mut self, dike: impl Fn(usize, usize) -> Option<DikeSample>) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let rock = &mut self.rock[row * Heights::ACROSS + column];
+                if rock[0] != 0 {
+                    continue;
+                }
+                if let Some(sample) = dike(column, row) {
+                    *rock = [
+                        DIKE_MARK,
+                        (sample.share * 255.0).round() as u8,
+                        crate::rock::gradient_byte(sample.slope.0),
+                        crate::rock::gradient_byte(sample.slope.1),
+                    ];
+                }
+            }
+        }
+        self
+    }
+
     /// How steep the ground is at the sample (`column`, `row`), rise over run, as the shader is given it
     /// (`with_rock`); 0 before the slope is worked out.
     pub fn slope(&self, column: usize, row: usize) -> f64 {
@@ -337,7 +367,8 @@ impl Ground {
 
     /// Whether the sample at (`column`, `row`) is the foot of a cliff (`with_rock`).
     pub fn cliff_foot(&self, column: usize, row: usize) -> bool {
-        self.rock(column, row)[1] > 0
+        let [number, foot, ..] = self.rock(column, row);
+        number & 3 != 0 && foot > 0
     }
 
     /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
@@ -833,6 +864,26 @@ mod tests {
             }
         }
         assert_eq!(ground.at(Heights::ACROSS, 0), None);
+    }
+
+    #[test]
+    fn a_dikes_sample_is_marked_in_the_rocks_place_and_is_no_cliffs_foot() {
+        let sample = DikeSample {
+            share: 0.5,
+            slope: (0.0, 0.0),
+        };
+        let ground = Ground::from_fn(|_, _| 0.0)
+            .with_rock(
+                |column, _| u8::from(column == 1),
+                |_, _| None,
+                |_, _, _, _| false,
+            )
+            .with_dike(|_, row| (row == 0).then_some(sample));
+        assert_eq!(ground.rock(0, 0)[..2], [DIKE_MARK, 128]);
+        assert!(!ground.cliff_foot(0, 0));
+        assert_eq!(ground.rock(1, 0)[0] & 3, 1);
+        assert_eq!(ground.rock(0, 1)[0], 0);
+        assert_eq!(DIKE_MARK & 3, 0, "no rock to the shader");
     }
 
     #[test]

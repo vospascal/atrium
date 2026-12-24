@@ -356,6 +356,9 @@ impl Land {
                                 | TileKind::Carr
                         )
                     )
+                    || (path[row * PlantField::ACROSS + column]
+                        && dry(column, row)
+                        && on_a_dike(column, row))
             })
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
@@ -466,6 +469,44 @@ impl Land {
                     && dry(column, row)
                     && !path[row * PlantField::ACROSS + column]
             });
+        // a dike's ground and grass are told by their smoothed slope, and its look fades into the grass beside it
+        // (`dike.rs`)
+        let dike = crate::dike::near(
+            |column, row| {
+                let (near, column, row) = sample_of_the_world(piece, column, row);
+                pieces
+                    .grounds(near)
+                    .is_some_and(|grounds| grounds.on_a_dike(column, row))
+            },
+            |column, row| {
+                let (near, column, row) = sample_of_the_world(piece, column, row);
+                pieces.heights(near)?.at(column, row)
+            },
+            |column, row| {
+                dry(column, row)
+                    && matches!(
+                        grounds.and_then(|grounds| grounds.at(column, row)),
+                        Some(
+                            TileKind::Pasture
+                                | TileKind::Meadow
+                                | TileKind::Hay
+                                | TileKind::Dike
+                                | TileKind::Crop
+                        )
+                    )
+            },
+        );
+        let heights = heights.with_dike(|column, row| {
+            let mut sample = (*dike.as_ref()?.get(row * PlantField::ACROSS + column)?)?;
+            // over a crop field only as far as its margin of grass, and no further under the crop
+            if grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Crop)
+                && !on_a_dike(column, row)
+            {
+                let shorter = crate::dike::FEATHER / plants::MARGIN_WIDTH as f64;
+                sample.share = (1.0 - (1.0 - sample.share) * shorter as f32).max(0.0);
+            }
+            dry(column, row).then_some(sample)
+        });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;

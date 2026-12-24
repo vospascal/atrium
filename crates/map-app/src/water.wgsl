@@ -407,6 +407,38 @@ fn carr_ground(world: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
     return mix(mean, near, seen);
 }
 
+// The ground near a dike (`Ground::with_dike`, `Ground::rock`'s number): a pasture's own ground, patches and all,
+// deeper on the slope (`dike_tone`), over what is there as far as its share says, its edge ragged by a noise.
+const DIKE_MARK: i32 = 4;
+const DIKE_EDGE_ACROSS: f32 = 2.2;
+const DIKE_EDGE_SOFT: f32 = 0.18;
+
+// (`grazed` is the pasture's tint here, worked out already where the ground is a pasture: most of the ground near a
+// dike is that and level, and is left as it is.)
+fn dike_ground(under: vec3<f32>, grazed: vec3<f32>, fragment: GroundFragment, footprint: f32) -> vec3<f32> {
+    let gradient = fragment.cliff.xy;
+    let pasture = fragment.shore.z >= 1.0;
+    // level: under the least slope that takes a tone, broken up as much as it may be
+    let level = length(gradient) * (1.0 + DIKE_NOISE_SHARE) <= DIKE_LEVEL_TO;
+    if (fragment.cliff.z <= 0.02 || (pasture && level)) {
+        return under;
+    }
+    var share = 1.0;
+    if (fragment.cliff.z < 0.98) {
+        let ragged = 0.2 + 0.6 * pasture_patches(fragment.world, DIKE_EDGE_ACROSS, 1765u);
+        share = smoothstep(ragged - DIKE_EDGE_SOFT, ragged + DIKE_EDGE_SOFT, fragment.cliff.z);
+    }
+    var tint = grazed;
+    if (!pasture) {
+        tint = pasture_tint(fragment.world, pasture_place(fragment.world), BANK_GROUND, footprint);
+    }
+    var tone = vec3<f32>(1.0);
+    if (!level) {
+        tone = dike_tone(dike_steep(fragment.world, gradient), gradient);
+    }
+    return mix(under, BANK_GROUND * tint * tone, share);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -476,6 +508,10 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         let green = 1.0 - smoothstep(-0.03, 0.01, colour.r - colour.g);
         let whole = in_damp * green * detail_seen(DAMP_BLADES_SEEN, footprint);
         mossy = mix(mossy, DAMP_GROUND, whole) * mix(vec3<f32>(1.0), damp_tint(fragment.world, footprint), in_damp * green);
+    }
+    // a dike's ground is a pasture's, over the drawing's stripes and contour lines
+    if (i32(fragment.rock) == DIKE_MARK) {
+        mossy = dike_ground(mossy, pasture, fragment, footprint);
     }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);

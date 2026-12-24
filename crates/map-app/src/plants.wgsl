@@ -62,6 +62,17 @@ const GUST_LENGTH: f32 = 14.0;
 // no tuft is on the sequence's own place, which has rows the eye finds: each is off it by up to this
 // share of the room it has (the distance between the tufts when it is the last one drawn)
 const OFF_ITS_PLACE: f32 = 1.0;
+// a dike's grass (the `DIKE` form, `dijk-en-wiel-map.png`) is a pasture's (the `PASTURE` form, by `pasture_place`), with
+// the deeper tone of its slope (`dike_tone`). On a slope there are this much fewer tufts, its blades are this much
+// longer and slimmer, and lie down it as far as this share of their height (by eye, for all)
+const DIKE_FEWER_TUFTS: f32 = 0.35;
+// its tufts stand this share of a pasture's: at their full height they read as a grid on the dike's face
+const DIKE_TUFT_HEIGHT: f32 = 0.8;
+const DIKE_LONGER: f32 = 0.7;
+const DIKE_SLIMMER: f32 = 0.4;
+const DIKE_LIE: f32 = 1.1;
+// the slope a blade is shaped and coloured by is taken over this many samples either way, as the ground's is smoothed
+const DIKE_SLOPE_REACH: i32 = 2;
 // a flower: where its head begins along it, and how wide its stem and its head are as shares of a tuft
 const HEAD_FROM: f32 = 0.78;
 const STEM_WIDTH: f32 = 0.28;
@@ -646,6 +657,9 @@ const MOSS_SHOOT: u32 = 4096u;
 
 // What a head is (`TuftFragment::head`) of a blade that is shaded evenly from its foot to its tip.
 const EVEN_BLADE: f32 = 0.25;
+// And of a dike's blade, shaded the same, whose colour from afar is its own head's and not the drawing's, which has
+// stripes and contour lines on a dike.
+const DIKE_BLADE: f32 = 0.125;
 
 fn packed_colour(colour: vec4<f32>) -> vec2<u32> {
     return vec2<u32>(pack2x16float(colour.xy), pack2x16float(colour.zw));
@@ -756,10 +770,23 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let salt_meadow = form == SALT_MEADOW;
     // chalk downland is drawn by the pasture's way, with its own patches, colours and heights
     let downland = form == DOWNLAND;
-    let pasture = form == PASTURE || downland;
+    let dike = form == DIKE;
+    let pasture = form == PASTURE || downland || dike;
     let cliff = form == CLIFF_TURF;
     let hay = form == HAY;
     let sedge = form == SEDGE;
+    // a dike's smoothed slope, east and north, and how much of a slope that is
+    var dike_gradient = vec2<f32>(0.0);
+    var steep = 0.0;
+    if (dike) {
+        let at = vec2<i32>(metres + 0.5);
+        let low = max(at - DIKE_SLOPE_REACH, vec2<i32>(0));
+        let high = min(at + DIKE_SLOPE_REACH, vec2<i32>(i32(CHUNK_SIDE)));
+        let east = textureLoad(plant_field, vec2<i32>(high.x, at.y), 0).x - textureLoad(plant_field, vec2<i32>(low.x, at.y), 0).x;
+        let south = textureLoad(plant_field, vec2<i32>(at.x, high.y), 0).x - textureLoad(plant_field, vec2<i32>(at.x, low.y), 0).x;
+        dike_gradient = vec2<f32>(east, -south) / vec2<f32>(max(high - low, vec2<i32>(1)));
+        steep = dike_steep(foot.xy, dike_gradient);
+    }
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     let long = bed_lie(rows_way, ROW_DIRECTIONS);
     if (wheat) {
@@ -842,7 +869,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         } else {
             place_in_pasture = pasture_place(world);
         }
-        bush = bush_at(world, mix(PASTURE_TUFTS, PASTURE_TUFTS_LUSH, place_in_pasture.lush) * (1.0 - under), PASTURE_SPACING, 1.0,
+        bush = bush_at(world, mix(PASTURE_TUFTS, PASTURE_TUFTS_LUSH, place_in_pasture.lush) * (1.0 - under)
+                * (1.0 - DIKE_FEWER_TUFTS * steep), PASTURE_SPACING, 1.0,
             PASTURE_WIDEST * PASTURE_GATHER, 1753u);
         if (bush.size > 0.0) {
             let shift = -bush.out * bush.far * 0.5 * PASTURE_WIDEST * bush.size * (PASTURE_GATHER - 1.0);
@@ -1117,6 +1145,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             height = whole * HAY_STUBBLE_HEIGHT * (0.7 + 0.6 * unit(second));
         }
     }
+    if (!flower) {
+        height = height * (1.0 + DIKE_LONGER * steep) * select(1.0, DIKE_TUFT_HEIGHT, dike && pasture_tuft);
+    }
     if (height * scale < view.plants.z) {
         return made;
     }
@@ -1124,7 +1155,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse)
         * select(1.0, HAY_BLADE_WIDTH, in_windrow) * select(1.0, HAY_CLUMP_BLADE, hay && !in_windrow && bush.size > 0.0)
         * select(1.0, select(SEDGE_WIDTH, FERN_WIDTH, fern), tussocked)
-        * select(1.0, DAMP_BLADE_WIDTH, damp) * select(1.0, RUSH_FOOT_WIDTH, rush_foot);
+        * select(1.0, DAMP_BLADE_WIDTH, damp) * select(1.0, RUSH_FOOT_WIDTH, rush_foot)
+        * (1.0 - select(DIKE_SLIMMER * steep, 0.0, flower));
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -1192,12 +1224,17 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     } else if (hay && bush.size > 0.0) {
         lean = lean + bush.out * bush.far * 0.6;
     }
+    if (dike && !flower) {
+        // the sward hangs down the slope it grows on
+        lean = lean - dike_gradient / max(length(dike_gradient), 0.0001) * steep * DIKE_LIE;
+    }
     // a crop field's margin has far more flowers than a meadow, and its own
     let margin = !wheat && grown.z > 0.75 * MARGIN_FLOWERS;
     var head = vec4<f32>(select(head_colour(unit(fourth)), margin_colour(unit(fourth)), margin), select(0.0, 1.0, flower));
 
     var tint = vec3<f32>(1.0);
-    var colour = ROW_COLOURS[row];
+    // (a dike's grass has the pasture's colour, row 0)
+    var colour = select(ROW_COLOURS[row], ROW_COLOURS[0], dike);
     if (reed) {
         // the year's shoots are green; last year's stems are the drawing's marsh, buff, under an old plume
         colour = select(REED_GREEN, colour, flower);
@@ -1287,13 +1324,17 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             tint = pasture_tint(foot.xy, place_in_pasture, colour, 1.0 / scale)
                 * mix(vec3<f32>(1.0), ORCHARD_UNDER_TINT, under);
         }
+        if (dike) {
+            tint = tint * dike_tone(steep, dike_gradient);
+        }
         own = own * tint;
         if (pasture_tuft) {
             own = colour * select(PASTURE_TUFT_TINT, DOWNLAND_TUFT_TINT, downland) * tint;
         }
         own = own * (1.0 + (unit(plant_hash(fourth + 11u)) - 0.5) * 2.0 * PASTURE_BLADE_SHADE);
         // lilac is a spike of flowers up its stem, the others a head on theirs
-        head = vec4<f32>(select(own, pasture_flower(bloom) * (1.0 + 2.0 * shade), flower), select(EVEN_BLADE, select(1.0, 3.0, bloom > 1.5 && !far), flower));
+        head = vec4<f32>(select(own, pasture_flower(bloom) * (1.0 + 2.0 * shade), flower),
+            select(select(EVEN_BLADE, DIKE_BLADE, dike), select(1.0, 3.0, bloom > 1.5 && !far), flower));
         if (orchard) {
             // what multiplies the drawing under a tuft too small to see takes it to the orchard's ground
             tint = tint * ORCHARD_GROUND / ROW_COLOURS[row];
@@ -1682,7 +1723,11 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
         colour = fragment.head.rgb;
     }
     // the light on its mound, in three hard tones, or evenly up the blade
-    if (abs(fragment.head.w - EVEN_BLADE) < 0.1) {
+    if (abs(fragment.head.w - DIKE_BLADE) < 0.05) {
+        let lit = colour * mix(BLADE_FOOT, BLADE_TIP, along) * mix(0.86, 1.06, smoothstep(0.6, 0.95, fragment.lit));
+        return vec4<f32>(mix(fragment.head.rgb, lit, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
+    }
+    if (abs(fragment.head.w - EVEN_BLADE) < 0.05) {
         colour = mix(colour, fragment.head.rgb, smoothstep(REED_STRAW_FROM, 1.0, along));
         colour = colour * mix(BLADE_FOOT, BLADE_TIP, along) * mix(0.86, 1.06, smoothstep(0.6, 0.95, fragment.lit));
         return vec4<f32>(mix(drawing, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
