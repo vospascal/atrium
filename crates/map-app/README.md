@@ -715,6 +715,14 @@ Gaps: the sketch's flowers show as speckle from the wide view, here a drift is a
 larger and more regular than the sketch's; the apples have no shape from the side; the sketch's ditches between the
 rows are the generator's, not this.
 
+### A short sward seen near (2026-12-25)
+
+A blade of a pasture or a salt meadow is one solid strip some 3.5 cm wide. Where it is no taller than four of its
+widths (grazed grass, 10 cm) it looked, from a walk, like a field of small cones; on the slufter's salt meadow by the
+lighthouse Pascal saw them. Such a blade is now marked when it is made (`CLUMP` in `plants.wgsl`), and where it is 4
+pixels wide or more its strip draws three fine blades from one foot with the same nine points. No approved picture
+changed. The far one-triangle form is as it was.
+
 ### Trees that stand (2026-12-10)
 
 The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.
