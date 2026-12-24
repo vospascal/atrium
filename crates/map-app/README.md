@@ -462,9 +462,8 @@ README, "Chalk stands as downs"): plain chalk a down of 16 m, raised chalk 12 m 
 75 degrees at the sea. What the app adds:
 
 - **Chalk is a row of the palette and of the plants**, both from `TileKind::ALL` and `plants::ROWS`: its ground the
-  drawing's khaki olive `#a8a15c` (the hue of downland turf on photographs at the map's own lightness, tiles README), its turf 6 cm with 4 in
-  100 tufts in flower (grazed chalk grassland is 2 to 10 cm, with thyme, bird's-foot trefoil and harebell; Natural
-  England). No trees.
+  drawing's khaki olive `#a8a15c` (the hue of downland turf on photographs at the map's own lightness, tiles README), its turf a
+  form of its own (`Form::Downland`, below). No trees.
 - **The scenarios** `chalk-bluff-tiles` (plain chalk at a shore that is not straight, pasture behind) and
   `chalk-cliff-tiles` (a raised headland nine rings deep, the sea to the west and the south).
   Round 2 of the shape (tiles README, "A chalk cliff's foot follows the shore's plan" and the two after it) added
@@ -476,6 +475,20 @@ README, "Chalk stands as downs"): plain chalk a down of 16 m, raised chalk 12 m 
   that differ, the second seen low along the coast as the Seven Sisters are photographed), none approved. The app draws shingle on a rock's ground under 1.6 m
   within 17 samples of the sea (`rock::FOOT_UNDER`, `FOOT_SEA_REACH`), which covers the bay's foot, 15 m wide and
   rising to 1.5 m.
+
+#### The turf and the sketches' tones (2026-12-24)
+
+The turf is `Form::Downland`: the pasture's way with its own patches (`downland_place`, `downland_tint` in `shader.wgsl`):
+an 8 cm sward, rank tufts of 25 cm, thyme mats and white flowers. On the ground it replaces the drawing's khaki, contours
+and tile lines where the sample is chalk (`CHALK_ROCK`); paths and height labels are blue enough to stay. Turf hangs over
+the brow in tongues (`chalk_overhang`, none on a scar under 8 m, or it ate the ledges' risers). The face, soil, splash
+band and shingle are warmer and paler than the photographs' figures, towards the sketches' (`water.look`).
+
+- **The plants of a down are asked by its sward's height, not its tufts'.** Asked by 25 cm the far view listed twice the
+  tufts, for a speckle the ground's patches already give.
+- **Three noises for the ground's patches and no more.** Six cost 3 ms at 2560x1720 on a down; this costs about 1.
+- **Not done:** the sketches' hawthorn bushes (chalk grows no trees), the fallen blocks' colour (in the model, whiter
+  than the sketches' cream), the drawn height labels, and a brow of loose tufts that stand out past the edge.
 
 #### The face (2026-12-19)
 

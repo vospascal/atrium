@@ -628,7 +628,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let bog = form == BOG;
     let tulip = form == TULIP;
     let salt_meadow = form == SALT_MEADOW;
-    let pasture = form == PASTURE;
+    // chalk downland is drawn by the pasture's way, with its own patches, colours and heights
+    let downland = form == DOWNLAND;
+    let pasture = form == PASTURE || downland;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -673,12 +675,19 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     var place_in_pasture = PasturePlace(0.0, 0.0, vec2<f32>(0.0));
     if (pasture) {
         let world = foot.xy;
-        place_in_pasture = pasture_place(world);
+        if (downland) {
+            place_in_pasture = downland_place(world);
+        } else {
+            place_in_pasture = pasture_place(world);
+        }
         bush = bush_at(world, mix(PASTURE_TUFTS, PASTURE_TUFTS_LUSH, place_in_pasture.lush), PASTURE_SPACING, 1.0,
             PASTURE_WIDEST * PASTURE_GATHER, 1753u);
         if (bush.size > 0.0) {
             let shift = -bush.out * bush.far * 0.5 * PASTURE_WIDEST * bush.size * (PASTURE_GATHER - 1.0);
             foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        } else if (downland && place_in_pasture.drift.x == 0.0 && unit(second) >= DOWNLAND_SWARD_SHARE) {
+            // a grazed sward of a few centimetres is the ground's colour; only its tufts and flowers cost a blade
+            return made;
         } else if (unit(second) < place_in_pasture.worn * (1.0 - PASTURE_WORN_GRASS)) {
             return made;
         }
@@ -796,14 +805,16 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (pasture) {
         // lower where the pasture ends, as its grass is
-        let whole = min(grown.y / PASTURE_HEIGHT, 1.0);
-        if (flower) {
+        let whole = min(grown.y / select(PASTURE_HEIGHT, DOWNLAND_HEIGHT, downland), 1.0);
+        if (flower && downland) {
+            height = whole * select(DOWNLAND_FLOWER_HEIGHT, DOWNLAND_THYME_HEIGHT, bloom > 1.5) * (0.75 + 0.5 * unit(second));
+        } else if (flower) {
             height = whole * select(select(PASTURE_FLOWER_HEIGHT, PASTURE_DAISY_HEIGHT, bloom > 0.5), PASTURE_LILAC_HEIGHT, bloom > 1.5) * (0.75 + 0.5 * unit(second));
         } else if (pasture_tuft) {
-            height = whole * PASTURE_TUFT_HEIGHT * (0.75 + 0.25 * unit(second)) * (0.55 + 0.45 * bush.size)
+            height = whole * select(PASTURE_TUFT_HEIGHT, DOWNLAND_TUFT_HEIGHT, downland) * (0.75 + 0.25 * unit(second)) * (0.55 + 0.45 * bush.size)
                 * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far));
         } else {
-            height = whole * PASTURE_HEIGHT * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
+            height = whole * select(PASTURE_HEIGHT, DOWNLAND_HEIGHT, downland) * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
         }
     }
     if (rush) {
@@ -916,10 +927,14 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (pasture) {
         // the ground's own patches in its grass, and in what a tuft too small to see goes to
-        tint = pasture_tint(foot.xy, place_in_pasture, colour, 1.0 / scale);
+        if (downland) {
+            tint = downland_tint(foot.xy, place_in_pasture, colour, 1.0 / scale);
+        } else {
+            tint = pasture_tint(foot.xy, place_in_pasture, colour, 1.0 / scale);
+        }
         own = own * tint;
         if (pasture_tuft) {
-            own = colour * PASTURE_TUFT_TINT * tint;
+            own = colour * select(PASTURE_TUFT_TINT, DOWNLAND_TUFT_TINT, downland) * tint;
         }
         own = own * (1.0 + (unit(plant_hash(fourth + 11u)) - 0.5) * 2.0 * PASTURE_BLADE_SHADE);
         // lilac is a spike of flowers up its stem, the others a head on theirs
