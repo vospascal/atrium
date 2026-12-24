@@ -58,6 +58,9 @@ pub struct Ground {
     pasture: Vec<bool>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
+    /// How far into a reed marsh each sample is, whose whole ground the shader paints (`marsh_ground`): 0 for other
+    /// ground, and from there to 1 the share of the ground round it that is marsh or water.
+    reed_marsh: Vec<f32>,
 }
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
@@ -120,6 +123,7 @@ impl Ground {
         let sea_mud = vec![0.0; samples.len()];
         let pasture = vec![false; samples.len()];
         let earth_path = vec![false; samples.len()];
+        let reed_marsh = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -136,6 +140,7 @@ impl Ground {
             sea_mud,
             pasture,
             earth_path,
+            reed_marsh,
         }
     }
 
@@ -440,6 +445,26 @@ impl Ground {
         column < Heights::ACROSS
             && row < Heights::ACROSS
             && self.pasture[row * Heights::ACROSS + column]
+    }
+
+    /// The ground with `reed_marsh(column, row)` of each sample (`Ground::reed_marsh`).
+    pub fn with_reed_marsh(mut self, reed_marsh: impl Fn(usize, usize) -> f32) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.reed_marsh[row * Heights::ACROSS + column] =
+                    reed_marsh(column, row).clamp(0.0, 1.0);
+            }
+        }
+        self
+    }
+
+    /// How far into a reed marsh the sample at (`column`, `row`) is; 0 for other ground.
+    pub fn reed_marsh(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.reed_marsh[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).

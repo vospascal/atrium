@@ -1,0 +1,11 @@
+shows:  Reed: a marsh with pasture beside it, round a pond with a stream through it, from higher up
+scene:  tiles
+map:
+  pa pa ma ma pa pa
+   pa ma ma ma pa pa
+  pa ma ma po ma pa
+   pa pa ma ma pa pa
+  pa pa pa pa pa pa
+camera: view=95,-80,230 tilt=55 turn=0
+wind:   4,225
+times:  0

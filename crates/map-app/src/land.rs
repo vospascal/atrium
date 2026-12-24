@@ -248,6 +248,17 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
                     && !on_a_dike(column, row)
             })
+            // a reed marsh, painted whole (`marsh_ground`), its pools and the water's edge too; the salt marsh
+            // is the sea's
+            .with_reed_marsh(|column, row| {
+                if !is_reed_marsh(grounds, column, row)
+                    || path[row * PlantField::ACROSS + column]
+                    || on_a_dike(column, row)
+                {
+                    return 0.0;
+                }
+                marsh_inland(pieces, piece, column, row)
+            })
             // a path through grass is trodden earth; one through sand or a wood is the drawing's
             .with_earth_path(|column, row| {
                 path[row * PlantField::ACROSS + column]
@@ -466,7 +477,11 @@ impl Land {
                     ..growth
                 });
             }
-            Some(growth)
+            // in a reed marsh the reeds leave its pools open, as the ground under them does (`marsh_wet`)
+            Some(plants::Growth {
+                thinned_over_pools: is_reed_marsh(grounds, column, row),
+                ..growth
+            })
         });
         Some(Land {
             heights: Arc::new(heights),
@@ -476,6 +491,52 @@ impl Land {
             plants: plants.map(Arc::new),
         })
     }
+}
+
+/// Whether the sample is a reed marsh's ground, and not a salt marsh's.
+fn is_reed_marsh(grounds: Option<&Grounds>, column: usize, row: usize) -> bool {
+    grounds.is_some_and(|grounds| {
+        grounds.at(column, row) == Some(TileKind::Marsh)
+            && grounds.salt_marsh(column, row).is_none()
+    })
+}
+
+/// Where the ground round a marsh sample is looked at for how far into the marsh it is: metres east and north.
+const MARSH_LOOK: [(isize, isize); 16] = [
+    (2, 0),
+    (-2, 0),
+    (0, 2),
+    (0, -2),
+    (2, 2),
+    (2, -2),
+    (-2, 2),
+    (-2, -2),
+    (5, 0),
+    (-5, 0),
+    (0, 5),
+    (0, -5),
+    (4, 4),
+    (4, -4),
+    (-4, 4),
+    (-4, -4),
+];
+
+/// How far into a reed marsh a marsh sample of `piece` is: the share of the ground round it (`MARSH_LOOK`) that is
+/// marsh or water, asked of the world so two pieces answer the same along their side. About a half on the marsh's
+/// edge to other land, 1 from 6 m in; at least 1 in 255, so the sample is still the marsh's.
+fn marsh_inland(pieces: &Pieces, piece: Piece, column: usize, row: usize) -> f32 {
+    let inside = MARSH_LOOK
+        .iter()
+        .filter(|(east, north)| {
+            let (near, column, row) =
+                sample_of_the_world(piece, column as isize + east, row as isize - north);
+            is_reed_marsh(pieces.grounds(near), column, row)
+                || pieces
+                    .water(near)
+                    .is_some_and(|water| water.kind(column, row).is_some())
+        })
+        .count();
+    (inside as f32 / MARSH_LOOK.len() as f32).max(1.0 / 255.0)
 }
 
 /// How far from a bog's edge, its pools and its paths: never more than this many metres is looked for.
