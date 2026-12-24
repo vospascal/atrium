@@ -2936,7 +2936,11 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // its buttresses, which end over the splash zone: the sea grinds the foot level, and nothing of their pattern runs
     // on through the algae into the shingle
     let over_the_splash = smoothstep(beds.brow.w, beds.brow.w + 3.0, height);
-    let joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
+    // (a low rock has no buttresses)
+    var joints = vec4<f32>(0.0);
+    if (!foot_rock) {
+        joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
+    }
     face = face * (1.0 + joints.y);
     // the high band of it in patches (lichens on the ledges, P), the rock between them, from too far for a patch
     // their share
@@ -3474,8 +3478,10 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     // and slate that the field has no water on (a rib's side, a gully's floor at high water) takes none either:
     // the drawing's blue lay on it in stairs
-    let dry_slate = select(0.0, 1.0 - smoothstep(0.01, 0.06, field_at(uv_data).x),
-        has(LOOK_SLATE) && (i32(fragment.rock) & 3) == SLATE_ROCK);
+    var dry_slate = 0.0;
+    if (has(LOOK_SLATE) && (i32(fragment.rock) & 3) == SLATE_ROCK) {
+        dry_slate = 1.0 - smoothstep(0.01, 0.06, field_at(uv_data).x);
+    }
     let in_the_water = (1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level)) * (1.0 - dry_slate);
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
         // a bog's pool, known by the drawing's peat water: the sketch's lighter, warmer brown, darker under its bank

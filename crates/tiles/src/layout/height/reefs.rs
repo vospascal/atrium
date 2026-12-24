@@ -213,6 +213,19 @@ pub(super) fn gully(reefs: &Reefs, seed: u64, point: Point) -> f64 {
     reefs.gully * cell_unit(seed, 3, line.min(beside), SALT_RIB) * between
 }
 
+/// How far a shoulder's bare rock reaches at `point`, as a share of the figures': patchy over some metres, from
+/// half to the whole of it, so its edge is ragged.
+pub(super) fn ragged(seed: u64, point: Point) -> f64 {
+    0.5 + 0.5
+        * along(
+            seed,
+            (point.y / 7.0).floor() as i64,
+            SALT_BOULDER,
+            point.x,
+            7.0,
+        )
+}
+
 /// How high a boulder stands on the ground at `point` over that ground, in metres, `from_rock` metres from
 /// the rock it fell from.
 pub(super) fn boulder(reefs: &Reefs, seed: u64, point: Point, from_rock: f64) -> f64 {

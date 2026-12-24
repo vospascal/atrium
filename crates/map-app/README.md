@@ -691,6 +691,22 @@ median about 124, 116, 100 with crevices about 75 and faces about 170):
 - Left: the sea's foam rings and the creek's mud are the water's, the sketches' rounded knolls are the generator's
   heights.
 
+#### The rock at the foot (2026-12-24)
+
+The ribs, islets, gully floors, shoulders and boulders of the tiles (`Grounds::foot_rock`) are painted as slate's wall
+is. Their samples carry the face-height code `FOOT_ROCK_STEPS` (all six bits): bare whatever the slope, no soil, no
+buttresses. It is a code in the byte and not a forced steep slope: forced slopes that faced apart cancelled to flat
+ground between two samples and showed the drawing's blue sea in stairs, and drew dark strips on a face.
+
+- **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
+  `slate_splash_dark` 0.35 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
+  with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
+- **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides.
+- Cost (release, this Mac, `--bench-profile`, 2560x1720): `slate-headland-tiles` 10.0 to 11.2 ms a frame,
+  `slate-bluff-tiles` 8.9 to 9.7, all of it the ground's shader on more pixels of rock.
+- The white water round the rocks is the steep shore's as it is (EurOtop's run-up): narrow in a light breeze, where the
+  sketches draw wider rings.
+
 ### The orchard's ground (2026-12-24)
 
 "Polderboomgaard" of `docs/sketches/dutch-3d-layouts-dijk-and-heath.png`: a pasture's sward in a cooler olive

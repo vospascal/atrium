@@ -1161,17 +1161,41 @@ impl Surface {
                 .reefs
                 .iter()
                 .find(|(kind, figures)| {
-                    let reach = figures.gully + ROCK_PAST_THE_GULLY;
                     *kind == ground
-                        && self.chains.index.nearest(point, reach, |chain| {
-                            self.chains.borders_sea(chain) && self.chains.separates(chain, ground)
-                        }) < reach
-                        && self.height(point).is_some_and(|height| height < ROCK_UNDER)
+                        && (self.is_the_rocks_foot(point, ground, figures)
+                            || self.is_a_shoulder(point, ground, figures))
                 })
                 .map(|(kind, _)| *kind),
             Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
         };
         kind
+    }
+
+    /// Whether `point`, on the hard rock `ground`, is low ground at the cliff's foot: a gully's floor or the root
+    /// of a rib.
+    fn is_the_rocks_foot(&self, point: Point, ground: TileKind, figures: &Reefs) -> bool {
+        let reach = figures.gully + ROCK_PAST_THE_GULLY;
+        self.chains.index.nearest(point, reach, |chain| {
+            self.chains.borders_sea(chain) && self.chains.separates(chain, ground)
+        }) < reach
+            && self.height(point).is_some_and(|height| height < ROCK_UNDER)
+    }
+
+    /// Whether `point`, on the hard rock `ground`, is a cove's shoulder, bare rock that holds the sand: near the
+    /// sea and near the sand beside it, its edge ragged.
+    fn is_a_shoulder(&self, point: Point, ground: TileKind, figures: &Reefs) -> bool {
+        let reach = figures.shoulder * reefs::ragged(self.seed, point);
+        let sand_beside = |chain: usize| {
+            self.chains.separates(chain, ground)
+                && self.chains.separates_any(
+                    chain,
+                    |kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune),
+                )
+        };
+        self.chains.index.nearest(point, reach, sand_beside) < reach
+            && self.chains.index.nearest(point, figures.shoulder, |chain| {
+                self.chains.borders_sea(chain)
+            }) < figures.shoulder
     }
 
     /// The surface with no rock at any cliff's foot, for the tests of the cliff's own profile.

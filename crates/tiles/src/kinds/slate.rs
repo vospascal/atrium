@@ -32,11 +32,12 @@ const REEFS: Reefs = Reefs {
     islet_out: (14.0, 60.0),
     islet_radius: (5.0, 13.0),
     islet_top: (-0.5, 2.5),
-    boulder_reach: 12.0,
+    shoulder: 26.0,
+    boulder_reach: 14.0,
     boulder_apart: 6.0,
-    boulder_share: 0.55,
-    boulder_radius: (2.2, 4.0),
-    boulder_top: (0.8, 2.0),
+    boulder_share: 0.7,
+    boulder_radius: (2.4, 4.8),
+    boulder_top: (1.0, 2.6),
 };
 
 /// How much higher a raised slate tile stands for each ring of raised slate between it and the edge of its raised

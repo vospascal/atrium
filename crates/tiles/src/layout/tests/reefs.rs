@@ -51,13 +51,18 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
             let map = TileMap::started(&start, seed);
             let (with, without) = (Layout::new(&map, seed), Layout::bare_of_reefs(&map, seed));
             let name = format!("{columns}x{rows} seed {seed}");
-            let (mut dry, mut islets) = (0, 0);
+            let (mut dry, mut islets, mut shoulders, mut boulders) = (0, 0, 0, 0);
             for (point, ground) in places(&with) {
                 let (Some(rock), Some(bare)) =
                     (with.surface.height(point), without.surface.height(point))
                 else {
                     continue;
                 };
+                match with.surface.foot_rock(point) {
+                    Some(_) if ground == TileKind::Sand => boulders += 1,
+                    Some(_) if ground == TileKind::Slate && rock > 4.0 => shoulders += 1,
+                    _ => {}
+                }
                 if (rock - bare).abs() < 1e-9 {
                     continue;
                 }
@@ -75,6 +80,12 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
             // about 6 m2 a place: ribs standing out of the water along the foot, and some clear of it
             assert!(dry > 100, "{name}: {dry} places of rock out of the sea");
             assert!(islets > 5, "{name}: {islets} places of rock off the foot");
+            // the coves: bare shoulders over the sand, and boulders where the sand meets them
+            assert!(
+                shoulders > 10,
+                "{name}: {shoulders} places of bare shoulder"
+            );
+            assert!(boulders > 10, "{name}: {boulders} places of boulder");
         }
     }
 }

@@ -125,6 +125,8 @@ pub(crate) struct Reefs {
     pub(crate) islet_out: (f64, f64),
     pub(crate) islet_radius: (f64, f64),
     pub(crate) islet_top: (f64, f64),
+    /// How far from the sea and from the sand beside it the rock of a cove's shoulder lies bare, in metres.
+    pub(crate) shoulder: f64,
     /// Boulders on sand within `boulder_reach` metres of the rock, the same figures for them; their top
     /// is over the sand.
     pub(crate) boulder_reach: f64,

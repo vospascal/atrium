@@ -27,6 +27,13 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## The rocky foot of the Cornish coast (2026-12-24, built, on branch `claude/cornwall-rocky-shore-f9fb60`)
+
+Ribs and gullies, islets, bare rock shoulders and boulders at the foot of slate (`Cliff::reefs`; tiles README and
+map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk and Dutch untouched. The three
+slate bench pictures differ on purpose and wait for Pascal. Missing against the sketches: wider white water, high
+stacks, a rock platform at low water (the bay dries to sand), the engine house.
+
 ## Queue
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
