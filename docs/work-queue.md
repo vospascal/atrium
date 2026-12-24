@@ -31,7 +31,7 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
 (`Cliff::reefs`; tiles README and map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk
-and Dutch untouched. The three slate bench pictures differ on purpose and wait for Pascal. 1.0 to 1.3 ms a frame over
+and Dutch untouched. The three slate bench pictures are approved (2026-12-24). 1.0 to 1.3 ms a frame over
 the smooth wall (aim 0.5). The stone is chosen (Pascal
 2026-12-24, the one closest to the sketches). Still to go: slate's unused bands (`slate_bed`, `slate_bed_strength`,
 `rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
