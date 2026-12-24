@@ -491,18 +491,38 @@ fn heath_ground(under: vec3<f32>, drawn: vec3<f32>, fragment: GroundFragment, fo
 }
 
 // A rock's drawn ground without the drawing's contour lines and their heights: its `fill` in the drawing's own shade of
-// the slope (`hill_overlay` of the tiles' `shading.rs`). Kept as drawn: a path, what is greener than the fill (the grass
-// beside it), sand, and the low ground by the sea, where the shore's rim and the foot of the cliff are.
+// the slope. Kept as drawn: a path, what is greener than the fill (the grass beside it), sand, and the low ground by the sea, where the shore's rim and the foot of the cliff are.
 fn rock_unmarked(colour: vec3<f32>, fill: vec3<f32>, fragment: GroundFragment) -> vec3<f32> {
     let red_to_green = fill.r / fill.g;
     let not_grass = smoothstep(red_to_green - 0.07, red_to_green - 0.04, colour.r / max(colour.g, 0.01));
     let whole = not_grass * (1.0 - smoothstep(0.1, 0.4, fragment.shore.w)) * (1.0 - fragment.bare_sand.y)
         * smoothstep(1.0, 3.0, fragment.elevation);
-    let normal = normalize(vec3<f32>(-fragment.cliff.xy, 1.0));
+    return mix(colour, drawn_shade(fill, fragment.cliff.xy), whole);
+}
+
+// How steep ground is where the drawing begins to have heights on it, and where it surely has.
+const MARKED_SLOPE: vec2<f32> = vec2<f32>(0.02, 0.05);
+// How much redder than the grass a contour's brown makes it, beyond half of how much bluer (both against its green), from a
+// line far thinner than a pixel on: the grey line round the land is bluer more than it is redder.
+const CONTOUR_BROWN: vec2<f32> = vec2<f32>(0.005, 0.03);
+
+// How much of a pasture's `colour` at `fragment` is a contour or a height of the drawing, where its grass should be
+// `shaded`: a contour's brown anywhere, and on a slope above the water's banks a height's box and figures, bluer than the grass. The drawing's other lines
+// (the land's edge, a ditch's bank, a wood's, the thin ones between tiles) are grey or green and stay, as a path does.
+fn pasture_marked(colour: vec3<f32>, shaded: vec3<f32>, fragment: GroundFragment, in_pasture: f32) -> f32 {
+    let change = colour.rb / max(colour.g, 0.01) - shaded.rb / shaded.g;
+    let brown = smoothstep(CONTOUR_BROWN.x, CONTOUR_BROWN.y, change.x - 0.5 * change.y);
+    let height = smoothstep(0.02, 0.06, change.y) * smoothstep(-0.03, 0.0, change.x)
+        * smoothstep(MARKED_SLOPE.x, MARKED_SLOPE.y, length(fragment.cliff.xy)) * smoothstep(0.5, 1.0, fragment.elevation);
+    return max(brown, height) * smoothstep(0.8, 1.0, in_pasture) * (1.0 - smoothstep(0.0, 0.1, fragment.shore.w));
+}
+
+// A `fill` of the drawing in the drawing's own shade of a slope (`hill_overlay` of the tiles' `shading.rs`).
+fn drawn_shade(fill: vec3<f32>, gradient: vec2<f32>) -> vec3<f32> {
+    let normal = normalize(vec3<f32>(-gradient, 1.0));
     let brightness = dot(normal, DRAWN_LIGHT) - DRAWN_LIGHT.z;
     let strength = DRAWN_SHADE_MOST * saturate((abs(brightness) - DRAWN_SHADE_FROM) / (DRAWN_SHADE_FULL - DRAWN_SHADE_FROM));
-    let shaded = mix(fill, vec3<f32>(select(0.0, 1.0, brightness > 0.0)), strength);
-    return mix(colour, shaded, whole);
+    return mix(fill, vec3<f32>(select(0.0, 1.0, brightness > 0.0)), strength);
 }
 
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
@@ -532,7 +552,12 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     // the drawing's lines between two pastures go where its grass is seen: the sketches have a line round the land only
     let plain = in_pasture * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = drawn * mix(grass_tone(colour), vec3<f32>(1.0), max(in_pasture, select(0.0, 1.0, crop)));
-    var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    var unmarked = toned;
+    if (has(LOOK_PASTURE) && in_pasture > 0.0 && plain < 1.0) {
+        let shaded = drawn_shade(BANK_GROUND, fragment.cliff.xy);
+        unmarked = mix(toned, shaded, pasture_marked(drawn, shaded, fragment, in_pasture));
+    }
+    var mossy = mix(unmarked, BANK_GROUND, plain) * pasture;
     // a salt marsh's floor (`Ground::with_salt_marsh`): its grass in clumps, bare mud between, the drifts of sea
     // lavender the drawing has as a soft lilac in the clumps
     if (has(LOOK_SALT_MARSH) && fragment.rock == 0.0 && fragment.cliff.z > 0.0) {

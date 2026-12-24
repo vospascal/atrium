@@ -2920,6 +2920,9 @@ heath, a marsh and a bog can follow as rows.
     grasses were dark blocks and blue specks in so short a grass. Blades differ by a fifth in lightness, which is what
     makes it grass and not a green sheet.
   - The drawing's lines between two pastures are not drawn where the tufts are seen; the land's own edge is.
+  - From farther off the contours and the heights' boxes are painted out of a slope (`pasture_marked`), told by their
+    colour. By the slope alone a ditch's bank and a wood's hedge lost their lines too. A heath's low heights still
+    leave a thin cream ring: it is the colour of the beach line beside a heath, which must stay.
   - A path through grass is trodden earth with a ragged edge (`Ground::earth_path`): the picture is looked up a little off
     its place, and its fill and line, the only things there redder than green, take the earth's colour.
   - An orchard keeps the plain low grass. All numbers but the heights are by eye.

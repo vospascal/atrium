@@ -44,7 +44,7 @@ approved the 90 changed and new bench pictures the same day.
   dunes' grass is tussocks from afar (0.1 ms at most).
 - **Fixed after the before-and-after sheets:** no height labels on chalk, hay rows that run on into the distance, a
   meadow's flowers from afar, no cream rim along a beach. No measurable cost.
-- **Still off:** raised pasture keeps the drawing's height labels (`sandbanks-tiles`).
+- **Then:** no height labels or contours on raised pasture. **Still off:** a height on raised heath leaves a thin cream ring.
 
 | # | Step | State |
 |---|---|---|
