@@ -9,6 +9,7 @@ use atrium_tiles::{Place, Start, TileKind, Way};
 use crate::camera::{CameraView, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::debug_view::DebugView;
 use crate::palette::Choice;
+use crate::weather::Weather;
 use crate::wind::Wind;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +67,8 @@ pub struct PictureRequest {
     pub living_water: bool,
     /// The wind of the world.
     pub wind: Wind,
+    /// Cloud cover and rain.
+    pub weather: Weather,
     /// What the water shows in place of the look (`debug_view.rs`).
     pub debug: DebugView,
     /// The passes over the finished frame (`passes.rs`).

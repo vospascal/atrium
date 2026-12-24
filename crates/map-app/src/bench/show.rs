@@ -17,6 +17,7 @@ use crate::passes::{DepthOfField, Passes};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
 use crate::screen::{Opening, Screen};
+use crate::weather::Weather;
 use crate::wind::{Wind, WindStep};
 
 /// How long a scenario took to be put on the screen: made (by the generator or from shapes) and
@@ -43,6 +44,8 @@ pub struct Show {
     /// The hour the person set (`H`), kept the same way: a scenario that says its own hour is lit by
     /// it while it is shown and does not leave it to the next.
     hour: Option<f64>,
+    /// The person's own weather, kept by a scenario that says none.
+    weather: Weather,
     tide: f64,
 }
 
@@ -70,6 +73,7 @@ impl Show {
             // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
             passes: Passes::NONE,
             hour: None,
+            weather: Weather::default(),
             tide: 0.0,
         };
         show.screen.without_controls();
@@ -131,6 +135,8 @@ impl Show {
         // the same for the tide: a scenario that says none keeps the person's
         self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
+        self.screen
+            .set_weather(scenario.weather.unwrap_or(self.weather));
         self.screen.set_birds(scenario.birds.clone());
         self.screen.set_sky_birds(scenario.sky_birds);
         self.screen.set_debug(debug);
@@ -182,6 +188,16 @@ impl Show {
 
     pub fn wind_stepped(&mut self, step: WindStep) {
         self.screen.wind_stepped(step);
+    }
+
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.screen.set_weather(weather);
+    }
+
+    /// `K`: the next cloud cover, or with shift the one before.
+    pub fn weather_stepped(&mut self, back: bool) {
+        self.weather = self.screen.weather().stepped(back);
+        self.screen.set_weather(self.weather);
     }
 
     pub fn water_toggled(&mut self) {

@@ -36,6 +36,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Region, Screen};
 use crate::session::Session;
 use crate::shortcut::{shortcut, wind_key, Shortcut};
+use crate::weather::Weather;
 use crate::wind::Wind;
 use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, PaletteWorker};
 
@@ -50,6 +51,7 @@ pub fn run(
     threads: usize,
     living_water: bool,
     wind: Wind,
+    weather: Weather,
     control: ControlOptions,
 ) -> Result<(), String> {
     let map = map_file::load(&source)?;
@@ -106,6 +108,7 @@ pub fn run(
             screen.open_with(Opening::for_source(&source, None, None));
             screen.set_living(living_water);
             screen.set_wind(wind);
+            screen.set_weather(weather);
             screen.set_sky_birds(true);
             screen
         },
@@ -440,6 +443,13 @@ impl ApplicationHandler<Event> for App {
                         match keys::step_coast(self) {
                             Ok(coast) => println!("start map of the {} coast", coast.name()),
                             Err(why) => self.session.say(why),
+                        }
+                    }
+                    // `K`: the next cloud cover, with shift the one before
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("k") {
+                        let shift = self.modifiers.shift_key();
+                        if let Ok(weather) = keys::step_weather(self, shift) {
+                            println!("{weather}");
                         }
                     }
                     // `L`: the levels by size on the screen, and everything in full
@@ -955,6 +965,12 @@ impl App {
             format!("{title} | {}", self.screen.wind())
         } else {
             title
+        };
+        let weather = self.screen.weather();
+        let title = if weather.is_clear() {
+            title
+        } else {
+            format!("{title} | {weather}")
         };
         let title = match self.screen.debug() {
             DebugView::Off => title,

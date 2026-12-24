@@ -11,6 +11,7 @@ use crate::birds::Species;
 use crate::by_size::Steps;
 use crate::camera::Camera;
 use crate::chunks;
+use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::hidden::{self, Cover};
@@ -25,6 +26,7 @@ use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
 use crate::trees::{Standing, TreeInstance};
+use crate::weather::Weather;
 use crate::wind::Wind;
 use atrium_tiles::CurrentTides;
 use atrium_tiles::{LandmarkKind, Piece};
@@ -222,6 +224,8 @@ pub enum Draw {
     /// The light is the sun's from here on (`sun.rs`): where it is and the colour of its direct
     /// light, for what is lit. Without it the light is the drawing's own.
     Light(Light),
+    /// The clouds and the rain, when there are any, with what the clouds are (`clouds.rs`).
+    Weather(Weather, CloudWords),
     /// Everything drawn so far is multiplied by this colour: the light of the hour on the world,
     /// before what lies over it (the palette, the scale) is drawn.
     Tint([u8; 3]),
@@ -333,6 +337,9 @@ pub struct Frame<'a> {
     pub stats: Option<PixelRect>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
+    /// Cloud cover and rain; a clear sky draws nothing of them.
+    pub weather: Weather,
+    pub clouds: CloudWords,
     /// The passes over the finished frame, if any is on (`passes.rs`).
     pub passes: Option<PassPlan>,
     /// The circle where a person will stand, while one is being placed (`pin.rs`).
@@ -383,6 +390,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         }
         if let Some(light) = frame.light {
             draws.push(Draw::Light(light));
+        }
+        if !frame.weather.is_clear() {
+            draws.push(Draw::Weather(frame.weather, frame.clouds));
         }
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
@@ -1161,6 +1171,8 @@ mod tests {
             trees: true,
             light: None,
             water: None,
+            weather: Weather::default(),
+            clouds: CloudWords::default(),
             passes: None,
             pin: Vec::new(),
             hover: Vec::new(),
@@ -1185,6 +1197,7 @@ mod tests {
         Trees,
         Plants,
         Light,
+        Weather,
         Tint,
         Passes,
         WorldScale,
@@ -1207,6 +1220,7 @@ mod tests {
                 Draw::Trees { .. } => Thing::Trees,
                 Draw::Plants { .. } => Thing::Plants,
                 Draw::Light(_) => Thing::Light,
+                Draw::Weather(..) => Thing::Weather,
                 Draw::Tint(_) => Thing::Tint,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
@@ -1323,6 +1337,7 @@ mod tests {
             None,
             None,
             [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
+            CloudWords::default(),
         );
         let draws = draw_list(&with);
         assert!(

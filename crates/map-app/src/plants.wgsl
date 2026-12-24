@@ -1883,6 +1883,11 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
 
 @fragment
 fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
+    let colour = tuft_colour(fragment);
+    return vec4<f32>(under_the_clouds(colour.rgb, fragment.clip), colour.a);
+}
+
+fn tuft_colour(fragment: TuftFragment) -> vec4<f32> {
     // sampled before any branch: a sample's level comes from its neighbours' places, which are undefined in a branch
     // some of them skip (WGSL's uniformity rule; a moss shoot's early return there made far tufts noise and flicker)
     let texel = textureSample(picture, picture_sampler, fragment.uv);

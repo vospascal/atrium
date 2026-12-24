@@ -320,5 +320,5 @@ fn spray_main(fragment: SprayFragment) -> @location(0) vec4<f32> {
     let body = (1.0 - smoothstep(0.35, 1.0, off)) * (1.0 - smoothstep(0.55, 1.0, uv.y + 0.6 * (billow - 0.5)));
     let thick = smoothstep(0.2, 0.65, 0.6 * drops + 0.55 * billow + 0.25 * (1.0 - uv.y));
     let alpha = saturate(body * thick * fragment.fade);
-    return vec4<f32>(look_foam_colour() * alpha, alpha);
+    return vec4<f32>(under_the_clouds(look_foam_colour(), fragment.clip) * alpha, alpha);
 }

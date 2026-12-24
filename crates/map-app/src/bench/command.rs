@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::debug_view::DebugView;
+use crate::weather::Weather;
 use crate::wind::Wind;
 
 pub const USAGE: &str = "\
@@ -12,7 +13,7 @@ bench commands (see the README, \"Shaders and the bench\"):
   atrium-map --bench-sheet <out.png> [<scenario>...]   every scenario (or those named) at its first time, with
                                                    its label and its sketch, as one picture or a few
                                                    (out-1.png ...); prints what each took
-  atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>]
+  atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>] [--weather <cover>[,<rain>]]
                                                    [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion]
                                                    [--dof off|mild|tilt] [--ao on|off] [--hour <0 to 24>]
                                                    [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
@@ -42,6 +43,7 @@ pub enum Command {
         seconds: Option<f32>,
         size: (u32, u32),
         wind: Option<Wind>,
+        weather: Option<Weather>,
         debug: DebugView,
         /// `None` keeps what the scenario says.
         passes: Option<crate::passes::Passes>,
@@ -168,6 +170,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 (None, (1440, 900), None, DebugView::Off);
             let mut passes: Option<crate::passes::Passes> = None;
             let (mut hour, mut camera) = (None, None);
+            let mut weather = None;
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
                     words
@@ -175,6 +178,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         .ok_or_else(|| fail(format!("{name} needs a value")))
                 };
                 match word.as_str() {
+                    "--weather" => {
+                        weather = Some(Weather::parse(&value("--weather")?).map_err(fail)?)
+                    }
                     "--time" => {
                         let text = value("--time")?;
                         seconds = Some(
@@ -239,6 +245,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seconds,
                 size,
                 wind,
+                weather,
                 debug,
                 passes,
                 hour,
@@ -340,6 +347,7 @@ mod tests {
                 seconds: Some(1.5),
                 size: (800, 500),
                 wind: Some(Wind::new(8.0, 225.0).unwrap()),
+                weather: None,
                 debug: DebugView::Off,
                 passes: None,
                 hour: None,

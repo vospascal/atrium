@@ -41,11 +41,11 @@ impl Watch {
     }
 
     fn stamps(&self) -> Vec<Option<(SystemTime, u64)>> {
-        std::iter::once(&self.shader.shared)
+        [&self.shader.shared, &self.shader.clouds]
+            .into_iter()
             .chain(self.shader.own)
-            .map(|file| file.name)
-            .map(|name| {
-                let metadata = std::fs::metadata(self.directory.join(name)).ok()?;
+            .map(|file| {
+                let metadata = std::fs::metadata(self.directory.join(file.name)).ok()?;
                 Some((metadata.modified().ok()?, metadata.len()))
             })
             .collect()
@@ -161,7 +161,10 @@ mod tests {
     fn copy_of_the_files(name: &str) -> PathBuf {
         let directory = scratch(name);
         let shader = ShaderId::Water.shader();
-        for file in std::iter::once(&shader.shared).chain(shader.own) {
+        for file in [&shader.shared, &shader.clouds]
+            .into_iter()
+            .chain(shader.own)
+        {
             std::fs::write(directory.join(file.name), file.compiled_in).unwrap();
         }
         directory

@@ -8,6 +8,7 @@ use crate::control::world::{Spawn, StateChange, World};
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
+use crate::weather::Weather;
 use crate::wind::{Wind, WindStep};
 
 /// `W`: the living water on and off.
@@ -27,6 +28,17 @@ pub fn step_wind(world: &mut dyn World, step: WindStep) -> Result<(), String> {
         wind: Some(wind),
         ..StateChange::default()
     })
+}
+
+/// `K`: the next cloud cover, or with shift the one before. Returns the weather now.
+pub fn step_weather(world: &mut dyn World, back: bool) -> Result<Weather, String> {
+    let state = world.state().weather;
+    let weather = Weather::new(state.cloud_cover, state.rain)?.stepped(back);
+    world.change_state(&StateChange {
+        weather: Some(weather),
+        ..StateChange::default()
+    })?;
+    Ok(weather)
 }
 
 /// `D`: the next debug view of the water; the last goes back to the look. Returns the view now shown.

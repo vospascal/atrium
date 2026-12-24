@@ -19,6 +19,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 
 use crate::camera::PassView;
+use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
 use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
@@ -156,6 +157,8 @@ pub struct PassUniform {
     /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
     /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
     pub sky: [f32; 4],
+    /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
+    pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
     pub lamps: LampsTold,
 }
@@ -177,6 +180,8 @@ pub struct PassPlan {
     pub haze: bool,
     /// The light of a lighthouse in the haze: a lamp shows.
     pub lamps: bool,
+    /// The clouds are seen: in the sky of a walk, or from above them.
+    pub clouds: bool,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -184,7 +189,12 @@ pub struct PassPlan {
 impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
-        self.depth_of_field || self.occlusion || self.shadows || self.haze || self.lamps
+        self.depth_of_field
+            || self.occlusion
+            || self.shadows
+            || self.haze
+            || self.lamps
+            || self.clouds
     }
 
     /// The plan with the ground's shadow of the sun it casts shadows by, if there is such a sun and the field has
@@ -215,6 +225,7 @@ pub fn plan(
     light: Option<&Light>,
     haze: Option<[f32; 3]>,
     lamps: LampsTold,
+    clouds: CloudWords,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
         return None;
@@ -233,7 +244,14 @@ pub fn plan(
     let tint = light.map_or([1.0; 3], |light| light.tint);
     let words = crate::landmarks::LAMP_WORDS;
     let lamps_show = (0..lamps.len() / words).any(|index| lamps[words * index][3] > 0.0);
-    if !depth_of_field && !occlusion && sun.is_none() && haze.is_none() && !lamps_show {
+    let clouds_seen = clouds::seen(&clouds, view.view.walking, view.position[2]);
+    if !depth_of_field
+        && !occlusion
+        && sun.is_none()
+        && haze.is_none()
+        && !lamps_show
+        && !clouds_seen
+    {
         return None;
     }
     let (width, height) = (size.0 as f32, size.1 as f32);
@@ -305,6 +323,7 @@ pub fn plan(
         } else {
             [1.0, 1.0, 1.0, 0.0]
         },
+        clouds,
         lamps,
     };
     Some(PassPlan {
@@ -315,6 +334,7 @@ pub fn plan(
         ground_shadow: None,
         haze: haze.is_some(),
         lamps: lamps_show,
+        clouds: clouds_seen,
         look: frame_look.clone(),
     })
 }
@@ -364,6 +384,8 @@ pub fn shader_text() -> String {
         ground_shadow::DRY,
     ));
     text.push_str(&look::FRAME.wgsl());
+    text.push_str(&clouds::constants());
+    text.push_str(include_str!("cloud.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
 }
@@ -497,7 +519,17 @@ mod tests {
         let view = view(50.0, 150.0);
         let off = Passes::NONE;
         let at = |light: Option<&Light>, debug| {
-            plan(off, debug, &look, &view, (1440, 900), light, None, NO_LAMPS)
+            plan(
+                off,
+                debug,
+                &look,
+                &view,
+                (1440, 900),
+                light,
+                None,
+                NO_LAMPS,
+                CloudWords::default(),
+            )
         };
         assert!(at(None, DebugView::Off).is_none(), "the drawing's light");
         let evening = Light::at(18.0);
@@ -545,6 +577,7 @@ mod tests {
             None,
             None,
             NO_LAMPS,
+            CloudWords::default(),
         )
         .unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
@@ -558,7 +591,8 @@ mod tests {
                 (1440, 900),
                 None,
                 None,
-                NO_LAMPS
+                NO_LAMPS,
+                CloudWords::default(),
             )
             .is_none());
         }
@@ -571,7 +605,8 @@ mod tests {
             (1440, 900),
             None,
             None,
-            NO_LAMPS
+            NO_LAMPS,
+            CloudWords::default(),
         )
         .is_some());
     }
@@ -589,7 +624,8 @@ mod tests {
             (1440, 900),
             None,
             None,
-            NO_LAMPS
+            NO_LAMPS,
+            CloudWords::default(),
         )
         .is_none());
         // a water debug view is not a pass
@@ -601,7 +637,8 @@ mod tests {
             (1440, 900),
             None,
             None,
-            NO_LAMPS
+            NO_LAMPS,
+            CloudWords::default(),
         )
         .is_none());
         let circle = plan(
@@ -613,6 +650,7 @@ mod tests {
             None,
             None,
             NO_LAMPS,
+            CloudWords::default(),
         )
         .unwrap();
         assert!(circle.depth_of_field && !circle.occlusion);
@@ -626,6 +664,7 @@ mod tests {
             None,
             None,
             NO_LAMPS,
+            CloudWords::default(),
         )
         .unwrap();
         assert!(occlusion.occlusion && !occlusion.depth_of_field);
@@ -654,6 +693,7 @@ mod tests {
                 None,
                 None,
                 NO_LAMPS,
+                CloudWords::default(),
             )
         };
         let mild_900 = at(mild, &close, 900).unwrap();
@@ -714,6 +754,7 @@ mod tests {
             Some(&dusk),
             Some(haze),
             NO_LAMPS,
+            CloudWords::default(),
         )
         .expect("the haze is a pass of its own");
         assert!(planned.any() && planned.haze);
@@ -731,7 +772,8 @@ mod tests {
             (1440, 900),
             None,
             Some(haze),
-            NO_LAMPS
+            NO_LAMPS,
+            CloudWords::default(),
         )
         .is_none());
         // Koschmieder: at the visibility a thing keeps 2 % of its own colour

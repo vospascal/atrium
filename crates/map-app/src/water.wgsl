@@ -3446,7 +3446,7 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     var colour = dry_sand(texel.rgb / texel.a, fragment, footprint, false);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
-    return vec4<f32>(colour, texel.a);
+    return vec4<f32>(under_the_clouds(colour, fragment.clip), texel.a);
 }
 
 // The drawing's colour of a puddle of damp ground (the tiles' `damp.rs`).
@@ -3605,6 +3605,6 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);
     }
-    return vec4<f32>(colour, texel.a);
+    return vec4<f32>(under_the_clouds(colour, fragment.clip), texel.a);
 }
 

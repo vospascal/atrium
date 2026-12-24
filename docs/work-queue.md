@@ -47,6 +47,10 @@ three slate pictures: `sea-faked-dutch-beach-12ms` differs on purpose (over 8 m/
 
 ## Queue
 
+**Irish and English beaches (2026-12-24, research only; Pascal chose Irish first: Portrush, then Ballybunion).** Figures, feature lists and an order
+for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
+Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
+
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
 after the sketches, each made on its own branch (`claude/look-*`) and merged here. Sixteen bench scenes compared with
 their own branch: the same, but where a neighbour's new look shows. A bridge over sand keeps its deck. Pascal
@@ -951,6 +955,12 @@ For Pascal to decide, nothing approved or blessed:
   shore, so its bed is mud, but a wood behind it keeps back as from any water and comes down only to a stretch it is
   on, and the strand lies on the wood's ground and in the water only, never on the rock or at a cliff's foot
   (`a_wood_behind_a_cliff_on_a_sheltered_shore_...`). The pocket beach's shore is exposed: no mud, no strand.
+
+## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
+
+A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
+thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved (2026-12-24). Open: clouds cost 0.6
+to 0.9 ms against 0.5 aimed at; rain is carried and not drawn.
 
 ## Parked
 

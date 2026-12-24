@@ -47,6 +47,7 @@ pub fn run(
     state.screen.set_tide(request.tide);
     state.screen.set_world_scale(request.world_scale);
     state.screen.set_wind(request.wind);
+    state.screen.set_weather(request.weather);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());
         // what this wind does to a beach that is open to the sea

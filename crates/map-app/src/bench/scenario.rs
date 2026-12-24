@@ -30,6 +30,7 @@ use crate::bench::shape::Shape;
 use crate::birds::Bird;
 use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
+use crate::weather::Weather;
 use crate::wind::Wind;
 
 /// Where the bench looks from, as `--view`, `--tilt` and `--turn` say it.
@@ -73,6 +74,8 @@ pub struct Scenario {
     pub scene: Scene,
     pub camera: Camera,
     pub wind: Wind,
+    /// `None` keeps the person's weather (clear, unless the `K` key said otherwise).
+    pub weather: Option<Weather>,
     /// The hour of the day it is lit by the sun of (`hour:`, `sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
     /// The tide in hours after high water (`tide:`, `tide.rs`); high water without.
@@ -110,6 +113,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut trees = Vec::new();
     let mut camera = None;
     let mut wind = None;
+    let mut weather = None;
     let mut hour = None;
     let mut tide = None;
     let mut times = None;
@@ -198,6 +202,10 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 once(wind.is_some())?;
                 wind = Some(Wind::parse(value).map_err(|why| fail(line_number, why))?);
             }
+            "weather" => {
+                once(weather.is_some())?;
+                weather = Some(Weather::parse(value).map_err(|why| fail(line_number, why))?);
+            }
             "hour" => {
                 once(hour.is_some())?;
                 let asked: f64 = value.parse().map_err(|_| {
@@ -249,7 +257,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, weather, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -300,6 +308,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         scene,
         camera: camera.ok_or_else(|| missing("camera"))?,
         wind: wind.unwrap_or_default(),
+        weather,
         hour,
         tide,
         times,
