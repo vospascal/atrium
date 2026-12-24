@@ -78,6 +78,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
             seconds,
             size,
             wind,
+            weather,
             debug,
             passes,
             hour,
@@ -89,6 +90,9 @@ pub fn run(command: command::Command) -> Result<(), String> {
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
             show.set_debug(debug);
+            if let Some(weather) = weather {
+                show.set_weather(weather);
+            }
             // given on the command line the passes are those, and `--dof off --ao off` is off whatever the scenario says
             if let Some(passes) = passes {
                 show.set_passes(passes);

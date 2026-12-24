@@ -1,0 +1,30 @@
+shows:  A few clouds over the sea and the shore behind it: their shadows lie over the water as over the sand and the fields
+scene:  tiles
+map:
+  se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr
+  se se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr
+  se se se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr
+   se se se se se se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa
+   se se se se se se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa
+   se se se se se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr
+  se se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr cr
+  se se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa pa pa pa pa
+   se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa pa pa pa pa
+   se se se se se se se se se se se se se se se sa sa pa pa pa pa pa pa pa pa pa pa pa
+  se se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr cr cr cr
+   se se se se se se se se se se se se se se se sa sa cr cr cr cr cr cr cr cr cr cr cr
+camera: view=430,-330,900 tilt=50 turn=0
+wind:   8,250
+weather: 0.45
+hour:   13
+times:  0

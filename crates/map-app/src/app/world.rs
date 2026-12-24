@@ -128,6 +128,7 @@ impl World for App {
                 paused: self.clock.paused(),
                 rate: self.clock.rate(),
             },
+            weather: self.screen.weather().into(),
             living_water: self.screen.living(),
             debug: self.screen.debug(),
             dof: self.screen.passes().dof,
@@ -186,6 +187,9 @@ impl World for App {
             .change(now, change.time, change.paused, change.rate)?;
         if let Some(wind) = change.wind {
             self.screen.set_wind(wind);
+        }
+        if let Some(weather) = change.weather {
+            self.screen.set_weather(weather);
         }
         if let Some(living) = change.living_water {
             self.screen.set_living(living);

@@ -10,6 +10,7 @@ use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
 use crate::requests::{coast_named, pair, MapSource, Paint, PictureRequest, ViewRequest};
+use crate::weather::Weather;
 use crate::wind::Wind;
 
 const USAGE: &str = "\
@@ -48,6 +49,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every
                water are made from it. In the window the + and - keys step its speed along the Beaufort
                scale and the , and . keys turn it 22.5 degrees; the title says it.
+  --weather    the weather, <cloud cover from 0 to 1>[,<rain mm an hour>], as 0.4 (default 0, a clear
+               sky). Clouds drift with the wind and cast shadows; rain is not drawn yet. In the window the
+               K key steps the cover: clear, few, scattered, broken, overcast (shift goes back).
   --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
                <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
                world, map, paint, undo, spawn) driven from outside while the window is open; see `atrium-map mcp`
@@ -184,6 +188,7 @@ pub enum Command {
         threads: usize,
         living_water: bool,
         wind: Wind,
+        weather: Weather,
         control: ControlOptions,
     },
     /// `mcp` and `call`: the tools of `control/`.
@@ -232,6 +237,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut seconds = 0.0;
     let mut living_water = true;
     let mut wind = Wind::default();
+    let mut weather = Weather::default();
     let mut debug = DebugView::Off;
     let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
@@ -410,6 +416,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             }
             "--no-water" => living_water = false,
             "--wind" => wind = Wind::parse(&value("--wind")?)?,
+            "--weather" => weather = Weather::parse(&value("--weather")?)?,
             "--debug" => {
                 picture_option_seen = Some("--debug");
                 let text = value("--debug")?;
@@ -643,6 +650,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seconds,
                 living_water,
                 wind,
+                weather,
                 debug,
                 passes,
                 steps,
@@ -664,6 +672,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 threads,
                 living_water,
                 wind,
+                weather,
                 control,
             }),
         },
@@ -935,6 +944,7 @@ mod tests {
             threads,
             living_water,
             wind,
+            weather,
             control,
         }) = parse_words(&[])
         else {
@@ -942,6 +952,7 @@ mod tests {
         };
         assert!(living_water, "the water lives unless it is asked not to");
         assert_eq!(wind, Wind::default());
+        assert!(weather.is_clear());
         assert_eq!(
             control,
             ControlOptions::default(),
