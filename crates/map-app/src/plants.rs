@@ -132,6 +132,11 @@ pub const DOWNLAND_TUFT_HEIGHT: f64 = 0.25;
 pub const DOWNLAND_THYME_HEIGHT: f64 = 0.11;
 pub const DOWNLAND_FLOWER_HEIGHT: f64 = 0.22;
 
+/// How tall a cliff top's gorse stands, in metres: *Ulex europaeus* grows to 2 m or more, cut down to about 1 m by the
+/// sea wind (by eye). It does not count towards how far a block of slate is asked (`tallest_of`): with it, four times
+/// the tufts were made in a far view, and from there the ground paints the bushes.
+pub const GORSE_HEIGHT: f64 = 1.1;
+
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts, and a downland's, stand over its
 /// grazed grass.
 fn tallest_of(growth: Growth) -> f64 {
@@ -171,10 +176,10 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // (`DOWNLAND_TUFT_HEIGHT`); the share of flowers by eye. None grows
     // where the chalk is too steep for turf (`TileKind::bare_from`, in `land.rs`).
     (TileKind::Chalk, 0.08, 0.04, Form::Downland),
-    // slate's cliff-top turf, for now the same low turf as chalk's: the maritime grassland of a cliff top is short
-    // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
-    // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
-    (TileKind::Slate, 0.06, 0.04, Form::Grass),
+    // slate's cliff-top turf: the maritime grassland of a cliff top is short and grazed (H7's mat is 2 to 3 cm,
+    // `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion, heather and gorse are the shader's, in
+    // their own drifts. None grows where the slate is too steep for turf (`bare_from`).
+    (TileKind::Slate, 0.06, 0.0, Form::CliffTurf),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -228,6 +233,11 @@ pub enum Form {
     /// sward, rank tufts standing in it (`DOWNLAND_TUFT_HEIGHT`), mats of thyme and drifts of white flowers. The
     /// shader draws it by the pasture's way (`downland_place`, `downland_tint`).
     Downland = 10,
+    /// Slate's cliff-top turf (the sketches of the Cornish coast, `docs/sketches/cornwall-*-wide.png`): short grazed
+    /// grass, cushions of thrift and sea campion and mats of heather in drifts, low gorse, and no tuft on a crag of
+    /// bare slate. The drifts, bushes and crags are functions of the world's metres in `shader.wgsl`, asked by the
+    /// ground too.
+    CliffTurf = 11,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is

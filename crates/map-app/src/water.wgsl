@@ -2217,6 +2217,66 @@ fn rock_joints(world: vec2<f32>, height: f32, gradient: vec2<f32>, beds: RockBed
     return vec4<f32>(turn * seen, tone * seen, 0.0, gully * seen);
 }
 
+// Slate's slabs: beds about this thick in metres along its dip, broken by joints about this far apart, each slab its own
+// tone, a dark crevice along most of its edges and orange lichen on the tops of some (the sketches of the Cornish coast,
+// by eye: the rock reads as tilted slabs 1 to 3 m across with dark cracks between them, no two alike).
+const SLAB_THICK: f32 = 1.7;
+const CRAG_BROKEN: f32 = 2.2;
+const SLAB_LONG: f32 = 5.0;
+const SLAB_CRACK: f32 = 0.2;
+const SLAB_TONE: f32 = 0.22;
+const SLAB_LIP: f32 = 0.14;
+// how much darker a slab is at its foot than at its top, where the next one lies over it
+const SLAB_ROUND: f32 = 0.2;
+const SLAB_LICHEN_SHARE: f32 = 0.6;
+const SLATE_LICHEN: vec3<f32> = vec3<f32>(0.60, 0.46, 0.17);
+const SLATE_ROCK: i32 = 2;
+const SLATE_FILL: vec3<f32> = vec3<f32>(0.443, 0.427, 0.282);
+
+// In x what the rock's colour at `world` is multiplied by for its slabs, in y how much of it is orange lichen.
+fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec2<f32> {
+    let seen = detail_seen(SLAB_THICK, footprint);
+    if (seen <= 0.0) {
+        return vec2<f32>(1.0, 0.0);
+    }
+    // across the beds (dipping 55 degrees to the west, `rock::SLATE`) and along them, both bent so no edge is ruled
+    let bend = value_noise3(world / 3.3, 2601u) - 0.5;
+    let beds = dot(world, vec3<f32>(0.82, 0.0, 0.57)) + 1.4 * bend;
+    let along = dot(world, vec3<f32>(-0.30, 0.93, 0.21)) - 2.2 * bend;
+    // layers of uneven thickness: the edges of a lattice moved by up to a third of it
+    let at = beds / SLAB_THICK;
+    var layer = floor(at);
+    let lower = layer + 0.66 * (hash4(vec2<i32>(i32(layer), 7), 2603u).x - 0.5);
+    let upper = layer + 1.0 + 0.66 * (hash4(vec2<i32>(i32(layer) + 1, 7), 2603u).x - 0.5);
+    if (at < lower) {
+        layer = layer - 1.0;
+    } else if (at >= upper) {
+        layer = layer + 1.0;
+    }
+    let start = layer + 0.66 * (hash4(vec2<i32>(i32(layer), 7), 2603u).x - 0.5);
+    let end = layer + 1.0 + 0.66 * (hash4(vec2<i32>(i32(layer) + 1, 7), 2603u).x - 0.5);
+    let shift = hash4(vec2<i32>(i32(layer), 11), 2603u).y * SLAB_LONG;
+    let slab = floor((along + shift) / SLAB_LONG);
+    let random = hash4(vec2<i32>(i32(layer), i32(slab)), 2604u);
+    let in_layer = (at - start) * SLAB_THICK;
+    let thick = (end - start) * SLAB_THICK;
+    let in_slab = fract((along + shift) / SLAB_LONG) * SLAB_LONG;
+    let edge = min(min(in_layer, thick - in_layer), min(in_slab, SLAB_LONG - in_slab) * 1.6);
+    // a crevice opens along most of an edge and closes elsewhere
+    let open = smoothstep(0.3, 0.5, value_noise3(world / 1.6, 2607u));
+    let crack = clamp((SLAB_CRACK * open - edge) / max(footprint, 0.03) + 0.5, 0.0, 1.0) * open;
+    let lip = smoothstep(thick - 0.6, thick - 0.15, in_layer) * (1.0 - crack);
+    let round = (in_layer / thick - 0.6) * SLAB_ROUND;
+    let tone = 0.95 + (random.x - 0.5) * 2.0 * SLAB_TONE + lip * SLAB_LIP + round - crack * 0.45;
+    var lichen = 0.0;
+    let lichen_seen = detail_seen(0.55, footprint);
+    if (lichen_seen > 0.0 && random.y < SLAB_LICHEN_SHARE && in_layer > 0.4 * thick) {
+        lichen = smoothstep(0.5, 0.68, value_noise3(world / 0.55, 2605u)) * smoothstep(0.4, 0.95, in_layer / thick)
+            * (1.0 - crack) * lichen_seen;
+    }
+    return vec2<f32>(mix(1.0, tone, seen), lichen * 0.8 * seen);
+}
+
 // How big a patch of the splash zone's high band is, in metres: the orange lichen's patches on the ledges of a slate
 // wall, flecks from the cliff top (P); by eye.
 const SPLASH_PATCH: f32 = 1.5;
@@ -2443,8 +2503,32 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         bare = rock_bare(slope, beds.brow.x + chalk_overhang(fragment.world, face_height, footprint), fragment.world, slope_pixel, footprint);
     }
     var ground = colour;
+    // slate's turf and the crags through it (`cliff_tint`, `slate_crag`), only on its own fill: a path keeps its earth
+    var crag = 0.0;
+    if (rock == SLATE_ROCK) {
+        // by its hue, which the drawing's shades of raised ground keep: a path's earth and a contour are not it
+        let hue = vec2<f32>(colour.r, colour.b) / max(colour.g, 0.01);
+        let off_hue = abs(hue - SLATE_FILL.rb / SLATE_FILL.g) / vec2<f32>(0.07, 0.09);
+        let own_fill = 1.0 - smoothstep(0.8, 1.4, max(off_hue.x, off_hue.y));
+        if (own_fill > 0.0 && bare < 1.0) {
+            let world = fragment.world;
+            var turf = colour * cliff_tint(world, cliff_place(world), colour, footprint);
+            let gorse = cliff_gorse(world);
+            if (gorse.z < 1.2) {
+                // the bush from above: darker to the south-east, lighter to the north-west, gold flecks
+                let lit = dot(gorse.xy, vec2<f32>(-0.7, 0.7)) * gorse.z;
+                var bush = GORSE_DEEP * (1.0 + 0.55 * lit);
+                bush = mix(bush, GORSE_GOLD, smoothstep(0.55, 0.75, pasture_noise(world / GORSE_FLECK, 1931u)) * 0.8);
+                turf = mix(turf, bush, (1.0 - smoothstep(0.85, 1.15, gorse.z)) * detail_seen(GORSE_LEAST, footprint));
+            }
+            ground = mix(colour, turf, own_fill);
+        }
+        crag = slate_crag(fragment.world, slope) * own_fill * smoothstep(2.0, 4.0, fragment.elevation);
+    }
+    let turf_bare = bare;
+    bare = max(bare, crag);
     if (fragment.cliff.z > 0.0) {
-        ground = mix(colour, rock_shingle(fragment.world, palette, footprint), fragment.cliff.z * (1.0 - bare));
+        ground = mix(ground, rock_shingle(fragment.world, palette, footprint), fragment.cliff.z * (1.0 - bare));
     }
     if (bare <= 0.0) {
         return ground;
@@ -2486,8 +2570,21 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // slopes too, upside down, and is under the splash zone's top, which no brow is
     let soil_slope_pixel = max(slope_pixel, 0.01);
     let soiled = clamp((rock_soil_until(beds, face_height) - slope) / soil_slope_pixel + 0.5, 0.0, 1.0) * brow_high;
-    face = mix(face, palette.soil * soil_grain(fragment.world, footprint), soiled);
-    return mix(ground, rock_lit(face, gradient, joints.x), bare);
+    face = mix(face, palette.soil * soil_grain(fragment.world, footprint), soiled * (1.0 - crag * (1.0 - turf_bare)));
+    var lit = rock_lit(face, gradient, joints.x);
+    if (rock == SLATE_ROCK) {
+        // the slabs, and on a crag the shade along its south-east edge, so it stands out of the turf
+        // a crag on the turf is broken smaller than the wall
+        let broken = select(1.0, CRAG_BROKEN, crag > turf_bare);
+        let slabs = slate_slabs(world * broken, footprint * broken);
+        lit = mix(lit * slabs.x, SLATE_LICHEN, slabs.y * (1.0 - soiled));
+        if (crag > turf_bare) {
+            let shaded = 1.0 - slate_crag(fragment.world + vec2<f32>(0.9, -0.9), slope);
+            let lifted = 1.0 - slate_crag(fragment.world - vec2<f32>(0.7, -0.7), slope);
+            lit = lit * (1.0 + (0.2 * lifted - 0.4 * shaded) * detail_seen(0.9, footprint));
+        }
+    }
+    return mix(ground, lit, bare);
 }
 
 // The debug view of a rock (`DebugView::Rock`): grey where there is none; on a rock green for turf, brown for the

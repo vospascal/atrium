@@ -30,6 +30,7 @@ pub fn constants() -> String {
         ("TRAMLINE_TRACKS", plants::TRAMLINE_TRACKS),
         ("TRACK_WIDTH", plants::TRACK_WIDTH),
         // a pasture's grazed grass, the tufts left in it and its flowers, tall and low
+        ("GORSE_HEIGHT", plants::GORSE_HEIGHT),
         ("PASTURE_HEIGHT", pasture.height),
         ("PASTURE_TUFT_HEIGHT", plants::PASTURE_TUFT_HEIGHT),
         ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
@@ -95,6 +96,7 @@ pub fn constants() -> String {
         ("SALT_MEADOW", plants::Form::SaltMeadow),
         ("PASTURE", plants::Form::Pasture),
         ("DOWNLAND", plants::Form::Downland),
+        ("CLIFF_TURF", plants::Form::CliffTurf),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
