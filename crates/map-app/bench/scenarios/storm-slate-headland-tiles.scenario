@@ -1,0 +1,19 @@
+shows:  A storm on the slate headland: a gale of 20 m/s from the south west breaks on the rocks at its foot
+scene:  tiles
+seed:   1
+map:
+  pa pa pa sl sl sl sl sl sl pa pa pa pa
+   pa pa sl sl sl sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl se se se se
+   se se se se sl sl sl se se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se sl+ sl+ se sl+ sl+ se se se se se
+   se se se sl+ se se se sl+ se se se se
+  se se se se se se se se se se se se se
+camera: view=170,-170,420 tilt=60 turn=20
+wind:   20,225
+hour:   14
+times:  0

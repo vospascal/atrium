@@ -41,8 +41,9 @@ impl Watch {
     }
 
     fn stamps(&self) -> Vec<Option<(SystemTime, u64)>> {
-        [self.shader.shared.name, self.shader.own.name]
-            .iter()
+        std::iter::once(&self.shader.shared)
+            .chain(self.shader.own)
+            .map(|file| file.name)
             .map(|name| {
                 let metadata = std::fs::metadata(self.directory.join(name)).ok()?;
                 Some((metadata.modified().ok()?, metadata.len()))
@@ -160,7 +161,7 @@ mod tests {
     fn copy_of_the_files(name: &str) -> PathBuf {
         let directory = scratch(name);
         let shader = ShaderId::Water.shader();
-        for file in [&shader.shared, &shader.own] {
+        for file in std::iter::once(&shader.shared).chain(shader.own) {
             std::fs::write(directory.join(file.name), file.compiled_in).unwrap();
         }
         directory

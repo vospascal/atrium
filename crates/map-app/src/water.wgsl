@@ -43,6 +43,8 @@ struct WaterWorld {
     wind: vec4<f32>,
     // the sea's wave height and period, its wavelength over the floor, the fetch it was raised over
     sea: vec4<f32>,
+    // how much of a storm the wind makes of the sea (`storm::words`): x from 0 to 1
+    storm: vec4<f32>,
     // at the depths of the table (evenly spaced in the square root of the depth, the shore first):
     // the time a wave takes to the shore, its wavelength, its shoaling coefficient
     travel: array<vec4<f32>, 17>,
@@ -1641,7 +1643,7 @@ fn swell(
         // one wavelength for the plane wave whatever the depth under it (a phase made as x over a length that
         // changes with x would crowd the crests into swirls where the bed is uneven); the wave's height is the depth's
         let floor_length = wavelength_at(TABLE_DEPTH);
-        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point);
+        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point) + storm_bend(point, time);
         let relative = heights_at(far_phase, point);
         let floor_raised = raised_by_current(depth, -dot(flow, toward));
         let floor_height = height_deep * shoaling_at(depth) * floor_raised * relative.y;
@@ -1658,11 +1660,11 @@ fn swell(
         }
         let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * floor_raised * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
-            foam = far * floor_broken * crest_foam(point, far_phase, floor_length, footprint);
+            foam = far * floor_broken * storm_broken(point, i32(floor(far_phase))) * crest_foam(point, far_phase, floor_length, footprint);
         }
     }
     if (near > 0.0) {
-        let phase = wobbled(surf_phase(depth, time), point);
+        let phase = wobbled(surf_phase(depth, time), point) + 0.6 * storm_bend(point, time);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
         let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
@@ -1674,7 +1676,7 @@ fn swell(
         tone = tone + near * look_near_tone() * saturate(held / look_full_tone_height()) * (smoothstep(0.45, 0.9, crest) - 0.35);
         let broken = smoothstep(0.8, 1.2, grown * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         let wave_length = wavelength_at(depth);
-        foam = max(foam, near * broken * crest_foam(point, phase, wave_length, footprint));
+        foam = max(foam, near * broken * storm_broken(point, i32(floor(phase))) * crest_foam(point, phase, wave_length, footprint));
         // the last metres, where the last wave runs up the beach, as high as the wave is
         let swash = (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
         // a thin lip where the water ends on the sand, ragged, and the lace of the waves before behind it
@@ -2199,7 +2201,12 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
-    colour = colour * (1.0 + salt_water * sea_chop(point, toward, time, footprint));
+    colour = colour * (1.0 + salt_water * (1.0 - 0.6 * world.storm.x) * sea_chop(point, toward, time, footprint));
+    // a storm's sea is duller and greyer: the bubbles and spindrift in it
+    if (world.storm.x > 0.0) {
+        let exposed = world.storm.x * salt_water * reached(point);
+        colour = mix(colour, look_storm_colour(), exposed * look_storm_amount());
+    }
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
     colour = mix(colour, look_still_colour(), (1.0 - fresh) * measured * (1.0 - salty));
     // and its skin is never quite still: long low swells of light across the wind
@@ -2228,6 +2235,12 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         shore_foam = swell_share * max(white.x, patches);
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
         colour = colour * (1.0 + swell_share * moving.x);
+        if (world.storm.x > 0.0) {
+            let storm = swell_share * world.storm.x * reached(point) * smoothstep(0.15, 1.2, raw_depth);
+            if (storm > 0.0) {
+                colour = colour * (1.0 + storm * storm_sea(point, time, raw_depth, footprint));
+            }
+        }
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
     }
 
@@ -2265,7 +2278,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             look_river_mark_cell(), look_river_mark_length() + look_river_mark_length_growth() * river, look_river_mark_width(), look_river_mark_density() * river, look_river_mark_life(), 37u, false, footprint,
         );
     }
-    colour = mix(colour, look_mark_colour(), saturate(light));
+    // a storm's sea has no ripples' glints: its short waves are `storm_sea`
+    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - world.storm.x * salt_water * reached(point)));
     // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line

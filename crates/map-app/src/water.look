@@ -608,3 +608,17 @@ rock_shade = 0.5 0.53 0.62
 # #efe1c6, P).
 # range: 0 to 0.5
 rock_lit_white = 0.15
+
+# ---- the storm (`storm.wgsl`): what a strong wind adds to the sea
+
+# The colour a storm's sea goes towards: greyer and duller than a breeze's.
+# range: 0 to 1
+storm_colour = 0.43 0.49 0.47
+
+# How far the sea's colour goes to the storm's where the whole storm reaches it.
+# range: 0 to 1
+storm_amount = 0.6
+
+# How strong the light and dark of the short steep waves of a storm are.
+# range: 0 to 1
+storm_sea_tone = 0.22

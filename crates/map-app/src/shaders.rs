@@ -30,13 +30,13 @@ pub struct File {
 }
 
 /// How a shader is made of files: the map's shared file, the constants written from Rust, then
-/// the shader's own file.
+/// the shader's own files.
 pub struct Shader {
     pub id: ShaderId,
     pub name: &'static str,
     pub shared: File,
     pub constants: fn() -> String,
-    pub own: File,
+    pub own: &'static [File],
 }
 
 /// The map's shared WGSL, the base of every shader.
@@ -53,30 +53,36 @@ pub const LIST: &[Shader] = &[
         name: "water",
         shared: SHARED,
         constants: water_shader::constants,
-        own: File {
-            name: "water.wgsl",
-            compiled_in: include_str!("water.wgsl"),
-        },
+        own: &[
+            File {
+                name: "storm.wgsl",
+                compiled_in: include_str!("storm.wgsl"),
+            },
+            File {
+                name: "water.wgsl",
+                compiled_in: include_str!("water.wgsl"),
+            },
+        ],
     },
     Shader {
         id: ShaderId::Plants,
         name: "plants",
         shared: SHARED,
         constants: plants_shader::constants,
-        own: File {
+        own: &[File {
             name: "plants.wgsl",
             compiled_in: include_str!("plants.wgsl"),
-        },
+        }],
     },
     Shader {
         id: ShaderId::Trees,
         name: "trees",
         shared: SHARED,
         constants: trees_shader::constants,
-        own: File {
+        own: &[File {
             name: "trees.wgsl",
             compiled_in: include_str!("trees.wgsl"),
-        },
+        }],
     },
 ];
 
@@ -102,7 +108,7 @@ impl Shader {
         &self,
         read: &dyn Fn(&File) -> Result<String, String>,
     ) -> Result<Vec<Part>, String> {
-        Ok(vec![
+        let mut parts = vec![
             Part {
                 name: self.shared.name.into(),
                 text: read(&self.shared)?,
@@ -111,11 +117,14 @@ impl Shader {
                 name: "constants written from Rust".into(),
                 text: (self.constants)(),
             },
-            Part {
-                name: self.own.name.into(),
-                text: read(&self.own)?,
-            },
-        ])
+        ];
+        for file in self.own {
+            parts.push(Part {
+                name: file.name.into(),
+                text: read(file)?,
+            });
+        }
+        Ok(parts)
     }
 
     /// The shader as the program was built with it.
