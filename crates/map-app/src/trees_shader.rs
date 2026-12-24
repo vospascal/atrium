@@ -192,6 +192,11 @@ const LIGHT_MIX: f64 = 0.33;
 const OWN_LEAF_LIT: f64 = 1.35;
 const SHADE: f64 = 0.74;
 pub const DEEP: f64 = 0.68;
+/// The generator's trunk colour is times this: the sketches' trunks are a dark olive brown (the willow's in
+/// `pond-map.png`: 4b4a2b, 555330, 5f5c33), ours a warm orange brown.
+const BARK_GRADE: [f64; 3] = [0.76, 0.87, 0.82];
+/// A leaf's tone is up to this much lighter at the top of its crown and darker at the bottom.
+const CROWN_TOP: f64 = 0.14;
 const WOOD_SHADE: f64 = 0.65;
 const WOOD_LIT: f64 = 1.15;
 const WOOD_LIT_FROM: f64 = 0.45;
@@ -219,6 +224,7 @@ pub fn constants() -> String {
     for (name, [red, green, blue]) in [
         ("BIRCH_BARK", BIRCH_BARK),
         ("BARK_MARK", BARK_MARK),
+        ("BARK_GRADE", BARK_GRADE),
         ("LEAF_GRADE", LEAF_GRADE),
         ("LEAF_MIDDLE", LEAF_MIDDLE),
     ] {
@@ -275,6 +281,7 @@ pub fn constants() -> String {
         ("SHADE", SHADE),
         ("DEEP", DEEP),
         ("WOOD_SHADE", WOOD_SHADE),
+        ("CROWN_TOP", CROWN_TOP),
         ("WOOD_LIT", WOOD_LIT),
         ("WOOD_LIT_FROM", WOOD_LIT_FROM),
         ("TRUNK_FLARE", TRUNK_FLARE),

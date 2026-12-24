@@ -776,13 +776,16 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   the sketches' trees are olive to yellow-green. The shader moves each crown colour (`leaves_of`: red part of the
   way to green, dark ones lifted; `trees_shader::LEAF_YELLOW` and after), near and far alike, and the tones sit
   closer: shade 0.74, inside 0.68, rim 0.9, lit towards a pale olive. A grey leaf stays grey because the shift is
-  of red towards its own green. Measured on the wood of `pond-map.png` (4a532b, 6d7836, 8b933f): ours 475424,
-  627131, 8a9440 (before 2e411d, 506c31, 99af4f). Far crowns are kept `FAR_KEEPS` darker, which puts them
-  within 5 percent of the near ones on the whole map.
+  of red towards its own green. Measured on the wood of `pond-map.png` (4a532b, 6d7836, 8b933f): ours 4b5626,
+  6a7936, 909c43 (before 2e411d, 506c31, 99af4f). Far crowns are kept `FAR_KEEPS` darker, which puts them
+  within a few levels of the near ones on the whole map (106,112,56 and 106,114,62).
 - **In the drawing's light a tree's shadow is soft and lobed**, no longer the drawing's hard disc: the same 48
   triangles, full to 0.7 of the radius, gone at 1.16, its outline 8 percent in and out (`trees.rs`).
-- Not done: the shadow by the sun (`passes.wgsl`) is still the smooth ellipsoid's, which landmarks share;
-  trunks keep the drawing's warm brown, where the sketches' are greyer and darker.
+- **Trunks and branches are a dark olive brown**, the generator's warm brown times `BARK_GRADE` (the willow's
+  trunk in `pond-map.png`: 4b4a2b, 555330, 5f5c33). A bark with its own colour, as the birch's, stays.
+- **Each crown is lighter on top than below** (`CROWN_TOP`, 14 percent either way, by the leaf's height in its
+  crown, near and far), which parts the crowns of a wood that the three tones alone ran together.
+- Not done: the shadow by the sun (`passes.wgsl`) is still the smooth ellipsoid's, which landmarks share.
 
 ### Landmarks: the beach posts, the lighthouses and the groynes (2026-12-14)
 

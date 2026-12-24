@@ -41,7 +41,7 @@ fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
     );
     fragment.clip = project(world);
     fragment.normal = vec3<f32>(vertex.point.x, vertex.point.y, 0.0);
-    fragment.colour = tree.trunk;
+    fragment.colour = bark_of(tree.trunk);
     return fragment;
 }
 
@@ -54,6 +54,17 @@ fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
 fn leaves_of(crown: vec4<f32>) -> vec4<f32> {
     let yellow = vec3<f32>(mix(crown.r, crown.g, LEAF_YELLOW), crown.g, crown.b) * LEAF_GRADE;
     return vec4<f32>(yellow + max(LEAF_MIDDLE - yellow, vec3<f32>(0.0)) * LEAF_EVEN, crown.a);
+}
+
+// A trunk's and branch's colour as it is drawn, near and far (`trees_shader::BARK_GRADE`).
+fn bark_of(trunk: vec4<f32>) -> vec4<f32> {
+    return vec4<f32>(trunk.rgb * BARK_GRADE, trunk.a);
+}
+
+// What a leaf's tone is multiplied by for its height in its crown, -1 at the bottom and 1 at the top: each crown
+// lighter on top than below, which parts it from the crowns round it (`trees_shader::CROWN_TOP`).
+fn crown_height_tone(height: f32) -> f32 {
+    return 1.0 + CROWN_TOP * clamp(height, -1.0, 1.0);
 }
 
 // ---- a crown seen from further: one quad turned to the camera ----
@@ -155,6 +166,7 @@ fn far_crown_main(crown: FarCrown) -> FarCrownOut {
     } else if (normal.z < view.tones.z) {
         colour = colour * SHADE;
     }
+    colour = colour * crown_height_tone(offset.z / crown.axes.y);
     var result: FarCrownOut;
     result.colour = vec4<f32>(mix(crown.outline.rgb, colour, in_crown), edge);
     // the line lies behind the crown's front, at its middle
@@ -298,7 +310,6 @@ fn strand_part(clump: Clump, number: u32, strands: u32, turn: f32, own: u32, han
     let half_height = crown_size.y;
     let along = vec2<f32>(corner.x, 0.5 + 0.5 * corner.y);
     fragment.at = corner;
-    fragment.colour = colour;
     // where it starts: from the top of the dome down to `STRANDS_LOWEST`, as a share of up to level
     let rise = 1.5707963 * (1.0 - (1.0 - STRANDS_LOWEST) * (f32(number) + 0.5) / f32(strands));
     let angle = f32(number) * 2.39996323 + part_unit(own) * 0.6 + turn;
@@ -306,6 +317,7 @@ fn strand_part(clump: Clump, number: u32, strands: u32, turn: f32, own: u32, han
     let on_dome = clump.radius * mix(0.9, 1.0, part_unit(part_hash(own)));
     let way = vec3<f32>(out * cos(rise), sin(rise));
     let start = clump.middle + way * on_dome;
+    fragment.colour = vec4<f32>(colour.rgb * crown_height_tone((start.z - middle.z) / max(half_height, 0.0001)), colour.a);
     // where it leaves the dome: `STRAND_ARC` radians further down its curve, no lower than level
     let bend_rise = max(rise - STRAND_ARC, 0.0);
     let bend = clump.middle + vec3<f32>(out * cos(bend_rise), sin(bend_rise)) * on_dome;
@@ -832,6 +844,7 @@ fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> Pa
     var fragment: PartFragment;
     var tree = instance;
     tree.crown = leaves_of(instance.crown);
+    tree.trunk = bark_of(instance.trunk);
     let few = index >= NEAR_VERTICES;
     leaves = select(LEAVES_PER_CLUMP, FEW_LEAVES_PER_CLUMP, few);
     let vertex = select(index, index - NEAR_VERTICES, few);
@@ -954,7 +967,7 @@ fn rosette_part(clump: Clump, flatten: f32, clump_index: u32, number: u32, own: 
     fragment.at = spin * corner;
     fragment.normal = normalize(way + CROWN_LIGHT * crown_normal);
     fragment.part = vec4<f32>(0.0, (part_unit(part_hash(own + 3u)) - 0.5) * 2.0 * LEAF_SHADE, 0.0, 0.0);
-    fragment.colour = colour;
+    fragment.colour = vec4<f32>(colour.rgb * crown_height_tone(in_crown.z / max(crown_size.y, 0.0001)), colour.a);
     return fragment;
 }
 
