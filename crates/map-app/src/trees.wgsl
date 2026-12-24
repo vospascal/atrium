@@ -50,6 +50,12 @@ fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
     return fragment.colour;
 }
 
+// A crown's colour as its leaves are drawn, near and far (`trees_shader::LEAF_GRADE`).
+fn leaves_of(crown: vec4<f32>) -> vec4<f32> {
+    let yellow = vec3<f32>(mix(crown.r, crown.g, LEAF_YELLOW), crown.g, crown.b) * LEAF_GRADE;
+    return vec4<f32>(yellow + max(LEAF_MIDDLE - yellow, vec3<f32>(0.0)) * LEAF_EVEN, crown.a);
+}
+
 // ---- a crown seen from further: one quad turned to the camera ----
 //
 // The ball of a crown is worked out in the quad's pixels and not made of triangles: a crown a few pixels across was
@@ -110,8 +116,8 @@ fn vertex_far_crown(@builtin(vertex_index) index: u32, tree: TreeInstance) -> Fa
     crown.up = up;
     crown.toward = toward;
     crown.axes = vec2<f32>(radius, half_height);
-    crown.crown = tree.crown;
-    crown.outline = tree.outline;
+    crown.crown = leaves_of(tree.crown) * vec4<f32>(vec3<f32>(FAR_KEEPS), 1.0);
+    crown.outline = leaves_of(tree.outline);
     return crown;
 }
 
@@ -145,9 +151,9 @@ fn far_crown_main(crown: FarCrown) -> FarCrownOut {
     let normal = normalize(offset / squared);
     var colour = crown.crown.rgb;
     if (dot(normal, view.light.xyz) > view.light.w) {
-        colour = mix(colour, view.sun.rgb, view.tones.x);
+        colour = mix(colour, WARM * view.sun.rgb, LIGHT_MIX);
     } else if (normal.z < view.tones.z) {
-        colour = colour * view.tones.y;
+        colour = colour * SHADE;
     }
     var result: FarCrownOut;
     result.colour = vec4<f32>(mix(crown.outline.rgb, colour, in_crown), edge);
@@ -166,7 +172,7 @@ fn far_crown_main(crown: FarCrown) -> FarCrownOut {
 //   then a dark disc inside each clump, which hides the rosettes behind it (the Airborn trees' blob);
 //   then the rosettes, spread over each clump's ball (a spiral of the golden angle).
 // A rosette takes, for its light, the normal of its clump's ball where it is and of the crown's, one of three tones
-// with hard edges for the whole rosette (warm and light, the crown's colour, a darker shade), its petals' rim darker.
+// with hard edges for the whole rosette (pale and light, the crown's colour, a darker shade), its petals' rim darker.
 // The numbers are `trees_shader.rs`'s, all by eye.
 
 struct PartFragment {
@@ -822,8 +828,10 @@ fn crown_quads() -> u32 {
 }
 
 @vertex
-fn vertex_parts(@builtin(vertex_index) index: u32, tree: TreeInstance) -> PartFragment {
+fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> PartFragment {
     var fragment: PartFragment;
+    var tree = instance;
+    tree.crown = leaves_of(instance.crown);
     let few = index >= NEAR_VERTICES;
     leaves = select(LEAVES_PER_CLUMP, FEW_LEAVES_PER_CLUMP, few);
     let vertex = select(index, index - NEAR_VERTICES, few);
@@ -980,7 +988,7 @@ fn coverage_of(inside: f32) -> f32 {
 // A whole leaf is one tone, by the light where it is (half Lambert): warm and light, its own colour, or a
 // shade; its rim a little darker, which parts it from the leaves behind as the sketches' leaves are parted.
 // Leaves of their `own` colour, not green, are lit lighter in their own hue (`OWN_LEAF_LIT`): mixed towards the
-// warm yellow-green a red leaf turns tan.
+// pale olive a red leaf turns tan.
 fn leaf_tone(colour: vec3<f32>, normal: vec3<f32>, on_rim: bool, own: bool) -> vec3<f32> {
     let lit = 0.5 + 0.5 * dot(normal, view.light.xyz);
     var tone = colour;

@@ -717,6 +717,20 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   as the pieces have trees (checked at run time and by a test). The chunked frame of `--seams` is drawn
   without trees too. The residual numbers are in "Measured".
 
+### The trees' colours and shadows toward the sketches (2026-12-24)
+
+- **Leaves are not drawn in the generator's crown colour.** It is a cool, strong green with a near-black core;
+  the sketches' trees are olive to yellow-green. The shader moves each crown colour (`leaves_of`: red part of the
+  way to green, dark ones lifted; `trees_shader::LEAF_YELLOW` and after), near and far alike, and the tones sit
+  closer: shade 0.74, inside 0.68, rim 0.9, lit towards a pale olive. A grey leaf stays grey because the shift is
+  of red towards its own green. Measured on the wood of `pond-map.png` (4a532b, 6d7836, 8b933f): ours 475424,
+  627131, 8a9440 (before 2e411d, 506c31, 99af4f). Far crowns are kept `FAR_KEEPS` darker, which puts them
+  within 5 percent of the near ones on the whole map.
+- **In the drawing's light a tree's shadow is soft and lobed**, no longer the drawing's hard disc: the same 48
+  triangles, full to 0.7 of the radius, gone at 1.16, its outline 8 percent in and out (`trees.rs`).
+- Not done: the shadow by the sun (`passes.wgsl`) is still the smooth ellipsoid's, which landmarks share;
+  trunks keep the drawing's warm brown, where the sketches' are greyer and darker.
+
 ### Landmarks: the beach posts, the lighthouses and the groynes (2026-12-14)
 
 What the generator says stands on the map (`Pieces::landmarks`) is drawn from Pascal's own models, made light

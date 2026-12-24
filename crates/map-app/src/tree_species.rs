@@ -86,10 +86,10 @@ struct Shape {
     bark: Bark,
 }
 
-/// A crown tree's: the dark inside of a clump (`trees_shader::DEEP`).
-const DENSE: f64 = 0.55;
+/// A crown tree's: the dark inside of a clump.
+const DENSE: f64 = crate::trees_shader::DEEP;
 /// A lighter inside, for an open crown.
-const OPEN: f64 = 0.72;
+const OPEN: f64 = 0.8;
 /// The drawing's trunk and leaves as they are.
 const SAME: [f64; 3] = [1.0, 1.0, 1.0];
 
@@ -427,7 +427,7 @@ fn shape(species: Species) -> Shape {
             flatten: 0.8,
             ragged: 0.15,
             hangs: true,
-            leaves: Colour::Tint([1.1, 1.15, 0.8]),
+            leaves: Colour::Tint([0.97, 1.13, 0.85]),
             ..BROADLEAF
         },
         Species::DouglasFir => Shape {

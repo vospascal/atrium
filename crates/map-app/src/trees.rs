@@ -46,6 +46,13 @@ pub const UNDERSIDE_KEEPS: f64 = 0.7;
 const SHADOW_COLOUR: [u8; 3] = [0x1d, 0x28, 0x14];
 const SHADOW_OPACITY: f64 = 0.25;
 const SHADOW_OFFSET: f64 = 0.35;
+/// The app's own, not the drawing's, whose disc has a hard edge: the shadow is soft and leafy, as the
+/// sketches' are. Its full darkness reaches `SHADOW_CORE` of the crown's radius and fades to nothing at
+/// `SHADOW_EDGE`, and its outline goes `SHADOW_LUMP` in and out, differently for each tree. By eye.
+const SHADOW_CORE: f64 = 0.7;
+const SHADOW_EDGE: f64 = 1.16;
+const SHADOW_LUMP: f64 = 0.08;
+const SHADOW_LOBES: f64 = 5.0;
 
 /// Where the underside of a crown begins, as the height of the normal: the
 /// generator's drawing has no underside, and this is this app's own choice (a little
@@ -226,7 +233,7 @@ fn slope_at(terrain: &Terrain, east: f64, north: f64) -> f64 {
         .hypot(rise((east, north - step), (east, north + step)))
 }
 
-/// The shadow of a tree: a disc of its crown's radius on the ground, a little to
+/// The shadow of a tree: a soft, leafy round of about its crown's radius on the ground, a little to
 /// the south-east, in `SHADOW_COLOUR` at `SHADOW_OPACITY`. Each point of it is
 /// lifted `SHADOW_LIFT_METRES` over the ground below it (or the moss clump on it), so that it follows a slope;
 /// where there is no ground (a disc reaching over the rim, or over a chunk that has
@@ -236,21 +243,30 @@ fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<Wo
         tree.east() + SHADOW_OFFSET * tree.radius(),
         tree.north() - SHADOW_OFFSET * tree.radius(),
     );
-    let colour = {
-        let [red, green, blue] = SHADOW_COLOUR;
-        let alpha = (SHADOW_OPACITY * 255.0).round();
-        let part = |channel: u8| (f64::from(channel) * SHADOW_OPACITY).round() as u8;
-        [part(red), part(green), part(blue), alpha as u8]
+    // premultiplied, so a ring of less opacity is the whole colour times its share
+    let colour = |share: f64| {
+        let opacity = SHADOW_OPACITY * share;
+        let [red, green, blue] =
+            SHADOW_COLOUR.map(|channel| (f64::from(channel) * opacity).round() as u8);
+        [red, green, blue, (opacity * 255.0).round() as u8]
     };
     let at = |ring: usize, segment: usize| -> WorldVertex {
-        let (east, north) = if ring == 0 {
-            (middle_east, middle_north)
+        let (east, north, share) = if ring == 0 {
+            (middle_east, middle_north, 1.0)
         } else {
             let turn = segment as f64 / SHADOW_SEGMENTS as f64 * std::f64::consts::TAU;
-            let out = tree.radius() * ring as f64 / SHADOW_RINGS as f64;
+            let lump =
+                (turn * SHADOW_LOBES + tree.east() * 3.1 + tree.north() * 1.7).sin() * SHADOW_LUMP;
+            let (reach, share) = if ring == SHADOW_RINGS {
+                (SHADOW_EDGE, 0.0)
+            } else {
+                (SHADOW_CORE, 1.0)
+            };
+            let out = tree.radius() * reach * (1.0 + lump);
             (
                 middle_east + out * turn.cos(),
                 middle_north + out * turn.sin(),
+                share,
             )
         };
         let height = terrain.height(east, north).unwrap_or(ground);
@@ -260,7 +276,7 @@ fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<Wo
                 north as f32,
                 (height + SHADOW_LIFT_METRES) as f32,
             ],
-            colour,
+            colour: colour(share),
         }
     };
     for segment in 0..SHADOW_SEGMENTS {
@@ -553,13 +569,11 @@ mod tests {
                         assert!(over > 0.0, "a vertex under the ground");
                         checked += 1;
                     }
-                    // reaches no further than the crown's radius from the middle of the disc
+                    // reaches no further than its soft, lobed edge from its middle
                     let from_tree = (vertex_east - tree.east()).hypot(vertex_north - tree.north());
-                    assert!(
-                        from_tree
-                            <= tree.radius() * (1.0 + SHADOW_OFFSET * std::f64::consts::SQRT_2)
-                                + 1e-4
-                    );
+                    let reach = SHADOW_EDGE * (1.0 + SHADOW_LUMP)
+                        + SHADOW_OFFSET * std::f64::consts::SQRT_2;
+                    assert!(from_tree <= tree.radius() * reach + 1e-4);
                 }
                 let count = stand.len() as f64;
                 assert!(east / count > tree.east() - 1e-6, "towards the east");

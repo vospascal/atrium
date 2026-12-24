@@ -91,7 +91,7 @@ const PETAL_OUT: f64 = 0.52;
 /// petals' rim: how wide (a share of the rosette's half size) and how much darker.
 const CROWN_LIGHT: f64 = 1.0;
 const PETAL_RIM: f64 = 0.06;
-const RIM_SHADE: f64 = 0.82;
+const RIM_SHADE: f64 = 0.9;
 const LIT_FROM: f64 = 0.72;
 const SHADE_BELOW: f64 = 0.42;
 /// A tree whose leaves hang (`tree_species`: a weeping willow's), by eye from Pascal's reference picture of a
@@ -170,18 +170,28 @@ const ALDER_CLUMP: f64 = 0.3;
 const ALDER_ROOT_UP: f64 = 0.8;
 const ALDER_ROOT_OUT: f64 = 2.5;
 
-/// The three tones, read off the sketches: the lit one is the crown's colour moved towards a warm
-/// yellow-green (`WARM`, times the sun's colour) by `LIGHT_MIX`; the shaded one the crown's times `SHADE`;
-/// a clump's inside the crown's times `DEEP`; the wood's shaded side its colour times `WOOD_SHADE`, and its lit
+/// Leaves are drawn in a softer, warmer green than the generator's crown colour: their red goes `LEAF_YELLOW`
+/// of the way to their green (so a grey leaf stays grey), then times `LEAF_GRADE`; and what is darker than
+/// `LEAF_MIDDLE` goes `LEAF_EVEN` of the way up to it, so that a wood's dark core is less of a hole. Measured off
+/// `pond-map.png`'s wood (shade 4a532b, middle 6d7836, light 8b933f) and the willows' light (b2b458).
+const LEAF_YELLOW: f64 = 0.38;
+const LEAF_GRADE: [f64; 3] = [1.0, 0.98, 0.95];
+const LEAF_MIDDLE: [f64; 3] = [0.43, 0.47, 0.21];
+const LEAF_EVEN: f64 = 0.35;
+/// A far crown's one ball has no dark gaps between clumps: its colour times this, so that a wood is as dark
+/// seen far as near (compared on the whole map with `--by-size off`).
+const FAR_KEEPS: f64 = 0.95;
+/// The three tones: the lit one is the leaves' colour moved towards a pale olive (`WARM`, times the sun's
+/// colour) by `LIGHT_MIX`; the shaded one their colour times `SHADE`; a clump's inside times `DEEP`; the wood's shaded side its colour times `WOOD_SHADE`, and its lit
 /// side, where it faces the light more than `WOOD_LIT_FROM`, times `WOOD_LIT` (the sketches' trunk: lit 8c704f,
 /// its own colour 7b6244, by eye).
-const WARM: [f64; 3] = [0.95, 1.0, 0.45];
-const LIGHT_MIX: f64 = 0.45;
+const WARM: [f64; 3] = [0.86, 0.86, 0.36];
+const LIGHT_MIX: f64 = 0.33;
 /// The lit tone of leaves of their own colour, not green (a copper beech's): their colour times this, so lighter
 /// in their own hue. By eye.
-const OWN_LEAF_LIT: f64 = 1.5;
-const SHADE: f64 = 0.62;
-const DEEP: f64 = 0.55;
+const OWN_LEAF_LIT: f64 = 1.35;
+const SHADE: f64 = 0.74;
+pub const DEEP: f64 = 0.68;
 const WOOD_SHADE: f64 = 0.65;
 const WOOD_LIT: f64 = 1.15;
 const WOOD_LIT_FROM: f64 = 0.45;
@@ -206,7 +216,12 @@ pub fn constants() -> String {
     let _ = writeln!(text, "const ALDER_LIMBS: u32 = {ALDER_LIMBS}u;");
     let _ = writeln!(text, "const ALDER_LEVELS: u32 = {ALDER_LEVELS}u;");
     let _ = writeln!(text, "const ALDER_ROOTS: u32 = {ALDER_ROOTS}u;");
-    for (name, [red, green, blue]) in [("BIRCH_BARK", BIRCH_BARK), ("BARK_MARK", BARK_MARK)] {
+    for (name, [red, green, blue]) in [
+        ("BIRCH_BARK", BIRCH_BARK),
+        ("BARK_MARK", BARK_MARK),
+        ("LEAF_GRADE", LEAF_GRADE),
+        ("LEAF_MIDDLE", LEAF_MIDDLE),
+    ] {
         let _ = writeln!(
             text,
             "const {name}: vec3<f32> = vec3<f32>({red:?}, {green:?}, {blue:?});"
@@ -254,6 +269,9 @@ pub fn constants() -> String {
         ("SHADE_BELOW", SHADE_BELOW),
         ("LIGHT_MIX", LIGHT_MIX),
         ("OWN_LEAF_LIT", OWN_LEAF_LIT),
+        ("LEAF_YELLOW", LEAF_YELLOW),
+        ("LEAF_EVEN", LEAF_EVEN),
+        ("FAR_KEEPS", FAR_KEEPS),
         ("SHADE", SHADE),
         ("DEEP", DEEP),
         ("WOOD_SHADE", WOOD_SHADE),
