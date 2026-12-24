@@ -1488,7 +1488,6 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      one table entry behind), and a test that packs with the same rule proves nothing about a file written by another encoder,
      so the unpacking was checked on the national file itself before anything was built on it. The licence text of the download
      (`licentie.txt`, CC BY 4.0) is the one that counts: lgn.nl's page says CC-BY-SA, and the 4TU record CC BY.
-  folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 739 (Vlieland), 6 616 (Terschelling),
   7. **Texel again, and three islands without heights** (same day, Pascal: "you can do those as well"). `texel.map` and `texel-75m.map`
      are replaced by the command's (the old ones are in git, `79f32897`, and had 213 dike and 98 canal tiles, 132 damp and the raised
      marks, none of which the data gives: the layout draws the sea dike where grass meets the sea, and a canal under a tile wide is not
@@ -1498,11 +1497,12 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      to its corner and takes the generator's. The Rottums are two islands because one map keeps one land: a piece of under 100 tiles besides
      the island (the Zuiderduintjes, 86 at 75 m) is sea, and one of 100 or more is not written.
   The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
+  folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 739 (Vlieland), 6 616 (Terschelling),
   4 685 (Ameland) and 3 792 (Schiermonnikoog), all under Texel's 9 557.
 - **A heath's heather is laid by the generator, not by its pattern or a consumer's noise** (`layout/scatter/heather.rs`,
   `Drift`, `Pieces::drifts`, 2026-12-15, Pascal: "place the drifts like the reeds"). A heath was a fill with a regular
-  dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
   grid of mauve dots, and the map app grew its heather where a noise of its own said. The two did not agree, and the
+  dots showed through between the bushes. Now a drift may stand in each cell of a world-fixed grid of 8 m (four in
   five do): an ellipse 6 to 16 m long and 3 to 7 m wide, its long way within 26 degrees of east to west, and up
   to two smaller lobes, 40 to 75 % of it, their middles out on its edge, each turned up to 40 degrees from it.
   One ellipse a drift read as regular stripes; with the lobes the outlines are irregular (Pascal: "keep the
@@ -3927,18 +3927,18 @@ pools); they do not yet.
 - The Wadden islands (the entry "The Wadden islands: the kind map is made from TOP10NL's land use and LGN's classes" under "Decisions that
   look wrong and are right"): no dikes, ditches, roads or villages (LGN has buildings and roads, there is no kind for a village); the
   tidal flats are sea; sandbanks are not drawn; the dunes' heights are tile means.
-  an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
-  paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
-  rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where
-  chalk, heath and marsh meet, the scarp leans 1.06 within 3 m of the point (`AT_A_JUNCTION`).
-
-- Chalk (rounds 1 and 2 of the chalk coast, 2026-12-19). The cliff is a plain face: no ledges stepping down to the
 - Slate (round 1 of the Cornish coast, 2026-12-19). The wall and the slope are one tone and one turf: the rock's
   zones (dark at the water, orange lichen on the ledges, pale grey crags higher up, `docs/coast-look-references.md`
   section 7) are the look round's, and so are the outcrops through the turf of the slope that the sketches show,
   the thrift, sea campion, heather and gorse, and the turf's winter brown. The wall is the published 12 m at every
   height of cliff, where photographs show it a quarter to a half of the cliff's whole height: half of plain slate's
   24 m, but an eighth of a 100 m headland. A sheltered coast's lower wall (the figures give none) is not told from
+  an exposed one. No reefs, stacks, boulder beach, sea caves or zawns; a cove is two cliffs only where the person
+  paints it so. Where slate meets chalk, the two are blended over 30 m (a map no coast has). A chalk ridge
+  rising from its neck stands at up to 1 in 1 there (the class tests leave chalk out of the ridge map), and where
+  chalk, heath and marsh meet, the scarp leans 1.06 within 3 m of the point (`AT_A_JUNCTION`).
+
+- Chalk (rounds 1 and 2 of the chalk coast, 2026-12-19). The cliff is a plain face: no ledges stepping down to the
   shingle (the ledges sketch), fallen blocks only as the heaps at its foot (`height/blocks.rs`), no notch and no overhang; the platform is the bed's slope only, with
   none of its channels (0.4 to 1 m deep), weed zones or boulder arcs. The map app paints the face, its soil band, its
   splash zone and a shingle foot itself (map app README, "The face"), the foot as wide as the shore's plan makes it

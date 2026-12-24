@@ -423,6 +423,21 @@ Next, his asks, in this order unless he says otherwise:
    floor sloping instead of in level steps (tiles README, "A channel's water stays in it"): built 2026-12-13,
    committed.
 
+## Texel and the Wadden islands (from 2026-12-20)
+
+His words: "could you try rebuilding texel to scale", then "Whole island, finer". The first two maps were read off a
+topographic picture; both were replaced on 2026-12-21 by maps made from TOP10NL and LGN2025 (below; the old ones are in
+git, `79f32897`). A map is **in proportion, not at real size**. What the size costs, measured on the picture's maps:
+
+| a tile is | lengths | tiles | chunks | load | a painted tile | frame, whole island | the system has |
+|---|---|---|---|---|---|---|---|
+| 150 m (`texel.map`) | 1 to 5.1 | 9,557 | 512 | 5.8 s | not measured whole; its steps are below | 10.5 ms | 5.0 GB |
+| 100 m (not kept) | 1 to 3.4 | 21,256 | 1074 | 11.8 s | 5.5 s | 19 ms | 7.7 GB |
+| 75 m (`texel-75m.map`) | 1 to 2.5 | 38,365 | 1894 | 22 s | 11.7 s | 33 ms | 14 to 16 GB |
+
+A map from a file has no most hexes; only a start map has. At real size (a tile is 29.4 m) Texel is about 215
+thousand land tiles: 70 to 130 GB by the 6 to 10 MB a chunk measured (not tried).
+
 **The heights are the real ground now (2026-12-20, built; not looked at by Pascal yet).** Both maps carry `height <row>
 <column> <metres>` lines (7,884 of 8,005 land tiles of `texel.map`, 31,291 of 31,833 of `texel-75m.map`) from AHN4's 5 m
 ground model, 14 sheets (the plan's 13 and `04DZ2` for the north end), written by `atrium-cli tiles heights --ahn <folder>
@@ -459,6 +474,271 @@ the data), 132 damp tiles and the raised `+` marks (the heights are real now), a
 dune vegetation, pasture, as on Google's map). New: salt marsh (175 tiles), and every land tile is in an AHN sheet (the old map's north-west corner was not). `griend.map` (122 tiles), `rottumeroog.map` (237) and `rottumerplaat.map` (1 019), all 75 m a tile, are kinds only: AHN has no sheet of
 them (the store answers 403 for AHN3 to 6), so their heights are the generator's and the map has no `height` lines. Not done: the
 Zuiderduintjes (86 tiles at 75 m, under 100, so sea), Texel's villages and roads.
+
+**An edit on Texel costs six times a start map's, tile for tile, and the sea carries it** (measured 2026-12-20 on
+`texel.map` as it was then, read off a picture (`79f32897`), one `wood` painted at row 89 column 48, release build, `--patched --timings`; the edit's `pieces
+steps`, the three dearest, in ms; the variants were text edits of the file, taken away after):
+
+| variant | tiles | dearest three steps of the edit |
+|---|---|---|
+| `texel.map` as it is | 9,557 | written 1208, currents 253, notes 141 |
+| lakes and canals to `pa` | 9,557 | written 1194, currents 252, notes 122 |
+| `sa+` to `sa` | 9,557 | written 1190, currents 252, notes 103 |
+| all sand to `pa` | 9,557 | written 1236, relief 46, shading 26 (no currents step: no beach) |
+| marsh to `pa` | 9,557 | written 1211, currents 253, notes 152 |
+| sea ring one tile wide (outer `se` to `..`) | 8,664 | written 567, currents 247, notes 139 |
+| no-tile corners filled with `se` | 17,184 | written 5454, currents 256, notes 166 |
+| all `se` to `pa` (no sea) | 9,557 | written 176, notes 97, relief 47 |
+| no-tile corners filled with `pa` | 17,184 | written 496, currents 262, notes 158 |
+
+"written" is "pieces written, with their water and grounds". The lakes, the canals, the dunes, the sand and the marsh
+carry nothing of it. The sea does: with no sea the step is 176 ms for the same 9,557 tiles (a start map's 224 at the
+same tile count); a sea tile costs about 0.7 ms and a land tile 0.02 to 0.04 ms (the ring cut to one tile saves 640 ms for 893
+tiles; 7,627 tiles of sea added cost 4,250 ms more). The sand costs the currents step (253 ms, gone with the sand)
+and most of the notes, and that is all of it.
+
+Cause (a sampling profile of a whole run, the load and the edit alike, so it is the load's too): three quarters of the thread
+time of that step is in `Grounds::over` (`crates/tiles/src/grounds.rs:258`), in the last block of it, which for each
+of the 129 x 129 samples of a piece that comes within reach of a sheltered shore (`Surface::sheltered_shores_reach`)
+asks `Surface::strand` and, over sea, `Surface::sea_mud` (`layout/height/mod.rs:736, 762`); the frames of both are
+inlined into one `SegmentIndex::nearest` (`layout/index.rs:175`), the only caller of it in `Grounds::over` that is
+not the crop's or the dikes' (those show as `Area::tramline` and `Point::distance_to_line`, 2 % and 10 %). `nearest`
+looks ring by ring through 8 m buckets out to its cap, and `sea_mud` gives it `MUD_REACH` 300 m, so a sample of sea
+with no sheltered shore within 300 m visits about 6,000 empty buckets before it answers: per sample, 16,641
+samples a piece, for every piece of sea in reach. It is not per edit by necessity but recomputed for the whole map
+for each edit: `pieces::cut` (`svg/pieces.rs:429`) takes a piece's earlier grounds only when `same_ground`, the
+whole map's `ground_id`, is unchanged, and any painted tile changes it, so all 512 pieces ask `Grounds::over` again
+to change 2 of them (the edit's written step is 1208 ms against the load's 1583: it saves only the writing). Not
+explained: why the sea ring enclosed by land (corners filled with `pa`) costs a sixth per tile of the open one; the
+guess is that enclosed sea is all within 300 m of a sheltered shore, so `nearest` answers at once, and the
+exposed sea beside it is not. The profile's frames are inlined, so the split between `strand` and `sea_mud` is by
+elimination and by the sea's thirty times land cost per tile, not by a counter.
+
+Proposed fix: take `entry.grounds` for a piece when no tile the edit changed lies within its box widened by 300 m
+(the largest reach any block of `Grounds::over` looks), a test per piece from what `Kept` already knows of the changed
+ground, in place of `same_ground` for the whole map. An edit then asks `Grounds::over` of the few pieces round the
+tile, and the step should fall from about 1.2 s towards the 0.2 s of the map without sea; the load stays as it is, and
+the sea's `nearest` calls (an early out when no sheltered shore is within 300 m of the piece's box, not only of its
+middle) are a second change for the load's 1.6 s.
+
+## What grows with map size (2026-12-20, measured, nothing changed)
+
+Release build, headless `atrium-map --picture ... --timings` at 1440x900 on a 14-core Mac, each view once (a load takes
+5 to 30 s, so the frame figures are the median of 15 and the load figures are one run). Maps: `texel.map` (512 chunks held),
+`texel-75m.map` (1894), `--start 100x100` (524). Views: the whole map from above (the default); `--view
+1420,-2256,300 --tilt 0`, 300 m across, which sees about 4 to 6 chunks; the same point at 1500 m across tilted 60 degrees
+(`--start`: not run); `--walk` there. A frame is `the frame, not read back`, in ms; GPU is the `frame` pass of the GPU's
+own time in the same run.
+
+| map (chunks held) | whole map | 300 m, from above | 1500 m, tilt 60 | walking | GPU: whole / 300 m |
+|---|---|---|---|---|---|
+| Texel 150 m (512) | 10.5 | 5.5 | 11.1 | 11.5 | 6.6 / 1.7 |
+| start 100x100 (524) | 10.2 | 5.9 | 7.6 | 9.9 | 6.5 / 2.2 |
+| Texel 75 m (1894) | 33.2 | 24.7 | 26.9 | 30.8 | 10.4 / 4.1 |
+
+(The views of the 75 m and start maps are at their own middles, 2819,-4538 and 1465,-1262; a first run of them at
+Texel 150 m's point had no chunk of the 75 m map in view and cost 27.1, 25.9 and 28.1 ms, which says the same.)
+
+**The frame follows the chunks held, not the chunks seen.** At 300 m 4 to 12 chunks are in view on all three maps
+and the frame is 5.5, 5.9 and 24.7 ms: about 14 microseconds a held chunk (whole map 16.4, 10.5 to 33.2 ms), with the
+GPU's own time 1.7 against 4.1 ms, so nine tenths of the extra is the CPU issuing draws. Cause, read in the code,
+not measured by a switch: `scene::draw_list` pushes a `Draw::Mesh` for every chunk the page holds
+(`for chunk in frame.chunks`, `scene.rs`; the sight only picks its stride, "one out of sight is drawn as coarse as can
+be"), and the renderer sets pipeline, three bind groups and the vertex buffer and draws each, water chunks with a second
+pipeline. Trees and plants are culled to the view (`standing_in_sight`); the ground and the water are not, and they are
+8.9 of 10.5 ms (Texel) and 31.1 of 33.2 ms (75 m) of the whole-map frame (water alone 7.2 and 22.7). At 120 fps
+(8.3 ms) that allows about 350 chunks held today, whatever is seen.
+
+Memory held (the `memory held, MB` line; MB, then MB a chunk in brackets; the generator's pieces, kept for the next layout and
+the compared pictures are the process's, the rest the renderer's, GPU memory on this machine's shared memory):
+
+| holder | Texel 150 m (512) | start 100x100 (524) | Texel 75 m (1894) |
+|---|---|---|---|
+| the generator's pieces | 721 (1.41) | 585 (1.12) | 2259 (1.19) |
+| the water's fields and pictures | 374 (0.73) | 223 (0.43) | 1114 (0.59) |
+| the meshes | 318 (0.62) | 322 (0.61) | 1160 (0.61) |
+| kept for the next layout | 208 (0.41) | 127 (0.24) | 849 (0.45) |
+| the trees | 61 (0.12) | 185 (0.35) | 245 (0.13) |
+| the plants' fields | 57 (0.11) | 60 (0.11) | 213 (0.11) |
+| the chunks' pictures | 50 (0.10) | 51 (0.10) | 184 (0.10) |
+| the pictures kept to compare (headless only) | 38 | 39 | 140 |
+| the landmarks and the birds | 63 | 75 | 179 |
+| counted in all | 1875 | 1641 | 6212 |
+| the program's peak resident set | 4.5 GB | 3.7 GB | 13.7 GB |
+
+A chunk holds 3.1 to 3.7 MB counted and 7 to 9 MB resident (the system's list names graphics memory, 1.7 of 4.9 GB on
+Texel, 4.6 of 13 GB on 75 m, and malloc beyond what is counted), all of it linear in chunks; a start map's trees weigh
+three times a Texel chunk's because it has more. What a chunk far from the camera does not need, from the code that
+holds each (`Pieces::held_bytes`, `Kept::held_bytes`, `Renderer::held`):
+
+- **The meshes, 0.62 MB**: the full 129x129 vertex grid (`Heights::ACROSS`, a sample a metre) is kept for every chunk,
+  and only the index buffer changes with distance (`STRIDES` is 1, 2, 4, 8). A far chunk drawn at stride 8 needs 17x17
+  vertices, 2 % of it. Coarsening needs no new look.
+- **The plants' fields, 0.11 MB**, and **the trees' instances, 0.12 MB**: tufts are none from above whole map and the
+  far crown is two triangles; both can go for a chunk beyond tuft range and be made again on approach (`Land::of`).
+- **The water's fields and pictures, 0.43 to 0.73 MB**: depth, flow and kind at a metre; far water needs the picture
+  and a coarse field.
+- **The generator's pieces, 1.1 to 1.4 MB**: the drawing's text, `Heights`, `Grounds` (up to 11 bytes a sample) and
+  `Water`'s eight sample arrays are kept per piece so that a chunk can be drawn again (detail levels, edits, probes).
+  The counter does not split them (a split per field is one line each in the `held_bytes` sums, not made here). For a
+  far chunk the text and the samples could go and the piece be written again when it is wanted; that is streaming.
+- **Kept for the next layout, 0.24 to 0.45 MB**: the lakes' solves and the whole map's relief, for a quick edit; it is a map
+  total, not a chunk's, and goes if edits are not expected.
+- The chunk picture, 0.10 MB (128 px with mips), is what a far chunk is drawn from and stays.
+
+Per chunk by stage (thread times of `--timings`; Texel 150 m, 512 chunks; 75 m in brackets; start 100x100 after):
+
+| stage | thread time, ms (a chunk) | share of the chunk stage |
+|---|---|---|
+| reading: usvg parse of the piece's text | 498 (0.97) [1565] | 4 % [3 %] |
+| drawing: resvg of the chunk picture and its mips | 2254 (4.4) [7686] | 17 % [17 %] |
+| the water's pictures (two drawings read and drawn) | 338 (0.66) [1094] | 3 % [2 %] |
+| the land (`Land::of`: ground, plants', water's fields) | 9844 (19.2) [34930] | 76 % [77 %] |
+| the chunk stage altogether | 12934 (25.3) [45275] | |
+
+Start 100x100: reading 640, drawing 3200 (water 379), land 7260: the SVG path (parse, resvg, water pictures) is 35 % there,
+24 % on Texel, 23 % on 75 m. The land is made from the pieces' samples, not from the SVG: it is three quarters of a
+chunk's thread time and a chunk far from the camera would still need, from kind and height alone, a coarse height grid
+(the mesh at stride 8) and a coarse water field; it would not need the plants' fields, the full water field, the
+text, the parse or the raster. So a far level that only skips SVG saves a quarter of the chunk stage; the land's
+plants and fields are where the rest is. In the pieces stage (wall, Texel: relief 927, the sea's currents 580, "pieces
+written, with their water and grounds" 1725 of 3579 ms; 75 m: 3669, 3138, 7183 of 15640) the text is a part of
+"written" (it holds the water's and grounds' sample fields too, which the land needs); relief and the currents are
+map-wide and not SVG at all.
+
+Load, from the run to the picture (wall, s; the sums are of the three printed steps):
+
+| map | layout | pieces | chunks read and drawn | all three | whole process |
+|---|---|---|---|---|---|
+| Texel 150 m | 0.72 | 3.58 | 1.01 | 5.3 | 8.0 |
+| start 100x100 | 0.59 | 1.65 | 0.87 | 3.1 | 6.1 |
+| Texel 75 m | 3.78 | 15.64 | 3.50 | 22.9 | 31.1 |
+
+(the whole process adds the fonts, the profile's thirty frames and the picture). A window starts on the whole map for a
+file, so every chunk is seen from it and none is wasted. From a 300 m start (4 to 6 chunks seen) 99 % of the chunk stage
+(19 %, 28 % and 15 % of the load) is for chunks never seen, and the per-piece part of the pieces stage ("written")
+as well: together 51 % of Texel's load and 47 % of 75 m's, if chunks were made on demand. The other half is map-wide
+(layout, relief, the currents, notes, shading) and no streaming of chunks takes it away. The window's first-frame time
+from a 300 m start was derived from these steps, not run (the window draws the visible pieces first).
+
+**Step (1) done, same day: a chunk out of sight has no mesh drawn** (`scene::draw_list`, `Camera::ground_sight`;
+map-app README, "A chunk out of sight has no mesh drawn"). The same views, before and after, the pictures
+byte-identical in all 13 tried (Texel 150, 75 m and the start maps, from above, tilted, walking, turned):
+
+| view | before | after | chunks drawn after |
+|---|---|---|---|
+| Texel 150 m, 300 m from above | 5.5 | 2.4 | 12 of 512 |
+| Texel 150 m, 1500 m tilt 60 | 11.1 | 9.3 | 278 |
+| Texel 150 m, walking | 11.5 | 7.1 | 153 |
+| Texel 75 m, 300 m from above | 24.7 | 3.0 | 12 of 1894 |
+| Texel 75 m, 1500 m tilt 60 | 26.9 | 7.0 | 421 |
+| Texel 75 m, walking | 30.8 | 10.9 | 534 |
+| start 100x100, 300 m from above | 5.9 | 3.7 | 9 of 524 |
+| start 100x100, 1500 m tilt 60 | 7.6 | 5.6 | 251 |
+| start 100x100, walking | 9.9 | 8.0 | 110 |
+| any whole-map view | 10.5, 10.2, 33.2 | 10.8, 10.9, 30.3 | all |
+
+A 75 m Texel frame is now a view's cost and not the map's, except where the view holds much of the map: the whole map
+(30 ms) and walking to the horizon (534 chunks, 10.9 ms, over the 8.3 ms of 120 fps) still draw a chunk each. That is
+what is left for the tree of merged far chunks below.
+
+**Pascal's rule for far detail (2026-12-20, said in chat, not built):** from the eye's height above the ground, under
+250 m the full detail as now; from 250 to 500 m the grass and the like as a texture on the ground; past 500 m the
+generator's SVG patch (the chunk picture) alone. Today tufts are drawn as triangles already at 1500 m across and
+tilted 60 degrees (37,689 on Texel 150 m, about 1 km up) and the plants' fields (0.11 MB a chunk) and the trees'
+instances are made for every chunk. A radius of 500 m holds about 50 chunks (pi x 500^2 / 128^2), so the plants' fields,
+the detail pictures and the full trees would be made for those and for no others: a far level without them is the
+first half of the far level of (2) below, and it needs no tree of merged chunks.
+
+What a window costs at those heights (Texel 75 m, the south of the island, tilt 50, `--picture --timings`; Pascal's window
+log the same day showed 40 to 50 frames a second with the list 0.5 to 1.5 ms and recording 0.6 to 2 ms, so the rest was
+the GPU or the display): 400 m across (the eye about 300 m up) 7.8 ms, of which plants 1.5, water 2.4, ground 3.7; 700 m
+across 7.9 ms; 1400 m across (about 1 km up, 193 chunks) 14.6 ms, of which **the living water 11.2 ms** and the plants
+0.3. Past 500 m it is the water's shader, not the grass, that costs: the rule's "the patch alone" would have to
+include the water without its living shader past 500 m to take it away, a change of look for Pascal to say yes to.
+
+Tried the same day and taken out again (2026-12-24, not decided): the drawing's own water, without the shader, from an eye
+that is high enough over the ground. A picture of the 1.05 km view with the switch at 500 m loses the waves and the
+shallows' rings and keeps the colours. Pascal: "500 might be low"; the number is his to find by eye. To build it for
+good: a key in `water.look` read by the CPU, and a fade in place of a switch, as the plants' share has.
+
+The band Pascal saw (a hard edge across the view from 2 to 3.4 km up, a blurred grass-like texture on the near side and a
+flat tone beyond, a V in his window): done 2026-12-20, and it was not the plants. Headless at Texel 150 m, 3850 m across,
+tilt 35 it is a straight line, the picture is the same byte for byte with `--no-plants` (0 tufts are asked there) and gone
+with `--ao off`: the ambient occlusion switched off where its 4 m radius is under 2 pixels, and the noise just above that
+was the texture. It now comes in over 2 to 4 pixels (README, "Occlusion method"). The plants also stop by height now: none
+from an eye 500 m over the ground (`plants::NONE_FROM_METRES`, to tune by eye), thinning from 250, and none asked for
+by the frame past it. What is open: Pascal's own window has not been looked at since (a headless picture differs from it
+in the plants only if its heights differ), and 500 m is a first number.
+
+The blue band at a dike's foot (Pascal 2026-12-20, Texel's east coast, low tide: a band 3 to 5 m wide with a stair edge at
+the foot of the sea dike at every tide): the generator's drawing paints the sea there where the field has no water; the shader
+now shows the foreshore's wet sand instead (README, "The strip of drawn sea at a dike's foot"). Open: a soft step in tone with a stair edge between the strip's sand and the
+wet sand beyond it, and the generator should stop painting the sea there (tiles). Two other things he sent, a groyne's stones with
+the sea's current streaks across them and a zigzag between sand and water in a creek, are not found: not Texel's south, north-west
+or west, nor the bench's groyne.
+
+**What the numbers favoured first: culling the held chunks to the view, then a coarse far level, then streaming.**
+(1) The frame was 14 to 16 microseconds a held chunk whatever is seen: done, above. (2) A far level from kind and height skips about a quarter
+of a chunk's thread time with the SVG and three quarters with the land's fields, and frees the mesh (98 % of 0.62 MB), the plants' fields
+and most of the water field and pieces: roughly 2.5 of a chunk's 3.1 to 3.7 MB, so about 1.5 GB of 75 m Texel's 6.2 GB would go
+for chunks far away. (3) Streaming chunks in and out by distance is what takes the load and the pieces away
+(half the load from a close start, and real size at 215 thousand land tiles, 70 to 130 GB, cannot be held at all), but it
+needs (1) and (2) first and map-wide layout, relief and currents made in parts, which they are not (relief and
+currents are 40 % of Texel's pieces stage).
+
+How others make an open world, read 2026-12-20 from the pages Pascal sent and a search (what the pages say, not a
+survey; the two videos themselves were not watched, their pages give only a title and a line of description):
+
+- **Every method makes the frame cost follow the view, not the world.** Geometry clipmaps (Losasso and Hoppe,
+  SIGGRAPH 2004, read in full): m nested n x n grids round the viewer, each twice as coarse as the one inside it,
+  held as vertex buffers on the GPU and refilled only where the viewer moved; a 216,000 x 93,600 terrain at 60
+  frames/second, n = 255 (about 3 pixels a triangle at 640 px), a level is left out when the viewer is too high for
+  it to show. Chunked LOD (Ulrich, 2002; his page, not the notes, which came out as noise): a quadtree whose nodes
+  are each drawn alone, picked by a screen error of about 2 px, geomorphs against cracks, nodes paged off disk.
+- **lisyarus's Village Builder** (the blog's project page, February 2026; devlog #11 is "Map 1000x Bigger", 50 to 100 km
+  maps): terrain and water share one chunk-based LOD system with asynchronous generation and drawing; octahedral
+  impostors for the trees ("the main rendering bottleneck now"); coordinates in 20.12 fixed point against float
+  precision; and the same fault as ours: its entity query "only supports iterating over all entities, which is clearly
+  too slow". No numbers are given anywhere. His posts on a growing flat array of terrain chunks (a hash map's traversal
+  1 ms became 50 microseconds) and a quadtree in one flat array are the storage for finding what the view touches.
+- **Call of Duty's terrain** (Activision, Advances in Real-Time Rendering 2023, slides read as text): a height map and
+  a quadtree, a patch at every node; the leaves are regular grids, the branches go through a mesh simplifier that
+  outputs only x and y (the height is read from the height map), and vertices morph towards the coarser mesh as the
+  camera goes away, until it is swapped. The top 6 levels of the virtual texture's mip chain are **baked offline and
+  kept resident, the root page always**: "too low-rez for anything close, but at a distance that is what the GPU would
+  want anyway", and they save memory and streaming because layers and decals are not streamed for ground that far.
+- **Battlefield 3's terrain** (DICE, GDC 2012, slides read as text): a quadtree whose nodes each carry a payload, and
+  the non-leaf nodes' payloads **are the LODs** (nearer the root, lower detail); only a fraction of the nodes have
+  their payload resident; the coarse levels are made by the pipeline from the leaf data, not by hand; a cross-fade
+  between a tile's LOD and the previous one; the streaming unit is the tile, with a second LOD kept in the parent
+  node so that a far view needs fewer disk seeks (13 to 10 on its example).
+- **Far Cry 5** (Ubisoft, GDC 2019): the GDC Vault listing says LOD, culling, stitching and drawing of its height-field
+  terrain run in a GPU compute pipeline; the slides are over the fetch limit (10 MB) and were not read.
+- **GPU-driven culling is a poor fit on Metal** (forum threads and bug reports, not tested here): Metal has no
+  indirect draw with a GPU-written count, the way round is an indirect command buffer from a compute pass (which one
+  developer measured about three times slower than a loop of indirect draws, and which cannot use fragment shaders
+  there), and Dawn emulates multi-draw that way. This app is built and run on a Mac, so the culling is on the CPU,
+  and what pays is fewer draws: a parent node of 2x2 chunks is one draw in place of four.
+- **A far field by ray-marching a height texture** (Quilez's terrain-marching article, 2008 demo level): steps grow
+  with distance (dt in proportion to t) and a distance cap ends the ray; no cost numbers, no comparison with a mesh,
+  and no far-field trick beyond those two. Pascal's idea of a far chunk "drawn straight from hex data in a shader" is
+  this or a baked coarse picture; the production systems above chose the baked picture and the coarse mesh.
+- **Godot's forums** (opinions, one user each): partition, LOD, batch or instance; a radius that loads the sharp
+  version by speed and size; an impostor per tile past a distance; the engine's own mesh LOD keeps every level in
+  GPU memory, so a map made of its own levels needs its own. Nothing tested.
+
+What that says of the app: the chunks are already Ulrich's independent nodes, and what is missing is the **tree above
+them**. At 1894 chunks the whole-map view draws 1894 nodes of 128 m; a chunked LOD draws a few dozen nodes, each
+a coarser mesh and picture for 2x2, 4x4, ... chunks (Battlefield's non-leaf payloads, Call of Duty's baked top
+levels of the virtual texture, always resident), picked by the pixels a metre at its nearest point (the rule the
+mesh stride and the picture levels already use). A parent is made from tile kind and height alone (the far level of
+(2)), its children are resident only when the view is near, and a child is made on demand: that is (1), (2) and (3) as
+one structure, where the order above is the order of building it. A step on the way that was quite small, (1), is done as a test of each chunk against the ground sight; a
+rectangle of chunk coordinates and a flat array of chunks in place of the loop over all the page holds is for when the
+lookup shows in a profile (it is not in the 3.0 ms frame). Not decided: whether a clipmap (a fixed ring of grids, no quadtree) would suit a
+hex map better than the tree, since a clipmap's cost is fixed by n and the number of levels and it needs no merging
+of pieces; its cost is that every level is regular, while our chunks carry pictures drawn by the generator.
 
 ## Start maps of the rock coasts (2026-12-20, built)
 
