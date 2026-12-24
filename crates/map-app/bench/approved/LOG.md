@@ -623,3 +623,10 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-24 `steep-shore-rocks-and-a-wall-faked@2.png`: the stormy sea: white horses and a rougher sea in more wind; Pascal approved, 2026-12-25
 - 2026-12-24 `storm-beach-faked@0.png`: the stormy sea: white horses and a rougher sea in more wind; Pascal approved, 2026-12-25
 - 2026-12-24 `storm-slate-headland-tiles@0.png`: the stormy sea: white horses and a rougher sea in more wind; Pascal approved, 2026-12-25
+- 2026-12-24 `clouds-over-mixed-land-tiles@0.png`: the clouds' noise is read from a baked picture, which rearranges them; shadows are fainter here, to be looked at; Pascal approved for now, 2026-12-25
+- 2026-12-24 `clouds-over-mixed-land-tiles@40.png`: the clouds' noise is read from a baked picture, which rearranges them; shadows are fainter here, to be looked at; Pascal approved for now, 2026-12-25
+- 2026-12-24 `clouds-over-mixed-land-tiles@80.png`: the clouds' noise is read from a baked picture, which rearranges them; shadows are fainter here, to be looked at; Pascal approved for now, 2026-12-25
+- 2026-12-24 `clouds-over-the-sea-tiles@0.png`: the clouds' noise is read from a baked picture, which rearranges them; shadows are fainter here, to be looked at; Pascal approved for now, 2026-12-25
+- 2026-12-24 `rain-over-mixed-land-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25
+- 2026-12-24 `rain-on-a-pond-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25
+- 2026-12-24 `rain-on-sand-and-rock-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25

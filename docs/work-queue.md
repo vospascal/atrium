@@ -965,7 +965,7 @@ For Pascal to decide, nothing approved or blessed:
   on, and the strand lies on the wood's ground and in the water only, never on the rock or at a cliff's foot
   (`a_wood_behind_a_cliff_on_a_sheltered_shore_...`). The pocket beach's shore is exposed: no mud, no strand.
 
-## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
+## Weather and clouds (2026-12-24, in `look-all`)
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
 thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
@@ -976,7 +976,9 @@ thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five c
 Rain from drizzle to a downpour: streaks in the walk and a veil from above, rings on water, wet and darker land
 that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
 picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
-Open: the rain scenarios and the cloud pictures redrawn since wait for Pascal's approval; puddles, drips and
+In `look-all`; Pascal approved the three rain scenarios and, for now, the four cloud pictures redrawn since
+(2026-12-25). Open: the cloud shadows are fainter in those four than before the baked noise (another place in
+the field, or less contrast: not yet looked at); a drizzle sky in a walk has bright patches; puddles, drips and
 snow are not drawn.
 
 ## Parked
