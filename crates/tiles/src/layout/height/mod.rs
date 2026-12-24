@@ -87,6 +87,7 @@ use crate::point::{smoothstep, Point};
 
 use locate::Locator;
 
+pub(crate) use back_wall::BackWalls;
 pub(crate) use circulation::Circulation;
 pub use circulation::{
     CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
@@ -220,6 +221,8 @@ struct Pond {
 pub(crate) struct Rises {
     pub(crate) hills: Hills,
     pub(crate) bars: Vec<Bar>,
+    /// The walls behind the sand beaches, cut into the chains before the regions were made of them.
+    pub(crate) walls: Option<BackWalls>,
     /// The dry valleys cut into the downs (`layout/valleys.rs`).
     pub(crate) valleys: Vec<crate::layout::valleys::Valley>,
 }
@@ -295,6 +298,7 @@ impl Surface {
             hills,
             bars,
             valleys,
+            walls,
         } = rises;
         let ponds: Vec<Pond> = ponds
             .iter()
@@ -474,7 +478,6 @@ impl Surface {
             seed,
             days_since_storm,
         );
-        let walls = back_wall::BackWalls::new(chains, &hills, bounds);
         let scarps = downs::Scarps::new(regions, chains, lines, &ponds, walls.as_ref(), bounds);
         let mut highest_down = 0.0_f64;
         hills.each_down(|_, amplitude| highest_down = highest_down.max(amplitude));
@@ -745,6 +748,17 @@ impl Surface {
     /// uncovers, `STRAND_UP` metres up from the high-water line and `STRAND_DOWN` down it, its edges soft over
     /// `STRAND_EDGE`. The trees stand at its top (`scatter/trees.rs`), and above it is the wood's floor.
     pub(crate) fn strand(&self, point: Point) -> f64 {
+        // under a wall behind a beach, its cobbles
+        if let Some(walls) = self.walls.as_ref() {
+            let cobbles = walls.cobbles(self.seed, point);
+            if cobbles > 0.0
+                && self.ground(point).is_some_and(
+                    |kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune),
+                )
+            {
+                return cobbles;
+            }
+        }
         let reach = STRAND_UP.max(STRAND_DOWN) + STRAND_EDGE;
         let from = self.tidal.wooded_shores.nearest(point, reach, |_| true);
         if from >= reach {
@@ -785,6 +799,15 @@ impl Surface {
         let smoothstep = crate::point::smoothstep;
         smoothstep(-MUD_BLEND, MUD_BLEND, exposed - sheltered)
             * (1.0 - smoothstep(0.5 * MUD_REACH, MUD_REACH, sheltered))
+    }
+
+    /// Whether the box from `low` to `high` may have a strand or cobbles (`strand`).
+    pub(crate) fn strand_reaches(&self, low: Point, high: Point) -> bool {
+        self.sheltered_shores_reach(low, high)
+            || self
+                .walls
+                .as_ref()
+                .is_some_and(|walls| walls.reaches(low, high))
     }
 
     /// Whether the box from `low` to `high` comes within reach of a sheltered shore of the sea: where it may have a
@@ -941,7 +964,9 @@ impl Surface {
                 )
             })
             .collect();
-        landmarks.extend(lighthouse(&beach.posts, samples));
+        // back from the edge of a wall behind a beach, or its grass would hang over it
+        let clear = |at: Point| !self.is_at_a_back_wall(at, LIGHTHOUSE_BACK);
+        landmarks.extend(lighthouse(&beach.posts, samples, &clear));
         let stretches = [
             (beach::Built::OfPoles, LandmarkKind::GroynePoles),
             (beach::Built::OfStone, LandmarkKind::GroyneStones),
@@ -972,12 +997,11 @@ impl Surface {
     /// bed under its middle and out to the end of its model, so it follows the foot's and the sea's bed's slope;
     /// none on a map with no such ground.
     fn fallen_blocks(&self, samples: &relief::Samples) -> Vec<Landmark> {
-        let Some(feet) = self.feet.as_ref() else {
-            return Vec::new();
-        };
         let ground = |point: Point| samples.height_at(point);
-        feet.block_shores()
-            .iter()
+        let at_the_sea = self.feet.iter().flat_map(|feet| feet.block_shores());
+        let at_walls = self.walls.iter().flat_map(|walls| walls.fallen());
+        at_the_sea
+            .chain(at_walls)
             .flat_map(|shore| shore.heaps(self.seed, &ground))
             .filter_map(|heap| {
                 // the bed from the middle out to the model's far end, so the cliff's side of the heap, which the
@@ -1150,10 +1174,18 @@ impl Surface {
     /// The kind of rock that lies bare at `point` at a hard-rock cliff's foot (`reefs.rs`): a rib or an islet
     /// that stands over the sea's bed, a cove's shoulder, a boulder on the sand. `None` elsewhere.
     pub(crate) fn foot_rock(&self, point: Point) -> Option<TileKind> {
+        let ground = self.ground(point);
+        let on_sand = ground
+            .is_some_and(|kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune));
+        if let Some(walls) = self.walls.as_ref().filter(|_| on_sand) {
+            if let Some(rock) = walls.at_the_foot(self.seed, point) {
+                return Some(rock);
+            }
+        }
         if self.reefs.is_empty() {
             return None;
         }
-        let ground = self.ground(point)?;
+        let ground = ground?;
         let kind = match rules(ground).role {
             Role::OpenWater(bed) if bed.sea => {
                 let bed = bed::height(self, point, ground, bed);
@@ -1195,6 +1227,14 @@ impl Surface {
     #[cfg(test)]
     pub(crate) fn has_back_walls(&self) -> bool {
         self.walls.is_some()
+    }
+
+    /// Whether `point` is on one of the boulders under a wall behind a beach, whose sides are steep.
+    #[cfg(test)]
+    pub(crate) fn on_a_wall_s_boulder(&self, point: Point) -> bool {
+        self.walls
+            .as_ref()
+            .is_some_and(|walls| walls.boulder(self.seed, point) > 0.0)
     }
 
     /// Whether a wall behind a beach is within `reach` of `point`: the rock there has no foot in the sea.
@@ -1278,6 +1318,12 @@ impl Surface {
                         self.chains.separates(chain, *kind) && self.chains.separates(chain, ground)
                     });
                 with += reefs::boulder(figures, self.seed, point, from_rock);
+            }
+        }
+        // under a wall behind a beach, its own gathered boulders and not a cove's
+        if let Some(walls) = self.walls.as_ref() {
+            if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
+                with += walls.boulder(self.seed, point);
             }
         }
         with
@@ -1552,6 +1598,9 @@ fn widest_half<Section>(sections: &[(f64, Section)]) -> f64 {
 const LIGHTHOUSE_BEHIND: (f64, f64) = (40.0, 500.0);
 const LIGHTHOUSE_STEP: f64 = 5.0;
 
+/// How far the lighthouse stands at least from a wall behind a beach, in metres: by eye.
+const LIGHTHOUSE_BACK: f64 = 30.0;
+
 /// The ground the lighthouse needs under it at least, in metres over high water: a dune, not the beach.
 /// By eye.
 const LIGHTHOUSE_LEAST: f64 = 4.0;
@@ -1561,14 +1610,18 @@ const LIGHTHOUSE_LEAST: f64 = 4.0;
 /// (`LIGHTHOUSE_LEAST`). The first of equal heights, so the same map has it in the same place. It is turned
 /// with its door to the land, the way from the post it was found behind (Pascal's model has its door to the
 /// south, its foot's porch and steps; a quarter turn more than the landward way's angle).
-fn lighthouse(posts: &[beach::Post], samples: &relief::Samples) -> Option<Landmark> {
+fn lighthouse(
+    posts: &[beach::Post],
+    samples: &relief::Samples,
+    clear: &dyn Fn(Point) -> bool,
+) -> Option<Landmark> {
     let steps = ((LIGHTHOUSE_BEHIND.1 - LIGHTHOUSE_BEHIND.0) / LIGHTHOUSE_STEP) as usize;
     let mut best: Option<(f64, Point, Point)> = None;
     for post in posts {
         for step in 0..=steps {
             let behind = LIGHTHOUSE_BEHIND.0 + step as f64 * LIGHTHOUSE_STEP;
             let at = post.at + post.landward * behind;
-            if let Some(height) = samples.height_at(at) {
+            if let Some(height) = samples.height_at(at).filter(|_| clear(at)) {
                 if best.is_none_or(|(highest, _, _)| height > highest) {
                     best = Some((height, at, post.landward));
                 }

@@ -646,8 +646,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         mossy = mix(mossy, marsh_ground(fragment, footprint), marsh);
     }
     // a strand of shale, shingle and weed under the wood's edge along a sheltered creek of the sea, over its floor
+    // (on sand it is a wall's cobbles, which `dry_sand` has painted)
     if (has(LOOK_STRAND) && fragment.shore.x > 0.0) {
-        mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x);
+        mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x * (1.0 - fragment.bare_sand.y));
     }
     // (on dry sand `dry_sand` has painted the grass, ragged)
     let grown = mix(mossy, GRASS_GROUND * grass_tone(GRASS_GROUND), fragment.grass * (1.0 - fragment.bare_sand.y) * GRASS_GROUND_MOST);
@@ -3319,6 +3320,20 @@ fn dune_sand(point: vec2<f32>, gradient: vec2<f32>, grown: f32, trodden: f32, fo
     return colour;
 }
 
+// Cobbles lying on sand, at the foot of a cliff (the tiles' `back_wall.rs`, told as strand): stones `COBBLE_ACROSS`
+// metres across with the sand between, more of them the more of a strand it is; from too far to see one, their
+// share of the ground in their tone. No weed.
+const COBBLE_ACROSS: f32 = 0.7;
+const COBBLES_MOST: f32 = 0.75;
+fn cobbled(sand: vec3<f32>, point: vec2<f32>, much: f32, footprint: f32) -> vec3<f32> {
+    let cell = point / COBBLE_ACROSS;
+    let stone = hash4(vec2<i32>(floor(cell)), 87u);
+    let round = 1.0 - smoothstep(0.3, 0.5, length(fract(cell) - 0.5));
+    let here = select(0.0, round, stone.x < much * COBBLES_MOST);
+    let cover = mix(0.5 * much * COBBLES_MOST, here, detail_seen(COBBLE_ACROSS, footprint));
+    return mix(sand, look_strand_colour() * (0.8 + 0.5 * stone.y), cover);
+}
+
 // The drawing's colour, or dry sand painted over it (`dune_sand`) where the mesh says sand, with the ripples the
 // wind makes in it where it is bare: their crests across the wind (`view.wind`, the way it goes), the gentle side
 // facing it; with the living water off the wind is not given and there are none. Left as drawn: water. `by_water`: it may be the
@@ -3349,6 +3364,9 @@ fn dry_sand(drawn: vec3<f32>, fragment: GroundFragment, footprint: f32, by_water
     if (bare > 0.0 && dot(wind, wind) >= 0.25) {
         let amount = bare * ripple_patch(point, 63u);
         colour = colour * ripple_light(point, normalize(wind), DRY_RIPPLE_LENGTH, DRY_RIPPLE_HEIGHT, DRY_RIPPLE_STOSS, amount, 61u, footprint);
+    }
+    if (has(LOOK_STRAND) && fragment.shore.x > 0.0) {
+        colour = cobbled(colour, point, fragment.shore.x, footprint);
     }
     return mix(drawn, colour, share);
 }

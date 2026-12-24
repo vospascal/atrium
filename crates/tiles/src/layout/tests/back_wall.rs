@@ -155,6 +155,11 @@ fn a_wall_begins_and_ends_with_no_step_beside_any_neighbour() {
                 Point::new(point.x + step, point.y),
                 Point::new(point.x, point.y + step),
             ] {
+                if layout.surface.on_a_wall_s_boulder(point)
+                    || layout.surface.on_a_wall_s_boulder(next)
+                {
+                    continue;
+                }
                 if let (Some(here), Some(there)) = (height(point), height(next)) {
                     if (here - there).abs() > most {
                         steps.push((point, here, there, layout.surface.ground(point)));
@@ -170,4 +175,81 @@ fn a_wall_begins_and_ends_with_no_step_beside_any_neighbour() {
         steps.len(),
         &steps[..steps.len().min(8)]
     );
+}
+
+/// A headland of rock at the north end of a beach: the sea cliff and the wall are one.
+const CORNER: &str = "
+se  se  se  se  ch+ ch+ ch+ ch+ pa  pa
+ se  se  se  ch+ ch+ ch+ ch+ ch  pa  pa
+se  se  se  sa  sa  ch+ ch+ ch+ pa  pa
+ se  se  se  sa  sa  ch+ ch+ ch+ pa  pa
+se  se  se  sa  sa  ch+ ch+ ch  pa  pa
+ se  se  se  sa  sa  ch+ ch+ ch+ pa  pa
+se  se  se  sa  sa  ch+ ch+ ch+ pa  pa
+ se  se  se  sa  sa  sa  ch+ ch  pa  pa
+";
+
+#[test]
+fn a_sea_cliff_turns_the_corner_and_runs_on_behind_the_beach_as_a_ragged_wall() {
+    let layout = laid("back-wall-corner", CORNER.to_string());
+    let height = |point: Point| layout.surface.height(point).expect("inside the map");
+    // where rock borders sand, anywhere, a few metres into the rock it stands well over the sand
+    let mut low = Vec::new();
+    let mut places = 0;
+    for chain in &layout.chains {
+        let (first, second) = chain.grounds;
+        if ![first, second].contains(&TileKind::Sand) || ![first, second].contains(&TileKind::Chalk)
+        {
+            continue;
+        }
+        for pair in chain.line.windows(2) {
+            let along = pair[1] - pair[0];
+            let length = pair[0].distance(pair[1]);
+            if length < 0.1 {
+                continue;
+            }
+            let normal = Point::new(-along.y, along.x) * (5.0 / length);
+            for side in [normal, normal * -1.0] {
+                let inside = pair[0] + side;
+                // 25 m from the chain's ends, where it meets the sea and the pasture
+                let ends = [chain.line[0], chain.line[chain.line.len() - 1]];
+                if layout.surface.ground(inside) == Some(TileKind::Chalk)
+                    && ends.iter().all(|end| end.distance(pair[0]) > 25.0)
+                {
+                    places += 1;
+                    if height(inside) < 9.0 {
+                        low.push((inside, height(inside)));
+                    }
+                }
+            }
+        }
+    }
+    assert!(places > 50, "{places}");
+    assert!(
+        low.is_empty(),
+        "{} of {places}: {:?}",
+        low.len(),
+        &low[..low.len().min(5)]
+    );
+    // and the wall behind the beach is no straight strip: its foot steps in and out, its top up and down
+    let (low_corner, high_corner) = layout.bounds;
+    let (mut feet, mut tops) = (Vec::new(), Vec::new());
+    let mut north = low_corner.y + 40.0;
+    while north < high_corner.y - 60.0 {
+        let mut east = low_corner.x + 90.0;
+        while east < high_corner.x
+            && layout.surface.ground(Point::new(east, north)) != Some(TileKind::Chalk)
+        {
+            east += 0.5;
+        }
+        feet.push(east);
+        tops.push(height(Point::new(east + 9.0, north)));
+        north += 4.0;
+    }
+    let spread = |values: &[f64]| {
+        values.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            - values.iter().copied().fold(f64::INFINITY, f64::min)
+    };
+    assert!(spread(&feet) > 4.0, "{feet:?}");
+    assert!(spread(&tops) > 3.0, "{tops:?}");
 }

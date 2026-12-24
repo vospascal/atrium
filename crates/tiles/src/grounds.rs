@@ -466,7 +466,7 @@ impl Grounds {
         } else {
             Vec::new()
         };
-        let (strand, mud) = if layout.surface.sheltered_shores_reach(
+        let (strand, mud) = if layout.surface.strand_reaches(
             Point::new(east, north - side),
             Point::new(east + side, north),
         ) {

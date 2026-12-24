@@ -42,7 +42,8 @@ for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/
 Built (2026-12-24, first step of Whiterocks, on branch `claude/vibrant-poincare-fa407b`, waits for Pascal's eye):
 raised rock behind a sand beach at the sea ends in a cliff wall, with no foredune before it (tiles README, "Raised
 rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, not approved. Still to do for the
-coast: the coast itself, arch and stack models, basalt, cobbles or fallen blocks at the foot.
+coast: the coast itself, arch and stack models, basalt. Second round done: one ragged wall round the beach's end,
+fallen blocks and cobbles (chalk), gathered boulders (slate, weak: a model would be better).
 Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own

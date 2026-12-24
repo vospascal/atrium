@@ -81,13 +81,13 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
             // about 6 m2 a place: ribs standing out of the water along the foot, and some clear of it
             assert!(dry > 100, "{name}: {dry} places of rock out of the sea");
             assert!(islets > 5, "{name}: {islets} places of rock off the foot");
-            // the coves: bare shoulders over the sand, and boulders where the sand meets them, none at a wall
-            // behind the beach (`back_wall.rs`)
+            // the coves: bare shoulders over the sand, and boulders where the sand meets them or a wall behind it
+            // (`back_wall.rs`)
             assert!(
                 shoulders > 10,
                 "{name}: {shoulders} places of bare shoulder"
             );
-            assert!(boulders > 5, "{name}: {boulders} places of boulder");
+            assert!(boulders > 10, "{name}: {boulders} places of boulder");
         }
     }
 }
