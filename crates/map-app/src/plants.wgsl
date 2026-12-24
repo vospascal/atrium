@@ -1884,7 +1884,7 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
 @fragment
 fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     let colour = tuft_colour(fragment);
-    return vec4<f32>(under_the_clouds(colour.rgb, fragment.clip), colour.a);
+    return vec4<f32>(leaves_under_the_weather(colour.rgb, fragment.clip), colour.a);
 }
 
 fn tuft_colour(fragment: TuftFragment) -> vec4<f32> {

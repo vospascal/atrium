@@ -198,7 +198,7 @@ fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
 // The walls of the rim and the land and sea past it.
 @fragment
 fn solid_main(fragment: Fragment) -> @location(0) vec4<f32> {
-    return vec4<f32>(under_the_clouds(fragment.colour.rgb, fragment.clip), fragment.colour.a);
+    return vec4<f32>(under_the_weather(fragment.colour.rgb, fragment.clip), fragment.colour.a);
 }
 
 // A shadow the drawing's own light draws under a tree, over the ground: there is none where a cloud
@@ -227,7 +227,7 @@ fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
     let seen = select(fragment.colour.a + (grain - 0.5) * 0.25, 1.0, fragment.colour.a >= 1.0);
     let lit = mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g);
-    return vec4<f32>(under_the_clouds(lit, fragment.clip), seen);
+    return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
 }
 
 // A plain pasture (`Ground::pasture`, the `PASTURE` form of the plants), by eye from the ground of Pascal's
