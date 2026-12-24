@@ -681,8 +681,11 @@ median about 124, 116, 100 with crevices about 75 and faces about 170):
   blocks with crevices and orange lichen.
 - All of it is by eye against the sketches but the heights. Chalk and every other kind are untouched.
 - Scenario: `slate-turf-close-tiles`.
-- Left: the drawing's contour lines and their labels cross the turf (the sketches have none), the sea's foam rings
-  and the creek's mud are the water's, the sketches' rounded knolls are the generator's heights.
+- **The drawing's contour lines and heights are not on the turf** (`slate_unmarked`): its ground is slate's fill in the
+  drawing's own shade of the slope, worked out again from the slope. Told by colour alone a contour is a path's earth,
+  so a path over slate is given as a path (`Ground::earth_path`) and stays as drawn.
+- Left: the sea's foam rings and the creek's mud are the water's, the sketches' rounded knolls are the generator's
+  heights.
 
 ### The orchard's ground (2026-12-24)
 
@@ -2698,6 +2701,8 @@ sand's and crop's. The tiles lay a bale by a row about every 500 m² (`crates/ti
 margin was the hay's row and is now its own (`plants::crop_margin`), unchanged. Measured: stubble 172 166 89 (sketch
 173 167 89), straw 201 176 97 (204 179 96). Missing: the bales are the straw bale's model, browner than the sketch's
 gold, and a windrow runs east and west whatever way its field lies.
+No contour or height of the drawing is on it (`hay-on-a-hill-tiles`); only in the last metre of the field does the
+drawing's dark line stay, as the field's side.
 
 **The crop as the sketches have it (2026-12-24).** A crop's samples are marked in the ground's mesh
 (`Ground::with_crop`, in the beds' number) and painted by the shader and not the drawing: gold where the wheat stands,
@@ -2996,6 +3001,9 @@ heath, a marsh and a bog can follow as rows.
     grass and the gaps of a marram drift are; under them the sand has only a soft olive cast. Painted flecks of one
     colour with hard edges read as camouflage; they stand in only from where the blades are too small to see. A tuft
     of the sand fades to its own colour far off, not to the drawing's under it.
+  - **From afar the grass is tussocks in clumps** (`DUNE_TUSSOCK_ACROSS`, `DUNE_CLUMP_ACROSS`), each darker on its side
+    away from the light, with sand between. With only the 0.45 m flecks, which are too small to see from there, a
+    drift was one flat patch with an edge.
   - Marram gathers where the sand stands over the ground 8 m round it and thins into the hollows; a sharp crest has
     some where no drift lies. Grass creeps 10 m out over sand from pasture, meadow, hay, damp ground, dike and heath.
   - Scenario: `drift-sand-inland-tiles`. All numbers by eye but the sketches' colours.
@@ -3185,6 +3193,9 @@ pale crossed straw of last year's reed in heaps on the higher ground, mud where 
 water in the wettest places, and grass at the edge to other land. Colours are measured on the reed margins of
 `docs/sketches/dutch-landscape-tiles.png`. The mesh says how far into the marsh each sample is (`Ground::reed_marsh`,
 the blue byte of the vertex attribute `field`). A salt marsh is not one.
+
+A creek that no tide reaches has the pools' water (`still_colour` in `water.look`): it is neither the sea's nor fresh, so
+it was left in the drawing's pale blue.
 
 - **Where the water stands is one function for the ground and the reeds** (`marsh_wet` in `shader.wgsl`): a bent
   noise, higher where the ground is below the marsh's level. The reeds leave out the sheaves whose middle is in a

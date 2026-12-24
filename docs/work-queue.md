@@ -32,14 +32,15 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
 after the sketches, each made on its own branch (`claude/look-*`) and merged here. Sixteen bench scenes compared with
 their own branch: the same, but where a neighbour's new look shows. A bridge over sand keeps its deck. Waiting for
-Pascal: the bench pictures (89 differ from the approved ones, so that test fails until then).
+Pascal: the bench pictures (about 90 differ from the approved ones, so that test fails until then).
 
 - **Cost, 2560x1720, old against new on a quiet computer:** +0.2 to +1.6 ms a frame in most scenes, slate +2.2 (9.2 to
   11.4), sea bay +1.6 (14.5 to 16.1). About half a millisecond is paid by every kind, also where nothing of its own
   changed: one ground shader and one tuft shader hold all looks (making the tufts went from 0.6 to 1.0 ms). Next: a
   chunk drawn with a shader of only the looks it has.
-- **Still off:** a creek in a reed marsh is a paler blue than its pools; contour lines and heights still cross slate and
-  hay; the dunes' grass is flat blotches from afar; a meadow's flowers are lost from afar.
+- **Fixed after:** a reed marsh's creeks have its pools' water, slate and hay have no contour lines or heights, and the
+  dunes' grass is tussocks from afar (0.1 ms at most).
+- **Still off:** a meadow's flowers are lost from afar.
 
 | # | Step | State |
 |---|---|---|

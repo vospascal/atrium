@@ -16,9 +16,13 @@
 # range: 0 to 1
 shallow_colour = 0.61 0.64 0.56
 
+# The colour of a marsh's creek that no tide reaches and no sea is near: the marsh's pools' (`MARSH_POOL_WATER`).
+# range: 0 to 1
+still_colour = 0.485 0.555 0.515
+
 # The colour a marsh's creek that no tide reaches and no sea is near pales towards (salt, so not fresh water's).
 # range: 0 to 1
-still_shallow_colour = 0.70 0.80 0.74
+still_shallow_colour = 0.47 0.50 0.42
 
 # ---- the sea: everything that is not fresh water (the sketch Zeeduin: a muted grey-green)
 

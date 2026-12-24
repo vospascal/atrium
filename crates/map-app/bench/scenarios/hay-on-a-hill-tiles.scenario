@@ -1,0 +1,11 @@
+shows:  A cut hay meadow over a low hill with pasture beside it: the windrows run on over the slopes and none of the drawing's contour lines or heights is on them
+scene:  tiles
+map:
+  ha ha ha ha pa pa
+   ha ha+ ha+ ha pa pa
+  ha ha+ ha+ ha+ pa pa
+   ha ha+ ha+ ha pa pa
+  ha ha ha ha pa pa
+camera: view=110,-75,170 tilt=55 turn=0
+wind:   4,225
+times:  0

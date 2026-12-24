@@ -532,9 +532,11 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         let tint = downland_tint(fragment.world, downland_place(fragment.world), DOWNLAND_GROUND, footprint);
         mossy = mix(mossy, flat_ground * tint, turf);
     }
-    // a cut hay meadow, over the drawing's fill and its wavy strokes; its darker lines stay
+    // a cut hay meadow, painted whole: over the drawing's fill, its wavy strokes, its contours and their heights. In the
+    // metre along its edge the drawing's darker line stays, which is the field's side
     if (fragment.field.x > 0.0) {
-        let meadow = smoothstep(0.3, 0.7, fragment.field.x) * smoothstep(0.6, 0.7, colour.g);
+        let meadow = smoothstep(0.3, 0.7, fragment.field.x)
+            * max(smoothstep(0.6, 0.7, colour.g), smoothstep(0.9, 1.0, fragment.field.x));
         mossy = mix(mossy, hay_ground(fragment.world, footprint), meadow);
     }
     // an alder carr's floor, over whatever the drawing has there but a path or sand, which are redder than green
@@ -569,7 +571,8 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         mossy = heath_ground(mossy, colour, fragment, footprint, ground_normal);
     }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
-    let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g) * (1.0 - fragment.bare_sand.y);
+    let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g) * (1.0 - fragment.bare_sand.y)
+        * select(1.0, 0.0, (i32(fragment.rock) & 3) == SLATE_ROCK);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
     if (fragment.moss > 0.0) {
         // on the moss, its folds lit from their own smooth slope in place of the mesh's facets
@@ -2120,12 +2123,13 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // (`fresh_shares`: worked out over the metres round it, so the colour goes over across a mouth in no line)
     let fresh = textureSampleLevel(water_shore, water_data_sampler, uv_data, 0.0).y;
     // the sea is a muted grey-green over the drawing's blue, and everything that is not fresh water with it
-    // (a marsh's creek no tide reaches and no sea is near is left as the drawing has it)
+    // (a marsh's creek no tide reaches and no sea is near has the marsh's own water, as the pools beside it)
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
     colour = colour * (1.0 + salt_water * sea_chop(point, toward, time, footprint));
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
+    colour = mix(colour, look_still_colour(), (1.0 - fresh) * measured * (1.0 - salty));
     // and its skin is never quite still: long low swells of light across the wind
     let on_the_skin = vec2<f32>(dot(point, vec2<f32>(-toward.y, toward.x)) / SKIN_LONG, dot(point, toward) / SKIN_ACROSS - SKIN_SPEED * time);
     let skin = smoothstep(SKIN_FROM, SKIN_FULL, pasture_noise(on_the_skin, 1761u)) * pasture_noise(on_the_skin * 0.7, 1762u);
@@ -2550,6 +2554,12 @@ const SLAB_LICHEN_SHARE: f32 = 0.6;
 const SLATE_LICHEN: vec3<f32> = vec3<f32>(0.60, 0.46, 0.17);
 const SLATE_ROCK: i32 = 2;
 const SLATE_FILL: vec3<f32> = vec3<f32>(0.443, 0.427, 0.282);
+// The drawing's light on a slope, the most it lightens or darkens it, and how much brighter or darker than flat ground
+// takes that (`LIGHT`, `MAX_LAND_OPACITY`, `FULL_SHADE` and `DEAD_BRIGHTNESS` of the tiles' `shading.rs`).
+const DRAWN_LIGHT: vec3<f32> = vec3<f32>(-0.5, 0.5, 0.7071);
+const DRAWN_SHADE_MOST: f32 = 0.3;
+const DRAWN_SHADE_FULL: f32 = 0.5;
+const DRAWN_SHADE_FROM: f32 = 0.02;
 
 // In x what the rock's colour at `world` is multiplied by for its slabs, in y how much of it is orange lichen.
 fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec2<f32> {
@@ -2797,6 +2807,20 @@ fn chalk_overhang(world: vec2<f32>, face_height: f32, footprint: f32) -> f32 {
     return tongue * high * CHALK_HANG * detail_seen(CHALK_HANG_ACROSS, footprint);
 }
 
+// Slate's drawn ground without the drawing's contour lines and their heights: its fill in the drawing's own shade of the
+// slope (`hill_overlay` of the tiles' `shading.rs`). Kept as drawn: a path, what is greener than slate (the grass beside
+// it), sand, and the low ground by the sea, where the shore's rim and the foot of the cliff are.
+fn slate_unmarked(colour: vec3<f32>, fragment: GroundFragment) -> vec3<f32> {
+    let not_grass = smoothstep(0.97, 1.0, colour.r / max(colour.g, 0.01));
+    let whole = not_grass * (1.0 - smoothstep(0.1, 0.4, fragment.shore.w)) * (1.0 - fragment.bare_sand.y)
+        * smoothstep(1.0, 3.0, fragment.elevation);
+    let normal = normalize(vec3<f32>(-fragment.cliff.xy, 1.0));
+    let brightness = dot(normal, DRAWN_LIGHT) - DRAWN_LIGHT.z;
+    let strength = DRAWN_SHADE_MOST * saturate((abs(brightness) - DRAWN_SHADE_FROM) / (DRAWN_SHADE_FULL - DRAWN_SHADE_FROM));
+    let shaded = mix(SLATE_FILL, vec3<f32>(select(0.0, 1.0, brightness > 0.0)), strength);
+    return mix(colour, shaded, whole);
+}
+
 // The ground of a rock: `colour` (the drawing's, with what grows) where it is turf, the shingle on its cliff's foot,
 // and the face where it is bare: its rock greyer low down and stained under the brow, its bands if it has any, its
 // joints and panels, the splash zone's algae at its foot and the soil that caps it at the brow, lit by the sun.
@@ -2824,13 +2848,14 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // slate's turf and the crags through it (`cliff_tint`, `slate_crag`), only on its own fill: a path keeps its earth
     var crag = 0.0;
     if (rock == SLATE_ROCK) {
-        // by its hue, which the drawing's shades of raised ground keep: a path's earth and a contour are not it
-        let hue = vec2<f32>(colour.r, colour.b) / max(colour.g, 0.01);
+        ground = slate_unmarked(colour, fragment);
+        // by its hue, which the drawing's shades of raised ground keep: a path's earth is not it
+        let hue = vec2<f32>(ground.r, ground.b) / max(ground.g, 0.01);
         let off_hue = abs(hue - SLATE_FILL.rb / SLATE_FILL.g) / vec2<f32>(0.07, 0.09);
         let own_fill = 1.0 - smoothstep(0.8, 1.4, max(off_hue.x, off_hue.y));
         if (own_fill > 0.0 && bare < 1.0) {
             let world = fragment.world;
-            var turf = colour * cliff_tint(world, cliff_place(world), colour, footprint);
+            var turf = ground * cliff_tint(world, cliff_place(world), ground, footprint);
             let gorse = cliff_gorse(world);
             if (gorse.z < 1.2) {
                 // the bush from above: darker to the south-east, lighter to the north-west, gold flecks
@@ -2839,7 +2864,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
                 bush = mix(bush, GORSE_GOLD, smoothstep(0.55, 0.75, pasture_noise(world / GORSE_FLECK, 1931u)) * 0.8);
                 turf = mix(turf, bush, (1.0 - smoothstep(0.85, 1.15, gorse.z)) * detail_seen(GORSE_LEAST, footprint));
             }
-            ground = mix(colour, turf, own_fill);
+            ground = mix(ground, turf, own_fill);
         }
         crag = slate_crag(fragment.world, slope) * own_fill * smoothstep(2.0, 4.0, fragment.elevation);
     }
@@ -3154,6 +3179,11 @@ const DUNE_PATCH_ACROSS: f32 = 3.0;
 // from there the flecks, this many metres across.
 const DUNE_BLADES: f32 = 0.24;
 const DUNE_FLECK_ACROSS: f32 = 0.45;
+// and the tussocks and the clumps of them, in metres, how much darker a tussock's far side is, and the green in the middle of a clump, by eye from the sketch.
+const DUNE_TUSSOCK_ACROSS: f32 = 1.9;
+const DUNE_TUSSOCK_SIDE: f32 = 0.7;
+const DUNE_CLUMP_ACROSS: f32 = 5.0;
+const DUNE_GRASS_DEEP: vec3<f32> = vec3<f32>(0.56, 0.575, 0.34);
 // The streaks: this far apart along the wind and this long across it, in metres, and how much lighter and darker.
 const DUNE_STREAK_APART: f32 = 2.4;
 const DUNE_STREAK_LONG: f32 = 11.0;
@@ -3176,10 +3206,22 @@ fn dune_sand(point: vec2<f32>, gradient: vec2<f32>, grown: f32, trodden: f32, fo
         colour = mix(colour, DUNE_UNDER * shade, DUNE_CAST * cover);
         let far = 1.0 - detail_seen(DUNE_BLADES, footprint);
         if (far > 0.0) {
-            let fleck = 0.55 * patchy + 0.45 * pasture_noise(point / DUNE_FLECK_ACROSS, 2014u);
-            let here = smoothstep(0.7 - 0.45 * cover, 0.9 - 0.45 * cover, fleck);
-            let amount = mix(0.45 * cover, here, detail_seen(DUNE_FLECK_ACROSS, footprint));
-            colour = mix(colour, DUNE_GRASS * shade, 0.65 * amount * far);
+            // tussocks in clumps with sand between, thinning out towards a drift's edge: large enough to be seen
+            // from where the blades and the flecks are not, or a drift was one flat patch with an edge
+            let clump = mix(0.5, pasture_noise(point / DUNE_CLUMP_ACROSS, 2016u), detail_seen(DUNE_CLUMP_ACROSS, footprint));
+            let tussocks_seen = detail_seen(DUNE_TUSSOCK_ACROSS, footprint);
+            let raised = pasture_noise(point / DUNE_TUSSOCK_ACROSS, 2017u);
+            let tussock = mix(0.5, raised, tussocks_seen);
+            let fleck = mix(0.5, pasture_noise(point / DUNE_FLECK_ACROSS, 2014u), detail_seen(DUNE_FLECK_ACROSS, footprint));
+            let stands = 0.3 * clump + 0.5 * tussock + 0.2 * fleck;
+            let least = 0.72 - 0.34 * grown;
+            let amount = smoothstep(least, least + 0.16, stands);
+            // a tussock is darker on its side away from the light
+            let toward = normalize(light.xy + vec2<f32>(0.0001, 0.0));
+            let behind = pasture_noise((point + toward * 0.3 * DUNE_TUSSOCK_ACROSS) / DUNE_TUSSOCK_ACROSS, 2017u);
+            let side = clamp((raised - behind) * DUNE_TUSSOCK_SIDE, -0.16, 0.12) * tussocks_seen;
+            let grass = mix(DUNE_GRASS, DUNE_GRASS_DEEP, smoothstep(least + 0.05, least + 0.3, stands)) * (1.0 + side);
+            colour = mix(colour, grass * shade, 0.75 * amount * far);
         }
     }
     if (trodden > 0.0) {
