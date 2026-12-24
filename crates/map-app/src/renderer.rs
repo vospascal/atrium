@@ -73,6 +73,9 @@ struct WorldGpuVertex {
     /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`), in
     /// alpha whether it is a path of earth through grass (`Ground::earth_path`). Nothing but the ground has one: zero.
     shore: [u8; 4],
+    /// What a field or a wild ground is: in blue the reed marsh's ground and how far into it (`Ground::reed_marsh`);
+    /// the rest is free. Nothing but the ground has one: zero.
+    field: [u8; 4],
 }
 
 /// What the world's vertex shader needs of the camera: `Camera::view_rows`.
@@ -473,14 +476,15 @@ fn build_pipeline(
 }
 
 /// The vertices of the ground in the world: east, north and up, a picture point, a colour, a kind, a rock, a
-/// shore.
-const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+/// shore, a field.
+const WORLD_ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     0 => Float32x3,
     1 => Float32x2,
     2 => Unorm8x4,
     3 => Unorm8x4,
     4 => Unorm8x4,
-    5 => Unorm8x4
+    5 => Unorm8x4,
+    6 => Unorm8x4
 ];
 
 fn world_vertex_layout() -> wgpu::VertexBufferLayout<'static> {
@@ -1520,6 +1524,12 @@ impl Renderer {
                     if vertex.pasture { 255 } else { 0 },
                     if vertex.earth_path { 255 } else { 0 },
                 ],
+                field: [
+                    0,
+                    0,
+                    (vertex.reed_marsh.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    0,
+                ],
             })
             .collect();
         let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
@@ -1674,6 +1684,7 @@ impl Renderer {
                 kind: [0; 4],
                 rock: [0; 4],
                 shore: [0; 4],
+                field: [0; 4],
             })
             .collect();
         self.stands.insert(
@@ -2036,6 +2047,7 @@ impl Renderer {
                         kind: [0; 4],
                         rock: [0; 4],
                         shore: [0; 4],
+                        field: [0; 4],
                     })
                     .collect();
                 let buffer = match of_kind {
@@ -2755,6 +2767,7 @@ impl Renderer {
             kind: [0; 4],
             rock: [0; 4],
             shore: [0; 4],
+            field: [0; 4],
         };
         for (index, draw) in draws.iter().enumerate() {
             let first = screen.len() as u32;

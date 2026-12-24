@@ -45,6 +45,11 @@ pub fn constants() -> String {
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
     }
+    let _ = writeln!(
+        text,
+        "const THINNED_OVER_POOLS: i32 = {};",
+        plants::THINNED_OVER_POOLS
+    );
     text.push_str(&plants::bed_constants());
     let counts = [
         // how many tufts a block has room for, and the blocks along a chunk's side

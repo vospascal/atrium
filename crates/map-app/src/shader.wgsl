@@ -33,6 +33,8 @@ struct WorldVertex {
     // what the shore is: in x how much of it is a strand, in y how much of the sea's bed is mud
     // (`WorldGpuVertex::shore`)
     @location(5) shore: vec4<f32>,
+    // what a field or a wild ground is (`WorldGpuVertex::field`): in z how far into a reed marsh it is
+    @location(6) field: vec4<f32>,
 }
 
 struct Fragment {
@@ -299,6 +301,42 @@ fn pasture_noise(at: vec2<f32>, salt: u32) -> f32 {
 fn pasture_patches(world: vec2<f32>, across: f32, salt: u32) -> f32 {
     let turned = vec2<f32>(0.8 * world.x - 0.6 * world.y, 0.6 * world.x + 0.8 * world.y);
     return 0.65 * pasture_noise(world / across, salt) + 0.35 * pasture_noise(turned / (0.37 * across) + 19.0, salt + 1u);
+}
+
+// Where a reed marsh is wet at `world`, on ground `elevation` metres above the water: a noise bent so no lattice
+// shows, higher where the ground is lower than the marsh's own level. Above `MARSH_POOL_FROM` water stands; the
+// ground and the reeds ask the same, so the reeds leave the pools open. The patches are this many metres across and
+// bent by up to this many, and a metre of ground below the level adds this much (by eye; the level is the tiles').
+const MARSH_PATCH: f32 = 7.0;
+const MARSH_BEND: f32 = 3.0;
+const MARSH_BEND_ACROSS: f32 = 4.0;
+const MARSH_LEVEL: f32 = 0.5;
+const MARSH_WET_PER_METRE: f32 = 0.35;
+const MARSH_POOL_FROM: f32 = 0.63;
+
+// Four smooth noises from 0 to 1 at `at` (in cells) for the price of one: a byte of each corner's hash to each.
+fn marsh_noise(at: vec2<f32>, salt: u32) -> vec4<f32> {
+    let cell = vec2<i32>(floor(at));
+    let part = fract(at);
+    let blend = part * part * (3.0 - 2.0 * part);
+    let north = mix(marsh_hash(cell, salt), marsh_hash(cell + vec2<i32>(1, 0), salt), blend.x);
+    let south = mix(marsh_hash(cell + vec2<i32>(0, 1), salt), marsh_hash(cell + vec2<i32>(1, 1), salt), blend.x);
+    return mix(north, south, blend.y);
+}
+
+fn marsh_hash(cell: vec2<i32>, salt: u32) -> vec4<f32> {
+    var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;
+    value = (value ^ (value >> 16u)) * 2246822519u;
+    value = (value ^ (value >> 13u)) * 3266489917u;
+    return unpack4x8unorm(value ^ (value >> 16u));
+}
+
+// How wet it is (x), and a number from 0 to 1 that varies over the same few metres (y).
+fn marsh_wet(world: vec2<f32>, elevation: f32) -> vec2<f32> {
+    let bend = marsh_noise(world / MARSH_BEND_ACROSS, 2101u);
+    let wet = pasture_patches(world + 2.0 * MARSH_BEND * (bend.xy - 0.5), MARSH_PATCH, 2103u)
+        + (MARSH_LEVEL - elevation) * MARSH_WET_PER_METRE;
+    return vec2<f32>(wet, bend.z);
 }
 
 // What a place in a pasture is: how lush and how worn, 0 to 1, and its drift of flowers (`pasture_drift`). Worked out once

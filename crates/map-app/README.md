@@ -3069,6 +3069,24 @@ known, only that it is under 91 ms.
   tuft takes the shadow of the ground under it ("The trees' shadows by the sun").
 - **Not judged by Pascal yet**, and judged by me on stills only: nothing of the wind's movement was looked at.
 
+## A reed marsh's ground (2026-12-24)
+
+The ground of `TileKind::Marsh` is painted whole in place of the drawing (`marsh_ground` in `water.wgsl`):
+pale crossed straw of last year's reed in heaps on the higher ground, mud where it is wetter, shallow still
+water in the wettest places, and grass at the edge to other land. Colours are measured on the reed margins of
+`docs/sketches/dutch-landscape-tiles.png`. The mesh says how far into the marsh each sample is (`Ground::reed_marsh`,
+the blue byte of the vertex attribute `field`). A salt marsh is not one.
+
+- **Where the water stands is one function for the ground and the reeds** (`marsh_wet` in `shader.wgsl`): a bent
+  noise, higher where the ground is below the marsh's level. The reeds leave out the sheaves whose middle is in a
+  pool, but for some. Only a marsh tile's own reeds do (its kind number in the plant field has
+  `plants::THINNED_OVER_POOLS` added); reed along ditches, ponds and lakes stands as before.
+- **The pools are ground, not water**: no waves, no probe says water, and no gameplay knows of them.
+
+Known gaps: the sketches have the clumps mirrored in the pools, and these have no mirror. A pool does not know
+where the generator's creeks and ponds are, only the ground's height. From above the reeds still hide most of the
+ground between the pools.
+
 ## Day and night (2026-12-11)
 
 The map can be lit by the sun at an hour of the day (`sun.rs`). Until an hour is asked for, the light is

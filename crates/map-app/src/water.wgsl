@@ -119,6 +119,8 @@ struct GroundFragment {
     // and in z how much of it is plain pasture (`Ground::pasture`)
     // (in z whether it is a pasture, in w a path of earth through grass)
     @location(14) shore: vec4<f32>,
+    // what a field or a wild ground is: in z how far into a reed marsh it is (`Ground::reed_marsh`)
+    @location(15) field: vec4<f32>,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -229,6 +231,79 @@ fn salt_floor(drawn: vec3<f32>, world: vec2<f32>, footprint: f32) -> vec3<f32> {
     return mix(clump, look_salt_mud_colour(), mud);
 }
 
+// A reed marsh's ground, by eye and measured from the muddy margins and the reed's stems in Pascal's
+// `docs/sketches/dutch-landscape-tiles.png` ("Biesbosch-griend", "Vogelkijkhut"): dark wet mud (123, 116, 90), mud
+// (150, 134, 112), the straw of last year's reed (177, 159, 103) and (180, 160, 113), and in the pools shallow still
+// water over the mud towards the drawing's pond (`#8fb0ad`), so it meets real water without a rim.
+const MARSH_WET_MUD: vec3<f32> = vec3<f32>(0.47, 0.435, 0.33);
+const MARSH_MUD: vec3<f32> = vec3<f32>(0.575, 0.51, 0.42);
+const MARSH_LITTER_GROUND: vec3<f32> = vec3<f32>(0.605, 0.54, 0.395);
+const MARSH_STRAW: vec3<f32> = vec3<f32>(0.72, 0.65, 0.45);
+const MARSH_STRAW_OLD: vec3<f32> = vec3<f32>(0.605, 0.52, 0.335);
+const MARSH_POOL_WATER: vec3<f32> = vec3<f32>(0.485, 0.555, 0.515);
+// how wet the mud round a pool is, and where the litter has gone to bare mud (of `marsh_wet`)
+const MARSH_MUD_FROM: f32 = 0.52;
+// a strand of litter this long and wide, the share of ground its mean covers, and the mud's mottle
+const MARSH_STRAND: vec2<f32> = vec2<f32>(0.42, 0.04);
+const MARSH_STRAND_COVER: f32 = 0.2;
+const MARSH_FINE: f32 = 0.8;
+const MARSH_MOTTLE_TONE: f32 = 0.08;
+const MARSH_CLUMP: f32 = 4.0;
+
+// How much of the point `bent` is in a lay of straws turned `angle` radians: a smooth noise drawn out to strands.
+fn marsh_strands(bent: vec2<f32>, angle: f32, salt: u32, footprint: f32) -> f32 {
+    let turned = vec2<f32>(cos(angle) * bent.x + sin(angle) * bent.y, cos(angle) * bent.y - sin(angle) * bent.x);
+    let at = pasture_noise(turned / MARSH_STRAND, salt);
+    let soft = clamp(footprint / MARSH_STRAND.y, 0.03, 0.25);
+    return smoothstep(0.7 - soft, 0.7 + soft, at);
+}
+
+fn marsh_ground(fragment: GroundFragment, footprint: f32) -> vec3<f32> {
+    let world = fragment.world;
+    let marsh = marsh_wet(world, fragment.elevation);
+    let wet = marsh.x;
+    // litter on the higher ground, mud where it is wetter, lying in clumps and not as one coat; of `fine`, x mottles
+    // the ground, y heaps the straw and zw bend its strands, so the strands of one lay are not parallel rules
+    let fine = marsh_noise(world / MARSH_FINE, 2111u);
+    let mottle = (fine.x - 0.5) * detail_seen(MARSH_FINE, footprint);
+    let clump = (marsh.y - 0.5) * detail_seen(MARSH_CLUMP, footprint);
+    let muddy = smoothstep(MARSH_MUD_FROM - 0.08, MARSH_MUD_FROM + 0.08, wet + 0.35 * clump);
+    var ground = mix(MARSH_LITTER_GROUND, MARSH_MUD, muddy) * (1.0 + 2.0 * mottle * MARSH_MOTTLE_TONE);
+    // the crossed strands of last year's reed, in heaps, thinner on the mud
+    let seen = detail_seen(MARSH_STRAND.y * 3.0, footprint);
+    let lying = (1.0 - 0.7 * muddy) * mix(1.0, mix(0.3, 1.0, smoothstep(0.3, 0.65, fine.y)), detail_seen(MARSH_FINE, footprint));
+    var straw = mix(ground, mix(MARSH_STRAW, MARSH_STRAW_OLD, 0.4), MARSH_STRAND_COVER * lying);
+    // none under a pool
+    if (seen > 0.0 && wet < MARSH_POOL_FROM + 0.02) {
+        let bent = world + 0.12 * (fine.zw - 0.5);
+        var near = mix(ground, MARSH_STRAW_OLD, marsh_strands(bent, 0.45, 2121u, footprint) * lying);
+        near = mix(near, MARSH_STRAW, marsh_strands(bent, -0.75, 2131u, footprint) * lying);
+        straw = mix(straw, near, seen);
+    }
+    ground = straw;
+    // the wet mud round a pool, and its shallow still water, the edge a pixel soft
+    let slope = max(fwidth_of_wet(footprint), 0.006);
+    ground = mix(ground, MARSH_WET_MUD * (1.0 + 2.0 * mottle * MARSH_MOTTLE_TONE),
+        smoothstep(MARSH_POOL_FROM - 0.045, MARSH_POOL_FROM - 0.015, wet));
+    let pool = smoothstep(MARSH_POOL_FROM - slope, MARSH_POOL_FROM + slope, wet);
+    let deep = smoothstep(MARSH_POOL_FROM, MARSH_POOL_FROM + 0.14, wet);
+    let water = mix(MARSH_WET_MUD, MARSH_POOL_WATER, 0.45 + 0.55 * deep);
+    ground = mix(ground, water, pool);
+    // near the edge of the marsh it goes over into the grass beside it, patch by patch
+    let inland = fragment.field.z + 0.55 * clump + 0.25 * mottle;
+    let grassed = 1.0 - smoothstep(0.55, 0.92, inland);
+    if (grassed > 0.0) {
+        ground = mix(ground, BANK_GROUND * pasture_tint(world, pasture_place(world), BANK_GROUND, footprint), grassed);
+    }
+    return ground;
+}
+
+// How much `marsh_wet` changes over a pixel `footprint` metres across: its patches change by about a half over half
+// a patch.
+fn fwidth_of_wet(footprint: f32) -> f32 {
+    return 0.5 * footprint / (0.5 * MARSH_PATCH * 0.37);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -281,6 +356,11 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     if (fragment.floor > 0.0) {
         let smooth_normal = normalize(vec3<f32>(-moss_folds(fragment.world), 1.0));
         mossy = mix(mossy, moss_colour(fragment.world, footprint, smooth_normal, floor_palette()), fragment.floor);
+    }
+    // a reed marsh, painted whole in place of the drawing; at its edge to other land it goes over into the grass
+    if (fragment.field.z > 0.0) {
+        let marsh = smoothstep(0.02, 0.3, fragment.field.z);
+        mossy = mix(mossy, marsh_ground(fragment, footprint), marsh);
     }
     // a strand of shale, shingle and weed under the wood's edge along a sheltered creek of the sea, over its floor
     if (fragment.shore.x > 0.0) {
@@ -717,6 +797,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
     fragment.shore = vertex.shore;
+    fragment.field = vertex.field;
     return fragment;
 }
 

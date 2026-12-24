@@ -42,7 +42,13 @@ pub struct Growth {
     pub height: f64,
     /// The share of the tufts that are a flower.
     pub flowers: f64,
+    /// Whether it stands thin over a reed marsh's pools (`marsh_wet` in `shader.wgsl`).
+    pub thinned_over_pools: bool,
 }
+
+/// What a plant field's kind number has added to it where the plants stand thin over pools (`plants.wgsl`'s
+/// `THINNED_OVER_POOLS`): more than any row's number.
+pub const THINNED_OVER_POOLS: u32 = 100;
 
 /// What grows on `kind`, or `None` for a ground with no small plants here.
 ///
@@ -87,6 +93,7 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
         row,
         height,
         flowers,
+        thinned_over_pools: false,
     })
 }
 
@@ -107,6 +114,7 @@ pub fn salt_meadow(sea_lavender: f64) -> Growth {
         row,
         height,
         flowers: SEA_LAVENDER_FLOWERS * sea_lavender.clamp(0.0, 1.0),
+        thinned_over_pools: false,
     }
 }
 
@@ -690,7 +698,14 @@ impl PlantField {
                     half_bits(plants),
                     half_bits(growth.map_or(0.0, |growth| growth.flowers as f32)),
                     // which row, from 1; 0 where nothing grows
-                    half_bits(growth.map_or(0.0, |growth| (growth.row + 1) as f32)),
+                    half_bits(growth.map_or(0.0, |growth| {
+                        let thinned = if growth.thinned_over_pools {
+                            THINNED_OVER_POOLS
+                        } else {
+                            0
+                        };
+                        (growth.row as u32 + 1 + thinned) as f32
+                    })),
                 ]);
             }
         }
@@ -1149,6 +1164,7 @@ mod tests {
             row: 2,
             height: 0.6,
             flowers: 0.03,
+            thinned_over_pools: false,
         };
         assert_eq!(PlantField::of(&ground, |_, _| None), None);
         let field = PlantField::of(&ground, |column, _| (column < 64).then_some(hay)).unwrap();

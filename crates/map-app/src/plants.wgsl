@@ -72,6 +72,8 @@ const HEAD_WIDTH: f32 = 1.7;
 // foot by the share below), how wide it is (it begins where a flower's head does) and how far it nods
 // over, as a share of the stem's height
 const REED_LEAN: f32 = 0.3;
+// the share of the reed sheaves that stand in a marsh's pools all the same
+const MARSH_POOL_SHEAVES: f32 = 0.15;
 const REED_TAPER: f32 = 0.5;
 const REED_GREEN: vec3<f32> = vec3<f32>(0.56, 0.61, 0.29);
 // The upper part of a shoot goes over to straw, more in some shoots than in others (the sketches' reeds are a deep green at
@@ -609,7 +611,10 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let grown = mix(mix(north_west, north_east, within.x), mix(south_west, south_east, within.x), within.y);
     // which kind of ground it is on is the nearest sample's, since a kind is not a number to mix
     let nearest = textureLoad(plant_field, vec2<i32>(metres + 0.5), 0);
-    let row = i32(nearest.w + 0.5) - 1;
+    // its kind's number, with `THINNED_OVER_POOLS` added in a reed marsh
+    let code = i32(nearest.w + 0.5);
+    let thinned_over_pools = code >= THINNED_OVER_POOLS;
+    let row = code % THINNED_OVER_POOLS - 1;
     if (grown.y <= 0.01 || row < 0) {
         return made;
     }
@@ -691,6 +696,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (reed) {
         bush = bush_at(foot.xy, 1.0, REED_SPACING, 1.0, REED_WIDEST * REED_GATHER, 1801u);
         if (bush.size <= 0.0) {
+            return made;
+        }
+        // in a reed marsh a sheaf whose middle is in a pool is left out, but for some that stand in the water
+        let middle = foot.xy - bush.out * bush.far * 0.5 * REED_WIDEST * REED_GATHER * bush.size;
+        if (thinned_over_pools && bush.pick > MARSH_POOL_SHEAVES && marsh_wet(middle, ground).x > MARSH_POOL_FROM) {
             return made;
         }
         let shift = -bush.out * bush.far * 0.5 * REED_WIDEST * bush.size * (REED_GATHER - 1.0);
