@@ -194,7 +194,14 @@ impl Land {
                 } else {
                     0.0
                 };
-                dune_grass.share[row * PlantField::ACROSS + column].max(dike)
+                // a crop field's margin and its ditch's bank are a grassy verge
+                let at = row * PlantField::ACROSS + column;
+                let verge = grounds.and_then(|grounds| grounds.at(column, row))
+                    == Some(TileKind::Crop)
+                    && (field_edge[at] || on_the_bank[at])
+                    && dry(column, row)
+                    && !path[at];
+                dune_grass.share[at].max(if verge { 1.0 } else { dike })
             })
             .with_footing(|column, row| dune_grass.footing[row * PlantField::ACROSS + column])
             // a tramline's wheel tracks are bare soil, in the wheat and across its margin where the way in from
@@ -259,6 +266,15 @@ impl Land {
             })
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
+            // a crop's fields, their margins with them: not a dike, a path, water or the mown bank of a ditch
+            .with_crop(|column, row| {
+                let grounds = grounds?;
+                let way = grounds.crop_rows(column, row)?;
+                (dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+                    && !on_a_dike(column, row))
+                .then(|| (way, grounds.harvested(column, row)))
+            })
             .with_bare_sand(|column, row| {
                 // a slufter's sand plain by its mouth, under its water too: the water's shader draws the bed the
                 // tide uncovers there as the sea's sand and not as mud (`living_water`)
@@ -463,6 +479,7 @@ impl Land {
                 return Some(plants::Growth {
                     height,
                     flowers: tramline,
+                    rows_way: grounds.crop_rows(column, row).unwrap_or(0),
                     ..growth
                 });
             }

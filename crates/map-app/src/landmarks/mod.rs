@@ -92,12 +92,16 @@ pub fn model(kind: LandmarkKind) -> &'static Model {
     static READ: [OnceLock<Model>; LandmarkKind::ALL.len()] =
         [const { OnceLock::new() }; LandmarkKind::ALL.len()];
     READ[kind as usize].get_or_init(|| {
-        Model::read(form(kind).model).unwrap_or_else(|why| {
+        let mut model = Model::read(form(kind).model).unwrap_or_else(|why| {
             panic!(
                 "the {} model in the program does not read: {why}",
                 kind.name()
             )
-        })
+        });
+        if kind == LandmarkKind::RoundBale {
+            round_bale::gild(&mut model.colour);
+        }
+        model
     })
 }
 

@@ -6,6 +6,7 @@
 //! edges bevelled 6 cm in 2 steps and smoothed at 35°, made in Blender with `primitive_cylinder_add`.
 
 use super::{Casts, Form, Stands};
+use crate::image::Image;
 
 /// A round baler rolls bales 1.2 to 1.8 m across and 1.2 m wide; 1.5 m across is the common size for straw. The
 /// model lies on its round side with its axis east-west, and `Landmark::turn` turns it from there. It sinks 5 cm
@@ -19,6 +20,20 @@ pub const FORM: Form = Form {
     shaded: true,
     casts: Casts::Lying,
 };
+
+/// How much lighter each of red, green and blue of the model's picture is made: the scan's straw is a dull
+/// brown beside the gold of the stubble it lies on, and Pascal's sketch has the bales pale gold
+/// (`docs/sketches/polder-crop-fields-wide.png`). By eye.
+const GOLD: [f32; 3] = [1.22, 1.17, 0.95];
+
+/// The model's picture in the gold of fresh straw (`GOLD`).
+pub fn gild(colour: &mut Image) {
+    for pixel in colour.pixels.chunks_exact_mut(4) {
+        for (channel, gain) in pixel.iter_mut().zip(GOLD) {
+            *channel = (f32::from(*channel) * gain).min(255.0) as u8;
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

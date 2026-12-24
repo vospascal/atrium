@@ -78,6 +78,9 @@ const APART: f64 = 3.0;
 /// How far from a tramline's middle a distance is told, in metres: past it, only that it is far.
 pub(crate) const TOLD: f64 = 4.0;
 
+/// How many steps a half turn is cut into for which way a field's drill rows run: under 3 degrees each.
+pub(crate) const ROW_DIRECTIONS: u8 = 64;
+
 /// The fields of every region of crop of a layout.
 #[derive(Debug)]
 pub(crate) struct Fields {
@@ -91,6 +94,9 @@ struct Area {
     grid: Grid,
     /// How each field is driven, by its number less one.
     plans: Vec<Option<Plan>>,
+    /// Which way each field's drill rows run, by its number less one: along its long way, as the sprayer's passes
+    /// do, in steps of `ROW_DIRECTIONS` in a half turn.
+    rows_way: Vec<u8>,
 }
 
 /// One region of farmed ground on the grid: which field each cell is in, and how far it is from the field's
@@ -275,6 +281,15 @@ impl Fields {
             .is_some_and(|plan| plan.harvested)
     }
 
+    /// Which way the drill rows of the field `point` is in run, in steps of `ROW_DIRECTIONS` in a half turn,
+    /// counter-clockwise from east; `None` where it is in no field.
+    pub(crate) fn rows_way(&self, point: Point) -> Option<u8> {
+        self.areas.iter().find_map(|area| {
+            let number = usize::from(area.grid.field_at(point)?);
+            area.rows_way.get(number.checked_sub(1)?).copied()
+        })
+    }
+
     /// The round bales on the harvested fields: where each lies and which way its axis is, counter-clockwise
     /// from east in radians.
     pub(crate) fn bales(&self) -> &[(Point, f64)] {
@@ -299,6 +314,13 @@ impl Area {
         seed: u64,
     ) -> Option<Area> {
         let grid = Grid::of(region, cuts)?;
+        let rows_way = (1..=grid.count())
+            .map(|number| {
+                let cells: Vec<Point> = grid.cells(number).iter().map(|(cell, _)| *cell).collect();
+                let steps = long_way(&cells) / std::f64::consts::PI * f64::from(ROW_DIRECTIONS);
+                (steps.round() as i64).rem_euclid(i64::from(ROW_DIRECTIONS)) as u8
+            })
+            .collect();
         let plans = (1..=grid.count())
             .map(|number| {
                 let cells = grid.cells(number);
@@ -317,7 +339,11 @@ impl Area {
                 plan(&cells, tracks).map(|plan| Plan { harvested, ..plan })
             })
             .collect();
-        Some(Area { grid, plans })
+        Some(Area {
+            grid,
+            plans,
+            rows_way,
+        })
     }
 
     /// The plan of the field `point` is in, if it has one.

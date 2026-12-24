@@ -34,7 +34,8 @@ pub struct Ground {
     /// past the tulips in a zigzag (Pascal 2026-12-17: "this looks bit off", "at the lines").
     bulbs: Vec<f32>,
     /// Which way across the beds of the bulb field at or next to each sample lie (`Grounds::bed_across`); 0
-    /// where there is none near.
+    /// where there is none near. A crop's sample holds `CROP_SAMPLE` and its field's drill rows' way instead
+    /// (`with_crop`).
     bed_direction: Vec<u16>,
     /// How much of each sample is grown over with grass the drawing does not have, 0 to 1.
     grass: Vec<f32>,
@@ -59,6 +60,12 @@ pub struct Ground {
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
 }
+
+/// Added to a sample's `bed_direction` where it is a crop's, and where that crop's field is harvested
+/// (`Ground::with_crop`); the field's drill rows' way is in the bits under them. `water_shader.rs` gives both to
+/// the shader.
+pub const CROP_SAMPLE: u16 = 0x8000;
+pub const CROP_HARVESTED: u16 = 0x4000;
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
 /// of bare soil, the grass of the bank, the ditch).
@@ -501,6 +508,23 @@ impl Ground {
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
                 self.floor[row * Heights::ACROSS + column] = floor(column, row);
+            }
+        }
+        self
+    }
+
+    /// The ground with the samples that `crop(column, row)` says are of a crop field marked as such, with which
+    /// way the field's drill rows run (`Grounds::crop_rows`) and whether it is harvested. A crop sample is in no
+    /// bulb field, so the mark is told in `Ground::bed_direction`, above every bed's direction (`CROP_SAMPLE`):
+    /// the shader paints such a sample's own colour and rows and not the drawing's.
+    pub fn with_crop(mut self, crop: impl Fn(usize, usize) -> Option<(u8, bool)>) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                if let Some((way, harvested)) = crop(column, row) {
+                    let harvested = if harvested { CROP_HARVESTED } else { 0 };
+                    self.bed_direction[row * Heights::ACROSS + column] =
+                        CROP_SAMPLE | harvested | u16::from(way);
+                }
             }
         }
         self

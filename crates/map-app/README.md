@@ -2596,6 +2596,15 @@ at a given height. The tone beyond the cut is the chunk picture's own, which the
 small (`afar = drawing`, `detail_seen`), so there is no new pass for it; looked at on Texel at 560 and 700 m across tilt 50 (eye 349 and
 436 m) there is no step in the tone.
 
+**The crop as the sketches have it (2026-12-24).** A crop's samples are marked in the ground's mesh
+(`Ground::with_crop`, in the beds' number) and painted by the shader and not the drawing: gold where the wheat stands,
+paler when cut (`CROP_GROUND`, `STUBBLE_GROUND` in `shader.wgsl`, measured against "Crop field" in
+`docs/sketches/field-kinds-v2.png`), so no stripes and no lines between tiles. Drill rows and streaks run along each
+field's long way (`Grounds::crop_rows`, the way its sprayer passes); the stems stand in those rows, with single
+poppies, and the margin and ditch bank are a grass verge. The generator's drawing keeps its brighter yellow (its
+demo pictures are pinned byte for byte). Missing: the bales are the scan's cylinder, seen side-on they read as
+blocks, and stubble has no windrow lines.
+
 The grasslands have their grass: tufts that stand on the ground, with flowers among them, in a shader of
 their own (`plants.rs` for the rule and the numbers, `plants.wgsl`, `plants_shader.rs` for the constants).
 The idea is from a standalone preview Pascal made in another session (`foliage-preview`: grass made each
