@@ -160,6 +160,8 @@ pub fn constants() -> String {
     );
     // what the sea does at a steep shore (`steep_shore.rs`)
     text.push_str(&crate::steep_shore::constants());
+    // and how it looks in a strong wind (`storm.rs`)
+    text.push_str(&crate::storm::constants());
     // the look: how many numbers, and a function for each (`look.rs`)
     text.push_str(&crate::plants::bed_constants());
     text.push_str(&crate::plants::hay_constants());
@@ -169,9 +171,9 @@ pub fn constants() -> String {
 }
 
 /// How many `vec4`s of numbers the shader reads of the wind: the wind itself, the sea it
-/// raises, the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot) and
+/// raises, how much of a storm it is (`storm::words`), the four tables (each `TABLE_STEPS + 1` numbers, so 17 `vec4`s with a spare slot) and
 /// the table of the waves on a current.
-pub const WIND_VECS: usize = 2 + 4 * TABLE_VECS + CURRENT_VECS;
+pub const WIND_VECS: usize = 3 + 4 * TABLE_VECS + CURRENT_VECS;
 
 /// The `vec4`s the table of the waves on a current takes: `CURRENT_STEPS + 1` currents at each of the
 /// `TABLE_STEPS + 1` depths.
@@ -180,8 +182,10 @@ const CURRENT_VECS: usize =
 
 /// The `vec4`s of the world before the look: the wind's, then one that says where the grid of the
 /// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter, then the map's tides of
-/// the sea's current (`tides`).
-pub const WORLD_VECS: usize = WIND_VECS + 1 + TIDES_VECS;
+/// the sea's current (`tides`), then one for the coast: in x whether any ground of the map is slate, off which
+/// the white water lies in patches among the rocks. A shader with every look has slate's code on every map, so
+/// this is told and not compiled in.
+pub const WORLD_VECS: usize = WIND_VECS + 1 + TIDES_VECS + 1;
 
 /// The `vec4`s the tides of the sea's current take: the three of the current square to the shore and the one
 /// its bar's crest dries at, then the four of the current along the shore.
@@ -234,12 +238,14 @@ pub fn world(wind: Wind, days_since_storm: Option<u32>) -> Vec<[f32; 4]> {
         north as f32,
         (speed * waves::WIND_CURRENT_FRACTION) as f32,
     ]);
-    words.push([
+    let sea_words = [
         sea.height as f32,
         sea.period as f32,
         waves::crest_stretch(sea.period) as f32,
         fetch as f32,
-    ]);
+    ];
+    words.push(sea_words);
+    words.push(crate::storm::words(speed));
     let mut table = |values: &[f64]| {
         for chunk in values.chunks(4) {
             let mut word = [0.0f32; 4];
@@ -354,15 +360,17 @@ mod tests {
         assert_eq!(words[1][1], sea.period as f32);
         assert_eq!(words[1][3], 150_000.0);
         assert_eq!(words[1][2], waves::crest_stretch(sea.period) as f32);
+        // and how much of a storm the wind is
+        assert_eq!(words[2], crate::storm::words(8.0));
         // the travel time table starts at the shore with none and ends at the tables' deepest depth
-        assert_eq!(words[2][0], 0.0);
+        assert_eq!(words[3][0], 0.0);
         let last = TABLE_STEPS;
         assert_eq!(
-            words[2 + last / 4][last % 4],
+            words[3 + last / 4][last % 4],
             waves::GENERATORS_BEACH.travel_time(waves::TABLE_DEPTH_METRES, sea.period) as f32
         );
         // the ripple table's first entry is a metre's fetch and its last the reach's
-        let ripples = 2 + 3 * TABLE_VECS;
+        let ripples = 3 + 3 * TABLE_VECS;
         assert_eq!(words[ripples][3], waves::ripples(8.0, 1.0).cover as f32);
         assert_eq!(
             words[ripples + RIPPLE_STEPS][1],
@@ -380,7 +388,7 @@ mod tests {
         assert_eq!(calm[1][0], 0.0);
         assert!(gale[1][0] > 1.0);
         // and glassy: no ripple covers the water
-        assert!(calm[2 + 3 * TABLE_VECS..2 + 4 * TABLE_VECS]
+        assert!(calm[3 + 3 * TABLE_VECS..3 + 4 * TABLE_VECS]
             .iter()
             .all(|word| word[3] == 0.0));
     }

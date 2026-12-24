@@ -224,7 +224,7 @@ fn on_every_shore_the_height_is_0_with_land_above_it_and_water_below_it() {
     let (mut tested, mut sides) = (0, 0);
     for seed in 1..=30 {
         let map = every_kind(seed);
-        let layout = Layout::new(&map, seed);
+        let layout = Layout::bare_of_reefs(&map, seed);
         for chain in &layout.chains {
             let roles = (rules(chain.grounds.0).role, rules(chain.grounds.1).role);
             let (land, water) = match roles {
@@ -280,7 +280,7 @@ fn on_a_border_between_two_lands_the_height_is_the_mean_of_their_levels_or_the_o
     let mut tested = 0;
     for seed in 1..=30 {
         let map = every_kind(seed);
-        let layout = Layout::new(&map, seed);
+        let layout = Layout::bare_of_reefs(&map, seed);
         for chain in layout.chains.iter().filter(|chain| chain.border.is_some()) {
             let (Role::Ground(first), Role::Ground(second)) =
                 (rules(chain.grounds.0).role, rules(chain.grounds.1).role)
@@ -384,8 +384,15 @@ fn walking_a_tenth_of_a_metre_at_a_time_the_height_never_steps_by_more_than_a_qu
                     if step <= 0.25 {
                         biggest = biggest.max(step);
                     }
+                    // broken rock at a hard-rock cliff's foot is as steep as a wall, with no step
+                    let on_rock = || {
+                        step <= 0.4
+                            && [point, next]
+                                .iter()
+                                .any(|at| layout.surface.foot_rock(*at).is_some())
+                    };
                     assert!(
-                        step <= 0.25 || on_a_cliff(),
+                        step <= 0.25 || on_a_cliff() || on_rock(),
                         "seed {seed}: {step} m between {point:?} and {next:?}"
                     );
                 }
@@ -492,7 +499,7 @@ fn a_sea_dike_stands_3_m_over_the_water_level_on_its_chain() {
     let mut tested = 0;
     for seed in 1..=30 {
         let map = every_kind(seed);
-        let layout = Layout::new(&map, seed);
+        let layout = Layout::bare_of_reefs(&map, seed);
         for chain in layout
             .chains
             .iter()

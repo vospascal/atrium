@@ -176,9 +176,61 @@ value, a range or a description. Feet in a source are given with their metre val
   - The Mouls, off the Rumps: 50 m (Hills of Britain database, lower grade). Newland: about 1.6 km NW of Pentire Point
     (secondary), height **not found**.
   - Height of reefs above low water: **not found**.
+  - Gull Rock again: about 48 m high (hill lists, lower grade, 46 to 48.7) and "300 m offshore" (tourist pages), against
+    GCR28's about 500 m.
 - **Against chalk** (`docs/chalk-coast-figures.md`): chalk platforms run 200 to 350 m at about 1 in 60 and are smooth
   but for channels under 1 m. The hard-rock foot is narrower or missing (narrow steps), steeper, and broken into ribs,
   reefs and stacks along the structure. Old raised platforms stand 3.5 to 10 m above the present one.
+
+### The foot, looked for again (2026-12-24)
+
+- **Hartland Quay** (GCR28 as mirrored at <https://geoguide.scottishgeologytrust.org/p/gcr28/gcr28_hartlandquay>, T):
+  a reef at each small headland, running at right angles to the cliff and across the platform; "considerable areas" of
+  boulders at the cliff foot and on the platform. Geography South West,
+  <https://www.geographysouthwest.co.uk/wp-content/uploads/2022/09/PTV-Hartland-Quay.pdf> (T): near-vertical beds worn
+  into ridges and gullies, sandstone standing proud and mudstone cut out, "saw tooth reefs" further off under water; one
+  gully along a fault is 5 m wide.
+- **Crackington Haven** (same publisher, `.../2023/09/Crackington-Haven.pdf`, T): the same ridges and gullies.
+- **Porthleven** (west Cornwall, slate; Porthleven shore-platform paper, lower grade, T): platform 50 to 150 m, gullies
+  up to 5 m deep.
+- **Porth Nanven** (GCR14 and its mirror): boulders commonly up to 0.5 m, over 0.6 m in the upper 2 m of the raised bed.
+- **Spacing of the ribs**, their length from the cliff, their height over the platform, the size of loose rocks at a
+  cove's sides, the distance from shore at which waves break: **not found** in any source.
+- **Seen in photographs** (Wikimedia Commons, from geograph.org.uk; looked at, not copied; sizes judged against people
+  in the frame, so rough, and no photograph is measured):
+  - Hartland ("Rocks at Hartland Quay" 1416256 and 5420476): parallel knife-edged ribs of dipping beds running out from
+    the cliff for many tens of metres, lower and more broken the further out, ending as rows of separate rocks. They are
+    dark, near black when wet.
+  - Bedruthan ("Bedruthan Steps beach at low tide" 3288485): angular stacks some 10 to 20 m high standing on the sand,
+    each with a darker band of weed round its lower 2 m or so; a tongue of packed boulders, about 0.5 to 2 m across,
+    from the cliff foot.
+  - Trebarwith ("High Tide" 39849, "above Trebarwith Strand" 2394210): flat dipping slabs of slate run out from the
+    cove's sides into the sand; the stack stands alone far out.
+  - **White water**: not a thin ring. Each rock in the surf has broad patches of foam on and behind it, the gaps between
+    ribs fill with it, and open water a little away is clear of it. A calm-sea photograph of these shores was not found.
+  - **High and low water**: at high water the sand is gone and only the rocks at the cliff foot show (Trebarwith,
+    Wikipedia); at low water the sea stands about 270 m further out there.
+
+### What is built from this, and what is left out
+
+Built (sizes by eye inside what the photographs show, except where a figure is above):
+
+- The shore is rocky in stretches of the order of 100 m, with open water at the wall between.
+- A broken apron 10 to 28 m wide along the wall, about 3 m over high water.
+- Ribs one way along the whole coast out of it: most 4 to 10 m wide, a few 20 to 35 m, gaps among them, 3 to 6 m
+  over high water at the cliff, lower and broken further out, **running up to 75 m out** (platforms of 50 to 300 m).
+- The only gullies are the gaps between the ribs; the wall itself is not cut.
+- Islets of 4 to 16 m long, awash to 2 m over high water, out to 55 m.
+- Boulders of **4 to 6 m long** (larger than most measured, so that they are seen) close against the shoulders where
+  sand meets rock.
+- Bare rock over the cove's shoulders.
+
+Left out:
+
+- Tall stacks (10 to 48 m: Bedruthan, Gull Rock): a sheer rock standing alone needs its own walls in the mesh.
+- Boulders under 4 m long: from the map's height they were specks.
+- A weed band of its own colour: the dark band at the waterline does that work.
+- Granite's cuboid blocks and pillow lava's tubes: this foot is slate's.
 
 ## 5. Coves and pocket beaches
 

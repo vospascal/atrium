@@ -8,7 +8,44 @@
 //! draw their cliffs three to four times too low (the figures' last section): the heights here are the real ones.
 
 use super::definition::{
-    Bare, Class, Cliff, Downs, KindRules, Land, Role, SlopeOverWall, STEEPEST_FACE,
+    Bare, Class, Cliff, Downs, KindRules, Land, Reefs, Role, SlopeOverWall, STEEPEST_FACE,
+};
+
+/// The foot of the slate coast, broken into "ribs, reefs and stacks along the structure"
+/// (`docs/cornwall-coast-figures.md` section 4). No size of any of them is published there: all by eye from
+/// the sketches `docs/sketches/cornwall-*-wide.png` unless said.
+const REEFS: Reefs = Reefs {
+    // the beds run out to the west-south-west, one way along the whole coast
+    strike: 215.0 * std::f64::consts::PI / 180.0,
+    // rocky and open stretches of the order of 100 m, two to five tiles
+    stretch: 90.0,
+    spacing: 14.0,
+    bend: 4.0,
+    narrow: (4.0, 10.0),
+    broad: (20.0, 35.0),
+    broad_share: 0.22,
+    gap_share: 0.28,
+    // awash at high water at the outer end, and bare further out as the tide falls
+    height: (3.0, 6.0),
+    // most ribs are short and a few reach far (`layout/height/reefs.rs`). Hartland's platforms reach 300 m at
+    // 160 m mean (section 4); what stands clear of the water here are the near ribs of such a platform
+    reach: (22.0, 75.0),
+    broken: 1.2,
+    apron: (10.0, 28.0),
+    apron_height: 3.2,
+    islet_apart: 24.0,
+    islet_share: 0.35,
+    islet_out: (8.0, 55.0),
+    islet_radius: (2.0, 8.0),
+    islet_top: (-0.5, 2.0),
+    shoulder: 26.0,
+    boulder_reach: 9.0,
+    boulder_apart: 6.0,
+    boulder_share: 0.8,
+    // 4 to 6 m long, few and close against the rock, by eye: larger than most measured (section 4: 0.5 to 2 m
+    // at Bedruthan), which from the map's height were dark specks
+    boulder_radius: (2.0, 3.2),
+    boulder_top: (1.0, 1.7),
 };
 
 /// How much higher a raised slate tile stands for each ring of raised slate between it and the edge of its raised
@@ -73,6 +110,7 @@ pub(super) const RULES: KindRules = KindRules {
             brow: 20.0,
             // slate's wall is worked by the sea and its head slides: no fallen blocks of rock are modelled (the
             // models are chalk's)
+            reefs: Some(&REEFS),
             blocks: None,
             // slate fails along its joints and does not slip in steps (no figure for it was looked for)
             slips: None,

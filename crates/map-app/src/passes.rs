@@ -158,6 +158,10 @@ pub struct PassUniform {
     /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
     /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
     pub sky: [f32; 4],
+    /// The wind the trees' shadows sway in (`Wind::words`), and in the first place the world's time in seconds:
+    /// none of either is a calm (`PassPlan::in_wind`).
+    pub wind: [f32; 4],
+    pub seconds: [f32; 4],
     /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
     pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
@@ -205,6 +209,13 @@ impl PassPlan {
             let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
             self.uniform.haze = [colour[0], colour[1], colour[2], visibility as f32];
         }
+        self
+    }
+
+    /// The plan with the trees' shadows swaying as the trees do.
+    pub fn in_wind(mut self, wind: [f32; 4], seconds: f32) -> PassPlan {
+        self.uniform.wind = wind;
+        self.uniform.seconds = [seconds, 0.0, 0.0, 0.0];
         self
     }
 
@@ -334,6 +345,8 @@ pub fn plan(
         } else {
             [1.0, 1.0, 1.0, 0.0]
         },
+        wind: [0.0; 4],
+        seconds: [0.0; 4],
         clouds,
         lamps,
     };
@@ -397,6 +410,8 @@ pub fn shader_text() -> String {
     text.push_str(&look::FRAME.wgsl());
     text.push_str(&clouds::constants());
     text.push_str(include_str!("cloud.wgsl"));
+    text.push_str(&crate::tree_species::wgsl());
+    text.push_str(include_str!("wind.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
 }

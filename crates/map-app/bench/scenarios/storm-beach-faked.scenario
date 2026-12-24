@@ -1,0 +1,7 @@
+shows:  A storm on the sand beach: a gale of 20 m/s from the west south west on the faked beach with the generator's bed
+scene:  faked
+area:   -384,-128,128,128
+shape:  beach shore=0 land=20
+camera: view=-80,0,200 tilt=55 turn=90
+wind:   20,250
+times:  0

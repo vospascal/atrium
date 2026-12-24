@@ -206,6 +206,8 @@ impl Land {
         // it (where they grow, they hold the sand)
         // whether ground of a rock is in the piece or one round it, so the shore beside a cliff's foot is looked for
         // only there
+        let bare_at =
+            |column: usize, row: usize| grounds.and_then(|grounds| grounds.foot_rock(column, row));
         let rock_near = (-1..=1).any(|row_step| {
             (-1..=1).any(|column_step| {
                 let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
@@ -426,11 +428,19 @@ impl Land {
             // under the face's toe and no ground between the two shows)
             .with_rock(
                 |column, row| {
+                    // rock lying bare at a cliff's foot (`Grounds::foot_rock`) counts for itself and for the
+                    // sea's samples beside it, not for the sand beside a boulder
+                    let in_the_sea =
+                        grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sea);
+                    let here = (column as isize, row as isize);
                     let rock_at = |column: isize, row: isize| {
+                        let itself = (column, row) == here;
                         let (near, column, row) = sample_of_the_world(piece, column, row);
-                        pieces
-                            .grounds(near)?
-                            .at(column, row)
+                        let grounds = pieces.grounds(near)?;
+                        grounds
+                            .foot_rock(column, row)
+                            .filter(|_| itself || in_the_sea)
+                            .or_else(|| grounds.at(column, row))
                             .and_then(rock::rock_of)
                             .map(|(number, rock)| (number, rock, near, column, row))
                     };
@@ -493,6 +503,7 @@ impl Land {
                         })
                 },
             )
+            .with_bare_rock(|column, row| bare_at(column, row).is_some())
             // a salt marsh's meadow, whose clumps and mud the shader paints under the tufts; a slufter's sand by its
             // mouth is bare and a path trodden
             .with_salt_marsh(|column, row| {
@@ -609,6 +620,7 @@ impl Land {
                 .bare_from()
                 .is_some_and(|bare| heights.slope(column, row) > bare)
                 || heights.cliff_foot(column, row)
+                || bare_at(column, row).is_some()
             {
                 return None;
             }

@@ -220,7 +220,13 @@ impl PassGpu {
             })
         };
         // a box for each tree, from the tree's own instance: its foot and radius, and its four sizes
-        let shadow_attributes = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let [foot, sizes] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
+        let growth = wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: std::mem::offset_of!(TreeInstance, growth) as u64,
+            shader_location: 2,
+        };
+        let shadow_attributes = [foot, sizes, growth];
         let shadow_pipeline = {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pass shadows"),

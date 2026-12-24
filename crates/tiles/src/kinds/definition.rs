@@ -88,6 +88,8 @@ pub(crate) struct Cliff {
     /// Over how many metres of height the corner where the cliff meets the ground's own height is rounded: the
     /// brow of a face, the convex top of a slope over a wall. It rounds the crest where two cliffs meet too.
     pub(crate) brow: f64,
+    /// The ribs, islets and boulders at its foot (`layout/height/reefs.rs`): a hard rock's.
+    pub(crate) reefs: Option<&'static Reefs>,
     /// The blocks that have fallen from the face and lie at its foot, if the rock leaves them for years
     /// (`layout/height/blocks.rs`): chalk's.
     pub(crate) blocks: Option<&'static Blocks>,
@@ -96,6 +98,49 @@ pub(crate) struct Cliff {
     /// (A reference: the figures are many and few kinds have them, and a `Role` that held them whole was past what
     /// clippy takes for a small enum.)
     pub(crate) slips: Option<&'static Slips>,
+}
+
+/// The rock at the foot of a hard-rock cliff (`layout/height/reefs.rs`): ribs of the beds running out into
+/// the sea, low islets, and boulders where the rock meets sand.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Reefs {
+    /// The way the beds run, all along a coast: counter-clockwise from east, in radians.
+    pub(crate) strike: f64,
+    /// How far the shore is rocky or open water before it changes, in metres.
+    pub(crate) stretch: f64,
+    /// How far apart the lines of the ribs are on average, and how far a line bends either way, in metres.
+    pub(crate) spacing: f64,
+    pub(crate) bend: f64,
+    /// The width at the wall of most ribs and of the few broad ones, in metres, the share of the lines with
+    /// a broad one, and the share with none.
+    pub(crate) narrow: (f64, f64),
+    pub(crate) broad: (f64, f64),
+    pub(crate) broad_share: f64,
+    pub(crate) gap_share: f64,
+    /// How high a rib stands over high water at the wall, how far out it goes, the least and the most, and
+    /// how far its crest dips and stands up again, in metres.
+    pub(crate) height: (f64, f64),
+    pub(crate) reach: (f64, f64),
+    pub(crate) broken: f64,
+    /// How far out the broken rock close to the wall reaches, and how high it stands there, in metres.
+    pub(crate) apron: (f64, f64),
+    pub(crate) apron_height: f64,
+    /// Loose rocks off the shore: a lattice this far apart, this share of it filled, this far out, this half
+    /// length and this top over high water.
+    pub(crate) islet_apart: f64,
+    pub(crate) islet_share: f64,
+    pub(crate) islet_out: (f64, f64),
+    pub(crate) islet_radius: (f64, f64),
+    pub(crate) islet_top: (f64, f64),
+    /// How far from the sea and from the sand beside it the rock of a cove's shoulder lies bare, in metres.
+    pub(crate) shoulder: f64,
+    /// Boulders on sand within `boulder_reach` metres of the rock, the same figures for them; their top
+    /// is over the sand.
+    pub(crate) boulder_reach: f64,
+    pub(crate) boulder_apart: f64,
+    pub(crate) boulder_share: f64,
+    pub(crate) boulder_radius: (f64, f64),
+    pub(crate) boulder_top: (f64, f64),
 }
 
 /// The fallen blocks that lie at the foot of a cliff (`layout/height/blocks.rs`): how often a fall's debris lies

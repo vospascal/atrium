@@ -1,0 +1,11 @@
+shows:  Ripe wheat beside pasture in a fresh wind, seen near: the ears bent over in waves that travel downwind, their paler sides in bands of light
+scene:  tiles
+seed:   3
+map:
+  cr cr cr pa pa
+   cr cr cr pa pa
+  cr cr cr pa pa
+   cr cr cr pa pa
+camera: view=52,-28,30 tilt=55 turn=0
+wind:   10,250
+times:  2, 2.4

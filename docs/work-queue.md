@@ -27,7 +27,33 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## The rocky foot of the Cornish coast (2026-12-24, built)
+
+Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
+(`Cliff::reefs`; tiles README and map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk
+and Dutch untouched. The three slate bench pictures are approved (2026-12-24). 1.0 to 1.3 ms a frame over
+the smooth wall (aim 0.5). The stone is chosen (Pascal
+2026-12-24, the one closest to the sketches). Still to go: slate's unused bands (`slate_bed`, `slate_bed_strength`,
+`rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
+2 m, a rock platform at low water (the bay dries to sand), the engine house.
+
+## A stormy sea (2026-12-24, built, in `look-all`; its pictures wait for Pascal)
+
+In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
+at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
+README, "The storm"). Scenes `storm-beach-faked`, `storm-slate-headland-tiles`, `storm-estuary-tiles` have no approved
+picture yet. **For Pascal:** `sea-faked-dutch-beach-12ms` differs on purpose (over
+8 m/s), and white horses, which begin at force 4, change 0.2 to 0.3 % of `sea-bay-tiles-8ms`,
+`sea-faked-dutch-beach-8ms` and `steep-shore-rocks-and-a-wall-faked` (two times). **Cost at 2560x1720: nothing at
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: thin dark arcs in the water round the
+spit of `storm-estuary-tiles`, streaks hardly seen, surf rows weak on a flat beach, waves a tone
+and not a height.
+
 ## Queue
+
+**Irish and English beaches (2026-12-24, research only; Pascal chose Irish first: Portrush, then Ballybunion).** Figures, feature lists and an order
+for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
+Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
 after the sketches, each made on its own branch (`claude/look-*`) and merged here. Sixteen bench scenes compared with
@@ -937,14 +963,16 @@ For Pascal to decide, nothing approved or blessed:
 ## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
-thinly from above (`crates/map-app/README.md`, "Weather and clouds"). Open: the three cloud scenarios wait for
-Pascal's approval (until then `every_scenario_is_drawn_as_its_approved_picture` fails on them).
+thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
+(2026-12-24). Open: clouds cost 0.6 to 0.9 ms against 0.5 aimed at.
 
 ## Rain (2026-12-24, on top of the clouds)
 
 Rain from drizzle to a downpour: streaks in the walk and a veil from above, rings on water, wet and darker land
 that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
-picture. Open: the three rain scenarios wait for Pascal's approval; puddles, drips and snow are not drawn.
+picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
+Open: the rain scenarios and the cloud pictures redrawn since wait for Pascal's approval; puddles, drips and
+snow are not drawn.
 
 ## Parked
 
@@ -1455,3 +1483,12 @@ mouth). 9 bench pictures and two fingerprint tests of the tiles
 `the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given`) fail until they are approved or the rule changed.
 Not built: switchbacks, a path cut level into a slope and steps (the app drapes the path over the ground), a cost for
 walking across a side slope.
+
+## Wind over the land (2026-12-24, built, approved)
+
+The crops, grass, small plants and trees move in the map's wind: one gust field (`wind.wgsl`: fronts carried by the
+distance the air has gone), waves over wheat with a paler side that shows from far, crowns swaying with their limbs
+after each other, and the sun's shadows with the crowns (map-app README, "The wind over the land").
+Not done: the shade drawn
+under a tree stands still. Cost at 2560x1720 (release, best of five) against `look-all` without the wind: at most
++0.3 ms a frame (wheat close by); the other views are within the measuring noise.

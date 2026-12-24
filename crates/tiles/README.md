@@ -414,6 +414,26 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   the two slopes of head meet in a crest that is rounded as the brow is (`cliff::crest`): on a ridge three tiles
   wide (86 m, the bench's `slate-headland-tiles`), raised from the neck, the crest is 32 to 46 m and its steepest
   within 3 m of the top is 0.10 to 0.23; where the ridge forks at its tip, 31 to 32 m and 0.31 at most.
+- **The foot of a slate cliff is broken rock** (`height/reefs.rs`, `Cliff::reefs`, 2026-12-24, after the `cornwall-*`
+  sketches; the figures publish almost no size, so by eye, listed at the end of `docs/cornwall-coast-figures.md`
+  section 4). A kind's figure like the platform, so the next hard rock names its own.
+  - *It is part of the ground's height*, not a landmark and not tiles: it is smaller than a hex, and the water's depth,
+    the foam of the steep shore and the mesh follow from it with nothing else to keep in step.
+  - *A function of the place in the world and the seed.* Ribs are lines of one strike (215 degrees), so a whole coast
+    runs one way; nothing is counted along a shore, or an edit at one end would move every rock. It reads only the
+    shore segments within `REACH`.
+  - *It comes in stretches.* A noise of 90 m says where the shore is rocky and drives width, height and reach
+    together; elsewhere the wall stands in open water. A broad apron (10 to 28 m) lies along the wall, ribs run out
+    of it, loose rocks lie off it. Ribs of one width, evenly spaced, read as a comb: most are 4 to 10 m, one in five
+    20 to 35 m, one line in four has none, and each tapers and ends as separate rocks. Where the coast runs along the
+    strike they are short ledges.
+  - *The wall itself is not cut.* The gaps between the ribs are the only gullies. A notch into the face stood spikes of
+    rock into the turf; kept under the wall's top it was a thin line of water on the wall and could not be seen.
+  - *Shoulders*: slate within 26 m of the sea and of a cove's sand lies bare. *Boulders* 4 to 6 m long stand on the
+    sand within 9 m of the slate, few and close against it: small ones every few metres read as dark specks.
+  - *Which samples are bare rock is told* (`Grounds::foot_rock`): a flat top of a rib has no slope to say it.
+  - The cliff's own profile tests run without it (`Layout::bare_of_reefs`), and `tests/reefs.rs` checks over sizes and
+    seeds that rock stands out of the sea, only near slate, and that chalk and Dutch maps are unchanged.
 - **Contours are lines you can read** (`height/contours.rs`, `svg/`). The interval follows the map: with
   `range` the highest land sampled, 0.5 m up to 8 m, 1 m up to 20 m, 2 m up to 40 m, 5 m above, the interval of a
   paper map of downs (`interval_for`; `hills.map`,
@@ -1270,7 +1290,8 @@ beach"): the layout makes the wall, the beach between its shoulders and the cree
   banks along every stream, and nothing read as the creek. The creek's woods are what say where it is.
 
 **Known gaps.** The streams do not join each other. No engine house stands on the cliff (its model is not wired
-into the app). There are no stacks or reefs off the headland, and no harbour in a cove.
+into the app). There are no high stacks off the headland (the islets are low), and no harbour in a cove. At low water
+the bay dries far out as sand: the slate's sea bed is the sea's own, with no rock platform.
 
 **The tests of the rock coasts** (`start/tests.rs`) run over four sizes (20x16 to 70x70) and forty seeds of each
 coast, 320 maps: the same start and seed make the same map; no grass and no crop lies beside the sea; the sea is one

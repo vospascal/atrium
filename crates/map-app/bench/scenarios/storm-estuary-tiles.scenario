@@ -1,0 +1,16 @@
+shows:  A storm at the mouth of the river behind a headland, a gale of 20 m/s from the west: heavy sea outside, the river and the lee much calmer
+scene:  tiles
+map:
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se sa pa pa pa pa pa pa pa
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se la la la la la la la la
+  se se se se la la la la la la la la
+   se se se se la la la la la la la la
+  se se sa sa sa pa pa pa pa pa pa pa
+   se sa sa sa pa pa pa pa pa pa pa pa
+  se se se se sa pa pa pa pa pa pa pa
+   se se se se sa pa pa pa pa pa pa pa
+camera: view=110,-120,330 tilt=50 turn=90
+wind:   20,270
+times:  0

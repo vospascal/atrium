@@ -80,6 +80,8 @@ pub(super) const RULES: KindRules = KindRules {
             // a convex brow of turf about 3 m across and 1.5 m under the corner, by eye from the South Foreland
             // sketch
             brow: 6.0,
+            // chalk's platform is smooth and its foot lies in fallen blocks, not ribs
+            reefs: None,
             blocks: Some(&Blocks {
                 // some 30 boulder arcs along 1,500 m south of St Margaret's under cliffs of 70 to 100 m: one every
                 // 50 m (GCR28, `docs/chalk-coast-figures.md` section 7); a bigger cliff sheds more, a lower one

@@ -85,6 +85,13 @@ impl Wind {
         self.from_degrees
     }
 
+    /// The words the shaders are given: the speed in m/s, the way the wind goes, east and north, and how far its
+    /// air has gone in metres (`Travel`).
+    pub fn words(self, travelled: f32) -> [f32; 4] {
+        let [east, north] = self.towards();
+        [self.speed() as f32, east as f32, north as f32, travelled]
+    }
+
     /// The direction the wind goes in, east and north components of a unit vector.
     pub fn towards(self) -> [f64; 2] {
         crate::waves::towards(self.from_degrees)
@@ -159,6 +166,31 @@ impl fmt::Display for Wind {
             self.compass_point(),
             self.from_degrees
         )
+    }
+}
+
+/// How far the air has gone over the map, in metres: the wind's speed added up over the world's time, which is
+/// what the gusts on land are carried by. A speed times the time would move every gust somewhere else when the
+/// speed changes; this only goes on from where it is, faster or slower.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Travel {
+    /// The metres gone at `since_seconds`, when the wind last changed.
+    metres: f64,
+    since_seconds: f64,
+}
+
+impl Travel {
+    /// The metres gone by `seconds` of the world's time, with `wind` blowing since it last changed.
+    pub fn metres(self, wind: Wind, seconds: f64) -> f64 {
+        self.metres + wind.speed() * (seconds - self.since_seconds)
+    }
+
+    /// The travel when the wind `before` gives way to another at `seconds`.
+    pub fn changed(self, before: Wind, seconds: f64) -> Travel {
+        Travel {
+            metres: self.metres(before, seconds),
+            since_seconds: seconds,
+        }
     }
 }
 
@@ -275,6 +307,19 @@ mod tests {
         for wrong in ["8", "8,", ",90", "fast,90", "8,east", "99,90", "-1,0"] {
             assert!(Wind::parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_changed_wind_carries_the_air_on_from_where_it_is() {
+        let breeze = Wind::default();
+        let fresh = Wind::new(10.0, 225.0).unwrap();
+        let travel = Travel::default();
+        // a wind that has always blown: speed times time
+        assert_eq!(travel.metres(breeze, 30.0), 120.0);
+        let changed = travel.changed(breeze, 30.0);
+        // nothing moves at the change, and then the air goes at the new speed
+        assert_eq!(changed.metres(fresh, 30.0), 120.0);
+        assert_eq!(changed.metres(fresh, 32.0), 140.0);
     }
 
     #[test]

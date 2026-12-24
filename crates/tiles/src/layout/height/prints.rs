@@ -101,6 +101,9 @@ impl Prints {
             tidal,
             low_water,
             prints: _,
+            // which kinds have rock at their foot: it lies by the shores' segments, noted with their chains, no
+            // farther than `REACH`
+            reefs: _,
         } = surface;
         let ChainField {
             index,

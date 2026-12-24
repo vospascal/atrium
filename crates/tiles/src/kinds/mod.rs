@@ -33,7 +33,7 @@ mod wood;
 
 pub(crate) use definition::{
     Bare, Bed, Blocks, Channel, Class, Cliff, CreekRules, Downs, Land, LineFamily, LineRules,
-    Ridge, Role, Row, Slips, Swales, TreeRules,
+    Reefs, Ridge, Role, Row, Slips, Swales, TreeRules,
 };
 pub(crate) use dispatch::rules;
 pub use sea::TIDE_RANGE_METRES;

@@ -71,7 +71,7 @@ fn where_a_cliff_meets_other_land_at_the_sea_nothing_is_steeper_than_its_face_an
         for (other, _) in &others {
             for raised in ["", "+"] {
                 let text = beside(&format!("{}{raised}", rules(kind).code), rules(*other).code);
-                let layout = Layout::new(&TileMap::parse(&text).unwrap(), 1);
+                let layout = Layout::bare_of_reefs(&TileMap::parse(&text).unwrap(), 1);
                 let at = junction(&layout, kind, *other);
                 let step = 0.25;
                 let (mut steepest, mut steepest_turf) = (0.0_f64, 0.0_f64);
@@ -132,7 +132,7 @@ fn a_cliff_comes_down_along_the_shore_to_the_land_beside_it_by_its_scarp_and_its
         for (other, other_level) in lands_without_a_cliff() {
             for raised in ["", "+"] {
                 let text = beside(&format!("{}{raised}", rules(kind).code), rules(other).code);
-                let layout = Layout::new(&TileMap::parse(&text).unwrap(), 1);
+                let layout = Layout::bare_of_reefs(&TileMap::parse(&text).unwrap(), 1);
                 let at = junction(&layout, kind, other);
                 // the top of the cliff, along the shore 40 m in from the sea, walked to the junction: it comes down
                 // no steeper than the scarp, with the wander of the ground, and at the junction it is the other

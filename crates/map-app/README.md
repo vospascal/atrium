@@ -632,9 +632,8 @@ contours on it. What is its own, from the photographs (`docs/coast-look-referenc
 
 - **Three colours by height.** Black at the water, the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to
   #3a3939 in sun, P), then the orange lichen over it in patches of 1.5 m over 45 per cent of the band, the dark rock
-  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 9 m (`splash_height`: the whole zone
-  stands tens of metres up very exposed cliffs, F, and every slate shore is the exposed one; how high each band is is
-  not published, so three quarters of the wall, by eye). Over it the rock's own dark brown-grey (`slate_lower`) going
+  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 2 m (`splash_height`, by eye; "The
+  rock at the foot" says why it is not the 9 m it was). Over it the rock's own dark brown-grey (`slate_lower`) going
   over to the pale grey-buff of the crags with their crusts of lichen (`slate_face`, the median of four measured,
   #a59784) by 25 m: the 12 m wall is brown-grey at its top, the Rumps' #6f5f52 half way; the pale grey is the slope's
   crags, which the generator does not make bare.
@@ -655,7 +654,7 @@ the whole frame): `slate-bluff-tiles` 3.2 to 3.3 ms before, 3.6 after; `slate-he
 `chalk-cliff-tiles` 3.5 to 3.7 and 3.6 to 3.7. A slate wall costs what a chalk face does; chalk does not pay for the
 lichen's patches.
 
-Not built: zawns, stacks and reefs; the orange lichen keyed to ledge tops rather than to height.
+Not built: zawns and high stacks; the orange lichen keyed to ledge tops rather than to height.
 
 **The wall's toe is the wall** (2026-12-20). Where the sea meets the wall the edge was teeth as high as the wall: a
 triangle of the mesh is one rock, its first corner's, and the sea's samples beside a wall with no foot had none, so
@@ -691,6 +690,43 @@ median about 124, 116, 100 with crevices about 75 and faces about 170):
   so a path over slate is given as a path (`Ground::earth_path`) and stays as drawn.
 - Left: the sea's foam rings and the creek's mud are the water's, the sketches' rounded knolls are the generator's
   heights.
+
+#### The rock at the foot (2026-12-24)
+
+The apron, ribs, islets, shoulders and boulders of the tiles (`Grounds::foot_rock`) are painted as slate's wall is.
+Their samples carry the face-height code `FOOT_ROCK_STEPS` (all six bits): bare whatever the slope, no soil, no bands,
+no buttresses. It is a code in the byte and not a forced steep slope: forced slopes that faced apart cancelled to flat
+ground between two samples and showed the drawing's blue sea in stairs, and drew dark strips on a face.
+
+- **Slate's stone is outlined blocks** (`slate_slabs`; references in `docs/coast-look-references.md` section 7):
+  many-sided cells long down the dip, each a solid with its face sloping its own way, its upper edges lit and its lower
+  ones shaded, and a crack round it that is strong where slabs meet and faint mid-face; finer cracks end inside a
+  block, a few long gaps open between slabs, ochre lichen and grass lie on upper edges, and slate's turf hangs further
+  over the brow than chalk's (`SLATE_HANG`). It takes no ruled bands and no buttress shading.
+  - **Ruled beds were tried twice and read as wood grain** (even dark wavy lines, then straight beds each with a lit
+    top): anything that runs on at one spacing does. Small blocks read as rubble.
+  - **The facet's contrast and the turf's hang are held down by `a_face_of_rock_has_no_posts_or_planks_standing_in_it`**:
+    on side walls seen nearly edge on, long turf tongues and strong facets stand as upright stripes.
+- **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
+  `slate_splash_dark` 0.42 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
+  with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
+- **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides. Where that leaves the
+  drawing's own water showing (a stream's mouth on the sand beside the rock) it is painted wet sand:
+  `no_flat_drawn_water_on_a_slate_coast` looks for that blue over twelve seeds. `rock_unmarked` reads the drawing
+  again, so a fix before the rock's paint is undone by it.
+- **Broken white water** lies in patches over the shallows within 11 m of a steep shore (`rock_surf`, by eye). Only on a
+  map with slate, which the water's uniform is told (`WaterWorld::coast`): a shader built with every look has the code
+  on a chalk or Dutch map too, and their pictures changed.
+- **Cost** (release, this Mac, `--bench-profile`, 2560x1720, least of five rounds taken in turn), before the rock and
+  with it: `slate-headland-tiles` 10.0 to 11.1 ms a frame, of which about 0.8 is rock shaded where open water was and
+  0.3 water and foam; `slate-bluff-tiles` 8.9 to 9.8, about half of each. The aim was 0.5 ms; the rest is the rock's
+  area on the screen, so only less rock would give it.
+- The blocks cost little more than the lines did: two lattices of cells a pixel, as before.
+- Known gap: the sketches' long diagonal bundles with turf along their ledges. A tone by bundle hardly showed; they
+  are the wall's shape, which this stone does not change.
+- Known gap: the wall's outline against sea and turf is stair-stepped. The heights are sampled every metre and a 12 m
+  wall of 75 degrees is about three samples across, so the waterline and the turf's edge follow the mesh's triangles;
+  only a finer mesh along walls would end it.
 
 ### The orchard's ground (2026-12-24)
 
@@ -3279,6 +3315,62 @@ hummock 139, 125, 75, the damp margin 153, 144, 83), with sedge tussocks and her
   water. The roots, the trunks and the round shadow discs are the trees'. A fern is a broader, greener tuft, not
   a frond. A path crosses the water as dry earth; a real one would be a bank or planks.
 
+## The wind over the land (2026-12-24)
+
+The crops, the small plants and the trees move in the map's wind (`wind.rs`). Nothing moves in a calm
+(`--wind 0`). Looked at with `windy-wheat-close-tiles`, `windy-wheat-wide-tiles` and `windy-wood-edge-tiles`. The gust
+field and a tree's sway are in `wind.wgsl`, which the map's shaders and the pass that casts the trees' shadows are
+both built with.
+
+- **One gust field** (`gust_in` in `wind.wgsl`, `gust_at` and `wind_at` in `shader.wgsl`): the wind at a place is 0.55 to 1.5 times the wind at
+  10 m, in gusts that travel downwind at 0.8 of it. They are fronts, longer across the wind (130 m) than along it
+  (24 m), bent, going evenly from light to dark, their shape changing on the way. The sizes, the lull and the peak
+  are by eye; the
+  speed follows Finnigan's convection velocity of about 1.8 times the wind at the canopy's top (1979; Dupont and
+  others 2010 find 1.5), with the wind at the top of wheat taken as 0.45 of the 10 m wind. They are carried by the
+  distance the air has gone (`wind::Travel`, in `View::wind.w`), so a changed speed does not move them.
+- **Waves over a stand** (honami, `wave_at`): Py, de Langre and Moulia (J. Fluid Mech. 568, 2006) measured wheat
+  0.68 m tall swinging at 2.0 to 3.0 Hz, the canopy waving at about that rate in any wind, waves 1 to 4 canopy
+  heights long, longer in more wind (1.4 m and 3.1 m/s in one record). Here: 0.85 m wheat at 2.2 Hz, waves of
+  `h * (1 + 0.6 U_top / (f h))`, held to 1 to 4 heights. A wave is stronger in a gust;
+  from 10 m/s the trains break into shorter patches and the crests are bent less (by eye).
+- **A bent ear is paler** (`wheat_light`), so gusts and waves are bands of light, and the ground of a crop carries
+  the same from where no stem is drawn (`grown_and_built`). By eye. A gust is as much lighter as `gust_shade` says:
+  the lull is darker by at most 0.6 of what the gust is lighter, and in little wind the whole of it is weak, full
+  from 9 m/s. Grass, meadow and damp land carry the same gusts at a sixth of it (`grass_light`), on the ground and
+  on each tuft.
+- **How far a plant gives** is by eye: a share of its height, grass the most of a light stem (`wind_lean` in
+  `plants.wgsl`), wheat deeper (to 0.7), flowers and reeds as grass, rush, cliff turf and marram less than half,
+  tulips a quarter, heather hardly. A short cut stem and straw on the ground hardly or not at all.
+- **Trees** bend about the foot of their trunk (`tree_sway` in `wind.wgsl`), at `8 / height` Hz and conifers at
+  `6 / height`: read off the open-grown broadleaves and the conifers of the data synthesis "The motion of trees in
+  the wind" (Biogeosciences preprint bg-2020-427, figure 2: about 0.8 Hz at 10 m, 0.25 Hz at 30 m). When they move
+  is the Beaufort scale's land descriptions: leaves and twigs in constant motion at 3.4 to 5.4 m/s, small branches
+  to 7.9, small trees swaying to 10.7, large branches to 13.8, whole trees from 13.9. How far is by eye: the top
+  to 13 % of the height (small trees more), and the limbs besides, each after the next, to 11 % of the crown's radius
+  (`LIMB_REACH`, a smooth field over the crown, so nothing tears); leaves flutter harder in a strong wind. A conifer gives 0.4 of a broadleaf, the Lombardy poplar bends at its top
+  (`Shape::curve`), a willow's strands are carried downwind and swing. At the wood's edge of `windy-wood-edge-tiles` (17.45 pixels a
+  metre at 960x640) the edge of whole crowns goes to and fro 0.3 pixels (0.02 m) at 4 m/s, 8 to 16 (0.4 to 0.9 m)
+  at 10 and 18 to 30 (1.1 to 1.7 m) at 18.
+- **The sun's shadows sway with their crowns** (`vs_shadow`): the shadow's crown is moved as far as the tree
+  shader moves the crown's middle. The pass is told the wind and the time (`PassPlan::in_wind`); a landmark's
+  caster has a growth of -1 and stands still.
+
+### Decisions that look wrong and are right
+
+- The waves' length is from the wind at 10 m and not from the gust at the place: a length that changes under a
+  travelling gust makes the pattern swim.
+- A wave too small to see is not asked (`wheat_light`); the gusts stay.
+- The front of a gust is bent by two sines and not by noise: every lookup of noise there is paid at each pixel of a
+  field (four of them cost 0.2 ms more).
+
+### Known gaps
+
+- The shadow drawn under a tree when there is no sun's pass, and the soft shade on the ground under a crown, stand
+  still. A sun's shadow takes its crown's sway but not its limbs' own moving, and the trunk's shadow stands.
+- A gust that changes the wind's direction is not made: a new direction turns the pattern about the map's corner,
+  and a new speed changes the waves' length, so the small waves (not the gusts) jump.
+
 ## Day and night (2026-12-11)
 
 The map can be lit by the sun at an hour of the day (`sun.rs`). Until an hour is asked for, the light is
@@ -3925,6 +4017,85 @@ which the field (a sample a metre) cannot tell from 2 in 1.
 - **The smooth face's reflection** (Seelig and Ahrens' coefficients for a smooth slope) could not be confirmed;
   a wall uses 1.0 and every sloping face the rubble coefficients.
 - **`γf` 0.55 for rock** is the usual EurOtop table value, from memory, not re-read.
+
+## The storm (2026-12-24)
+
+In a strong wind the sea becomes a storm's; in a light one it is the sea it was. `src/storm.rs` decides how much,
+`src/storm.wgsl` draws it (a second text of the water shader, joined in front of `water.wgsl`) from two tiling
+pictures `src/storm_texture.rs` works out at the start, the taste values are `storm_*` and `streak_strength` in
+`water.look`.
+
+### The figures, and where they come from
+
+| What | Figure | Source |
+|---|---|---|
+| Beaufort 4 to 6 (5.5 to 13.8 m/s) | white horses fairly frequent, then many, then extensive; some spray from 5 | [Beaufort scale](https://en.wikipedia.org/wiki/Beaufort_scale) |
+| Beaufort 7 (13.9 to 17.1) | the sea heaps up, foam begins to be blown in streaks | the same |
+| Beaufort 8 to 10 (17.2 to 28.4) | spindrift off the crests, well marked then dense streaks, the sea looks white | the same |
+| Share of the sea under whitecaps | 3.18e-3 (U − 3.70)³ per cent up to 10.2 m/s, 4.82e-4 (U + 1.98)³ above, to 23 m/s | Callaghan et al. 2008, as cited in [ACP 16, 13725](https://acp.copernicus.org/articles/16/13725/2016/acp-16-13725-2016.pdf); Monahan & O'Muircheartaigh 1980 has 3.84e-6 U^3.41 |
+| Spacing of foam streaks | 1 to 300 m; about 20 m on a shallow shelf, some ten times the depth | [Langmuir circulation](https://en.wikipedia.org/wiki/Langmuir_circulation), Marmorino et al. 2005; 22 m here |
+| Run-up on a flat beach | 0.043 √(H₀ L₀) where the Iribarren number is under 0.3 | Stockdon et al. 2006 as given by [Coastal Wiki](https://coastalwiki.org/wiki/Wave_run-up); the paper itself not read |
+| Surf zone on the Dutch coast | 300 to 600 m with two or three bars | TU Delft repository. The generator's bed is shallow enough that its whole shelf breaks |
+| Spray at a wall | a jet up to about three times the incoming wave's height | Jervis & Peregrine 1996; Peregrine 2003 |
+
+A coast's sea, over a short fetch and shallow water, is shorter and more crossed than the open sea's: short periods
+and a wide spread of directions. The Beaufort wave heights are the open ocean's and are not used; heights are
+`waves.rs`'s.
+
+**By eye:** the waves' tile (80 m and longer with the wind, waves of about 7 to 30 m), the foam's tile and how it is
+drawn out down the wind, the storm's look growing from 8 to 14 m/s, the size, life and shape of a white horse, the
+wanderings of a streak and its growth from 13.9 to 24.5 m/s, the breadth of a storm's foam, the haze of a gale, the
+band at a steep shore's foot, the spray's cloud.
+
+### Decisions that look wrong and are right
+
+- **The waves and the foam are pictures, not noise.** A first version added 5 to 7 ms a frame in small noises, a
+  milliseconds' worth in each part. A tiling picture read with a level of its own (`textureSampleLevel`: most reads are
+  inside an `if`) costs a small part of that and does not glitter far away.
+- **The foam's picture holds the order in which foam leaves**, spread evenly over 0 to 1, so an amount of 0.3 covers
+  0.3 of the sea: the measured shares hold, and one picture is breaker, surf, horse's tail and streak. Its walls are
+  three sizes of scattered cells with a quarter left out, pushed about by noise: one size of cell was a honeycomb.
+- **It is read twice as fine as the screen needs** (and fades to the plain amount only where half a metre is under a
+  pixel): at its true level the strands average into a flat grey.
+- **In a storm every lace is the storm's** (`foam_net`), the surf lines' and the shore's too; under 8 m/s it is the
+  breeze's as before.
+- **The waves are a tone, not a height**, two copies of the wave picture running over each other at their own speeds
+  and ways, lit mostly on their own slopes: the drawing's one light would show only the waves that lie across it, and
+  four straight trains drawn one by one made long bars.
+- **White horses are cells of two lattices, each staying in its cell**, so a pixel asks two cells. How often a cell
+  throws one is worked out from the measured share of the sea (area times lifetime).
+- **The storm is a look (`looks.rs`, `LOOK_STORM`).** A chunk with water is drawn with it only while the wind is over
+  about 5 m/s, so a breeze pays nothing for the storm's code. It is the only look the wind asks for and no vertex, and
+  every mix of looks has a version with it: with two of them the chunks of a marsh or a pasture by the water fell back
+  to the whole shader in a storm.
+- **Spray needs a step of a steep shore** (`steep_shore::spray_sites` reads `near_map`): deep water beside dry land
+  alone put spray off a river's cut bank.
+- **Shelter is the shelter the shader already had**, with the fetch and the depth: creeks, harbours and ponds keep
+  their calm water.
+
+### Measured and looked at
+
+At 2560x1720, the least of eight alternating runs of 60 frames (other work on the machine swung single runs by
+10 ms), against `look-all` with the same scenes:
+
+| Scene | `look-all` | With the storm |
+|---|---|---|
+| `sea-faked-dutch-beach-4ms` | 6.5 ms | 6.5 ms |
+| `sea-bay-tiles-4ms` | 14.6 ms | 14.7 ms |
+| `storm-beach-faked` (20 m/s) | 8.6 ms | 10.1 ms |
+| `storm-slate-headland-tiles` | 11.2 ms | 12.9 ms |
+| `storm-estuary-tiles` | 12.8 ms | 14.4 ms |
+
+A storm costs 1.5 to 1.7 ms (aim 1.5); each part of the sea about 0.2 ms of it.
+
+### Known gaps
+
+- The streaks are so faint that from most views they are hardly seen as bands.
+- The surf's rows of broken waves on a flat beach are less to be told apart than its foam.
+- 24 m/s differs from 17 by more foam, paler air and longer waves, not by the waves' height, which is drawn as a tone.
+- The run-up stops at high water: the sand above is the land's part of the shader.
+- Spray is small, and a cliff behind a dry or very shallow rock apron has none. It is not sorted against trees.
+- The storm's look follows the wind alone; a swell left from a storm raises the sea without it.
 
 ## Debug views of the water: what the shader is given (2026-12-10)
 

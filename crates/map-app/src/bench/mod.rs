@@ -305,6 +305,55 @@ mod tests {
             assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
         }
 
+        /// **The drawing's flat water shows nowhere on a slate coast**, over many seeds: where the field has no water
+        /// (a stream's mouth on the sand beside the rock at its foot) it is wet sand or rock. Told by the drawing's
+        /// own blue, which nothing the shaders paint has.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn no_flat_drawn_water_on_a_slate_coast() {
+            use atrium_tiles::{Coast, Start, TileMap};
+
+            let Some(mut show) = headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            let base = scenario::load_all(&scenarios_directory()).unwrap()[0].clone();
+            let start = Start::new(20, 16).unwrap().with_coast(Coast::Cornish);
+            let mut failures = Vec::new();
+            for seed in 1..=12 {
+                let mut scenario = base.clone();
+                scenario.name = format!("cornish-{seed}");
+                scenario.scene = scenario::Scene::Tiles {
+                    map: TileMap::started(&start, seed).to_string(),
+                    seed,
+                };
+                scenario.camera = scenario::Camera {
+                    east: 300.0,
+                    north: -240.0,
+                    metres_across: 650.0,
+                    tilt_degrees: 40.0,
+                    turn_degrees: 0.0,
+                };
+                show.load(&scenario).unwrap();
+                let picture = show.picture(0.0, scenario.wind).unwrap();
+                let flat = picture
+                    .pixels
+                    .chunks_exact(4)
+                    .filter(|pixel| {
+                        (122..=129).contains(&pixel[0])
+                            && (160..=168).contains(&pixel[1])
+                            && (161..=170).contains(&pixel[2])
+                    })
+                    .count();
+                if flat > MOST_FLAT {
+                    failures.push(format!("seed {seed}: {flat} pixels"));
+                }
+            }
+            assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
+        }
+
+        /// How many pixels of the drawing's water colour a picture may hold by chance.
+        const MOST_FLAT: usize = 12;
+
         /// **Nothing of the drawing shows on a bare face of rock**: no contour, contour number, hex edge or path, on
         /// every map with a cliff and from near and far. The scene is drawn twice, once with its chunks' pictures as
         /// they are and once with every pixel of them magenta, and where the rock's debug view shows the face proper

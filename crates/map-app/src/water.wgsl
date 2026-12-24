@@ -43,6 +43,8 @@ struct WaterWorld {
     wind: vec4<f32>,
     // the sea's wave height and period, its wavelength over the floor, the fetch it was raised over
     sea: vec4<f32>,
+    // how much of a storm the wind makes of the sea (`storm::words`): x from 0 to 1
+    storm: vec4<f32>,
     // at the depths of the table (evenly spaced in the square root of the depth, the shore first):
     // the time a wave takes to the shore, its wavelength, its shoaling coefficient
     travel: array<vec4<f32>, 17>,
@@ -60,16 +62,24 @@ struct WaterWorld {
     // current square to the shore was solved at and the one its bar's crest dries at; the four the current
     // along the shore was
     tides: array<vec4<f32>, 2>,
+    // in x, 1 where the map has ground of slate (`water_shader::WORLD_VECS`)
+    coast: vec4<f32>,
     // the look: a vec4 for each key of `water.look`, in the file's order
     look: array<vec4<f32>, LOOK_VECS>,
 }
 @group(1) @binding(1) var<uniform> world: WaterWorld;
+// Whether the map has ground of slate (`WaterWorld::coast`), for where `world` is a point's name.
+fn map_has_slate() -> bool {
+    return world.coast.x > 0.5;
+}
 // How much of the open sea's wave height reaches each place of the map under this wind (`shelter.rs`): one small
 // grid over the whole map, all of it in the open and none behind land.
 @group(1) @binding(2) var shelter_map: texture_2d<f32>;
 @group(1) @binding(3) var shelter_sampler: sampler;
 
 const TAU: f32 = 6.28318530718;
+// the spray that hangs over a gale's sea
+const HAZE_COLOUR: vec3<f32> = vec3<f32>(0.72, 0.76, 0.76);
 
 // The numbers that are choices of the eye are not constants here: they are the look (`water.look`, `look.rs`), a
 // uniform read through `look_<key>()`, whose functions are written in front of this file. What stays a constant
@@ -541,6 +551,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         drawn = select(CROP_GROUND, STUBBLE_GROUND, harvested)
             * crop_streaks(fragment.world, long, footprint, harvested)
             * crop_rows(fragment.world, long, footprint);
+        if (!harvested) {
+            drawn *= wheat_light(fragment.world, footprint);
+        }
     }
     // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
     var pasture = vec3<f32>(1.0);
@@ -609,6 +622,13 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     if (has(LOOK_MEADOW) && i32(fragment.rock) == MEADOW_MARK) {
         mossy = meadow_ground(mossy, colour, fragment, footprint);
+    }
+    // the wind's gusts over what grass there is (not a path's earth, which is redder than green)
+    let meadow_marked = i32(fragment.rock) == MEADOW_MARK || i32(fragment.rock) == DIKE_MARK;
+    let grassy = max(max(in_pasture, in_damp), select(0.0, fragment.cliff.z, meadow_marked))
+        * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
+    if (grassy > 0.0) {
+        mossy *= mix(vec3<f32>(1.0), grass_light(fragment.world), min(grassy, 1.0));
     }
     // a heath's ground, over the drawing's flat fill, its tile lines and its contours
     if (has(LOOK_HEATH) && i32(fragment.rock) == HEATH_MARK) {
@@ -1463,6 +1483,24 @@ fn laced(place: vec3<f32>, salt: u32, metres: f32, footprint: f32) -> f32 {
 const LACE_MEAN: f32 = 0.4;
 
 fn foam_net(place: vec2<f32>, salt: u32, footprint: f32) -> f32 {
+    // in a storm all foam is the storm's: the same field as its white horses and streaks (`storm.wgsl`)
+    let storm = storm_strength();
+    if (storm >= 1.0) {
+        return storm_lace(place, salt, footprint);
+    }
+    if (storm > 0.0) {
+        return mix(breeze_lace(place, salt, footprint), storm_lace(place, salt, footprint), storm);
+    }
+    return breeze_lace(place, salt, footprint);
+}
+
+// The storm's lace, in the measure of the breeze's: about `LACE_MEAN` on the average.
+fn storm_lace(place: vec2<f32>, salt: u32, footprint: f32) -> f32 {
+    let apart = vec2<f32>(f32(salt % 97u) * 13.7, f32(salt % 89u) * 7.9);
+    return 3.0 * LACE_MEAN * foam_cover(down_wind(place) + apart, 0.45, footprint);
+}
+
+fn breeze_lace(place: vec2<f32>, salt: u32, footprint: f32) -> f32 {
     let size = look_foam_lace_size();
     let seen = detail_seen(size, footprint);
     if (seen <= 0.0) {
@@ -1505,7 +1543,9 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let fray = ragged * SURF_FRAY * detail_seen(SURF_FRAY_ACROSS, footprint);
     let frayed = phase + fray / wave_length;
     let behind = fract(frayed) * wave_length;
-    let reach = look_foam_gone_by() * wave_length;
+    // a storm's bores are broad and their foam lasts to the next
+    let broader = 1.0 + 1.5 * storm_strength();
+    let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
     let ahead = wave_length - behind;
     if (behind > reach && ahead > footprint) {
@@ -1513,7 +1553,7 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     }
     let along = point / look_foam_break_size() + vec2<f32>(f32(crest_number % 61u) * 7.3, 0.0);
     let strength = mix(look_foam_broken_share(), 1.0, smoothstep(0.3, 0.62, pasture_noise(along, 1784u)));
-    let body = max(look_foam_full_by() * wave_length * strength, 0.5 * footprint);
+    let body = max(look_foam_full_by() * broader * wave_length * strength, 0.5 * footprint);
     let net = foam_net(point + vec2<f32>(f32(crest_number % 53u) * 3.1, 0.0), 1785u, footprint);
     // its back edge torn as the lace is, and holes in it: lacy, not a band of paint
     let torn = behind + (LACE_MEAN - net) * 0.9 * body;
@@ -1639,7 +1679,7 @@ fn swell(
         // one wavelength for the plane wave whatever the depth under it (a phase made as x over a length that
         // changes with x would crowd the crests into swirls where the bed is uneven); the wave's height is the depth's
         let floor_length = wavelength_at(TABLE_DEPTH);
-        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point);
+        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point) + storm_bend(point, time, footprint);
         let relative = heights_at(far_phase, point);
         let floor_raised = raised_by_current(depth, -dot(flow, toward));
         let floor_height = height_deep * shoaling_at(depth) * floor_raised * relative.y;
@@ -1656,11 +1696,11 @@ fn swell(
         }
         let floor_broken = smoothstep(0.8, 1.2, height_deep * shoaling_at(depth) * floor_raised * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         if (floor_broken > 0.0) {
-            foam = far * floor_broken * crest_foam(point, far_phase, floor_length, footprint);
+            foam = far * floor_broken * storm_broken(point, i32(floor(far_phase)), footprint) * crest_foam(point, far_phase, floor_length, footprint);
         }
     }
     if (near > 0.0) {
-        let phase = wobbled(surf_phase(depth, time), point);
+        let phase = wobbled(surf_phase(depth, time), point) + storm_bend(point, time, footprint);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
         let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
@@ -1672,7 +1712,7 @@ fn swell(
         tone = tone + near * look_near_tone() * saturate(held / look_full_tone_height()) * (smoothstep(0.45, 0.9, crest) - 0.35);
         let broken = smoothstep(0.8, 1.2, grown * relative.x / (BREAKER_INDEX * max(depth, 0.02)));
         let wave_length = wavelength_at(depth);
-        foam = max(foam, near * broken * crest_foam(point, phase, wave_length, footprint));
+        foam = max(foam, near * broken * storm_broken(point, i32(floor(phase)), footprint) * crest_foam(point, phase, wave_length, footprint));
         // the last metres, where the last wave runs up the beach, as high as the wave is
         let swash = (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
         // a thin lip where the water ends on the sand, ragged, and the lace of the waves before behind it
@@ -1681,6 +1721,12 @@ fn swell(
             let lip = 1.0 - smoothstep(0.02, 0.05, raw_depth + fray);
             let wash = foam_net(point, 1787u + bitcast<u32>(i32(floor(phase))) % 5u, footprint);
             foam = max(foam, near * swash * max(0.9 * lip, 0.55 * wash));
+        }
+        // a storm: what the bores leave between them, and the run-up of the last
+        if (storm_strength() > 0.0) {
+            let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
+            let run_up = storm_run_up(point, time, raw_depth, steepness, height_deep, footprint);
+            foam = max(foam, near * storm_strength() * max(surf, run_up));
         }
     }
     return vec2<f32>(tone, foam);
@@ -2063,6 +2109,30 @@ fn shore_white_water(point: vec2<f32>, found: ShoreFound, height_deep: f32, time
     return vec2<f32>(foam, found.share * response.reflection * share);
 }
 
+// The broken white water among the rocks off a slate shore, by eye from the sketches (`docs/sketches/cornwall-*-wide.png`):
+// patches this far across, out to this far from the shore's line, over water no deeper than this, drifting this
+// many metres a second.
+const ROCK_SURF_PATCH: f32 = 4.0;
+const ROCK_SURF_REACH: f32 = 11.0;
+const ROCK_SURF_DEPTH: f32 = 2.5;
+const ROCK_SURF_DRIFT: f32 = 0.4;
+
+// How much foam the patches put on water `depth` metres deep, `found` the steep shore near it: none far from one,
+// in deep water or with no sea coming in.
+fn rock_surf(point: vec2<f32>, found: ShoreFound, depth: f32, height_deep: f32, time: f32, footprint: f32) -> f32 {
+    if (found.share <= 0.0 || found.across < 0.0 || depth >= ROCK_SURF_DEPTH) {
+        return 0.0;
+    }
+    let near = 1.0 - smoothstep(0.3 * ROCK_SURF_REACH, ROCK_SURF_REACH, found.across);
+    let shallow = 1.0 - smoothstep(0.4 * ROCK_SURF_DEPTH, ROCK_SURF_DEPTH, depth);
+    let sea = smoothstep(0.03, 0.3, height_deep * face_share(found));
+    let drifted = point - world.wind.yz * ROCK_SURF_DRIFT * time;
+    let patched = smoothstep(0.42, 0.62, value_noise3(vec3<f32>(drifted / ROCK_SURF_PATCH, 0.1 * time), 2711u));
+    let lace = foam_net(point, 2713u, footprint);
+    let seen = detail_seen(ROCK_SURF_PATCH, footprint);
+    return found.share * near * shallow * sea * mix(0.25, patched * (0.35 + 0.65 * lace), seen);
+}
+
 // How steep the bed is at a point, from the field: its slope over a few metres, whichever way it goes. It says
 // whether the sea there is a beach, a bank or a floor (`near_share`); the debug view `slope` shows it.
 fn bed_steepness(uv_data: vec2<f32>) -> f32 {
@@ -2173,7 +2243,14 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
-    colour = colour * (1.0 + salt_water * sea_chop(point, toward, time, footprint));
+    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * storm_strength()) * sea_chop(point, toward, time, footprint));
+    // a storm's sea is duller and greyer: the bubbles and spindrift in it
+    if (storm_strength() > 0.0) {
+        let exposed = storm_strength() * salt_water * reached(point);
+        colour = mix(colour, look_storm_colour(), exposed * look_storm_amount());
+        // the air over a gale's sea is full of drops: paler the harder it blows
+        colour = mix(colour, HAZE_COLOUR, exposed * world.storm.z * look_storm_haze());
+    }
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
     colour = mix(colour, look_still_colour(), (1.0 - fresh) * measured * (1.0 - salty));
     // and its skin is never quite still: long low swells of light across the wind
@@ -2187,17 +2264,54 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, shallows, (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
+    // how far the water goes towards the wind before a bank, for the ripples and the white horses
+    var fetch = 0.0;
+    if (world.wind.x > ONSET) {
+        fetch = clamp(fetch_upwind(uv_data, -toward) - FIELD_MARGIN, 0.0, RIPPLE_REACH);
+    }
     var foam = 0.0;
+    var horses = 0.0;
+    var streaked = 0.0;
     // the white water at a steep shore, over the water and up the face the tide has uncovered
     var shore_foam = 0.0;
     if (swell_share > 0.01) {
         let slope = depth_slope(uv_data);
         let shore = shore_found(uv_data, raw_depth, fall);
         let white = shore_white_water(point, shore, world.sea.x * reached(point), time, footprint);
-        shore_foam = swell_share * white.x;
+        // and over a slate coast's shallows broken patches between the rocks
+        var patches = 0.0;
+        if (has(LOOK_SLATE) && map_has_slate()) {
+            patches = rock_surf(point, shore, raw_depth, world.sea.x * reached(point), time, footprint);
+        }
+        // and in a storm a seething band at the foot of any steep shore
+        if (storm_strength() > 0.0) {
+            patches = max(patches, storm_strength() * storm_foot(point, shore, time, footprint));
+        }
+        shore_foam = swell_share * max(white.x, patches);
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
         colour = colour * (1.0 + swell_share * moving.x);
-        foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), white.x);
+        if (storm_strength() > 0.0) {
+            let storm = swell_share * storm_strength() * reached(point) * smoothstep(0.15, 1.2, raw_depth);
+            if (storm > 0.0) {
+                colour = colour * (1.0 + storm * storm_sea(point, time, footprint));
+            }
+        }
+        foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
+        // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
+        // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
+        if (has(LOOK_STORM) && world.storm.z > 0.0) {
+            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
+            if (open > 0.0) {
+                streaked = swell_share * open * foam_streaks(point, time, footprint);
+            }
+        }
+        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM) {
+            let shelter = reached(point);
+            let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
+            if (open > 0.0) {
+                horses = swell_share * open * white_horses(point, time, footprint);
+            }
+        }
     }
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
@@ -2207,7 +2321,6 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // ripples from the wind over the fetch this water has upwind; below the wind that raises
     // them the water is glassy and nothing is looked up
     if (world.wind.x > ONSET) {
-        let fetch = clamp(fetch_upwind(uv_data, -toward) - FIELD_MARGIN, 0.0, RIPPLE_REACH);
         let ripples = ripples_at(fetch);
         let wave_length = ripples.y;
         if (ripples.w > 0.002) {
@@ -2234,7 +2347,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             look_river_mark_cell(), look_river_mark_length() + look_river_mark_length_growth() * river, look_river_mark_width(), look_river_mark_density() * river, look_river_mark_life(), 37u, false, footprint,
         );
     }
-    colour = mix(colour, look_mark_colour(), saturate(light));
+    // a storm's sea has no ripples' glints: its short waves are `storm_sea`
+    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - storm_strength() * salt_water * reached(point)));
     // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line
@@ -2244,7 +2358,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
-    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam) * running_out);
+    let white_water = max(max(foam, horses), look_streak_strength() * streaked);
+    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(white_water) * running_out);
     // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
     // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
     // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
@@ -2585,18 +2700,113 @@ fn rock_joints(world: vec2<f32>, height: f32, gradient: vec2<f32>, beds: RockBed
     return vec4<f32>(turn * seen, tone * seen, 0.0, gully * seen);
 }
 
-// Slate's slabs: beds about this thick in metres along its dip, broken by joints about this far apart, each slab its own
-// tone, a dark crevice along most of its edges and orange lichen on the tops of some (the sketches of the Cornish coast,
-// by eye: the rock reads as tilted slabs 1 to 3 m across with dark cracks between them, no two alike).
-const SLAB_THICK: f32 = 1.7;
+// Slate's stone: slabs as tilted planes, each many-sided and its own tone, pale along its top and darker on the side
+// under it, a few deep gaps between slabs and thin straight cracks that break them into blocks. The form is told by
+// light, not by lines (the sketches of the Cornish coast and photographs, `docs/coast-look-references.md` section 7;
+// sizes and tones by eye).
 const CRAG_BROKEN: f32 = 2.2;
-const SLAB_LONG: f32 = 5.0;
-const SLAB_CRACK: f32 = 0.2;
-const SLAB_TONE: f32 = 0.22;
-const SLAB_LIP: f32 = 0.14;
-// how much darker a slab is at its foot than at its top, where the next one lies over it
-const SLAB_ROUND: f32 = 0.2;
-const SLAB_LICHEN_SHARE: f32 = 0.6;
+// The frame of the beds, unit vectors (east, north, up): along the strike (215 degrees from east, `kinds/slate.rs`),
+// square to the beds, and down the dip of 55 degrees (`rock::SLATE`).
+const BED_STRIKE: vec3<f32> = vec3<f32>(-0.819, -0.574, 0.0);
+const BED_NORMAL: vec3<f32> = vec3<f32>(0.470, -0.671, 0.574);
+const BED_DIP: vec3<f32> = vec3<f32>(0.329, -0.470, -0.820);
+
+// How much the slabs' and the blocks' own tones differ.
+const SLATE_SLAB_TONE: f32 = 0.15;
+const SLATE_BLOCK_TONE: f32 = 0.06;
+// How much a block's face slopes from its lit side to its shaded one, and how much its two edges do.
+const SLATE_FACET: f32 = 0.26;
+const SLATE_RIM: f32 = 0.32;
+// How dark the cracks round the blocks are, and the deep gaps between some slabs: their share, their half width in
+// metres at most and how dark.
+const SLATE_CRACK: f32 = 0.66;
+const SLATE_GAP_SHARE: f32 = 0.5;
+const SLATE_GAP_WIDTH: f32 = 0.5;
+const SLATE_GAP_DARK: f32 = 0.48;
+const SLATE_GRAIN: f32 = 0.05;
+// The share of the blocks with ochre lichen on their upper edges.
+const SLATE_LICHEN_SHARE: f32 = 0.7;
+
+// A slab's and a block's size in metres along the strike, across the beds and down the dip.
+const SLATE_SLAB: vec3<f32> = vec3<f32>(11.0, 3.6, 24.0);
+const SLATE_BLOCK: vec3<f32> = vec3<f32>(3.6, 2.0, 8.0);
+
+struct SlateCell {
+    // the point from the cell's middle, in metres (east, north, up)
+    from_middle: vec3<f32>,
+    // the metres to its nearest edge and which way that edge lies, a unit vector
+    edge: f32,
+    outward: vec3<f32>,
+    // its own numbers, and numbers of that edge, the same from both sides of it
+    own: vec4<f32>,
+    pair: vec4<f32>,
+}
+
+// Three numbers in 0 to 1 of a cell, in one round (pcg3d, Jarzynski and Olano 2020): a lattice asks them of sixteen
+// cells a pixel.
+fn slate_hash(cell: vec3<i32>, salt: u32) -> vec3<f32> {
+    var v = bitcast<vec3<u32>>(cell) * 1664525u + vec3<u32>(salt, 1013904223u, salt * 747796405u + 2891336453u);
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v = v ^ (v >> vec3<u32>(16u));
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    return vec3<f32>(v >> vec3<u32>(8u)) / 16777216.0;
+}
+
+// The cell of `world` in a lattice of cells `size` metres in the frame of the beds, each with its middle moved
+// within its place: many-sided, with straight edges.
+fn slate_cell(world: vec3<f32>, size: vec3<f32>, spread: f32, salt: u32) -> SlateCell {
+    let at = vec3<f32>(dot(world, BED_STRIKE), dot(world, BED_NORMAL), dot(world, BED_DIP)) / size;
+    let first = vec3<i32>(floor(at - 0.5));
+    var nearest = 1.0e9;
+    var next = 1.0e9;
+    var middle = vec3<f32>(0.0);
+    var other = vec3<f32>(0.0);
+    var cell = vec3<i32>(0);
+    var neighbour = vec3<i32>(0);
+    for (var corner = 0; corner < 8; corner = corner + 1) {
+        let here = first + vec3<i32>(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
+        let centre = vec3<f32>(here) + 0.5 + spread * (slate_hash(here, salt) - 0.5);
+        let scaled = dot(at - centre, at - centre);
+        if (scaled < nearest) {
+            next = nearest;
+            other = middle;
+            neighbour = cell;
+            nearest = scaled;
+            middle = centre;
+            cell = here;
+        } else if (scaled < next) {
+            next = scaled;
+            other = centre;
+            neighbour = here;
+        }
+    }
+    let towards = normalize(other - middle);
+    // the edge is the plane half way between the two middles; in metres it is as far as that plane is in the world
+    let across = towards / size;
+    let edge = dot(0.5 * (middle + other) - at, towards) / length(across);
+    let world_outward = BED_STRIKE * across.x + BED_NORMAL * across.y + BED_DIP * across.z;
+    let apart = (at - middle) * size;
+    let low = min(cell, neighbour);
+    let high = max(cell, neighbour);
+    return SlateCell(
+        BED_STRIKE * apart.x + BED_NORMAL * apart.y + BED_DIP * apart.z,
+        edge,
+        normalize(world_outward),
+        hash4(vec2<i32>(cell.x, cell.y * 7919 + cell.z), salt + 1u),
+        hash4(vec2<i32>(low.x * 31 + high.x, (low.y * 7919 + low.z) * 31 + high.y * 7919 + high.z), salt + 2u),
+    );
+}
+
+// How much of a pixel a line of half width `width` metres covers, `edge` metres away.
+fn slate_line(width: f32, edge: f32, footprint: f32) -> f32 {
+    let pixel = max(footprint, 0.02);
+    return clamp((width - edge) / pixel + 0.5, 0.0, 1.0) * min(1.0, 2.0 * width / pixel);
+}
+
 const SLATE_LICHEN: vec3<f32> = vec3<f32>(0.60, 0.46, 0.17);
 const SLATE_ROCK: i32 = 2;
 const SLATE_FILL: vec3<f32> = vec3<f32>(0.443, 0.427, 0.282);
@@ -2607,48 +2817,72 @@ const DRAWN_SHADE_MOST: f32 = 0.3;
 const DRAWN_SHADE_FULL: f32 = 0.5;
 const DRAWN_SHADE_FROM: f32 = 0.02;
 
-// In x what the rock's colour at `world` is multiplied by for its slabs, in y how much of it is orange lichen.
-fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec2<f32> {
-    let seen = detail_seen(SLAB_THICK, footprint);
+// In x what the rock's colour at `world` is multiplied by for its stone, in y how much of it is ochre lichen, in z how
+// much is grass in a pocket on a block's top.
+fn slate_slabs(world: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let seen = detail_seen(SLATE_SLAB.y, footprint);
     if (seen <= 0.0) {
-        return vec2<f32>(1.0, 0.0);
+        return vec3<f32>(1.0, 0.0, 0.0);
     }
-    // across the beds (dipping 55 degrees to the west, `rock::SLATE`) and along them, both bent so no edge is ruled
-    let bend = value_noise3(world / 3.3, 2601u) - 0.5;
-    let beds = dot(world, vec3<f32>(0.82, 0.0, 0.57)) + 1.4 * bend;
-    let along = dot(world, vec3<f32>(-0.30, 0.93, 0.21)) - 2.2 * bend;
-    // layers of uneven thickness: the edges of a lattice moved by up to a third of it
-    let at = beds / SLAB_THICK;
-    var layer = floor(at);
-    let lower = layer + 0.66 * (hash4(vec2<i32>(i32(layer), 7), 2603u).x - 0.5);
-    let upper = layer + 1.0 + 0.66 * (hash4(vec2<i32>(i32(layer) + 1, 7), 2603u).x - 0.5);
-    if (at < lower) {
-        layer = layer - 1.0;
-    } else if (at >= upper) {
-        layer = layer + 1.0;
-    }
-    let start = layer + 0.66 * (hash4(vec2<i32>(i32(layer), 7), 2603u).x - 0.5);
-    let end = layer + 1.0 + 0.66 * (hash4(vec2<i32>(i32(layer) + 1, 7), 2603u).x - 0.5);
-    let shift = hash4(vec2<i32>(i32(layer), 11), 2603u).y * SLAB_LONG;
-    let slab = floor((along + shift) / SLAB_LONG);
-    let random = hash4(vec2<i32>(i32(layer), i32(slab)), 2604u);
-    let in_layer = (at - start) * SLAB_THICK;
-    let thick = (end - start) * SLAB_THICK;
-    let in_slab = fract((along + shift) / SLAB_LONG) * SLAB_LONG;
-    let edge = min(min(in_layer, thick - in_layer), min(in_slab, SLAB_LONG - in_slab) * 1.6);
-    // a crevice opens along most of an edge and closes elsewhere
-    let open = smoothstep(0.3, 0.5, value_noise3(world / 1.6, 2607u));
-    let crack = clamp((SLAB_CRACK * open - edge) / max(footprint, 0.03) + 0.5, 0.0, 1.0) * open;
-    let lip = smoothstep(thick - 0.6, thick - 0.15, in_layer) * (1.0 - crack);
-    let round = (in_layer / thick - 0.6) * SLAB_ROUND;
-    let tone = 0.95 + (random.x - 0.5) * 2.0 * SLAB_TONE + lip * SLAB_LIP + round - crack * 0.45;
+    let slab = slate_cell(world, SLATE_SLAB, 0.75, 2601u);
+    // (a slab's own tone goes sooner than its edges: on a wall seen nearly edge on, one squeezed slab stood as a post)
+    var tone = 1.0 + (slab.own.x - 0.5) * 2.0 * SLATE_SLAB_TONE * detail_seen(SLATE_SLAB.y, 2.0 * footprint);
     var lichen = 0.0;
-    let lichen_seen = detail_seen(0.55, footprint);
-    if (lichen_seen > 0.0 && random.y < SLAB_LICHEN_SHARE && in_layer > 0.4 * thick) {
-        lichen = smoothstep(0.5, 0.68, value_noise3(world / 0.55, 2605u)) * smoothstep(0.4, 0.95, in_layer / thick)
-            * (1.0 - crack) * lichen_seen;
+    var grass = 0.0;
+    let block_seen = detail_seen(SLATE_BLOCK.y, footprint);
+    if (block_seen > 0.0) {
+        let block = slate_cell(world, SLATE_BLOCK, 0.6, 2611u);
+        // a block is a solid: its face slopes its own way, lit towards the sun, and its edges are lit above and
+        // shaded below
+        let slope = normalize(DRAWN_LIGHT + 1.4 * (block.own.yzw - 0.5));
+        let across = clamp(dot(block.from_middle, slope) / 1.4, -1.0, 1.0);
+        let edge = 1.0 - smoothstep(0.08, 0.3 + 0.25 * block.own.y, block.edge);
+        let turned = clamp(1.6 * dot(block.outward, DRAWN_LIGHT), -1.0, 1.0);
+        tone += block_seen * ((block.own.x - 0.5) * 2.0 * SLATE_BLOCK_TONE + across * SLATE_FACET * 0.5
+            + edge * turned * SLATE_RIM * select(1.0, 0.6, turned > 0.0));
+        let crack = slate_line(0.04 + 0.09 * block.pair.y * block.pair.y, block.edge, footprint);
+        // strong where slabs meet, faint or nearly gone in the middle of a face
+        let busy = 1.0 - smoothstep(0.2, 1.6, slab.edge);
+        let strength = mix(0.2 + 1.2 * block.pair.x * block.pair.x, 0.7 + 0.6 * block.pair.x, busy);
+        // and a finer crack aslant into some blocks, from an edge, thinning to nothing
+        var split = 0.0;
+        if (block.own.y > 0.45) {
+            let way = normalize(cross(vec3<f32>(block.own.z - 0.5, block.own.w - 0.5, 0.7), BED_NORMAL) + 0.001);
+            let off = abs(dot(block.from_middle, way) - (block.own.x - 0.5) * 1.2);
+            split = slate_line(0.035 * (1.0 - smoothstep(0.1, 1.1, block.edge)), off, footprint);
+        }
+        tone *= 1.0 - max(crack * strength, split) * SLATE_CRACK * block_seen;
+        // ochre lichen along upper edges, and grass where a block's top holds soil
+        let upper = (1.0 - smoothstep(0.1, 0.7, block.edge)) * max(block.outward.z, 0.0);
+        let lichen_seen = detail_seen(0.55, footprint);
+        if (lichen_seen > 0.0 && upper > 0.05 && block.own.z < SLATE_LICHEN_SHARE) {
+            let speckle = smoothstep(0.35, 0.75, value_noise3(world / 0.22, 2607u));
+            lichen = smoothstep(0.5, 0.68, value_noise3(world / 0.9, 2605u)) * min(2.0 * upper, 1.0) * lichen_seen
+                * (0.35 + 0.65 * speckle);
+        }
+        // grass lies along the upper edges, further down than lichen
+        let ledge = (1.0 - smoothstep(0.2, 1.3, block.edge)) * max(block.outward.z, 0.0);
+        if (lichen_seen > 0.0 && ledge > 0.05) {
+            grass = smoothstep(0.5, 0.62, value_noise3(world / 2.4, 2606u)) * min(2.0 * ledge, 1.0) * lichen_seen;
+        }
     }
-    return vec2<f32>(mix(1.0, tone, seen), lichen * 0.8 * seen);
+    // the few deep gaps, between slabs only, opening and closing along an edge
+    if (slab.pair.x < SLATE_GAP_SHARE) {
+        // (a wave along the edge, its length and place the edge's own)
+        let along_edge = dot(world, vec3<f32>(0.62, 0.47, 0.63)) / (9.0 + 12.0 * slab.pair.y) + slab.pair.w;
+        let open = smoothstep(0.05, 0.9, abs(fract(along_edge) - 0.5) * 2.0);
+        let gap = slate_line(SLATE_GAP_WIDTH * open * (0.4 + 0.6 * slab.pair.z), slab.edge, footprint);
+        tone = mix(tone, SLATE_GAP_DARK, gap);
+        lichen *= 1.0 - gap;
+    }
+    // fine grain, quiet beside the cracks
+    let grain_seen = detail_seen(0.25, footprint);
+    if (grain_seen > 0.0) {
+        let grit = vec3<i32>(floor(vec3<f32>(dot(world, BED_STRIKE), dot(world, BED_NORMAL), dot(world, BED_DIP) * 0.35)
+            / 0.14));
+        tone += (slate_hash(grit, 2626u).x - 0.5) * 2.0 * SLATE_GRAIN * grain_seen;
+    }
+    return vec3<f32>(mix(1.0, tone, seen), lichen * 0.85 * seen, grass * seen);
 }
 
 // How big a patch of the splash zone's high band is, in metres: the orange lichen's patches on the ledges of a slate
@@ -2827,7 +3061,10 @@ fn rock_over_the_sea(fragment: GroundFragment, slope_pixel: f32, footprint: f32,
     if (rock <= 0 || rock > ROCK_COUNT) {
         return 0.0;
     }
-    let bare = rock_bare(length(fragment.cliff.xy), ROCKS[rock - 1].brow.x, fragment.world, slope_pixel, footprint);
+    var bare = rock_bare(length(fragment.cliff.xy), ROCKS[rock - 1].brow.x, fragment.world, slope_pixel, footprint);
+    if (i32(fragment.rock) >> 2u == FOOT_ROCK_STEPS) {
+        bare = 1.0;
+    }
     return bare * smoothstep(level + ROCK_WET_TO, level + ROCK_WET_TO + 0.2, fragment.elevation);
 }
 
@@ -2839,6 +3076,13 @@ fn rock_soil_until(beds: RockBeds, face_height: f32) -> f32 {
     return mix(beds.brow.x, beds.brow.y, share);
 }
 
+// Grass on a slate wall: the turf's colour in tufts, paler at their tips, warmer and lighter than the ground's,
+// which the drawing shades for its slope.
+fn slate_tufts(turf: vec3<f32>, world: vec2<f32>, height: f32, footprint: f32) -> vec3<f32> {
+    let tuft = value_noise3(vec3<f32>(world / 0.35, height / 1.1), 2627u) - 0.5;
+    return turf * vec3<f32>(1.2, 1.18, 1.0) * (1.0 + 0.7 * tuft * detail_seen(0.6, footprint));
+}
+
 // How much steeper than the rock's bare slope the turf of chalk still holds at its brow, from 0 to `CHALK_HANG`, in
 // tongues this many metres across: the chalk sketches' turf hangs over the edge in clumps and the soil shows between
 // them (by eye). Where a tongue is too small to see, none, and on a low scar (the ledges' risers of 5 to 8 m) hardly any,
@@ -2846,6 +3090,8 @@ fn rock_soil_until(beds: RockBeds, face_height: f32) -> f32 {
 const CHALK_HANG: f32 = 1.1;
 const CHALK_HANG_ACROSS: f32 = 2.2;
 const CHALK_HANG_FROM: f32 = 8.0;
+// how many times further slate's turf hangs, by eye from its sketches
+const SLATE_HANG: f32 = 1.4;
 
 fn chalk_overhang(world: vec2<f32>, face_height: f32, footprint: f32) -> f32 {
     let tongue = smoothstep(0.4, 0.7, pasture_patches(world, CHALK_HANG_ACROSS, 1861u));
@@ -2862,7 +3108,9 @@ fn chalk_overhang(world: vec2<f32>, face_height: f32, footprint: f32) -> f32 {
 fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
     // the rock's number and the height of its face (`rock::rock_byte`)
     let rock = i32(fragment.rock) & 3;
-    let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
+    // rock at a cliff's foot is bare however flat it lies and has no brow: no soil caps it
+    let foot_rock = i32(fragment.rock) >> 2u == FOOT_ROCK_STEPS;
+    let face_height = select(f32(i32(fragment.rock) >> 2u), 2.0, foot_rock) * ROCK_FACE_UNIT;
     if (!has(LOOK_CHALK | LOOK_SLATE) || rock <= 0 || rock > ROCK_COUNT) {
         return colour;
     }
@@ -2873,13 +3121,19 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     let slope = length(gradient);
     var bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
     // (under the bare slope there is no rock to hang over, and most of a down is)
-    if (has(LOOK_CHALK) && rock == CHALK_ROCK && slope > beds.brow.x - 0.2) {
-        bare = rock_bare(slope, beds.brow.x + chalk_overhang(fragment.world, face_height, footprint), fragment.world, slope_pixel, footprint);
+    // (slate's turf too, its tongues over the wall's edge)
+    let hangs = (has(LOOK_CHALK) && rock == CHALK_ROCK) || (has(LOOK_SLATE) && rock == SLATE_ROCK && !foot_rock);
+    // (over its tongues' reach the wall is bare either way)
+    if (hangs && slope > beds.brow.x - 0.2 && (rock == CHALK_ROCK || slope < beds.brow.x + SLATE_HANG * CHALK_HANG + 0.2)) {
+        // (slate's wall is broken into ledges, which carry the turf further down than chalk's)
+        let reach = select(1.0, SLATE_HANG, rock == SLATE_ROCK) * chalk_overhang(fragment.world, face_height, footprint);
+        bare = rock_bare(slope, beds.brow.x + reach, fragment.world, slope_pixel, footprint);
     }
     var ground = colour;
     // slate's turf and the crags through it (`cliff_tint`, `slate_crag`), only on its own fill: a path keeps its earth
     var crag = 0.0;
-    if (has(LOOK_SLATE) && rock == SLATE_ROCK) {
+    // (not on the foot's rock, which no turf or crag lies on)
+    if (has(LOOK_SLATE) && rock == SLATE_ROCK && !foot_rock) {
         ground = rock_unmarked(colour, SLATE_FILL, fragment);
         // by its hue, which the drawing's shades of raised ground keep: a path's earth is not it
         let hue = vec2<f32>(ground.r, ground.b) / max(ground.g, 0.01);
@@ -2900,6 +3154,9 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         }
         crag = slate_crag(fragment.world, slope) * own_fill * smoothstep(2.0, 4.0, fragment.elevation);
     }
+    if (foot_rock) {
+        bare = 1.0;
+    }
     let turf_bare = bare;
     bare = max(bare, crag);
     if (fragment.cliff.z > 0.0) {
@@ -2913,13 +3170,17 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // the rock: its low colour low down, stained under the brow by the soil's wash
     var face = mix(palette.lower, palette.face, smoothstep(0.0, palette.lower_to, height));
     // where a brow can be: over the splash zone's top and 2 m more (the face's toe has the brow's slopes too)
-    let brow_high = smoothstep(beds.brow.w, beds.brow.w + 2.0, height);
+    let brow_high = smoothstep(beds.brow.w, beds.brow.w + 2.0, height) * select(1.0, 0.0, foot_rock);
     let under_the_brow = (1.0 - smoothstep(beds.brow.y, beds.brow.z, slope)) * brow_high;
     face = mix(face, palette.stain, under_the_brow * look_rock_stain_amount());
     // its bands, in metres of the beds a pixel spans
     let up = vec3<f32>(-beds.dip.zw * beds.dip.y, beds.dip.x);
     let bed_pixel = abs(dot(across, up)) + abs(dot(down, up));
-    face = mix(face, palette.band, rock_bands(world, beds, bed_pixel, footprint) * palette.band_strength);
+    // (the foot's rock is too low and broken to show one; its slabs are its beds)
+    // (nor slate's: ruled bands over its slabs read as the grain of wood)
+    if (!foot_rock && !(has(LOOK_SLATE) && rock == SLATE_ROCK)) {
+        face = mix(face, palette.band, rock_bands(world, beds, bed_pixel, footprint) * palette.band_strength);
+    }
     // the splash zone's algae at its foot, dark under green, their top ragged
     let ragged = (value_noise3(vec3<f32>(fragment.world / 3.0, 0.0), 2501u) - 0.5) * 0.3 * beds.brow.w * detail_seen(3.0, footprint);
     let top = beds.brow.w + ragged;
@@ -2928,7 +3189,11 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // its buttresses, which end over the splash zone: the sea grinds the foot level, and nothing of their pattern runs
     // on through the algae into the shingle
     let over_the_splash = smoothstep(beds.brow.w, beds.brow.w + 3.0, height);
-    let joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
+    // (a low rock has no buttresses, and slate's slabs tell its form)
+    var joints = vec4<f32>(0.0);
+    if (!foot_rock && !(has(LOOK_SLATE) && rock == SLATE_ROCK)) {
+        joints = rock_joints(fragment.world, height, gradient, beds, face_height, footprint) * over_the_splash;
+    }
     face = face * (1.0 + joints.y);
     // the high band of it in patches (lichens on the ledges, P), the rock between them, from too far for a patch
     // their share
@@ -2953,11 +3218,19 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         let broken = select(1.0, CRAG_BROKEN, crag > turf_bare);
         let slabs = slate_slabs(world * broken, footprint * broken);
         lit = mix(lit * slabs.x, SLATE_LICHEN, slabs.y * (1.0 - soiled));
+        // grass in the pockets of the wall's upper part, the turf's own colour
+        if (!foot_rock && crag <= turf_bare && slabs.z > 0.0) {
+            lit = mix(lit, slate_tufts(ground, fragment.world, height, footprint), slabs.z * smoothstep(0.25, 0.7, height / max(face_height, 1.0)));
+        }
         if (crag > turf_bare) {
             let shaded = 1.0 - slate_crag(fragment.world + vec2<f32>(0.9, -0.9), slope);
             let lifted = 1.0 - slate_crag(fragment.world - vec2<f32>(0.7, -0.7), slope);
             lit = lit * (1.0 + (0.2 * lifted - 0.4 * shaded) * detail_seen(0.9, footprint));
         }
+    }
+    // the turf hanging over slate's brow, in the light
+    if (hangs && rock == SLATE_ROCK && slope > beds.brow.x && bare < 1.0) {
+        ground = slate_tufts(ground, fragment.world, height, footprint);
     }
     return mix(ground, lit, bare);
 }
@@ -3408,15 +3681,15 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     }
     colour = mix(dry_sand(colour, fragment, footprint, cream_line), colour, deck);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
+    let wetness = field_at(data_uv(fragment.uv)).w;
+    let unmeasured = 1.0 - smoothstep(0.0, 0.05, wetness);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
     // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
     // stair
-    let wetness = field_at(data_uv(fragment.uv)).w;
     let tide_out = view.water.z > 0.0 && wetness > 0.05;
     // a pool of a bog or damp ground is the drawing's water with no field: its edge is drawn crisp at the middle of
     // the drawing's soft edge, softened over a pixel, and on a bog the soft edge outside it is a ring of wet moss
-    let unmeasured = 1.0 - smoothstep(0.0, 0.05, wetness);
     let edge = clamp(footprint / POOL_EDGE_SOFT + BOG_POOL_FEATHER * fragment.moss, 0.02, 0.5);
     // the edge frayed, where the fray is seen
     // only on the drawing's soft edge of a pool: away from one the cover is 0 and the fray must not make water there
@@ -3445,19 +3718,19 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // (a bog's pool, known by the drawing's peat water, is water wherever it lies, beside a pond too)
     let peat = unmeasured * (1.0 - smoothstep(0.04, 0.12, distance(cover.rgb / max(cover.a, 0.004), DRAWN_PEAT_WATER)));
     var land_strip = 0.0;
-    if (cover.a > 0.002) {
+    if (cover.a > 0.002 && fragment.rock == 0.0) {
         let here = field_at(data_uv(fragment.uv));
         let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
         if (dry_here > 0.0) {
             land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a) * (1.0 - peat);
         }
     }
+    colour = mix(colour, wet_sand(0.0), land_strip);
     // a puddle of damp ground, told by the drawing's colour of it: unmeasured as a bog's pool is, but shallow and still
     // in the grass, grey blue green, its edge going softly over into it (after `docs/sketches/field-kinds-v2.png`)
     let puddle = unmeasured * (1.0 - fragment.moss) * (1.0 - land_strip)
         * (1.0 - smoothstep(0.02, 0.04, distance(cover.rgb / max(cover.a, 0.004), PUDDLE_DRAWN)));
     let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip) * (1.0 - puddle);
-    colour = mix(colour, wet_sand(0.0), land_strip);
     if (puddle > 0.0 && cover.a > 0.004) {
         colour = mix(colour, puddled(colour, fragment.world, cover.a, footprint), puddle);
     }
@@ -3465,7 +3738,20 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
-    let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
+    // and slate that the field has no water on (a rib's side, a gully's floor at high water) takes none either:
+    // the drawing's blue lay on it in stairs
+    var dry_slate = 0.0;
+    if (has(LOOK_SLATE) && (i32(fragment.rock) & 3) == SLATE_ROCK) {
+        dry_slate = 1.0 - smoothstep(0.01, 0.06, field_at(uv_data).x);
+    }
+    let in_the_water = (1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level)) * (1.0 - dry_slate);
+    // where that leaves the drawing's own water showing (by a stream's mouth, on the sand beside the rock, whose
+    // triangles carry a number mixed between their corners) it is wet sand
+    if (dry_slate > 0.0 && map_has_slate()) {
+        let drawn_water = smoothstep(0.002, 0.05, cover.a)
+            * (1.0 - smoothstep(0.03, 0.12, distance(colour, cover.rgb / max(cover.a, 0.004))));
+        colour = mix(colour, wet_sand(0.0), dry_slate * drawn_water);
+    }
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
         // a bog's pool, known by the drawing's peat water: the sketch's lighter, warmer brown, darker under its bank
         var drawn = cover.rgb / max(cover.a, 0.004);

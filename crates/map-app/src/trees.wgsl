@@ -31,15 +31,87 @@ struct TreeFragment {
     @location(1) colour: vec4<f32>,
 }
 
+// ---- the wind in a tree ----
+// A tree sways about the foot of its trunk (`tree_sway` in `wind.wgsl`, which its shadow takes too). Its leaves and twigs move from a light breeze, the tree itself hardly below a fresh
+// wind and wholly in a near gale (the Beaufort scale's land descriptions). How far is by eye: `TREE_REACH` of its
+// height at the most, a small tree more of its own than a large one. Its limbs move too, each after the next, the
+// more the further out from the trunk: at most `LIMB_REACH` of the crown's radius, `LIMB_RATE` times a second.
+const LIMB_REACH: f32 = 0.11;
+const LIMB_RATE: f32 = 0.85;
+// a leaf's flutter, at most this many metres and this many times a second
+const FLUTTER: f32 = 0.06;
+// and in a strong wind, its twig with it
+const FLUTTER_STRONG: f32 = 0.14;
+const FLUTTER_RATE: f32 = 2.7;
+// a willow's hanging strands swing as pendulums, this many times a second, their ends at most this share of their
+// length
+const STRAND_SWING: f32 = 0.55;
+const STRAND_REACH: f32 = 0.4;
+
+// the tree being drawn, set by `set_sway` first thing by each vertex shader: how far its top has gone (east,
+// north), its foot's height and one over its own; how the bend grows up it; the wind at it and its own number
+var<private> sway: vec4<f32> = vec4<f32>(0.0);
+var<private> sway_curve: f32 = 2.0;
+var<private> sway_wind: f32 = 0.0;
+var<private> sway_own: f32 = 0.0;
+// the trunk's foot on the ground's plane, one over the crown's radius, and how far a limb goes
+var<private> limbs: vec4<f32> = vec4<f32>(0.0);
+
+fn set_sway(tree: TreeInstance) {
+    if (view.wind.x <= 0.0) {
+        return;
+    }
+    let foot = tree.foot_radius.xyz;
+    let height = max(tree.shape.x + tree.shape.y, 0.5);
+    let bend = tree_bend(tree.growth);
+    let top = tree_sway(view.wind, view.water.x, foot.xy, height, bend.x);
+    sway_wind = top.speed;
+    sway_own = top.own;
+    sway = vec4<f32>(top.offset, foot.z, 1.0 / height);
+    sway_curve = bend.y;
+    let radius = max(tree.foot_radius.w, 0.5);
+    limbs = vec4<f32>(foot.xy, 1.0 / radius, radius * LIMB_REACH * bend.x * smoothstep(5.0, 18.0, sway_wind));
+}
+
+// where a point of the tree is now
+fn swayed(world: vec3<f32>) -> vec3<f32> {
+    let up = clamp((world.z - sway.z) * sway.w, 0.0001, 1.1);
+    var moved = world + vec3<f32>(sway.xy * pow(up, sway_curve), 0.0);
+    if (limbs.w > 0.0) {
+        // a smooth field over the crown, so that nothing tears: out from the trunk and up, the phase goes round
+        let out = (world.xy - limbs.xy) * limbs.z;
+        let reach = limbs.w * min(length(out), 1.2);
+        let phase = dot(out, vec2<f32>(1.9, 2.6)) + 2.2 * (world.z - sway.z) * limbs.z;
+        let turn = 6.2831853 * (fract(LIMB_RATE * view.water.x) + sway_own) + phase;
+        let way = view.wind.yz * sin(turn);
+        moved += vec3<f32>(way, 0.6 * sin(1.3 * turn + 1.7 * phase)) * reach;
+    }
+    return moved;
+}
+
+fn project_tree(world: vec3<f32>) -> vec4<f32> {
+    return project(swayed(world));
+}
+
+// where a leaf at `place`, `own` of its number, has fluttered to: none where it is too small to see
+fn fluttered(place: vec3<f32>, size: f32, own: u32) -> vec3<f32> {
+    let footprint = max(dot(place - view.position.xyz, view.row_depth.xyz), 0.01) / view.plants.x;
+    let amount = FLUTTER * smoothstep(1.5, 8.0, sway_wind) + (FLUTTER_STRONG - FLUTTER) * smoothstep(9.0, 18.0, sway_wind);
+    let far = min(0.3 * size, amount) * detail_seen(size, footprint);
+    let turn = 6.2831853 * (fract(FLUTTER_RATE * view.water.x) + part_unit(own));
+    return place + vec3<f32>(sin(turn), cos(1.3 * turn), sin(1.7 * turn)) * far;
+}
+
 @vertex
 fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
     var fragment: TreeFragment;
+    set_sway(tree);
     let world = tree.foot_radius.xyz + vec3<f32>(
         vertex.point.x * tree.shape.z,
         vertex.point.y * tree.shape.z,
         vertex.point.z * (tree.shape.w + tree.sink) - tree.sink,
     );
-    fragment.clip = project(world);
+    fragment.clip = project_tree(world);
     fragment.normal = vec3<f32>(vertex.point.x, vertex.point.y, 0.0);
     fragment.colour = bark_of(tree.trunk);
     return fragment;
@@ -107,7 +179,8 @@ fn vertex_far_crown(@builtin(vertex_index) index: u32, tree: TreeInstance) -> Fa
     );
     let radius = max(tree.foot_radius.w, 0.0001);
     let half_height = max(tree.shape.y, 0.0001);
-    let middle = tree.foot_radius.xyz + vec3<f32>(0.0, 0.0, tree.shape.x);
+    set_sway(tree);
+    let middle = swayed(tree.foot_radius.xyz + vec3<f32>(0.0, 0.0, tree.shape.x));
     let toward = towards_camera(middle);
     let right = normalize(camera_right() - toward * dot(camera_right(), toward));
     let up = cross(toward, right);
@@ -204,16 +277,6 @@ struct PartFragment {
     @location(4) wide: f32,
 }
 
-fn part_hash(value: u32) -> u32 {
-    let state = value * 747796405u + 2891336453u;
-    let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-fn part_unit(value: u32) -> f32 {
-    return f32(value >> 8u) / 16777216.0;
-}
-
 // The camera's right and up in the world, from the projection's rows.
 fn camera_right() -> vec3<f32> {
     return normalize(view.row_x.xyz);
@@ -280,7 +343,7 @@ fn trunk_piece(piece: u32, corner: vec2<f32>, start: vec3<f32>, bend: vec3<f32>,
     let point = mix(mix(start, control, at), mix(control, end, at), at);
     let wide = mix(wide_from, wide_to, at) * (1.0 + TRUNK_FLARE * pow(1.0 - at, 4.0));
     let side = trunk_side(start, control, end, at, point);
-    fragment.clip = project(point + side * corner.x * 0.5 * wide);
+    fragment.clip = project_tree(point + side * corner.x * 0.5 * wide);
     fragment.at = vec2<f32>(corner.x * wide, corner.y);
     fragment.wide = wide;
     fragment.normal = side;
@@ -322,19 +385,22 @@ fn strand_part(clump: Clump, number: u32, strands: u32, turn: f32, own: u32, han
     let bend_rise = max(rise - STRAND_ARC, 0.0);
     let bend = clump.middle + vec3<f32>(out * cos(bend_rise), sin(bend_rise)) * on_dome;
     let hang = STRAND_LONG * clump.radius * (0.7 + 0.6 * part_unit(part_hash(own + 1u)));
-    let end = bend + vec3<f32>(out * STRAND_OUT * clump.radius, -hang);
+    // the wind carries the hanging end downwind, and it swings there as a pendulum
+    let swing = sin(6.2831853 * (fract(STRAND_SWING * view.water.x) + sway_own + 0.3 * part_unit(part_hash(own + 4u))));
+    let carried = view.wind.yz * hang * STRAND_REACH * smoothstep(1.5, 14.0, sway_wind) * (0.65 + 0.35 * swing);
+    let end = bend + vec3<f32>(out * STRAND_OUT * clump.radius + carried, -hang);
     let wide = STRAND_WIDE * clump.radius * (0.8 + 0.4 * part_unit(part_hash(own + 2u)));
     let in_crown = start - middle;
     let crown_normal = normalize(vec3<f32>(in_crown.x / radius, in_crown.y / radius, in_crown.z / max(half_height, 0.0001)));
     let shade = (part_unit(part_hash(own + 3u)) - 0.5) * 2.0 * LEAF_SHADE;
     if (hanging) {
         // the light at its top is where it leaves the dome; down it, it turns down (`parts_main`)
-        fragment.clip = project(strip_point(bend, end, wide, wide * 0.55, along));
+        fragment.clip = project_tree(strip_point(bend, end, wide, wide * 0.55, along));
         fragment.normal = normalize(vec3<f32>(out * cos(bend_rise), sin(bend_rise)) + CROWN_LIGHT * crown_normal);
         fragment.part = vec4<f32>(3.0, shade, 1.0, 0.0);
     } else {
         // over the dome: a rounded top, as wide as the strand, lit by the dome where it starts
-        fragment.clip = project(strip_point(start, bend + (bend - start) * 0.1, wide, wide, along));
+        fragment.clip = project_tree(strip_point(start, bend + (bend - start) * 0.1, wide, wide, along));
         fragment.normal = normalize(way + CROWN_LIGHT * crown_normal);
         fragment.part = vec4<f32>(3.0, shade, 0.0, 0.0);
     }
@@ -402,7 +468,7 @@ fn pine_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Par
         let to = mix(pine.fork, pad.middle, 0.92);
         let wide_from = width * BRANCH_WIDTH;
         let wide_to = width * BRANCH_WIDTH * 0.45;
-        fragment.clip = project(strip_point(start, to, wide_from, wide_to, along));
+        fragment.clip = project_tree(strip_point(start, to, wide_from, wide_to, along));
         fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         return fragment;
     }
@@ -411,7 +477,7 @@ fn pine_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Par
         // the dark inside of a pad, as flat as the pad
         let pad = pine_pad(quad - wood, seed, pine);
         let centre = pad.middle - towards_camera(pad.middle) * INSIDE_BACK * pad.radius;
-        fragment.clip = project(centre + (camera_right() * corner.x + camera_up() * corner.y * PAD_FLAT) * INSIDE * pad.radius);
+        fragment.clip = project_tree(centre + (camera_right() * corner.x + camera_up() * corner.y * PAD_FLAT) * INSIDE * pad.radius);
         fragment.part = vec4<f32>(1.0, DEEP, 0.0, 0.0);
         return fragment;
     }
@@ -480,7 +546,7 @@ fn birch_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Pa
         let up = (clump.middle.z - tree.foot_radius.z) / top;
         let start = birch_trunk(tree, seed, up - BIRCH_BRANCH_DROP);
         let to = mix(start, clump.middle, 0.85);
-        fragment.clip = project(strip_point(start, to, width * BRANCH_WIDTH * 0.5, width * BRANCH_WIDTH * 0.25, along));
+        fragment.clip = project_tree(strip_point(start, to, width * BRANCH_WIDTH * 0.5, width * BRANCH_WIDTH * 0.25, along));
         fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         fragment.part = vec4<f32>(2.0, 0.0, 0.0, 0.0);
         return fragment;
@@ -599,7 +665,7 @@ fn alder_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32) -> Pa
             wide_from = width * BRANCH_WIDTH * 0.4;
             wide_to = width * BRANCH_WIDTH * 0.2;
         }
-        fragment.clip = project(strip_point(start, to, wide_from, wide_to, along));
+        fragment.clip = project_tree(strip_point(start, to, wide_from, wide_to, along));
         fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         return fragment;
     }
@@ -756,7 +822,7 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
         }
         let start = general.end - (general.end - general.foot) * 0.04;
         let to = general_limb_top(limb, seed, general, species);
-        fragment.clip = project(strip_point(start, to, width * 0.6, width * 0.15, along));
+        fragment.clip = project_tree(strip_point(start, to, width * 0.6, width * 0.15, along));
         fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         return fragment;
     }
@@ -769,7 +835,7 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
         }
         let found = general_clump(index, seed, general, species);
         let to = mix(found.start, found.clump.middle, 0.85);
-        fragment.clip = project(strip_point(found.start, to, width * BRANCH_WIDTH * 0.4, width * BRANCH_WIDTH * 0.2, along));
+        fragment.clip = project_tree(strip_point(found.start, to, width * BRANCH_WIDTH * 0.4, width * BRANCH_WIDTH * 0.2, along));
         fragment.normal = normalize(cross(to - found.start, towards_camera(found.start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         return fragment;
     }
@@ -791,7 +857,7 @@ fn species_part(quad: u32, corner: vec2<f32>, tree: TreeInstance, seed: u32, spe
             centre = centre - vec3<f32>(0.0, 0.0, 0.5 * clump.radius);
             size = vec2<f32>(0.6, 1.1) * INSIDE;
         }
-        fragment.clip = project(centre + (camera_right() * corner.x * size.x + camera_up() * corner.y * size.y) * clump.radius);
+        fragment.clip = project_tree(centre + (camera_right() * corner.x * size.x + camera_up() * corner.y * size.y) * clump.radius);
         fragment.part = vec4<f32>(1.0, species.inside, 0.0, 0.0);
         return fragment;
     }
@@ -842,6 +908,7 @@ fn crown_quads() -> u32 {
 @vertex
 fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> PartFragment {
     var fragment: PartFragment;
+    set_sway(instance);
     var tree = instance;
     tree.crown = leaves_of(instance.crown);
     tree.trunk = bark_of(instance.trunk);
@@ -894,7 +961,7 @@ fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> Pa
         let facing = towards_camera(clump.middle);
         way = normalize(way + facing * max(0.0, -dot(way, facing)) * 1.6);
         let centre = clump.middle + way * clump.radius * APPLE_OUT;
-        fragment.clip = project(centre + (camera_right() * corner.x + camera_up() * corner.y) * APPLE_SIZE * radius);
+        fragment.clip = project_tree(centre + (camera_right() * corner.x + camera_up() * corner.y) * APPLE_SIZE * radius);
         fragment.at = corner;
         fragment.normal = way;
         fragment.part = vec4<f32>(4.0, 0.0, 0.0, 0.0);
@@ -921,7 +988,7 @@ fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> Pa
         let wide_to = trunk_width * BRANCH_WIDTH * 0.45;
         let along = vec2<f32>(corner.x, 0.5 + 0.5 * corner.y);
         let place = strip_point(start, to, wide_from, wide_to, along);
-        fragment.clip = project(place);
+        fragment.clip = project_tree(place);
         fragment.at = corner;
         fragment.normal = normalize(cross(to - start, towards_camera(start)) + vec3<f32>(1.0e-6, 0.0, 0.0));
         fragment.part = vec4<f32>(2.0, 0.0, 0.0, 0.0);
@@ -934,7 +1001,7 @@ fn vertex_parts(@builtin(vertex_index) index: u32, instance: TreeInstance) -> Pa
         let clump = clump_of(after_wood, seed, middle, radius, half_height);
         let centre = clump.middle - towards_camera(clump.middle) * INSIDE_BACK * clump.radius;
         let place = centre + (camera_right() * corner.x + camera_up() * corner.y) * INSIDE * clump.radius;
-        fragment.clip = project(place);
+        fragment.clip = project_tree(place);
         fragment.at = corner;
         fragment.part = vec4<f32>(1.0, DEEP, 0.0, 0.0);
         return fragment;
@@ -958,12 +1025,12 @@ fn rosette_part(clump: Clump, flatten: f32, clump_index: u32, number: u32, own: 
     let centre = clump.middle + way * vec3<f32>(1.0, 1.0, flatten) * clump.radius * LEAF_OUT * (0.9 + 0.2 * part_unit(part_hash(own)));
     // fewer rosettes are each as much larger as covers the clump as much
     let size = clump.radius * LEAF_SIZE * (0.8 + 0.4 * part_unit(part_hash(own + 1u))) * sqrt(f32(LEAVES_PER_CLUMP) / f32(leaves));
-    let place = centre + (camera_right() * corner.x + camera_up() * corner.y) * size;
+    let place = fluttered(centre, size, own) + (camera_right() * corner.x + camera_up() * corner.y) * size;
     let turn = part_unit(part_hash(own + 2u)) * 6.2831853;
     let spin = mat2x2<f32>(cos(turn), sin(turn), -sin(turn), cos(turn));
     let in_crown = centre - crown_middle;
     let crown_normal = normalize(vec3<f32>(in_crown.x / max(crown_size.x, 0.0001), in_crown.y / max(crown_size.x, 0.0001), in_crown.z / max(crown_size.y, 0.0001)));
-    fragment.clip = project(place);
+    fragment.clip = project_tree(place);
     fragment.at = spin * corner;
     fragment.normal = normalize(way + CROWN_LIGHT * crown_normal);
     fragment.part = vec4<f32>(0.0, (part_unit(part_hash(own + 3u)) - 0.5) * 2.0 * LEAF_SHADE, 0.0, 0.0);

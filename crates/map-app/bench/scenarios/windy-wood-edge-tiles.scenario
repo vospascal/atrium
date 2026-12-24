@@ -1,0 +1,11 @@
+shows:  A wood's edge by a meadow in a strong wind: crowns swaying about their trunks' feet, each in its own time, leaning a little downwind, the meadow's grass in waves
+scene:  tiles
+seed:   4
+map:
+  wo wo me me
+   wo wo me me
+  wo wo me me
+   wo wo me me
+camera: view=52,-34,55 tilt=50 turn=0
+wind:   14,250
+times:  2, 2.4

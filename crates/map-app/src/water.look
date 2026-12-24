@@ -491,14 +491,14 @@ chalk_shingle_light = 0.89 0.84 0.73
 
 # Slate where nothing stains it, high on its wall: pale grey to grey-buff with its crusts of grey and white lichen, the
 # median of the crags and boulders measured at Gurnard's Head, Pentire and the Crowns (#afa68d, #9c8a6c, #a79e95,
-# #a29082: #a59784, P section 7).
+# #a29082: #a59784, P section 7). Greyer and darker than that median, toward the sketches' warm grey (by eye).
 # range: 0 to 1
-slate_face = 0.62 0.57 0.48
+slate_face = 0.55 0.515 0.455
 
 # Slate low on its wall, over the splash zone: the rock's own dark brown-grey (the dark hornfels and slate, P section
 # 7), so that half way up a wall of 12 m it is the Rumps' brown-grey walls (#6f5f52, P).
 # range: 0 to 1
-slate_lower = 0.43 0.41 0.37
+slate_lower = 0.50 0.465 0.41
 
 # How high over the water the slate's own dark has gone over into its pale crust, in metres: the pale grey is the
 # crags high on the slope (P section 7), so a 12 m wall is darker than half way to it at its top.
@@ -523,10 +523,11 @@ slate_bed = 0.56 0.52 0.45
 # range: 0 to 1
 slate_bed_strength = 0.25
 
-# The black of the wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in
-# sun at the Crowns, P section 7).
+# The wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in sun at the
+# Crowns, P section 7). Lighter than measured, in the sketches' soft tones: the measured black made the low rocks
+# black blobs (Pascal 2026-12-24: "try to keep with the theme, don't make it too dark").
 # range: 0 to 1
-slate_splash_dark = 0.23 0.23 0.23
+slate_splash_dark = 0.42 0.38 0.34
 
 # The orange lichen over the black, on the ledges' tops (#6f5b3d to #7a633e as medians at the Crowns, P section 7).
 # range: 0 to 1
@@ -607,3 +608,25 @@ rock_shade = 0.5 0.53 0.62
 # #efe1c6, P).
 # range: 0 to 0.5
 rock_lit_white = 0.15
+
+# ---- the storm (`storm.wgsl`): what a strong wind adds to the sea
+
+# The colour a storm's sea goes towards: greyer and duller than a breeze's.
+# range: 0 to 1
+storm_colour = 0.43 0.49 0.47
+
+# How far the sea's colour goes to the storm's where the whole storm reaches it.
+# range: 0 to 1
+storm_amount = 0.6
+
+# How strong the light and dark of the short steep waves of a storm are.
+# range: 0 to 1
+storm_sea_tone = 0.22
+
+# How white the streaks of blown foam are beside the white of a breaking crest.
+# range: 0 to 1
+streak_strength = 0.75
+
+# How far a gale's sea pales under the spray hanging over it, at the most (from 14 m/s on, whole at 24).
+# range: 0 to 0.6
+storm_haze = 0.3

@@ -33,9 +33,14 @@ fn start_map() -> MapSource {
     }
 }
 
+/// An empty folder of its own for every call: tests that share a name run at the same time.
 fn scratch(name: &str) -> std::path::PathBuf {
-    let folder =
-        std::env::temp_dir().join(format!("atrium-map-control-{}-{name}", std::process::id()));
+    static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder = std::env::temp_dir().join(format!(
+        "atrium-map-control-{}-{call}-{name}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();
     folder.canonicalize().unwrap()

@@ -32,7 +32,7 @@ pub struct File {
 }
 
 /// How a shader is made of files: the map's shared file, the constants written from Rust, then
-/// the shader's own file.
+/// the shader's own files.
 pub struct Shader {
     pub id: ShaderId,
     pub name: &'static str,
@@ -42,13 +42,19 @@ pub struct Shader {
     /// What rain does to surfaces, in every shader.
     pub wet: File,
     pub constants: fn() -> String,
-    pub own: File,
+    pub own: &'static [File],
 }
 
 /// The map's shared WGSL, the base of every shader.
 const SHARED: File = File {
     name: "shader.wgsl",
     compiled_in: include_str!("shader.wgsl"),
+};
+
+/// The gusts and a tree's sway, which the pass that casts the trees' shadows is built with too.
+const WIND: File = File {
+    name: "wind.wgsl",
+    compiled_in: include_str!("wind.wgsl"),
 };
 
 /// The clouds every surface is shaded by.
@@ -73,10 +79,16 @@ pub const LIST: &[Shader] = &[
         clouds: CLOUDS,
         wet: WET,
         constants: water_shader::constants,
-        own: File {
-            name: "water.wgsl",
-            compiled_in: include_str!("water.wgsl"),
-        },
+        own: &[
+            File {
+                name: "storm.wgsl",
+                compiled_in: include_str!("storm.wgsl"),
+            },
+            File {
+                name: "water.wgsl",
+                compiled_in: include_str!("water.wgsl"),
+            },
+        ],
     },
     Shader {
         id: ShaderId::Plants,
@@ -85,10 +97,10 @@ pub const LIST: &[Shader] = &[
         clouds: CLOUDS,
         wet: WET,
         constants: plants_shader::constants,
-        own: File {
+        own: &[File {
             name: "plants.wgsl",
             compiled_in: include_str!("plants.wgsl"),
-        },
+        }],
     },
     Shader {
         id: ShaderId::Trees,
@@ -97,10 +109,10 @@ pub const LIST: &[Shader] = &[
         clouds: CLOUDS,
         wet: WET,
         constants: trees_shader::constants,
-        own: File {
+        own: &[File {
             name: "trees.wgsl",
             compiled_in: include_str!("trees.wgsl"),
-        },
+        }],
     },
     Shader {
         id: ShaderId::Rain,
@@ -109,10 +121,10 @@ pub const LIST: &[Shader] = &[
         clouds: CLOUDS,
         wet: WET,
         constants: rain::constants,
-        own: File {
+        own: &[File {
             name: "rain.wgsl",
             compiled_in: include_str!("rain.wgsl"),
-        },
+        }],
     },
 ];
 
@@ -133,15 +145,19 @@ impl ShaderId {
 
 impl Shader {
     /// The shader's text in its parts, with each file read by `read`: the order is the shared
-    /// file, the constants, the shader's own file.
+    /// file, the constants, the shader's own files.
     pub fn parts(
         &self,
         read: &dyn Fn(&File) -> Result<String, String>,
     ) -> Result<Vec<Part>, String> {
-        Ok(vec![
+        let mut parts = vec![
             Part {
                 name: self.shared.name.into(),
                 text: read(&self.shared)?,
+            },
+            Part {
+                name: WIND.name.into(),
+                text: read(&WIND)?,
             },
             Part {
                 name: "the clouds' constants written from Rust".into(),
@@ -159,11 +175,21 @@ impl Shader {
                 name: "constants written from Rust".into(),
                 text: (self.constants)(),
             },
-            Part {
-                name: self.own.name.into(),
-                text: read(&self.own)?,
-            },
-        ])
+        ];
+        for file in self.own {
+            parts.push(Part {
+                name: file.name.into(),
+                text: read(file)?,
+            });
+        }
+        Ok(parts)
+    }
+
+    /// The files the shader is made of, in the order of its parts.
+    pub fn files(&self) -> impl Iterator<Item = &File> {
+        [&self.shared, &WIND, &self.clouds, &self.wet]
+            .into_iter()
+            .chain(self.own)
     }
 
     /// The shader as the program was built with it.

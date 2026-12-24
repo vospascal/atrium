@@ -378,6 +378,42 @@ spreading off Beachy Head's tip, visible even from cruising height.
 - No uniform grey wall: the wall is dark at the bottom, flecked orange, grey and pale at the top.
 - No trees on the exposed cliff top or headlands (rp2 to rp4, gh1 to gh4; "devoid of trees", **F**).
 
+### The slate wall close up and far off, for a painted stone shader (P, gathered 2026-12-24)
+
+Sizes are **estimates** by eye against people, fence posts, a path or cobbles: good to a factor of 2. Hex values are
+the 20th/50th/80th percentile of a box in the Commons thumbnail, boxes picked by eye. G = geograph number.
+
+| Source | What it shows |
+|---|---|
+| Boscastle harbour wall (Commons "Cliffs in Boscastle harbour (5495)") | Wet-foot wall broken by **near-vertical joints every 2 to 5 m** and flat bedding breaks every 0.5 to 2 m into rectangular blocks; a few open black slots and a small cave, most cracks thin; rust streaks. Lit buff #9f8462 #b89f81 #cdb189, grey #584f47 #7f7564 #a3947d |
+| Boscastle path (G1325045) | Slate splits into **thin plates** 0.3 to 1.5 m across, edges 2 to 10 cm, stacked like offset shingles; white quartz blocks 0.5 to 1.5 m; yellow lichen on their sides, turf and thrift in the flat joints |
+| Penally Point (G1466285, G1466300) | Tilted slabs 0.2 to 1 m thick, **long straight parallel edges**, each a small ledge with a black shadow under it; one crag is folded into tight zigzags. Warm brown #2a1c0f #352616 #6d4f2d, orange #a76936 #a3835d #bd914b |
+| Trebarwith wall (Commons "Slatewall trebarwith strand") | 1 to 3 m of face: fine cleavage streaks (cm apart) that are **faint in value**; only a few breaks are black, where a layer overhangs. Grey #757771 #969c9b #bbb7a4, dark bed #292a24 #4c4d49 #797970 |
+| Trebarwith foreshore (G1566063) | From about 100 m: broad pale-grey flat-topped ledges 1 to 3 m high and 5 to 15 m long, dark under each step; the fine lines are gone |
+| Tintagel Haven (G8099729; close up G937220) | Wall of **big irregular planes** 5 to 15 m, mid grey-brown, turf on every ledge; fallen blocks 1 to 5 m at the foot. Sea-worn slate is pale and smooth with a thin dark crack net |
+| Rumps to Pentire (Commons 5322, 5323) | From 200 m or more: **two or three values** only: sunlit buttresses, a dark recessed wall (#232b38 #263242 #2f3b4b, blue in haze), black gullies 1 to 5 m wide; turf #7c805e #888e67 #beb3a6 on top and down the breaks |
+| Lynstone, Bude (G6404842; also G411049) | A **smooth tilted slab over 20 m across**, hairline joints in two slanting sets 1 to 3 m apart, one open slot about 0.5 m. Slab #84765c #9e9683 #b9aa8d; its rubbly brown side #3b2b1a #785f40 #a6855c |
+| Upton, Bude (G6190813) | One bed face as a single 15 m plane with fine ripple texture, beside finely stepped beds: calm next to busy |
+| Hartland Quay (G2823457; Commons "chevron folds") | Sandstone and shale in **even stripes** 0.3 to 1 m, buff bands broken into bricks by cross joints, shale cut back to dark grooves; from far the stripes bend into chevrons. Buff #9d8d72 #b7a189 #ddae7c, shadow #5a5349 #878179 #a69d8c |
+
+- **Why it reads as wood** (judgement, from the table): wood is many lines of one weight, dark, wavy and unbroken. Slate's
+  lines are **straight**, **end at cross joints**, step sideways, and are **unequal**: many faint, a few black. The dark
+  is a shadow **on one side** of an edge (lit lip above, shade below), not a stroke with light on both sides.
+- **Three scales**: buttresses and gullies 5 to 20 m (value and shape); blocks and slabs 1 to 4 m (one flat tone each,
+  differing a little from its neighbour); plates and hairlines under 0.5 m, in patches only, gone at map distance.
+  Folds belong to a few named crags, not to the whole wall.
+- **Lichen and turf** sit on what faces up: ledge tops, flat joints, the crest. Orange and yellow as broken dabs on ledge
+  edges, turf as wedges running diagonally down a bedding break; the foot stays dark and bare.
+- **Painted game rock**: one stylised rock study (<https://gamesartist.co.uk/stylized-rock-study/>) settles the main
+  shapes first, checks values in grey, keeps detail and crack contrast at the focal point and leaves other sides calm.
+  Ours, not from a source: most of a face should be plain plane, with cracks clustered at edges and breaks.
+- **Against the sketches** (`docs/sketches/cornwall-*-wide.png`, read only): they have the lit block faces, diagonal
+  buttresses with deep shaded clefts and ochre flecks. Their crack net is busier and more even than the photographs.
+- **Not found**: published joint spacing or crack widths for any of these slates (the figures above are by eye; BGS gives
+  only bed thickness, under 0.5 m for Crackington sandstones and over 1.5 m at most in the Bude Formation); a scaled
+  close-up from Trebarwith or Tintagel; any art-direction source on cliffs from a shipped game. Bude and Hartland are
+  Culm sandstone and shale, not slate: use them for large slabs and folds, not for slate's grain.
+
 ## 8. Reefs, skerries and white water
 
 ### What you see (P)

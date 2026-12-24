@@ -160,6 +160,8 @@ pub enum Draw {
         /// How far the sea stands below high water, in metres (`tide.rs`).
         tide_fall: f32,
         wind: Wind,
+        /// How far the wind's air has gone, in metres (`wind::Travel`).
+        travelled: f32,
         debug: DebugView,
         /// The look's numbers (`look.rs`).
         look: Arc<Look>,
@@ -376,6 +378,7 @@ pub struct LivingWater {
     pub seconds: f32,
     pub tide_fall: f32,
     pub wind: Wind,
+    pub travelled: f32,
     pub debug: DebugView,
     pub look: Arc<Look>,
     pub shelter: Arc<Shelter>,
@@ -401,6 +404,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 seconds: water.seconds,
                 tide_fall: water.tide_fall,
                 wind: water.wind,
+                travelled: water.travelled,
                 debug: water.debug,
                 look: water.look,
                 shelter: water.shelter,
@@ -1365,6 +1369,7 @@ mod tests {
             seconds: 2.5,
             tide_fall: 0.7,
             wind,
+            travelled: 20.0,
             debug: DebugView::Depth,
             look: look.clone(),
             shelter: shelter.clone(),
@@ -1379,6 +1384,7 @@ mod tests {
                 seconds: 2.5,
                 tide_fall: 0.7,
                 wind,
+                travelled: 20.0,
                 debug: DebugView::Depth,
                 look,
                 shelter,

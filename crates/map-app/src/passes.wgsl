@@ -48,6 +48,9 @@ struct Params {
     haze: vec4<f32>,
     // walking, the light's tint the sky is freed of, and 1
     sky: vec4<f32>,
+    // the wind the trees' shadows sway in (`View::wind`'s words), and in x the world's time in seconds
+    wind: vec4<f32>,
+    seconds: vec4<f32>,
     // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
     // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
     // way; how bright its white is (candela) and the root mean square slope of the sea's waves
@@ -576,6 +579,8 @@ struct ShadowOut {
     @location(0) @interpolate(flat) foot: vec4<f32>,
     // the crown's middle over the foot, its half height, the trunk's radius and height
     @location(1) @interpolate(flat) sizes: vec4<f32>,
+    // how far the wind has the crown's middle now, east and north
+    @location(2) @interpolate(flat) lean: vec2<f32>,
 }
 
 // A point of the world in clip space, the pixel's coordinates times the distance along the way the camera looks, so
@@ -599,6 +604,7 @@ fn vs_shadow(
     @builtin(vertex_index) index: u32,
     @location(0) foot: vec4<f32>,
     @location(1) sizes: vec4<f32>,
+    @location(2) growth: f32,
 ) -> ShadowOut {
     // corner bits: 1 along the way, 2 aside, 4 upwards; each side's two triangles turn about its outward normal
     var corners = array<u32, 36>(
@@ -620,7 +626,15 @@ fn vs_shadow(
     let upwards = vec3<f32>(away * towards.z, level);
     let radius = foot.w;
     let half_height = sizes.y;
-    let middle = foot.xyz + vec3<f32>(0.0, 0.0, sizes.x);
+    // the crown goes as far as the tree shader has its middle go (its limbs' own moving is left out)
+    var lean = vec2<f32>(0.0);
+    let bend = tree_bend(growth);
+    if (params.wind.x > 0.0 && bend.x > 0.0) {
+        let height = max(sizes.x + sizes.y, 0.5);
+        let sway = tree_sway(params.wind, params.seconds.x, foot.xy, height, bend.x);
+        lean = sway.offset * pow(clamp(sizes.x / height, 0.0001, 1.1), bend.y);
+    }
+    let middle = foot.xyz + vec3<f32>(lean, sizes.x);
     let top = middle.z + half_height;
     let lowest = min(min(foot.z, 0.0), middle.z - half_height) - BELOW_THE_FOOT;
     let slant = (top - lowest) / high;
@@ -635,6 +649,7 @@ fn vs_shadow(
     out.clip = clip_of(middle + way * along + aside * across + upwards * up);
     out.foot = foot;
     out.sizes = sizes;
+    out.lean = lean;
     return out;
 }
 
@@ -687,7 +702,7 @@ fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
     let point = world_at(at, z);
     let towards = params.sun.xyz;
     let pixel = z * length(params.right.xyz);
-    let middle = in.foot.xyz + vec3<f32>(0.0, 0.0, in.sizes.x);
+    let middle = in.foot.xyz + vec3<f32>(in.lean, in.sizes.x);
     let crown = crown_shadow(point, middle, in.foot.w, in.sizes.y, towards, pixel);
     let trunk = trunk_shadow(point, in.foot.xyz, in.sizes.z, in.sizes.w, towards, pixel);
     return vec4<f32>(max(crown, trunk), 0.0, 0.0, 0.0);
