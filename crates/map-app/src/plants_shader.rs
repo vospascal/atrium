@@ -13,6 +13,7 @@ pub fn constants() -> String {
     let mut text = String::new();
     let [east, south] = plants::SPOT_MULTIPLIERS;
     let pasture = plants::growth(TileKind::Pasture).expect("a pasture grows grass");
+    let meadow = plants::growth(TileKind::Meadow).expect("a meadow grows grass");
     let numbers = [
         // how wide a tuft is when all are drawn, and the sides of a chunk and of a block of it
         ("TUFT_WIDTH", plants::TUFT_WIDTH_METRES),
@@ -34,6 +35,8 @@ pub fn constants() -> String {
         ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
         ("PASTURE_DAISY_HEIGHT", plants::PASTURE_DAISY_HEIGHT),
         ("PASTURE_LILAC_HEIGHT", plants::PASTURE_LILAC_HEIGHT),
+        // a flower meadow's grass
+        ("MEADOW_HEIGHT", meadow.height),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
@@ -88,6 +91,7 @@ pub fn constants() -> String {
         ("TULIP", plants::Form::Tulip),
         ("SALT_MEADOW", plants::Form::SaltMeadow),
         ("PASTURE", plants::Form::Pasture),
+        ("WILDFLOWER", plants::Form::Wildflower),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
@@ -107,12 +111,12 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 15> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 16> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(
-            text.contains("const ROW_FORMS: array<u32, 15> = "),
+            text.contains("const ROW_FORMS: array<u32, 16> = "),
             "{text}"
         );
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");

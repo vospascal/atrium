@@ -205,6 +205,49 @@ const PASTURE_GATHER: f32 = 1.5;
 const PASTURE_TUFT_TINT: vec3<f32> = vec3<f32>(0.95, 0.98, 0.82);
 // The blades between the tufts stand up to this many times the grazed height: the ones a cow passed by.
 const PASTURE_SWARD_TALLEST: f32 = 2.2;
+// a flower meadow (the `WILDFLOWER` form, by eye from the "Wildflower meadow" of Pascal's
+// `docs/sketches/field-kinds-v2.png`, its grass measured 150, 144, 70): loose blades wider than a sward's, leaning
+// further and each its own way, each between the dark and the light green, a share of them last year's straw.
+const MEADOW_DARK: vec3<f32> = vec3<f32>(0.52, 0.51, 0.24);
+const MEADOW_LIGHT: vec3<f32> = vec3<f32>(0.80, 0.75, 0.41);
+const MEADOW_STRAW: vec3<f32> = vec3<f32>(0.82, 0.72, 0.45);
+const MEADOW_TIP: vec3<f32> = vec3<f32>(0.88, 0.84, 0.52);
+const MEADOW_STRAW_SHARE: f32 = 0.16;
+const MEADOW_BLADE_WIDTH: f32 = 2.3;
+const MEADOW_LOOSE: f32 = 0.55;
+// Its flowers, mixed all through it, each kind thicker here and thinner there by a smooth noise this many metres
+// across of its own: the row's share of flowers is shared among cream umbels (yarrow, wild carrot), buttercups,
+// red clover and lilac spikes by these; and this share of the other places holds a grass's straw seed head. The
+// heights in metres are the plants' (Heukels' Flora), a head's width its real one, and a head too small to see
+// is its stem's colour (`detail_seen`).
+const MEADOW_DRIFT: f32 = 4.0;
+const MEADOW_UMBELS: f32 = 0.27;
+const MEADOW_BUTTERCUPS: f32 = 0.28;
+const MEADOW_CLOVER: f32 = 0.32;
+const MEADOW_SEEDS: f32 = 0.08;
+const UMBEL_HEIGHT: f32 = 0.68;
+const BUTTERCUP_HEIGHT: f32 = 0.60;
+const CLOVER_HEIGHT: f32 = 0.55;
+const LILAC_HEIGHT: f32 = 0.70;
+const SEED_HEIGHT: f32 = 0.75;
+const UMBEL_WIDTH: f32 = 0.18;
+const BUTTERCUP_WIDTH: f32 = 0.11;
+const CLOVER_WIDTH: f32 = 0.10;
+const LILAC_WIDTH: f32 = 0.09;
+const SEED_WIDTH: f32 = 0.06;
+const UMBEL_CREAM: vec3<f32> = vec3<f32>(0.95, 0.92, 0.74);
+const BUTTERCUP_YELLOW: vec3<f32> = vec3<f32>(0.93, 0.78, 0.16);
+const CLOVER_PINK: vec3<f32> = vec3<f32>(0.80, 0.43, 0.53);
+const MEADOW_LILAC: vec3<f32> = vec3<f32>(0.70, 0.60, 0.74);
+const SEED_STRAW: vec3<f32> = vec3<f32>(0.86, 0.75, 0.48);
+// a head fades as if it were this share of its width
+const MEADOW_HEAD_SEEN: f32 = 0.65;
+// which of them a meadow's head is (`Tuft::flags`)
+const UMBEL: u32 = 1u;
+const BUTTERCUP: u32 = 2u;
+const CLOVER: u32 = 3u;
+const LILAC: u32 = 4u;
+const SEED_HEAD: u32 = 5u;
 // The foot and the tip of a blade of a pasture or of reed against its own colour, going over evenly from one to the other
 // (the three hard tones of the other grasses were dark blocks at every foot of so short a grass).
 const BLADE_FOOT: f32 = 0.74;
@@ -487,6 +530,30 @@ fn head_colour(pick: f32) -> vec3<f32> {
     return vec3<f32>(0.78, 0.70, 0.88);
 }
 
+// Which head a flower meadow's tuft at `world` holds, `UMBEL` to `SEED_HEAD` or 0 for none: a flower on the
+// `share` of the places that have one (by `pick`), its kind by `which` among their shares, each more or less
+// where its own noise is; a seed head on some of the rest.
+fn meadow_head(world: vec2<f32>, share: f32, pick: f32, which: f32) -> u32 {
+    let turned = vec2<f32>(0.8 * world.x - 0.6 * world.y, 0.6 * world.x + 0.8 * world.y) / MEADOW_DRIFT;
+    let umbels = MEADOW_UMBELS * (0.2 + 1.6 * noise_and_slope(turned, 2011u).x);
+    let buttercups = MEADOW_BUTTERCUPS * (0.2 + 1.6 * noise_and_slope(turned + 7.3, 2027u).x);
+    let clover = MEADOW_CLOVER * (0.2 + 1.6 * noise_and_slope(turned + 13.1, 2029u).x);
+    let lilac = (1.0 - MEADOW_UMBELS - MEADOW_BUTTERCUPS - MEADOW_CLOVER)
+        * (0.2 + 1.6 * noise_and_slope(turned + 23.7, 2039u).x);
+    if (pick >= share) {
+        return select(0u, SEED_HEAD, pick < share + MEADOW_SEEDS);
+    }
+    let at = which * (umbels + buttercups + clover + lilac);
+    if (at < umbels) {
+        return UMBEL;
+    } else if (at < umbels + buttercups) {
+        return BUTTERCUP;
+    } else if (at < umbels + buttercups + clover) {
+        return CLOVER;
+    }
+    return LILAC;
+}
+
 // What a tuft is, worked out once for all its points (`make_tufts`) and read by each of them (`tuft_point`): with
 // everything asked again at each of a strip's nine points, the plants were most of a frame.
 struct Tuft {
@@ -522,6 +589,8 @@ const IS_FLOWER: u32 = 512u;
 const IS_TULIP: u32 = 1024u;
 const IS_PASTURE: u32 = 2048u;
 const MOSS_SHOOT: u32 = 4096u;
+// a meadow's head (`UMBEL` and so on) in the three bits from here
+const MEADOW_HEAD: u32 = 13u;
 
 // What a head is (`TuftFragment::head`) of a blade that is shaded evenly from its foot to its tip.
 const EVEN_BLADE: f32 = 0.25;
@@ -629,6 +698,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let tulip = form == TULIP;
     let salt_meadow = form == SALT_MEADOW;
     let pasture = form == PASTURE;
+    let wild = form == WILDFLOWER;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -749,7 +819,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
     let in_bloom = select(grown.z, PASTURE_STRAY_FLOWERS
         + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x, pasture);
-    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog) || cotton;
+    var meadow = 0u;
+    if (wild) {
+        meadow = meadow_head(foot.xy, grown.z, unit(first), unit(fourth));
+    }
+    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !wild) || meadow != 0u || cotton;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
@@ -806,6 +880,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             height = whole * PASTURE_HEIGHT * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
         }
     }
+    if (wild && meadow != 0u) {
+        let heights = array<f32, 5>(UMBEL_HEIGHT, BUTTERCUP_HEIGHT, CLOVER_HEIGHT, LILAC_HEIGHT, SEED_HEIGHT);
+        // lower where the meadow ends, as its grass is
+        height = heights[meadow - 1u] * min(grown.y / MEADOW_HEIGHT, 1.0) * (0.8 + 0.4 * unit(second));
+    }
     if (rush) {
         // shorter towards the tussock's edge, as the stems there lean out
         height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
@@ -813,7 +892,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (height * scale < view.plants.z) {
         return made;
     }
-    let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft);
+    let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft)
+        * select(1.0, MEADOW_BLADE_WIDTH, wild && !flower);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -823,6 +903,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         + wind_way * min(wind_speed / WIND_FOR_FULL_LEAN, 1.0) * MOST_WIND_LEAN * (0.4 + 0.6 * gust);
     if (flower) {
         lean = lean * 0.5;
+    } else if (wild) {
+        // loose grass, each blade its own way
+        lean = lean + (vec2<f32>(unit(fifth), unit(sixth)) - 0.5) * 2.0 * MEADOW_LOOSE;
     }
     if (reed) {
         // a stiff stem: its patch and its own lean much less, the wind as much
@@ -890,6 +973,26 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let shade = (unit(third) - 0.5) * 2.0 * OWN_SHADE + (unit(plant_hash(patch_seed + 2u)) - 0.5) * 2.0 * OWN_SHADE;
     var own = colour * (1.0 + shade) * select(mix(BAND_SHORT_TONE, BAND_TALL_TONE, band), vec3<f32>(1.0), reed || pasture);
+    if (wild) {
+        // a blade's own green, or straw; its tip goes over towards straw
+        let dry = unit(plant_hash(fourth + 13u)) < MEADOW_STRAW_SHARE;
+        let green = mix(MEADOW_DARK, MEADOW_LIGHT, unit(plant_hash(fourth + 11u)));
+        let patches = meadow_patches(foot.xy, 1.0 / scale);
+        own = select(green, MEADOW_STRAW, dry) * (1.0 + shade) * mix(BAND_SHORT_TONE, BAND_TALL_TONE, band) * patches;
+        // what a tuft too small to see goes to: the meadow's mean, as its ground does
+        tint = MEADOW_MEAN * patches / colour;
+        head = vec4<f32>(mix(own, MEADOW_TIP, 0.6), EVEN_BLADE);
+        if (meadow != 0u) {
+            let colours = array<vec3<f32>, 5>(UMBEL_CREAM, BUTTERCUP_YELLOW, CLOVER_PINK, MEADOW_LILAC, SEED_STRAW);
+            let widths = array<f32, 5>(UMBEL_WIDTH, BUTTERCUP_WIDTH, CLOVER_WIDTH, LILAC_WIDTH, SEED_WIDTH);
+            // the head's colour fades into its stem's as the head goes under what the screen shows
+            // (earlier than its width says: from far the cream dots were busier than the sketch's)
+            let seen = detail_seen(MEADOW_HEAD_SEEN * widths[meadow - 1u], 1.0 / scale);
+            let bright = colours[meadow - 1u] * (1.0 + shade);
+            // lit as its stem (a lilac spike is coloured up its stem, as heather's is)
+            head = vec4<f32>(mix(own, bright, seen), select(1.0, 3.0, meadow == LILAC && !far));
+        }
+    }
     if (rush) {
         own = RUSH_GREEN * (1.0 + shade);
     }
@@ -1000,6 +1103,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         | select(0u, IS_FLOWER, flower)
         | select(0u, IS_TULIP, tulip)
         | select(0u, IS_PASTURE, pasture)
+        | (meadow << MEADOW_HEAD)
         | (u32(leaf_up * 65535.0) << 16u);
     made.size = vec2<f32>(height, width);
     made.lean = lean;
@@ -1175,6 +1279,34 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
                 along = select(1.0, PASTURE_FAR_HEAD_FROM, level == 4u);
                 across = width * HEAD_WIDTH * PASTURE_FAR_HEAD_WIDER;
             }
+        }
+    }
+    let meadow = (flags >> MEADOW_HEAD) & 7u;
+    if (meadow != 0u) {
+        // a flower meadow's heads: an umbel is flat and wide at the top of its stem, a buttercup and a clover a
+        // small round head, a lilac spike long up its stem, a seed head narrow and long; a head is its real
+        // width, or more where one tuft stands for many
+        let head_width = array<f32, 5>(UMBEL_WIDTH, BUTTERCUP_WIDTH, CLOVER_WIDTH, LILAC_WIDTH, SEED_WIDTH)[meadow - 1u]
+            * width / TUFT_WIDTH;
+        let begins = array<f32, 5>(HEAD_FROM, 0.85, 0.83, SPIKE_FROM, 0.76)[meadow - 1u];
+        let stem = STEM_WIDTH * TUFT_WIDTH;
+        // an umbel, a buttercup and a clover are round: as wide over the middle of the head; a lilac spike and a
+        // seed head are long, widest towards their tip
+        let round_head = meadow <= CLOVER;
+        let step = (1.0 - begins) / 3.0;
+        var places = array<f32, 5>(0.0, 0.6 * begins, begins, 0.5 * (begins + 1.0), 1.0);
+        var widths = array<f32, 5>(stem, stem, 0.6 * head_width, head_width, 0.0);
+        if (round_head) {
+            places = array<f32, 5>(0.0, begins, begins + step, begins + 2.0 * step, 1.0);
+            widths = array<f32, 5>(stem, stem, head_width, head_width, 0.0);
+        }
+        along = places[level];
+        // (the stem as wide as a tuft of the distance is, the head its own)
+        across = widths[level] * select(1.0, width / TUFT_WIDTH, widths[level] == stem);
+        if (far) {
+            // a head on a thin stem: one triangle standing on its point, as wide as its head
+            along = select(1.0, begins * 0.8, level == 4u);
+            across = head_width;
         }
     }
     if (level == 4u) {

@@ -198,6 +198,29 @@ const SOIL_UNDER_GRASS: f32 = 0.9;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
+// The ground of a flower meadow (`Ground::with_meadow`, `Ground::rock`'s number): painted whole, over the drawing's
+// one green, dark between the stems near by and the meadow's mean from where they are not seen (`MEADOW_MEAN`), in the
+// patches the grass has too (`meadow_patches`). Its edge is where its share is about a half, ragged by a noise, so no
+// step of the mesh shows against other ground.
+const MEADOW_MARK: i32 = 8;
+const MEADOW_EDGE_ACROSS: f32 = 1.6;
+const MEADOW_EDGE_SOFT: f32 = 0.16;
+
+fn meadow_ground(under: vec3<f32>, drawn: vec3<f32>, fragment: GroundFragment, footprint: f32) -> vec3<f32> {
+    let ragged = 0.2 + 0.6 * pasture_patches(fragment.world, MEADOW_EDGE_ACROSS, 1807u);
+    // (not over the drawing's path and its line, which are redder than green)
+    let share = smoothstep(ragged - MEADOW_EDGE_SOFT, ragged + MEADOW_EDGE_SOFT, fragment.cliff.z)
+        * (1.0 - smoothstep(-0.01, 0.045, drawn.r - drawn.g));
+    if (share <= 0.0) {
+        return under;
+    }
+    let grain = (pasture_noise(fragment.world / MEADOW_GRAIN, 1811u) - 0.5) * 2.0 * MEADOW_GRAIN_TONE
+        * detail_seen(MEADOW_GRAIN, footprint);
+    let near = MEADOW_UNDER * (1.0 + grain);
+    let ground = mix(MEADOW_MEAN, near, detail_seen(MEADOW_TUFT_SEEN, footprint));
+    return mix(under, ground * meadow_patches(fragment.world, footprint), share);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -213,6 +236,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    if (i32(fragment.rock) == MEADOW_MARK) {
+        mossy = meadow_ground(mossy, colour, fragment, footprint);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);

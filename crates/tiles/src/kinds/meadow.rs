@@ -1,6 +1,6 @@
 //! The rules of the meadow kind.
 
-use super::definition::{Class, KindRules, Land, Pattern, Role};
+use super::definition::{Class, KindRules, Land, Role};
 
 pub(super) const RULES: KindRules = KindRules {
     name: "meadow",
@@ -20,12 +20,8 @@ pub(super) const RULES: KindRules = KindRules {
         bare: None,
         swales: None,
     }),
-    pattern: Some(Pattern {
-        width: 7.0,
-        height: 7.0,
-        rotation: 0.0,
-        content: r##"<circle cx="1" cy="1" r="0.3" fill="#ffffff"/><circle cx="4.5" cy="2.2" r="0.3" fill="#e6d36a"/><circle cx="2.4" cy="5.2" r="0.3" fill="#d58fb0"/><circle cx="6" cy="6" r="0.3" fill="#ffffff"/>"##,
-    }),
+    // no marks: a pattern of flower dots showed as a lattice under the map app's own flowers
+    pattern: None,
     trees: None,
     pools: None,
     creeks: None,

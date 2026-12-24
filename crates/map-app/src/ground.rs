@@ -10,6 +10,10 @@
 
 use atrium_tiles::{Grounds, Heights, Piece};
 
+/// The number of a ground that is a flower meadow where a rock's number is (`Ground::rock`): no rock to the shader,
+/// which reads the rock as the number's low two bits.
+pub const MEADOW_MARK: u8 = 8;
+
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
 #[derive(Debug, Clone, PartialEq)]
@@ -285,6 +289,37 @@ impl Ground {
         self
     }
 
+    /// The ground with the samples round a flower meadow marked as such (`MEADOW_MARK`), with their share of it
+    /// where a cliff's foot is told, for the shader's meadow ground; after `with_rock`, and a sample of a rock keeps
+    /// its rock. `meadow(column, row)` is asked past the chunk's sides too, so a meadow runs on across them. A
+    /// triangle is one mark, its first corner's, so every sample within a step of one with a share is marked, and
+    /// the edge the shader draws is the smooth share's and not the triangles'.
+    pub fn with_meadow(mut self, meadow: impl Fn(isize, isize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let rock = &mut self.rock[row * Heights::ACROSS + column];
+                if rock[0] & 3 != 0 {
+                    continue;
+                }
+                let (column, row) = (column as isize, row as isize);
+                let share = |column: isize, row: isize| {
+                    let within = (-1..=1)
+                        .flat_map(|down| (-1..=1).map(move |along| (column + along, row + down)))
+                        .filter(|(column, row)| meadow(*column, *row))
+                        .count();
+                    within as f64 / 9.0
+                };
+                let near =
+                    (-2..=2).any(|down| (-2..=2).any(|along| meadow(column + along, row + down)));
+                if near {
+                    rock[0] = MEADOW_MARK;
+                    rock[1] = (share(column, row) * 255.0).round() as u8;
+                }
+            }
+        }
+        self
+    }
+
     /// The bytes of the sample at (`column`, `row`) the mesh carries of its rock (`Ground::rock`).
     pub fn rock(&self, column: usize, row: usize) -> [u8; 4] {
         let level = crate::rock::gradient_byte(0.0);
@@ -304,7 +339,8 @@ impl Ground {
 
     /// Whether the sample at (`column`, `row`) is the foot of a cliff (`with_rock`).
     pub fn cliff_foot(&self, column: usize, row: usize) -> bool {
-        self.rock(column, row)[1] > 0
+        let [number, foot, ..] = self.rock(column, row);
+        number & 3 != 0 && foot > 0
     }
 
     /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
@@ -672,6 +708,20 @@ mod tests {
             }
         }
         assert_eq!(ground.at(Heights::ACROSS, 0), None);
+    }
+
+    #[test]
+    fn a_meadow_is_marked_round_its_edge_with_its_share_and_is_no_rock() {
+        let ground = Ground::from_fn(|_, _| 0.0)
+            .with_rock(|_, _| 0, |_, _| None, |_, _, _, _| false)
+            .with_meadow(|column, _| column < 5);
+        assert_eq!(ground.rock(2, 3)[..2], [MEADOW_MARK, 255]);
+        assert_eq!(ground.rock(5, 3)[..2], [MEADOW_MARK, 85]);
+        // a step further out than the share reaches is marked, so no triangle's edge is the meadow's
+        assert_eq!(ground.rock(6, 3)[..2], [MEADOW_MARK, 0]);
+        assert_eq!(ground.rock(7, 3)[0], 0);
+        assert!(!ground.cliff_foot(2, 3));
+        assert_eq!(MEADOW_MARK & 3, 0);
     }
 
     #[test]

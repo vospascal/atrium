@@ -82,12 +82,26 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
     let row = ROWS
         .iter()
         .position(|(grows, .., form)| *grows == kind && *form != Form::SaltMeadow)?;
+    Some(row_of(row))
+}
+
+fn row_of(row: usize) -> Growth {
     let (_, height, flowers, _) = ROWS[row];
-    Some(Growth {
+    Growth {
         row,
         height,
         flowers,
-    })
+    }
+}
+
+/// Plain grass of a meadow's colour with a few flowers, for ground that is not a flower meadow but grows
+/// its grass: a ditch's bank beside wheat and the grass on a dune.
+pub fn plain_grass() -> Growth {
+    let row = ROWS
+        .iter()
+        .position(|(kind, .., form)| *kind == TileKind::Meadow && *form == Form::Grass)
+        .expect("a row of plain grass");
+    row_of(row)
 }
 
 /// What grows on a salt marsh's meadow (`atrium_tiles::SaltMarshFloor`), a slufter's or one on a shore of the sea,
@@ -140,9 +154,10 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 15] = [
+const ROWS: [(TileKind, f64, f64, Form); 16] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
-    (TileKind::Meadow, 0.40, 0.08, Form::Grass),
+    // the flowers' share is of all its kinds together; which is which is the shader's (`MEADOW_*` in `plants.wgsl`)
+    (TileKind::Meadow, 0.50, 0.115, Form::Wildflower),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
     (TileKind::Damp, 0.45, 0.03, Form::Rushy),
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
@@ -165,6 +180,8 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
     // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
     (TileKind::Slate, 0.06, 0.04, Form::Grass),
+    // `plain_grass`, which `growth` does not give for a meadow
+    (TileKind::Meadow, 0.40, 0.08, Form::Grass),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -214,6 +231,9 @@ pub enum Form {
     /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
     /// hardly any grass.
     Pasture = 9,
+    /// A flower meadow (the "Wildflower meadow" of `docs/sketches/field-kinds-v2.png`): tall loose grass with
+    /// cream umbels, buttercups, clover, lilac spikes and straw seed heads mixed all through it.
+    Wildflower = 10,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is

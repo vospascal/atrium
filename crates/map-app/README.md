@@ -2604,7 +2604,7 @@ It is built as **the mechanism for what grows on a kind of ground**, with grass 
 heath, a marsh and a bog can follow as rows.
 
 - **A kind of ground is a row** (`plants::ROWS`): how tall what grows there stands and the share of its tufts
-  that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
+  that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 50 cm and 11.5 % (below), a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
   with no row grows nothing here.
@@ -2758,6 +2758,23 @@ heath, a marsh and a bog can follow as rows.
   - A path through grass is trodden earth with a ragged edge (`Ground::earth_path`): the picture is looked up a little off
     its place, and its fill and line, the only things there redder than green, take the earth's colour.
   - An orchard keeps the plain low grass. All numbers but the heights are by eye.
+- **A flower meadow is loose grass with its flowers mixed all through** (2026-12-24, `plants::Form::Wildflower`, after
+  the "Wildflower meadow" of `docs/sketches/field-kinds-v2.png`; grass there 152 147 72, ours from 220 m 154 148 76): blades
+  wider than a sward's, each its own way and each its own green or straw, with cream umbels, buttercups, red clover,
+  lilac spikes and straw seed heads, each kind thicker here and thinner there.
+  - The drawing has no flower marks for a meadow any more: its 7 m pattern of four dots showed as a lattice.
+  - Heads are at the wide end of the real plants (an umbel 18 cm, a buttercup spray 11 cm), and the flowers stand
+    over the grass; smaller and lower ones were lost in it. A head's colour fades into its stem's by its own width
+    (`detail_seen`).
+  - Its ground is painted whole (`meadow_ground`): between the stems darker than a blade's foot, from where no tuft
+    is seen the meadow's mean, so the drawing's flat green showed in pale gaps no longer and nothing jumps while
+    zooming. Patches 4 m across go to straw or deep green, one function (`meadow_patches`) asked by the ground and
+    the blades. The mesh marks it with 8 where a rock's number is (`Ground::with_meadow`; the shader reads a rock
+    as that number's low two bits, so a mark with no rock is a multiple of 4), its edge from a share that is mixed
+    between samples, ragged by a noise.
+  - `plants::plain_grass` is the meadow grass other ground borrows (a dune's, a ditch's bank beside wheat).
+  - Missing: the sketch's path is narrow and grassy, ours is the one bare footpath of every ground. The grass stops
+    at a path in the metre steps of the field.
 - **A marsh grows reed** (2026-12-13), a row of its own form (`plants::Form::Reed`): stiff upright stems
   that lean a third as much as grass but go with the wind as far, the year's green shoots, some half way to straw since 2026-12-24 as the
   pond sketch has them, about 1.5 m on 1 June, and one in eight last year's dead stems, 1.45 times taller, the drawing's marsh buff, under an
