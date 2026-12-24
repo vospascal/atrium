@@ -17,6 +17,10 @@ use atrium_tiles::{Grounds, Heights, Piece};
 /// is 0.
 pub const DIKE_MARK: u8 = 4;
 
+/// The number of a ground that is a flower meadow where a rock's number is (`Ground::rock`): no rock to the shader,
+/// which reads the rock as the number's low two bits.
+pub const MEADOW_MARK: u8 = 8;
+
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
 #[derive(Debug, Clone, PartialEq)]
@@ -325,6 +329,38 @@ impl Ground {
         self
     }
 
+    /// The ground with the samples round a flower meadow marked as such (`MEADOW_MARK`), with their share of it
+    /// where a cliff's foot is told, for the shader's meadow ground; after `with_rock`, and a sample of a rock keeps
+    /// its rock. `meadow(column, row)` is asked past the chunk's sides too, so a meadow runs on across them. A
+    /// triangle is one mark, its first corner's, so every sample within a step of one with a share is marked, and
+    /// the edge the shader draws is the smooth share's and not the triangles'.
+    pub fn with_meadow(mut self, meadow: impl Fn(isize, isize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let rock = &mut self.rock[row * Heights::ACROSS + column];
+                // a rock, a dike or a salt marsh's floor is there already
+                if rock[0] != 0 || rock[1] != 0 {
+                    continue;
+                }
+                let (column, row) = (column as isize, row as isize);
+                let share = |column: isize, row: isize| {
+                    let within = (-1..=1)
+                        .flat_map(|down| (-1..=1).map(move |along| (column + along, row + down)))
+                        .filter(|(column, row)| meadow(*column, *row))
+                        .count();
+                    within as f64 / 9.0
+                };
+                let near =
+                    (-2..=2).any(|down| (-2..=2).any(|along| meadow(column + along, row + down)));
+                if near {
+                    rock[0] = MEADOW_MARK;
+                    rock[1] = (share(column, row) * 255.0).round() as u8;
+                }
+            }
+        }
+        self
+    }
+
     /// The bytes of the sample at (`column`, `row`) the mesh carries of its rock (`Ground::rock`).
     pub fn rock(&self, column: usize, row: usize) -> [u8; 4] {
         let level = crate::rock::gradient_byte(0.0);
@@ -354,6 +390,27 @@ impl Ground {
                     ];
                 }
             }
+        }
+        // the shader takes a triangle's mark from its first corner and the share between its corners, and a share with
+        // no mark is a salt marsh's floor (`with_salt_marsh`): what is beside a dike's sample is marked too, with no
+        // share of it
+        let bare = |rock: [u8; 4]| rock[0] == 0 && rock[1] == 0;
+        let beside: Vec<usize> = (0..self.rock.len())
+            .filter(|index| bare(self.rock[*index]))
+            .filter(|index| {
+                let (column, row) = (index % Heights::ACROSS, index / Heights::ACROSS);
+                (row.saturating_sub(1)..=(row + 1).min(Heights::ACROSS - 1)).any(|row| {
+                    (column.saturating_sub(1)..=(column + 1).min(Heights::ACROSS - 1)).any(
+                        |column| {
+                            let rock = self.rock[row * Heights::ACROSS + column];
+                            rock[0] == DIKE_MARK && rock[1] > 0
+                        },
+                    )
+                })
+            })
+            .collect();
+        for index in beside {
+            self.rock[index][0] = DIKE_MARK;
         }
         self
     }
@@ -882,8 +939,24 @@ mod tests {
         assert_eq!(ground.rock(0, 0)[..2], [DIKE_MARK, 128]);
         assert!(!ground.cliff_foot(0, 0));
         assert_eq!(ground.rock(1, 0)[0] & 3, 1);
-        assert_eq!(ground.rock(0, 1)[0], 0);
+        // what is beside it has its mark and no share, or a salt marsh would show in the triangles between
+        assert_eq!(ground.rock(0, 1)[..2], [DIKE_MARK, 0]);
+        assert_eq!(ground.rock(0, 2)[0], 0);
         assert_eq!(DIKE_MARK & 3, 0, "no rock to the shader");
+    }
+
+    #[test]
+    fn a_meadow_is_marked_round_its_edge_with_its_share_and_is_no_rock() {
+        let ground = Ground::from_fn(|_, _| 0.0)
+            .with_rock(|_, _| 0, |_, _| None, |_, _, _, _| false)
+            .with_meadow(|column, _| column < 5);
+        assert_eq!(ground.rock(2, 3)[..2], [MEADOW_MARK, 255]);
+        assert_eq!(ground.rock(5, 3)[..2], [MEADOW_MARK, 85]);
+        // a step further out than the share reaches is marked, so no triangle's edge is the meadow's
+        assert_eq!(ground.rock(6, 3)[..2], [MEADOW_MARK, 0]);
+        assert_eq!(ground.rock(7, 3)[0], 0);
+        assert!(!ground.cliff_foot(2, 3));
+        assert_eq!(MEADOW_MARK & 3, 0);
     }
 
     #[test]

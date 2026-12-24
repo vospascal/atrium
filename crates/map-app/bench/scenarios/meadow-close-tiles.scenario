@@ -1,0 +1,12 @@
+shows:  A flower meadow seen near: tall loose grass with umbels, buttercups, clover and lilac spikes all through it, straw seed heads and the trodden path
+scene:  tiles
+map:
+  me me me me
+   me me me me
+  me me me me
+   me me me me
+  way footpath 56,-67 66,-62.5 74,-58 85,-52
+camera: view=70,-60,22 tilt=40 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/field-kinds-v2.png crop=0.0,0.5,0.5,1.0

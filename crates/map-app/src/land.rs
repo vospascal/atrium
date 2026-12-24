@@ -507,6 +507,13 @@ impl Land {
             }
             dry(column, row).then_some(sample)
         });
+        // a flower meadow's ground, painted whole (`meadow_ground` in `water.wgsl`): its own ground, dry, not a dike's
+        let heights = heights.with_meadow(|column, row| {
+            let (near, column, row) = sample_of_the_world(piece, column, row);
+            pieces.grounds(near).is_some_and(|grounds| {
+                grounds.at(column, row) == Some(TileKind::Meadow) && !grounds.on_a_dike(column, row)
+            })
+        });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;
@@ -532,7 +539,7 @@ impl Land {
                 return plants::growth(TileKind::Marsh);
             }
             if dune_grass.tufts[row * PlantField::ACROSS + column] {
-                return plants::growth(TileKind::Meadow);
+                return Some(plants::plain_grass());
             }
             let kind = grounds?.at(column, row)?;
             // where chalk or slate is steeper than turf holds it is bare: the shader paints a kind with a rock so
@@ -584,7 +591,7 @@ impl Land {
                 // the ditch's bank is plain grass
                 return Some(plants::Growth {
                     flowers: 0.0,
-                    ..plants::growth(TileKind::Meadow)?
+                    ..plants::plain_grass()
                 });
             }
             if kind == TileKind::Crop && field_edge[row * PlantField::ACROSS + column] {

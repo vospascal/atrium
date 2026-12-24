@@ -748,6 +748,31 @@ fn orchard_ground(world: vec2<f32>, away: f32, footprint: f32) -> vec3<f32> {
     return mix(colour, skin * lit, cover * seen);
 }
 
+// A flower meadow's ground and grass (the "Wildflower meadow" of `docs/sketches/field-kinds-v2.png`), asked by the
+// ground's shader and the plants', so both lean to the same patches: soft ones this many metres across go to straw or
+// to a deeper green, by these; far off half of their strength is left, or whole fields are camouflage.
+const MEADOW_PATCH: f32 = 4.0;
+const MEADOW_PATCH_STRAW: vec3<f32> = vec3<f32>(1.09, 1.04, 1.03);
+const MEADOW_PATCH_DEEP: vec3<f32> = vec3<f32>(0.89, 0.95, 0.89);
+const MEADOW_PATCH_AFAR: f32 = 0.35;
+// What the meadow is from where a tuft is not seen, and the ground between the stems near by, darker and deeper than a
+// blade's foot so the grass looks dense; the tufts' size that says which is seen; and the near ground's grain, this
+// many metres across and lighter or darker by this share.
+const MEADOW_MEAN: vec3<f32> = vec3<f32>(0.604, 0.588, 0.298);
+const MEADOW_UNDER: vec3<f32> = vec3<f32>(0.50, 0.51, 0.26);
+const MEADOW_TUFT_SEEN: f32 = 0.45;
+const MEADOW_GRAIN: f32 = 0.3;
+const MEADOW_GRAIN_TONE: f32 = 0.16;
+
+// What a meadow's colour is multiplied by at `world`, where a pixel is `footprint` metres across: 1 on average.
+fn meadow_patches(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let noise = pasture_patches(world, MEADOW_PATCH, 1801u);
+    let straw = smoothstep(0.55, 0.72, noise);
+    let deep = 1.0 - smoothstep(0.28, 0.45, noise);
+    let seen = detail_seen(MEADOW_PATCH, footprint) * mix(MEADOW_PATCH_AFAR, 1.0, detail_seen(MEADOW_TUFT_SEEN, footprint));
+    return mix(vec3<f32>(1.0), MEADOW_PATCH_STRAW, straw * seen) * mix(vec3<f32>(1.0), MEADOW_PATCH_DEEP, deep * seen);
+}
+
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.
 fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;
