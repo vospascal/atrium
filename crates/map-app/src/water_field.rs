@@ -390,6 +390,19 @@ impl WaterField {
             outside.push(sample.off_the_map);
         }
         let shore = crate::steep_shore::near_map(&depths, &sea, &outside, Self::ACROSS);
+        let spray = shore.as_deref().map_or(Vec::new(), |near| {
+            let (east, north) = piece.corner();
+            let margin = MARGIN_METRES as f64;
+            crate::steep_shore::spray_sites(
+                near,
+                &depths,
+                &sea,
+                &outside,
+                Self::ACROSS,
+                MARGIN_METRES..MARGIN_METRES + Heights::ACROSS - 1,
+                (east - margin, north + margin),
+            )
+        });
         let all_fresh = fresh_shares(&waters, side);
         let shore: Vec<[u8; 2]> = (0..Self::ACROSS * Self::ACROSS)
             .map(|index| {
@@ -401,15 +414,6 @@ impl WaterField {
             })
             .collect();
         let shore = shore.iter().any(|texel| *texel != [0, 0]).then_some(shore);
-        let spray = crate::steep_shore::spray_sites(
-            &depths,
-            &sea,
-            &outside,
-            Self::ACROSS,
-            MARGIN_METRES..MARGIN_METRES + Heights::ACROSS - 1,
-            MARGIN_METRES,
-            piece.corner(),
-        );
         let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
         let currents = currents
             .iter()

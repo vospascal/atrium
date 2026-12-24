@@ -197,20 +197,24 @@ pub type SpraySite = [f32; 4];
 /// The least depth within a few metres off a shore's line for it to be a face the waves slam into, in metres: a
 /// beach of 1 in 50 has a few centimetres there.
 const SPRAY_FOOT_FROM: f32 = 0.4;
+/// How near a step of a steep shore the line must be for spray, as `near_map` holds it: within about 4 m. A
+/// deep river bank or a channel's edge without a step is no wall.
+const SPRAY_NEAR_FROM: u8 = 200;
 /// One site to a square of this many metres.
 const SPRAY_APART: usize = 3;
 
 /// The sites along the steep shores of a square field of `across` by `across` samples a metre apart (`depths`,
 /// `sea`), those whose sample lies in `inner` rows and columns, so that neighbouring chunks do not both have a
-/// site. `corner` is the world place of the sample at row and column `margin`; rows go south.
+/// site. `near` is the field's `near_map`, and `first` the world place of the field's first sample; rows go
+/// south.
 pub fn spray_sites(
+    near: &[u8],
     depths: &[f32],
     sea: &[bool],
     outside: &[bool],
     across: usize,
     inner: std::ops::Range<usize>,
-    margin: usize,
-    corner: (f64, f64),
+    first: (f64, f64),
 ) -> Vec<SpraySite> {
     let at = |column: isize, row: isize| {
         (column >= 0 && row >= 0 && (column as usize) < across && (row as usize) < across)
@@ -230,7 +234,11 @@ pub fn spray_sites(
             let found = square.into_iter().find_map(|(column, row)| {
                 let here = row * across + column;
                 let line = WATERLINE_DEPTH as f32;
-                if !sea[here] || outside[here] || depths[here] <= line {
+                if !sea[here]
+                    || outside[here]
+                    || depths[here] <= line
+                    || near[here] < SPRAY_NEAR_FROM
+                {
                     return None;
                 }
                 let (column, row) = (column as isize, row as isize);
@@ -250,10 +258,10 @@ pub fn spray_sites(
                     })
             });
             if let Some((column, row, east, south, toe)) = found {
-                let (corner_east, corner_north) = corner;
+                let (first_east, first_north) = first;
                 sites.push([
-                    (corner_east + (column - margin as isize) as f64 + 0.5 * east as f64) as f32,
-                    (corner_north - (row - margin as isize) as f64 - 0.5 * south as f64) as f32,
+                    (first_east + column as f64 + 0.5 * east as f64) as f32,
+                    (first_north - row as f64 - 0.5 * south as f64) as f32,
                     f32::atan2(-south as f32, east as f32),
                     toe,
                 ]);
@@ -743,7 +751,8 @@ mod tests {
         };
         let (depths, sea) = field(|column| if column > 5 { 2.0 } else { 0.0 });
         let outside = vec![false; across * across];
-        let sites = spray_sites(&depths, &sea, &outside, across, 0..12, 0, (100.0, 50.0));
+        let near = vec![255; across * across];
+        let sites = spray_sites(&near, &depths, &sea, &outside, across, 0..12, (100.0, 50.0));
         assert_eq!(sites.len(), 4);
         for [east, _, landward, toe] in sites {
             assert_eq!(east, 105.5);
@@ -751,6 +760,9 @@ mod tests {
             assert_eq!(toe, 2.0);
         }
         let (depths, sea) = field(|column| column.saturating_sub(5) as f32 * 0.02);
-        assert!(spray_sites(&depths, &sea, &outside, across, 0..12, 0, (0.0, 0.0)).is_empty());
+        assert!(spray_sites(&near, &depths, &sea, &outside, across, 0..12, (0.0, 0.0)).is_empty());
+        let (depths, sea) = field(|column| if column > 5 { 2.0 } else { 0.0 });
+        let far = vec![0; across * across];
+        assert!(spray_sites(&far, &depths, &sea, &outside, across, 0..12, (0.0, 0.0)).is_empty());
     }
 }
