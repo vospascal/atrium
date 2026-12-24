@@ -42,6 +42,7 @@ use crate::kinds::{rules, Cliff, Role, TileKind};
 use crate::point::{smooth_min, smoothstep, Point};
 
 use super::land::nearest_on;
+use super::reefs;
 use super::Surface;
 
 /// How far apart the directions from a point to two shores are for the second to be across from the first and
@@ -101,7 +102,8 @@ pub(super) fn capped(surface: &Surface, point: Point, cliff: Cliff, height: f64)
         foot: surface
             .feet
             .as_ref()
-            .map_or(cliff.foot, |feet| feet.widest().max(cliff.foot)),
+            .map_or(cliff.foot, |feet| feet.widest().max(cliff.foot))
+            + cliff.reefs.map_or(0.0, |reefs| reefs.gully),
         ..cliff
     };
     let reach = distance_to(widest, height + cliff.brow);
@@ -110,7 +112,11 @@ pub(super) fn capped(surface: &Surface, point: Point, cliff: Cliff, height: f64)
     if distance >= reach {
         return height;
     }
-    let cliff = with_the_foot_here(surface, point, cliff, distance);
+    let mut cliff = with_the_foot_here(surface, point, cliff, distance);
+    // a gully between two ribs is cut into the face: it begins that far inland here (`reefs.rs`)
+    if let Some(figures) = cliff.reefs.filter(|_| !surface.reefs.is_empty()) {
+        cliff.foot += reefs::gully(figures, surface.seed, point);
+    }
     // the brow's rounding never takes the face's top down: on the shore the profile is 0 (on a wall's top it is
     // the wall's height) and the down is as far over it as the rounding is wide, or the rounding is narrowed
     let round = cliff.brow.min((height - wall_height(cliff)).max(0.0));

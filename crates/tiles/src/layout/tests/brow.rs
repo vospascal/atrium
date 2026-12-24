@@ -149,7 +149,7 @@ pub(super) fn varied_coast(kind: TileKind) -> String {
 fn along_a_varied_coast_the_brow_has_level_runs_slow_slopes_and_dips_that_differ() {
     for (kind, land, _) in cliff_kinds() {
         let downs = land.downs.expect("a kind with a cliff stands as downs");
-        let layout = Layout::new(&TileMap::parse(&varied_coast(kind)).unwrap(), 1);
+        let layout = Layout::bare_of_reefs(&TileMap::parse(&varied_coast(kind)).unwrap(), 1);
         let profile = brow(&layout, kind);
         let shown: Vec<String> = profile
             .iter()

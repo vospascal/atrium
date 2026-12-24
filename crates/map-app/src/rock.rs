@@ -49,6 +49,10 @@ pub const FACE_WAY_REACH: usize = 3;
 /// The metres one step of a face's height stands for in the byte the mesh carries (`rock_byte`): six bits of it, so
 /// up to 126 m, over the highest cliff the generator makes.
 pub const FACE_HEIGHT_UNIT: f64 = 2.0;
+/// The face height's six bits all set: rock at a cliff's foot that is bare whatever its slope (a rib, an islet, a
+/// gully's floor, a boulder; `Grounds::foot_rock`), and no face with a height. No cliff is so high (`FACE_HEIGHT_UNIT`
+/// times 63 is over the generator's highest).
+pub const FOOT_ROCK_STEPS: u8 = 63;
 /// How many rocks the byte has room for: two bits, the rock's number from 1 (0 is no rock).
 const ROCK_NUMBERS: usize = 3;
 
@@ -59,7 +63,9 @@ pub fn rock_byte(number: u8, face_height: f64) -> u8 {
     if number == 0 {
         return 0;
     }
-    let steps = (face_height / FACE_HEIGHT_UNIT).round().clamp(0.0, 63.0) as u8;
+    let steps = (face_height / FACE_HEIGHT_UNIT)
+        .round()
+        .clamp(0.0, f64::from(FOOT_ROCK_STEPS - 1)) as u8;
     number | (steps << 2)
 }
 
@@ -173,9 +179,9 @@ const SLATE: Rock = Rock {
     face_from_slope: 3.0,
     // the whole splash and lichen zone stands tens of metres up cliffs on very exposed coasts (JNCC, F section 2), and
     // every slate shore is the exposed one (`kinds/slate.rs`): the black band and the orange lichen over it reach
-    // most of the 12 m wall, the grey over it (on photographs: dark at the water, orange flecks on the ledges, pale
-    // grey higher, P). The height of each band is not published (F): by eye, three quarters of the wall
-    splash_height: 9.0,
+    // the foot of the 12 m wall, the grey over it (on photographs: dark at the water, orange flecks on the ledges, pale
+    // grey higher, P). The height of each band is not published (F): by eye, the foot under the grey that the sketches' walls are
+    splash_height: 2.0,
     // "no beach foot: the rock runs into the water" (`kinds/slate.rs`)
     foot: false,
 };
@@ -312,6 +318,7 @@ pub fn constants() -> String {
         ));
     }
     let _ = writeln!(text, "const ROCK_COUNT: i32 = {};", rocks.len());
+    let _ = writeln!(text, "const FOOT_ROCK_STEPS: i32 = {FOOT_ROCK_STEPS};");
     // the rock whose turf is downland (`water.wgsl`, `grown_and_built`)
     let chalk = rock_of(TileKind::Chalk).expect("chalk is a rock").0;
     let _ = writeln!(text, "const CHALK_ROCK: i32 = {chalk};");

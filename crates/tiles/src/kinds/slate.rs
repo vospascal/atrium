@@ -8,7 +8,35 @@
 //! draw their cliffs three to four times too low (the figures' last section): the heights here are the real ones.
 
 use super::definition::{
-    Bare, Class, Cliff, Downs, KindRules, Land, Role, SlopeOverWall, STEEPEST_FACE,
+    Bare, Class, Cliff, Downs, KindRules, Land, Reefs, Role, SlopeOverWall, STEEPEST_FACE,
+};
+
+/// The foot of the slate coast, broken into "ribs, reefs and stacks along the structure"
+/// (`docs/cornwall-coast-figures.md` section 4). No size of any of them is published there: all by eye from
+/// the sketches `docs/sketches/cornwall-*-wide.png` unless said.
+const REEFS: Reefs = Reefs {
+    // the beds run out to the west-south-west, one way along the whole coast
+    strike: 215.0 * std::f64::consts::PI / 180.0,
+    spacing: 17.0,
+    bend: 3.0,
+    width: (9.0, 15.0),
+    // awash at high water at the outer end, and bare further out as the tide falls
+    height: (2.0, 6.0),
+    // Hartland's platforms reach 300 m at 160 m mean; the ribs that stand clear of the water here are the
+    // near ones of such a platform
+    reach: (10.0, 34.0),
+    broken: 1.2,
+    gully: 6.0,
+    islet_apart: 30.0,
+    islet_share: 0.3,
+    islet_out: (14.0, 60.0),
+    islet_radius: (5.0, 13.0),
+    islet_top: (-0.5, 2.5),
+    boulder_reach: 12.0,
+    boulder_apart: 6.0,
+    boulder_share: 0.55,
+    boulder_radius: (2.2, 4.0),
+    boulder_top: (0.8, 2.0),
 };
 
 /// How much higher a raised slate tile stands for each ring of raised slate between it and the edge of its raised
@@ -73,6 +101,7 @@ pub(super) const RULES: KindRules = KindRules {
             brow: 20.0,
             // slate's wall is worked by the sea and its head slides: no fallen blocks of rock are modelled (the
             // models are chalk's)
+            reefs: Some(&REEFS),
             blocks: None,
             // slate fails along its joints and does not slip in steps (no figure for it was looked for)
             slips: None,

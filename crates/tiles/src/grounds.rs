@@ -50,6 +50,9 @@ pub struct Grounds {
     /// mud, each in 255ths; empty for a piece no sheltered shore of the sea reaches.
     strand: Vec<u8>,
     mud: Vec<u8>,
+    /// The rock that lies bare at each sample at a hard-rock cliff's foot, `None` where none does; empty for a
+    /// piece none reaches.
+    foot_rock: Vec<Option<TileKind>>,
 }
 
 /// The step a sample's distance to a tramline is held in, in metres: from `-TRAMLINE_TOLD` to `TRAMLINE_TOLD`
@@ -183,6 +186,19 @@ impl Grounds {
             return None;
         }
         self.salt_marsh
+            .get(row * Grounds::ACROSS + column)
+            .copied()
+            .flatten()
+    }
+
+    /// The kind of rock that lies bare at the sample `column` from the west side and `row` from the north side
+    /// at the foot of a hard-rock cliff (a rib or an islet in the sea, the floor of a gully, a boulder on a cove's
+    /// sand), if any. Its ground stays what `at` says.
+    pub fn foot_rock(&self, column: usize, row: usize) -> Option<TileKind> {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return None;
+        }
+        self.foot_rock
             .get(row * Grounds::ACROSS + column)
             .copied()
             .flatten()
@@ -475,7 +491,22 @@ impl Grounds {
         } else {
             (Vec::new(), Vec::new())
         };
+        let mut foot_rock: Vec<Option<TileKind>> = Vec::new();
+        for sample in 0..Grounds::ACROSS * Grounds::ACROSS {
+            let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+            let rock = layout.surface.foot_rock(Point::new(
+                east + column as f64 * Heights::STEP,
+                north - row as f64 * Heights::STEP,
+            ));
+            if rock.is_some() && foot_rock.is_empty() {
+                foot_rock = vec![None; Grounds::ACROSS * Grounds::ACROSS];
+            }
+            if let Some(found) = foot_rock.get_mut(sample) {
+                *found = rock;
+            }
+        }
         Grounds {
+            foot_rock,
             kinds,
             tramlines,
             harvested,
@@ -503,6 +534,7 @@ impl Grounds {
             + std::mem::size_of_val(self.salt_marsh.as_slice())
             + self.strand.len()
             + self.mud.len()
+            + std::mem::size_of_val(self.foot_rock.as_slice())
     }
 
     /// `hash` with these grounds mixed in, for a piece's fingerprint.
@@ -536,6 +568,10 @@ impl Grounds {
             let number = salt_marsh.map_or(0, |floor| {
                 1 + (u64::from(floor.sand) << 8) + (u64::from(floor.sea_lavender) << 16)
             });
+            (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let hash = self.foot_rock.iter().fold(hash, |hash, rock| {
+            let number = rock.map_or(0, |kind| kind as u64 + 1);
             (hash ^ number).wrapping_mul(0x0000_0100_0000_01b3)
         });
         let mix = |hash: u64, bits: u64| (hash ^ bits).wrapping_mul(0x0000_0100_0000_01b3);

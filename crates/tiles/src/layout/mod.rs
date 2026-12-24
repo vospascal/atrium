@@ -285,6 +285,14 @@ impl Layout {
         Layout::timed(map, seed).0
     }
 
+    /// The layout of `map` for `seed` with no rock at any cliff's foot (`height/reefs.rs`).
+    #[cfg(test)]
+    pub(crate) fn bare_of_reefs(map: &TileMap, seed: u64) -> Layout {
+        let mut layout = Layout::new(map, seed);
+        layout.surface.clear_reefs();
+        layout
+    }
+
     /// The layout of `map` for `seed`, as `new` makes it, and how long each of its steps took.
     pub fn timed(map: &TileMap, seed: u64) -> (Layout, StepTimes) {
         Layout::timed_after(map, seed, None)

@@ -192,6 +192,21 @@ impl Ground {
         }
     }
 
+    /// The ground with the samples where `bare(column, row)` is bare rock whatever their slope: a rib, an islet or
+    /// a gully's floor at a hard-rock cliff's foot (`Grounds::foot_rock`), flat ones too. After `with_rock`, which
+    /// gives them their rock's number.
+    pub fn with_bare_rock(mut self, bare: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let sample = &mut self.rock[row * Heights::ACROSS + column];
+                if sample[0] != 0 && bare(column, row) {
+                    sample[0] |= crate::rock::FOOT_ROCK_STEPS << 2;
+                }
+            }
+        }
+        self
+    }
+
     /// The ground with its slope at every sample (by central differences, from the samples either side each way;
     /// `beyond(column, row)` is the height of a sample past the chunk's side, from the chunk's north-west corner, so
     /// a sample two chunks share has the same slope in both), with the number of its rock (`rock::rock_of`) where

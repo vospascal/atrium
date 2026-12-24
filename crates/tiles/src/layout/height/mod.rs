@@ -59,6 +59,7 @@ mod low_water;
 mod platform;
 mod pocket;
 mod prints;
+mod reefs;
 mod relief;
 mod scour;
 mod sections;
@@ -71,7 +72,7 @@ mod water;
 
 use std::sync::Arc;
 
-use crate::kinds::{rules, LineFamily, Role, Swales, TileKind, TIDE_RANGE_METRES};
+use crate::kinds::{rules, LineFamily, Reefs, Role, Swales, TileKind, TIDE_RANGE_METRES};
 use crate::landmark::{Bed, Landmark, LandmarkKind, GROYNE_SECTION_METRES};
 use crate::layout::bars::Bar;
 use crate::layout::chains::Chain;
@@ -81,7 +82,7 @@ use crate::layout::ponds::Pool;
 use crate::layout::regions::Region;
 use crate::meet::Embankment;
 use crate::parallel::in_parallel;
-use crate::point::Point;
+use crate::point::{smoothstep, Point};
 
 use locate::Locator;
 
@@ -249,6 +250,8 @@ pub(crate) struct Surface {
     feet: Option<foot::Feet>,
     /// The shores of the sea with a wave-cut platform off them and the others, when one has (`platform.rs`).
     platforms: Option<platform::Platforms>,
+    /// The kinds of the map's shores of the sea with rock at their foot, and their figures (`reefs.rs`).
+    reefs: Vec<(TileKind, &'static Reefs)>,
     /// The sandbanks of a mouth: sand above the water, which have their own height.
     bars: Vec<Bar>,
     /// The bar along a sandy beach between high and low water, and the muis through it.
@@ -473,6 +476,7 @@ impl Surface {
         let cuts = cuts::Cuts::new(valleys, highest_down);
         let feet = foot::Feet::new(chains, &locator, bounds);
         let platforms = platform::Platforms::new(chains, bounds);
+        let reefs = reef_shores(chains);
         let mut surface = Surface {
             locator,
             chains: chain_field,
@@ -488,6 +492,7 @@ impl Surface {
             cuts,
             feet,
             platforms,
+            reefs,
             bars,
             beach,
             in_the_water: Vec::new(),
@@ -1128,11 +1133,97 @@ impl Surface {
             // have the ground of their banks.
             Role::Pool(_) | Role::Line(_) => return None,
         };
+        let bare = self.with_rocks(point, ground, bare);
         let raised = sections::embankment(self, point, ground, bare);
         let pooled = sections::ponds(self, point, raised);
         let in_open_water = matches!(rules(ground).role, Role::OpenWater(_));
         let channelled = sections::water_lines(self, point, pooled, in_open_water);
         Some(sections::raised_lines(self, point, channelled))
+    }
+
+    /// The kind of rock that lies bare at `point` at a hard-rock cliff's foot (`reefs.rs`): a rib or an islet
+    /// that stands over the sea's bed, the floor of a gully or a rib's end at the face's foot, a boulder on the
+    /// sand. `None` elsewhere.
+    pub(crate) fn foot_rock(&self, point: Point) -> Option<TileKind> {
+        if self.reefs.is_empty() {
+            return None;
+        }
+        let ground = self.ground(point)?;
+        let kind = match rules(ground).role {
+            Role::OpenWater(bed) if bed.sea => {
+                let bed = bed::height(self, point, ground, bed);
+                (self.with_rocks(point, ground, bed) > bed + ROCK_FROM).then(|| self.reefs[0].0)
+            }
+            Role::Ground(land) if land.foredune => {
+                (self.with_rocks(point, ground, 0.0) > BOULDER_FROM).then(|| self.reefs[0].0)
+            }
+            Role::Ground(_) => self
+                .reefs
+                .iter()
+                .find(|(kind, figures)| {
+                    let reach = figures.gully + ROCK_PAST_THE_GULLY;
+                    *kind == ground
+                        && self.chains.index.nearest(point, reach, |chain| {
+                            self.chains.borders_sea(chain) && self.chains.separates(chain, ground)
+                        }) < reach
+                        && self.height(point).is_some_and(|height| height < ROCK_UNDER)
+                })
+                .map(|(kind, _)| *kind),
+            Role::OpenWater(_) | Role::Pool(_) | Role::Line(_) => None,
+        };
+        kind
+    }
+
+    /// The surface with no rock at any cliff's foot, for the tests of the cliff's own profile.
+    #[cfg(test)]
+    pub(crate) fn clear_reefs(&mut self) {
+        self.reefs.clear();
+    }
+
+    /// `height`, the ground's or the bed's at `point`, with the rock at the foot of a hard-rock cliff
+    /// (`reefs.rs`): ribs and islets over the sea's bed, ribs at the face's foot and boulders on the sand
+    /// beside the rock.
+    fn with_rocks(&self, point: Point, ground: TileKind, height: f64) -> f64 {
+        let mut with = height;
+        for (kind, figures) in &self.reefs {
+            let off_the_rock = |chain: usize| {
+                self.chains.borders_sea(chain) && self.chains.separates(chain, *kind)
+            };
+            if matches!(rules(ground).role, Role::OpenWater(bed) if bed.sea) {
+                let reach = figures.reach.1.max(figures.islet_out.1);
+                let out = self.chains.index.nearest(point, reach, off_the_rock);
+                if out >= reach {
+                    continue;
+                }
+                // nearer a shore of other land, the sand of a cove, the rock is not: it goes down toward it
+                let other = self
+                    .chains
+                    .index
+                    .nearest(point, out, |chain| self.chains.is_land_shore(chain));
+                let fade = smoothstep(2.0, 12.0, out - other);
+                let rock = reefs::rock_off_the_shore(figures, self.seed, point, out);
+                with = with.max(rock - fade * (rock - height).max(0.0));
+            } else if ground == *kind {
+                if self
+                    .chains
+                    .index
+                    .nearest(point, figures.gully, off_the_rock)
+                    < figures.gully
+                {
+                    with = with.max(reefs::rock_off_the_shore(figures, self.seed, point, 0.0));
+                }
+            } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
+                // the sand against the rock: the shoulders of a cove
+                let from_rock = self
+                    .chains
+                    .index
+                    .nearest(point, figures.boulder_reach, |chain| {
+                        self.chains.separates(chain, *kind) && self.chains.separates(chain, ground)
+                    });
+                with += reefs::boulder(figures, self.seed, point, from_rock);
+            }
+        }
+        with
     }
 
     /// The height at `point`, or at the nearest point inside the map when it
@@ -1239,6 +1330,38 @@ impl Surface {
 /// Where each marsh's creeks come out in the sea through a gap no wider than `ZWIN_MOUTH`, with the tide's
 /// prism of the marsh each drains: the marsh's area flooded `ZWIN_FLOODED` deep, shared by the creeks it has
 /// out to the sea. `ground` says what ground a point is on.
+/// How far over what lies under it rock must stand to lie bare there, in metres.
+const ROCK_FROM: f64 = 0.1;
+/// How high a boulder stands over the sand where it lies bare and not under it, in metres.
+const BOULDER_FROM: f64 = 0.35;
+/// Low ground of a hard rock near the sea is bare rock and no turf: under this many metres over high water (the
+/// sea works it), within the gully's depth and this much more of the shore.
+const ROCK_UNDER: f64 = 2.5;
+const ROCK_PAST_THE_GULLY: f64 = 3.0;
+
+/// The kinds with rock at their foot that the sea's shores of `chains` border, each once.
+fn reef_shores(chains: &[Chain]) -> Vec<(TileKind, &'static Reefs)> {
+    let sea = |kind: TileKind| matches!(rules(kind).role, Role::OpenWater(bed) if bed.sea);
+    let mut found: Vec<(TileKind, &'static Reefs)> = Vec::new();
+    for chain in chains {
+        let (first, second) = chain.grounds;
+        let land = match (sea(first), sea(second)) {
+            (true, false) => second,
+            (false, true) => first,
+            _ => continue,
+        };
+        let Role::Ground(ground) = rules(land).role else {
+            continue;
+        };
+        if let Some(figures) = ground.cliff.and_then(|cliff| cliff.reefs) {
+            if found.iter().all(|(kind, _)| *kind != land) {
+                found.push((land, figures));
+            }
+        }
+    }
+    found
+}
+
 fn outlets(
     regions: &[Region],
     lines: &[Line],

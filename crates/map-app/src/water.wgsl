@@ -2827,7 +2827,10 @@ fn rock_over_the_sea(fragment: GroundFragment, slope_pixel: f32, footprint: f32,
     if (rock <= 0 || rock > ROCK_COUNT) {
         return 0.0;
     }
-    let bare = rock_bare(length(fragment.cliff.xy), ROCKS[rock - 1].brow.x, fragment.world, slope_pixel, footprint);
+    var bare = rock_bare(length(fragment.cliff.xy), ROCKS[rock - 1].brow.x, fragment.world, slope_pixel, footprint);
+    if (i32(fragment.rock) >> 2u == FOOT_ROCK_STEPS) {
+        bare = 1.0;
+    }
     return bare * smoothstep(level + ROCK_WET_TO, level + ROCK_WET_TO + 0.2, fragment.elevation);
 }
 
@@ -2862,7 +2865,9 @@ fn chalk_overhang(world: vec2<f32>, face_height: f32, footprint: f32) -> f32 {
 fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, down: vec3<f32>, slope_pixel: f32) -> vec3<f32> {
     // the rock's number and the height of its face (`rock::rock_byte`)
     let rock = i32(fragment.rock) & 3;
-    let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
+    // rock at a cliff's foot is bare however flat it lies and has no brow: no soil caps it
+    let foot_rock = i32(fragment.rock) >> 2u == FOOT_ROCK_STEPS;
+    let face_height = select(f32(i32(fragment.rock) >> 2u), 2.0, foot_rock) * ROCK_FACE_UNIT;
     if (!has(LOOK_CHALK | LOOK_SLATE) || rock <= 0 || rock > ROCK_COUNT) {
         return colour;
     }
@@ -2900,6 +2905,9 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         }
         crag = slate_crag(fragment.world, slope) * own_fill * smoothstep(2.0, 4.0, fragment.elevation);
     }
+    if (foot_rock) {
+        bare = 1.0;
+    }
     let turf_bare = bare;
     bare = max(bare, crag);
     if (fragment.cliff.z > 0.0) {
@@ -2913,7 +2921,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // the rock: its low colour low down, stained under the brow by the soil's wash
     var face = mix(palette.lower, palette.face, smoothstep(0.0, palette.lower_to, height));
     // where a brow can be: over the splash zone's top and 2 m more (the face's toe has the brow's slopes too)
-    let brow_high = smoothstep(beds.brow.w, beds.brow.w + 2.0, height);
+    let brow_high = smoothstep(beds.brow.w, beds.brow.w + 2.0, height) * select(1.0, 0.0, foot_rock);
     let under_the_brow = (1.0 - smoothstep(beds.brow.y, beds.brow.z, slope)) * brow_high;
     face = mix(face, palette.stain, under_the_brow * look_rock_stain_amount());
     // its bands, in metres of the beds a pixel spans
@@ -3445,7 +3453,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // (a bog's pool, known by the drawing's peat water, is water wherever it lies, beside a pond too)
     let peat = unmeasured * (1.0 - smoothstep(0.04, 0.12, distance(cover.rgb / max(cover.a, 0.004), DRAWN_PEAT_WATER)));
     var land_strip = 0.0;
-    if (cover.a > 0.002) {
+    if (cover.a > 0.002 && fragment.rock == 0.0) {
         let here = field_at(data_uv(fragment.uv));
         let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
         if (dry_here > 0.0) {
@@ -3464,7 +3472,11 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
-    let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
+    // and slate that the field has no water on (a rib's side, a gully's floor at high water) takes none either:
+    // the drawing's blue lay on it in stairs
+    let dry_slate = select(0.0, 1.0 - smoothstep(0.01, 0.06, field_at(uv_data).x),
+        has(LOOK_SLATE) && (i32(fragment.rock) & 3) == SLATE_ROCK);
+    let in_the_water = (1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level)) * (1.0 - dry_slate);
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
         // a bog's pool, known by the drawing's peat water: the sketch's lighter, warmer brown, darker under its bank
         var drawn = cover.rgb / max(cover.a, 0.004);
