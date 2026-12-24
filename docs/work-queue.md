@@ -938,8 +938,13 @@ For Pascal to decide, nothing approved or blessed:
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
 thinly from above (`crates/map-app/README.md`, "Weather and clouds"). Open: the three cloud scenarios wait for
-Pascal's approval (until then `every_scenario_is_drawn_as_its_approved_picture` fails on them); clouds cost 0.6
-to 0.9 ms against 0.5 aimed at; rain is carried and not drawn.
+Pascal's approval (until then `every_scenario_is_drawn_as_its_approved_picture` fails on them).
+
+## Rain (2026-12-24, on top of the clouds)
+
+Rain from drizzle to a downpour: streaks in the walk and a veil from above, rings on water, wet and darker land
+that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
+picture. Open: the three rain scenarios wait for Pascal's approval; puddles, drips and snow are not drawn.
 
 ## Parked
 
