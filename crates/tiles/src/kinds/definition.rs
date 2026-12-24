@@ -101,7 +101,7 @@ pub(crate) struct Cliff {
 }
 
 /// The rock at the foot of a hard-rock cliff (`layout/height/reefs.rs`): ribs of the beds running out into
-/// the sea with gullies between them, low islets, and boulders where the rock meets sand.
+/// the sea, low islets, and boulders where the rock meets sand.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reefs {
     /// The way the beds run, all along a coast: counter-clockwise from east, in radians.

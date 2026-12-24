@@ -1,5 +1,5 @@
 //! The rock at the foot of a hard-rock cliff (`kinds::Reefs`): ribs of the beds that run out from the
-//! wall into the sea with gullies between them, low islets off it, and boulders where the rock meets sand.
+//! wall into the sea, low islets off it, and boulders where the rock meets sand.
 //!
 //! All of it is a function of the place in the world and the seed, and of how far the place is from the
 //! shore: nothing is counted along a shore, so an edit far away moves no rock, and the prints need nothing

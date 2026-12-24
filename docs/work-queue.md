@@ -29,10 +29,11 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built, on branch `claude/cornwall-rocky-shore-f9fb60`)
 
-Ribs and gullies, islets, bare rock shoulders and boulders at the foot of slate (`Cliff::reefs`; tiles README and
-map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk and Dutch untouched. The three
-slate bench pictures differ on purpose and wait for Pascal. Missing against the sketches: wider white water, high
-stacks, a weed band, boulders under 2 m, a rock platform at low water (the bay dries to sand), the engine house.
+Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
+(`Cliff::reefs`; tiles README and map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk
+and Dutch untouched. The three slate bench pictures differ on purpose and wait for Pascal. 0.9 to 1.1 ms a frame over
+the smooth wall (aim 0.5). Missing against the sketches: wider white water, high stacks, a weed band, boulders under
+2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
 ## Queue
 

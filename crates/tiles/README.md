@@ -414,20 +414,23 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
   the two slopes of head meet in a crest that is rounded as the brow is (`cliff::crest`): on a ridge three tiles
   wide (86 m, the bench's `slate-headland-tiles`), raised from the neck, the crest is 32 to 46 m and its steepest
   within 3 m of the top is 0.10 to 0.23; where the ridge forks at its tip, 31 to 32 m and 0.31 at most.
-- **The foot of a slate cliff is broken into ribs, gullies, islets and boulders** (`height/reefs.rs`, `Cliff::reefs`,
-  2026-12-24, after the `cornwall-*` sketches; the figures say "ribs, reefs and stacks along the structure",
-  `docs/cornwall-coast-figures.md` section 4, and publish almost no size, so by eye inside what
-  photographs show, listed at the end of that section). A kind's figure like the
-  platform, so the next hard rock names its own.
+- **The foot of a slate cliff is broken rock** (`height/reefs.rs`, `Cliff::reefs`, 2026-12-24, after the `cornwall-*`
+  sketches; the figures publish almost no size, so by eye, listed at the end of `docs/cornwall-coast-figures.md`
+  section 4). A kind's figure like the platform, so the next hard rock names its own.
   - *It is part of the ground's height*, not a landmark and not tiles: it is smaller than a hex, and the water's depth,
     the foam of the steep shore and the mesh follow from it with nothing else to keep in step.
-  - *A function of the place in the world and the seed.* Ribs are lines of one strike (215 degrees), 17 m apart, so a
-    whole coast runs one way; nothing is counted along a shore, or an edit at one end would move every rock. The
-    prints need nothing new: it reads only the shore segments within `REACH`.
-  - *Ribs* stand 2 to 6 m at the face and go under 25 to 75 m out, long side and steep side, broken into blocks whose
-    joints are 0.8 m wide so the height has no step. *Gullies* cut up to 6 m into the face, so the wall is no line.
-    *Islets* up to 60 m out. *Shoulders*: slate within 26 m of the sea and of a cove's sand lies bare. *Boulders*
-    2 to 3 m across, stand on the sand within 14 m of the slate.
+  - *A function of the place in the world and the seed.* Ribs are lines of one strike (215 degrees), so a whole coast
+    runs one way; nothing is counted along a shore, or an edit at one end would move every rock. It reads only the
+    shore segments within `REACH`.
+  - *It comes in stretches.* A noise of 90 m says where the shore is rocky and drives width, height and reach
+    together; elsewhere the wall stands in open water. A broad apron (10 to 28 m) lies along the wall, ribs run out
+    of it, loose rocks lie off it. Ribs of one width, evenly spaced, read as a comb: most are 4 to 10 m, one in five
+    20 to 35 m, one line in four has none, and each tapers and ends as separate rocks. Where the coast runs along the
+    strike they are short ledges.
+  - *The wall itself is not cut.* The gaps between the ribs are the only gullies. A notch into the face stood spikes of
+    rock into the turf; kept under the wall's top it was a thin line of water on the wall and could not be seen.
+  - *Shoulders*: slate within 26 m of the sea and of a cove's sand lies bare. *Boulders* 2 to 3 m across stand on the
+    sand within 14 m of the slate.
   - *Which samples are bare rock is told* (`Grounds::foot_rock`): a flat top of a rib has no slope to say it.
   - The cliff's own profile tests run without it (`Layout::bare_of_reefs`), and `tests/reefs.rs` checks over sizes and
     seeds that rock stands out of the sea, only near slate, and that chalk and Dutch maps are unchanged.
