@@ -305,5 +305,7 @@ pub fn constants() -> String {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
     }
     text.push_str(&tree_species::wgsl());
+    // the shared file's hay meadow asks for them
+    text.push_str(&crate::plants::hay_constants());
     text
 }

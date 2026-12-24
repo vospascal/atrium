@@ -248,6 +248,13 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
                     && !on_a_dike(column, row)
             })
+            // a cut hay meadow, whose stubble and windrows the shader paints (`hay_ground`)
+            .with_hay(|column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Hay)
+                    && dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+                    && !on_a_dike(column, row)
+            })
             // a path through grass is trodden earth; one through sand or a wood is the drawing's
             .with_earth_path(|column, row| {
                 path[row * PlantField::ACROSS + column]
@@ -420,10 +427,7 @@ impl Land {
                 });
             }
             if kind == TileKind::Crop && field_edge[row * PlantField::ACROSS + column] {
-                return Some(plants::Growth {
-                    flowers: plants::MARGIN_FLOWERS,
-                    ..plants::growth(TileKind::Hay)?
-                });
+                return Some(plants::crop_margin(plants::MARGIN_FLOWERS));
             }
             if kind == TileKind::Heath || kind == TileKind::Sand {
                 // in a heath's and a sand's row the share of flowers is how far in a drift it is; sand

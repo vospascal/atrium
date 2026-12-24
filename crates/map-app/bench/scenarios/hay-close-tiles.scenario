@@ -1,0 +1,10 @@
+shows:  A cut hay meadow seen near from above, as the sketch: olive stubble with little clumps of new grass, wavy windrows of straw-gold hay running east and west, round bales beside them; a pasture along its east side
+scene:  tiles
+map:
+  ha ha ha ha pa pa
+   ha ha ha ha pa pa
+  ha ha ha ha pa pa
+   ha ha ha ha pa pa
+camera: view=68,-60,32 tilt=32 turn=0
+wind:   4,225
+times:  0

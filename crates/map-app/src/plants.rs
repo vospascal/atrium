@@ -47,8 +47,8 @@ pub struct Growth {
 /// What grows on `kind`, or `None` for a ground with no small plants here.
 ///
 /// The heights are the usual ones of Dutch grassland, not measured for this map: a grazed
-/// pasture is kept at about a hand's width, a hay field stands knee to thigh high before it is
-/// cut, a flower meadow between the two, damp grassland with its rushes a little under the hay,
+/// pasture is kept at about a hand's width, a hay field is cut to its stubble and its windrows
+/// (`HAY_STUBBLE_HEIGHT`), damp grassland with its rushes is knee high, a flower meadow about that,
 /// and a dike is grazed or mown short. The shares of flowers are by eye.
 ///
 /// Damp grassland has tussocks of soft rush in it, the usual sign of wet ground in a Dutch
@@ -126,10 +126,10 @@ pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
 
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
 fn tallest_of(growth: Growth) -> f64 {
-    if ROWS[growth.row].3 == Form::Pasture {
-        growth.height.max(PASTURE_TUFT_HEIGHT)
-    } else {
-        growth.height
+    match ROWS[growth.row].3 {
+        Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
+        Form::Hay => growth.height.max(HAY_WINDROW_HEIGHT),
+        _ => growth.height,
     }
 }
 
@@ -138,12 +138,46 @@ fn tallest_of(growth: Growth) -> f64 {
 /// 0.85 m, by its height (`STUBBLE_BELOW`).
 pub const STUBBLE_HEIGHT: f64 = 0.15;
 
+/// A hay meadow that is cut, as the sketch has it (`docs/sketches/field-kinds-v2.png`, "Hay meadow, cut"): the
+/// stubble a mower leaves, 5 to 8 cm, and the windrows of drying hay, loose heaps about a metre wide and 30 to
+/// 40 cm high, lying east and west the tiles' `HAY_WINDROW_SPACING` apart (`hay_windrow` in `shader.wgsl`).
+pub const HAY_STUBBLE_HEIGHT: f64 = 0.07;
+pub const HAY_WINDROW_HEIGHT: f64 = 0.35;
+pub const HAY_WINDROW_WIDTH: f64 = 1.0;
+
+/// The constants of a hay meadow as WGSL, for the shader of the plants and of the ground, which both ask
+/// `hay_windrow` (`shader.wgsl`) where a windrow runs.
+pub fn hay_constants() -> String {
+    format!(
+        "const HAY_SPACING: f32 = {:?};\n\
+         const HAY_WIDTH: f32 = {HAY_WINDROW_WIDTH:?};\n\
+         const HAY_STUBBLE_HEIGHT: f32 = {HAY_STUBBLE_HEIGHT:?};\n\
+         const HAY_ROW_HEIGHT: f32 = {HAY_WINDROW_HEIGHT:?};\n",
+        atrium_tiles::HAY_WINDROW_SPACING,
+    )
+}
+
+/// What grows in a crop field's margin and on its ditch's edge: the tall grass and wild flowers of a meadow
+/// left standing, in the hay's colour, as tall as hay before it is cut.
+pub fn crop_margin(flowers: f64) -> Growth {
+    let row = ROWS
+        .iter()
+        .position(|(grows, .., form)| *grows == TileKind::Hay && *form == Form::Grass)
+        .expect("a row of crop margin");
+    let (_, height, ..) = ROWS[row];
+    Growth {
+        row,
+        height,
+        flowers,
+    }
+}
+
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 15] = [
+const ROWS: [(TileKind, f64, f64, Form); 16] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
-    (TileKind::Hay, 0.60, 0.03, Form::Grass),
+    (TileKind::Hay, HAY_STUBBLE_HEIGHT, 0.0, Form::Hay),
     (TileKind::Damp, 0.45, 0.03, Form::Rushy),
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
@@ -165,6 +199,8 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
     // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
     (TileKind::Slate, 0.06, 0.04, Form::Grass),
+    // a crop field's margin (`crop_margin`), which `growth` does not give for hay
+    (TileKind::Hay, 0.60, 0.03, Form::Grass),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -214,6 +250,9 @@ pub enum Form {
     /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
     /// hardly any grass.
     Pasture = 9,
+    /// A cut hay meadow (`hay_constants`): sparse short stubble with little clumps of new grass, and in the
+    /// windrows loose straw lying along the row.
+    Hay = 10,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -972,8 +1011,13 @@ mod tests {
         assert!((0.2..=0.5).contains(&salt_meadow.flowers));
         assert_eq!(super::salt_meadow(0.0).flowers, 0.0);
         assert_eq!(forms().nth(salt_meadow.row), Some(Form::SaltMeadow));
-        // a pasture is grazed short and a hay field stands tall
-        assert!(growth(TileKind::Pasture).unwrap().height < growth(TileKind::Hay).unwrap().height);
+        // a hay field is cut: its stubble is shorter than a grazed pasture, its windrows heaped over both
+        assert!(growth(TileKind::Hay).unwrap().height < growth(TileKind::Pasture).unwrap().height);
+        assert!(
+            tallest_of(growth(TileKind::Hay).unwrap()) > growth(TileKind::Pasture).unwrap().height
+        );
+        // and a crop's margin is the hay before it is cut
+        assert!(crop_margin(MARGIN_FLOWERS).height > 0.5);
         // a row's colour is its kind's in the drawing
         let hay = growth(TileKind::Hay).unwrap().row;
         assert_eq!(colours().nth(hay), Some(TileKind::Hay.colour()));

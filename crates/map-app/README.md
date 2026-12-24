@@ -2596,6 +2596,18 @@ at a given height. The tone beyond the cut is the chunk picture's own, which the
 small (`afar = drawing`, `detail_seen`), so there is no new pass for it; looked at on Texel at 560 and 700 m across tilt 50 (eye 349 and
 436 m) there is no step in the tone.
 
+**A hay meadow is cut: stubble, windrows and round bales (2026-12-24),** as "Hay meadow, cut" of
+`docs/sketches/field-kinds-v2.png` has it (it stood 0.6 m high and the drawing's yellow-green before). The ground
+is painted olive with a fine grain, and straw-gold windrows about a metre wide run east and west,
+`HAY_WINDROW_SPACING` (3.2 m, the tiles') apart, each waving by its own phase. **Where a windrow is, is one function
+of world metres** (`hay_windrow` in `shader.wgsl`) that the ground and the plants both ask, so rows run on across
+chunks: the plants lay straw along the row and stand sparse stubble and little clumps between (`Form::Hay`). The
+mesh says which ground is hay (`Ground::hay`, the vertex's `field`), not the drawing's colour, which is close to
+sand's and crop's. The tiles lay a bale by a row about every 500 m² (`crates/tiles/src/hay.rs`). A crop field's
+margin was the hay's row and is now its own (`plants::crop_margin`), unchanged. Measured: stubble 172 166 89 (sketch
+173 167 89), straw 201 176 97 (204 179 96). Missing: the bales are the straw bale's model, browner than the sketch's
+gold, and a windrow runs east and west whatever way its field lies.
+
 The grasslands have their grass: tufts that stand on the ground, with flowers among them, in a shader of
 their own (`plants.rs` for the rule and the numbers, `plants.wgsl`, `plants_shader.rs` for the constants).
 The idea is from a standalone preview Pascal made in another session (`foliage-preview`: grass made each
@@ -2604,7 +2616,7 @@ It is built as **the mechanism for what grows on a kind of ground**, with grass 
 heath, a marsh and a bog can follow as rows.
 
 - **A kind of ground is a row** (`plants::ROWS`): how tall what grows there stands and the share of its tufts
-  that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
+  that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 40 cm and 8 %, a cut hay field 7 cm of stubble, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
   with no row grows nothing here.
