@@ -21,6 +21,7 @@ use crate::looks::{self, Looks};
 use crate::pass_timer::PassTimer;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
+use crate::rain;
 use crate::scene::{Cast, Corner, Draw, Pictured, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
@@ -105,7 +106,8 @@ struct ViewUniform {
     detail: [f32; 4],
     /// For what the wind moves on land: its speed and the way it goes (`wind_words`).
     wind: [f32; 4],
-    /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour; nothing when clear.
+    /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour, in z 1 for a walk and in w
+    /// how wet the land is; nothing when clear.
     weather: [f32; 4],
     /// The clouds (`clouds.rs`).
     clouds: CloudWords,
@@ -256,6 +258,8 @@ enum Run {
     Through {
         vertices: Range<u32>,
     },
+    /// The streaks of the rain, the instances of each of its two layers.
+    Rain([Range<u32>; 2]),
     /// A kind of landmark or of bird, with its model's picture, from its own buffer (`Renderer::modelled`).
     Modelled {
         kind: Pictured,
@@ -308,6 +312,7 @@ pub struct Renderer {
     ground_layouts: GroundLayouts,
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
+    rain_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
     /// The trees' shadows of the drawing's own light, which a cloud's shadow takes the place of.
     drawn_shadow_pipeline: wgpu::RenderPipeline,
@@ -508,6 +513,34 @@ fn build_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// The rain's streaks: see-through, hidden by what is nearer, over everything else.
+fn build_rain_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    build_pipeline(
+        device,
+        shader,
+        target_format,
+        &Spec {
+            label: "rain",
+            layout,
+            vertex_entry: "rain_streak",
+            buffers: &[],
+            fragment_entry: "rain_colour",
+            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::COLOR,
+            depth: Depth::Overlay,
+            alpha_to_coverage: false,
+            cull_mode: None,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            looks: looks::ALL,
+        },
+    )
 }
 
 /// The vertices of the ground in the world: east, north and up, a picture point, a colour, a kind, a rock, a
@@ -1251,6 +1284,14 @@ impl Renderer {
         });
         let tree_pipelines =
             TreePipelines::build(device, &trees_shader, &world_flat_layout, target_format);
+        let rain_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("rain shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Rain.shader().compiled_in()).into(),
+            ),
+        });
+        let rain_pipeline =
+            build_rain_pipeline(device, &rain_shader, &world_flat_layout, target_format);
         let shape = |label: &str, shape: trees::Shape| {
             let buffer = |bytes: &[u8], usage: wgpu::BufferUsages| {
                 let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1392,6 +1433,7 @@ impl Renderer {
             by_looks: false,
             ground_layouts,
             solid_pipeline,
+            rain_pipeline,
             overlay_pipeline,
             drawn_shadow_pipeline,
             through_pipeline,
@@ -1457,6 +1499,7 @@ impl Renderer {
             Water(LookPipelines<GroundPipelines>),
             Plants(LookPipelines<PlantPipelines>),
             Trees(TreePipelines),
+            Rain(wgpu::RenderPipeline),
         }
         let rebuilt = match id {
             shaders::ShaderId::Water => Rebuilt::Water(GroundPipelines::by_looks(
@@ -1478,6 +1521,12 @@ impl Renderer {
                 &self.tree_pipeline_layout,
                 self.target_format,
             )),
+            shaders::ShaderId::Rain => Rebuilt::Rain(build_rain_pipeline(
+                device,
+                &module,
+                &self.tree_pipeline_layout,
+                self.target_format,
+            )),
         };
         if let Some(why) = pollster::block_on(scope.pop()) {
             return Err(why.to_string());
@@ -1486,6 +1535,7 @@ impl Renderer {
             Rebuilt::Water(pipelines) => self.ground_pipelines.replace(pipelines),
             Rebuilt::Plants(pipelines) => self.plants_pipelines.replace(pipelines),
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
+            Rebuilt::Rain(pipeline) => self.rain_pipeline = pipeline,
         }
         Ok(())
     }
@@ -2756,6 +2806,13 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
+                    Run::Rain(layers) => {
+                        pass.set_pipeline(&self.rain_pipeline);
+                        pass.set_bind_group(1, &self.view_group, &[]);
+                        for layer in layers.iter().filter(|layer| !layer.is_empty()) {
+                            pass.draw(0..6, layer.clone());
+                        }
+                    }
                     Run::Solid { vertices }
                     | Run::Overlay { vertices }
                     | Run::Through { vertices } => {
@@ -2899,6 +2956,7 @@ impl Renderer {
         let mut screen = Vec::new();
         let mut world = Vec::new();
         let mut trees = Vec::new();
+        let mut walking = false;
         let mut runs = Vec::new();
         let mut view = None;
         let mut living = false;
@@ -2916,6 +2974,7 @@ impl Renderer {
             let first_world = world.len() as u32;
             match draw {
                 Draw::View(camera, steps) => {
+                    walking = camera.pass_view().view.walking;
                     let rows = camera.view_rows(f64::from(width), f64::from(height));
                     view = Some(ViewUniform {
                         position: rows.position,
@@ -3001,7 +3060,12 @@ impl Renderer {
                 }
                 Draw::Weather(weather, words) => {
                     if let Some(view) = &mut view {
-                        view.weather = [weather.cover() as f32, weather.rain() as f32, 0.0, 0.0];
+                        view.weather = [
+                            weather.sky_cover() as f32,
+                            weather.rain() as f32,
+                            if walking { 1.0 } else { 0.0 },
+                            weather.wetness() as f32,
+                        ];
                         let [ray_x, ray_y, ray_base] = clouds::pixel_rays(
                             [view.row_x, view.row_y, view.row_depth],
                             f64::from(width),
@@ -3015,12 +3079,20 @@ impl Renderer {
                         };
                         // under an overcast sky the light is even: no lit side, no lit tips and no shadow
                         // of a bed or a rock of its own
-                        let flat = clouds::overcast(weather.cover()) as f32;
+                        let flat = clouds::overcast(weather.sky_cover()) as f32;
                         view.light[3] += (2.0 - view.light[3]) * flat;
                         view.sun[3] *= 1.0 - flat;
                         for colour in &mut view.ground[1..] {
                             *colour += (1.0 - *colour) * flat;
                         }
+                    }
+                }
+                Draw::Rain => {
+                    if let Some(view) = &view {
+                        runs.push(Run::Rain(rain::streaks(
+                            f64::from(view.weather[1]),
+                            walking,
+                        )));
                     }
                 }
                 Draw::Water {

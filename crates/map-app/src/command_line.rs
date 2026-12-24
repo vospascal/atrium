@@ -49,9 +49,11 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every
                water are made from it. In the window the + and - keys step its speed along the Beaufort
                scale and the , and . keys turn it 22.5 degrees; the title says it.
-  --weather    the weather, <cloud cover from 0 to 1>[,<rain mm an hour>], as 0.4 (default 0, a clear
-               sky). Clouds drift with the wind and cast shadows; rain is not drawn yet. In the window the
-               K key steps the cover: clear, few, scattered, broken, overcast (shift goes back).
+  --weather    the weather, <cloud cover from 0 to 1>[,<rain mm an hour>[,<wetness from 0 to 1>]], as
+               0.4 or 1,4 (default 0, a clear sky; the land is as wet as the rain makes it, or as said).
+               Clouds drift with the wind and cast shadows; rain falls, rings the water and darkens the
+               land, and needs at least a broken sky. In the window the K key steps the cover: clear, few,
+               scattered, broken, overcast (shift goes back).
   --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
                <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
                world, map, paint, undo, spawn) driven from outside while the window is open; see `atrium-map mcp`

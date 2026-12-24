@@ -1,0 +1,11 @@
+shows:  Moderate rain on a pond among pasture, close: its rings, the wet grass and the falling rain
+scene:  tiles
+map:
+  pa pa pa
+   pa po pa
+  pa pa pa
+camera: view=48,-30,22 tilt=50 turn=0
+wind:   3,225
+weather: 0.8,4
+hour:   13
+times:  0

@@ -192,7 +192,7 @@ impl CloudWords {
         light: Option<&Light>,
         drawn: [f32; 3],
     ) -> CloudWords {
-        let cover = weather.cover();
+        let cover = weather.sky_cover();
         if cover == 0.0 {
             return CloudWords::default();
         }

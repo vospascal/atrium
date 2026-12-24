@@ -189,6 +189,12 @@ impl World for App {
             self.screen.set_wind(wind);
         }
         if let Some(weather) = change.weather {
+            // the window's land gets wet and dries by itself: a new weather finds it as it is
+            let weather = if change.keeps_ground {
+                weather.with_wetness(self.screen.weather().wetness())?
+            } else {
+                weather
+            };
             self.screen.set_weather(weather);
         }
         if let Some(living) = change.living_water {

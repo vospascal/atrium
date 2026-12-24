@@ -20,6 +20,7 @@ pub(super) struct Arguments {
     wind_from: Option<f64>,
     cloud_cover: Option<f64>,
     rain: Option<f64>,
+    wetness: Option<f64>,
     time: Option<f64>,
     paused: Option<bool>,
     rate: Option<f64>,
@@ -133,11 +134,22 @@ pub(super) fn change_of(
     } else {
         None
     };
-    let weather = if arguments.cloud_cover.is_some() || arguments.rain.is_some() {
-        Some(Weather::new(
+    let weather = if arguments.cloud_cover.is_some()
+        || arguments.rain.is_some()
+        || arguments.wetness.is_some()
+    {
+        let weather = Weather::new(
             arguments.cloud_cover.unwrap_or_else(|| sky.cover()),
             arguments.rain.unwrap_or_else(|| sky.rain()),
-        )?)
+        )?;
+        // the land stays as it is when only the sky is changed; a rain that starts or stops leaves it to the
+        // world to say (`StateChange::keeps_ground`)
+        let weather = match arguments.wetness {
+            Some(wetness) => weather.with_wetness(wetness)?,
+            None if arguments.rain.is_none() => weather.with_wetness(sky.wetness())?,
+            None => weather,
+        };
+        Some(weather)
     } else {
         None
     };
@@ -168,6 +180,7 @@ pub(super) fn change_of(
     }
     Ok(StateChange {
         wind,
+        keeps_ground: weather.is_some() && arguments.wetness.is_none(),
         weather,
         time: arguments.time,
         paused: arguments.paused,
@@ -195,8 +208,9 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     let arguments: Arguments = read(arguments)?;
     let state = world.state();
     let current = Wind::new(state.wind.speed, state.wind.from).map_err(ToolError::failed)?;
-    let sky =
-        Weather::new(state.weather.cloud_cover, state.weather.rain).map_err(ToolError::failed)?;
+    let sky = Weather::new(state.weather.cloud_cover, state.weather.rain)
+        .and_then(|sky| sky.with_wetness(state.weather.wetness))
+        .map_err(ToolError::failed)?;
     let change =
         change_of(&arguments, current, sky, state.sizes).map_err(ToolError::InvalidParams)?;
     if change != StateChange::default() {

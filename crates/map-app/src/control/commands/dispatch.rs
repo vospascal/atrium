@@ -119,7 +119,7 @@ pub fn description(tool: Tool) -> &'static str {
             row each: one call for a profile of the bed or the ground.",
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
-        Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the weather (cloud_cover 0 to 1, rain in mm an hour), the time of \
+        Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the weather (cloud_cover 0 to 1, rain in mm an hour, wetness of the land 0 to 1), the time of \
             the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the gulls that come into the view while the map is seen from afar (each for 20 to 45 seconds; one out of the view is gone, and nearer than afar those in sight fly off and none come). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
@@ -326,6 +326,7 @@ pub fn schema(tool: Tool) -> Value {
                 "wind_from": {"type": "number", "description": "compass degrees the wind comes from: 270 is a west wind"},
                 "cloud_cover": {"type": "number", "minimum": 0, "maximum": 1, "description": "share of the sky that is cloud: 0 clear (the default), 0.25 few, 0.5 scattered, 0.75 broken, 1 overcast"},
                 "rain": {"type": "number", "minimum": 0, "maximum": 100, "description": "rain in mm an hour (held, not drawn yet)"},
+                "wetness": {"type": "number", "minimum": 0, "maximum": 1, "description": "how wet the land is, 0 dry to 1; left out, rain wets it and it dries after the rain (at once in a headless world)"},
                 "time": {"type": "number", "minimum": 0},
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},

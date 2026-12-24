@@ -65,7 +65,8 @@ struct View {
     // for what the wind moves on land: its speed in m/s and the way it goes, east and north;
     // nothing while the world stands still (the clock is `water.x`)
     wind: vec4<f32>,
-    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour
+    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour, in z 1 for a walk
+    // and in w how wet the land is, 0 to 1
     weather: vec4<f32>,
     // the clouds (`cloud.wgsl`)
     clouds: Clouds,

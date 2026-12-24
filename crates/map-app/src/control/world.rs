@@ -36,6 +36,8 @@ pub struct WeatherState {
     pub cloud_cover: f64,
     /// Rain in mm an hour.
     pub rain: f64,
+    /// How wet the land is, 0 to 1.
+    pub wetness: f64,
 }
 
 impl From<Weather> for WeatherState {
@@ -43,6 +45,7 @@ impl From<Weather> for WeatherState {
         WeatherState {
             cloud_cover: weather.cover(),
             rain: weather.rain(),
+            wetness: weather.wetness(),
         }
     }
 }
@@ -117,6 +120,8 @@ fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S
 pub struct StateChange {
     pub wind: Option<Wind>,
     pub weather: Option<Weather>,
+    /// The weather's wetness was not said: a world whose land wets and dries by itself keeps what it has.
+    pub keeps_ground: bool,
     pub time: Option<f64>,
     pub paused: Option<bool>,
     pub rate: Option<f64>,

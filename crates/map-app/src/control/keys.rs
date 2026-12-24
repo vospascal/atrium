@@ -33,9 +33,12 @@ pub fn step_wind(world: &mut dyn World, step: WindStep) -> Result<(), String> {
 /// `K`: the next cloud cover, or with shift the one before. Returns the weather now.
 pub fn step_weather(world: &mut dyn World, back: bool) -> Result<Weather, String> {
     let state = world.state().weather;
-    let weather = Weather::new(state.cloud_cover, state.rain)?.stepped(back);
+    let weather = Weather::new(state.cloud_cover, state.rain)?
+        .with_wetness(state.wetness)?
+        .stepped(back);
     world.change_state(&StateChange {
         weather: Some(weather),
+        keeps_ground: true,
         ..StateChange::default()
     })?;
     Ok(weather)
