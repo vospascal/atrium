@@ -37,6 +37,7 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::walk;
+use crate::weather::Weather;
 use crate::wind::{Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
@@ -216,6 +217,7 @@ pub struct Screen {
     seconds: f32,
     /// The wind of the world, which the water is made from.
     wind: Wind,
+    weather: Weather,
     /// What the water's drawing shows in place of the look (`debug_view.rs`).
     debug: DebugView,
     /// The numbers of the water's look (`look.rs`).
@@ -319,6 +321,7 @@ impl Screen {
             day: crate::daytime::Day::default(),
             seconds: 0.0,
             wind: Wind::default(),
+            weather: Weather::default(),
             debug: DebugView::Off,
             look: look::WATER.defaults(),
             passes: Passes::START,
@@ -356,6 +359,14 @@ impl Screen {
 
     pub fn wind(&self) -> Wind {
         self.wind
+    }
+
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.weather = weather;
+    }
+
+    pub fn weather(&self) -> Weather {
+        self.weather
     }
 
     pub fn set_debug(&mut self, debug: DebugView) {
@@ -1682,6 +1693,7 @@ impl Screen {
                 Vec::new()
             },
             light: self.hour.map(Light::at),
+            weather: self.weather,
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,

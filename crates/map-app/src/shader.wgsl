@@ -65,6 +65,8 @@ struct View {
     // for what the wind moves on land: its speed in m/s and the way it goes, east and north;
     // nothing while the world stands still (the clock is `water.x`)
     wind: vec4<f32>,
+    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour
+    weather: vec4<f32>,
     // for the small plants (`plants::words`): the pixels to the metre at a depth of one metre, a
     // tuft's width over the least it is drawn at, and the least height in pixels
     plants: vec4<f32>,

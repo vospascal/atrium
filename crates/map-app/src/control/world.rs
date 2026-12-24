@@ -19,6 +19,7 @@ use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::tree_forms::Counted;
+use crate::weather::Weather;
 use crate::wind::Wind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -27,6 +28,23 @@ pub struct WindState {
     pub speed: f64,
     /// The compass direction it comes from, in degrees.
     pub from: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct WeatherState {
+    /// The share of the sky that is cloud, 0 to 1.
+    pub cloud_cover: f64,
+    /// Rain in mm an hour.
+    pub rain: f64,
+}
+
+impl From<Weather> for WeatherState {
+    fn from(weather: Weather) -> WeatherState {
+        WeatherState {
+            cloud_cover: weather.cover(),
+            rain: weather.rain(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -42,6 +60,7 @@ pub struct TimeState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldState {
     pub wind: WindState,
+    pub weather: WeatherState,
     pub time: TimeState,
     pub living_water: bool,
     /// What the water's drawing shows in place of the look (`debug_view.rs`), by name.
@@ -97,6 +116,7 @@ fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StateChange {
     pub wind: Option<Wind>,
+    pub weather: Option<Weather>,
     pub time: Option<f64>,
     pub paused: Option<bool>,
     pub rate: Option<f64>,

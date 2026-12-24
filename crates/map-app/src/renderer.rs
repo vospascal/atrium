@@ -104,6 +104,8 @@ struct ViewUniform {
     detail: [f32; 4],
     /// For what the wind moves on land: its speed and the way it goes (`wind_words`).
     wind: [f32; 4],
+    /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour; nothing when clear.
+    weather: [f32; 4],
     /// For the small plants: `plants::words`.
     plants: [f32; 4],
     /// The colour of the direct light, which what is lit is mixed with, and in w whether anything
@@ -2915,6 +2917,7 @@ impl Renderer {
                         water: [0.0; 4],
                         detail: steps.detail_words(),
                         wind: [0.0; 4],
+                        weather: [0.0; 4],
                         plants: plants::words(camera.pixels_per_metre_at(1.0), steps),
                         sun: [1.0; 4],
                         ground: [
@@ -2976,6 +2979,11 @@ impl Renderer {
                     runs.push(Run::Stretch {
                         vertices: first..first + 6,
                     });
+                }
+                Draw::Weather(weather) => {
+                    if let Some(view) = &mut view {
+                        view.weather = [weather.cover() as f32, weather.rain() as f32, 0.0, 0.0];
+                    }
                 }
                 Draw::Water {
                     seconds,
