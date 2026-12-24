@@ -60,6 +60,8 @@ struct WaterWorld {
     // current square to the shore was solved at and the one its bar's crest dries at; the four the current
     // along the shore was
     tides: array<vec4<f32>, 2>,
+    // in x, 1 where the map has ground of slate (`water_shader::WORLD_VECS`)
+    coast: vec4<f32>,
     // the look: a vec4 for each key of `water.look`, in the file's order
     look: array<vec4<f32>, LOOK_VECS>,
 }
@@ -2220,7 +2222,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         let white = shore_white_water(point, shore, world.sea.x * reached(point), time, footprint);
         // and over a slate coast's shallows broken patches between the rocks
         var patches = 0.0;
-        if (has(LOOK_SLATE)) {
+        if (has(LOOK_SLATE) && world.coast.x > 0.5) {
             patches = rock_surf(point, shore, raw_depth, world.sea.x * reached(point), time, footprint);
         }
         shore_foam = swell_share * max(white.x, patches);
