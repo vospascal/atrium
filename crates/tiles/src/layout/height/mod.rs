@@ -1162,7 +1162,7 @@ impl Surface {
                 .iter()
                 .find(|(kind, figures)| {
                     *kind == ground
-                        && (self.is_the_rocks_foot(point, ground, figures)
+                        && (self.is_the_rocks_foot(point, ground)
                             || self.is_a_shoulder(point, ground, figures))
                 })
                 .map(|(kind, _)| *kind),
@@ -1171,10 +1171,9 @@ impl Surface {
         kind
     }
 
-    /// Whether `point`, on the hard rock `ground`, is low ground at the cliff's foot: a gully's floor or the root
-    /// of a rib.
-    fn is_the_rocks_foot(&self, point: Point, ground: TileKind, figures: &Reefs) -> bool {
-        let reach = figures.gully + ROCK_PAST_THE_GULLY;
+    /// Whether `point`, on the hard rock `ground`, is low ground at the cliff's foot: the root of a rib.
+    fn is_the_rocks_foot(&self, point: Point, ground: TileKind) -> bool {
+        let reach = FOOT_OF_THE_WALL;
         self.chains.index.nearest(point, reach, |chain| {
             self.chains.borders_sea(chain) && self.chains.separates(chain, ground)
         }) < reach
@@ -1196,6 +1195,39 @@ impl Surface {
             && self.chains.index.nearest(point, figures.shoulder, |chain| {
                 self.chains.borders_sea(chain)
             }) < figures.shoulder
+    }
+
+    /// How far the shore near `point`, `out` metres from it, runs across the beds' strike: 1 where the
+    /// ribs run straight out of it, 0 where it runs along them. The mean over the shore's parts that are
+    /// about as near, so that it has no step where the nearest changes.
+    fn across_the_beds(
+        &self,
+        point: Point,
+        out: f64,
+        figures: &Reefs,
+        keep: impl Fn(usize) -> bool,
+    ) -> f64 {
+        const NEARLY: f64 = 10.0;
+        let (sine, cosine) = figures.strike.sin_cos();
+        let (mut sum, mut weights) = (0.0, 0.0);
+        self.chains.index.within(point, out + NEARLY, |segment| {
+            if !keep(segment.owner) {
+                return;
+            }
+            let from = segment.distance(point);
+            let weight = smoothstep(out + NEARLY, out, from);
+            if weight <= 0.0 || from <= 0.0 {
+                return;
+            }
+            let away = point - land::nearest_on(segment.start, segment.end, point);
+            sum += weight * ((away.x * cosine + away.y * sine) / from).abs();
+            weights += weight;
+        });
+        if weights > 0.0 {
+            sum / weights
+        } else {
+            1.0
+        }
     }
 
     /// The surface with no rock at any cliff's foot, for the tests of the cliff's own profile.
@@ -1225,16 +1257,19 @@ impl Surface {
                     .index
                     .nearest(point, out, |chain| self.chains.is_land_shore(chain));
                 let fade = smoothstep(2.0, 12.0, out - other);
-                let rock = reefs::rock_off_the_shore(figures, self.seed, point, out);
+                let across = self.across_the_beds(point, out, figures, off_the_rock);
+                let rock = reefs::rock_off_the_shore(figures, self.seed, point, out, across);
                 with = with.max(rock - fade * (rock - height).max(0.0));
             } else if ground == *kind {
                 if self
                     .chains
                     .index
-                    .nearest(point, figures.gully, off_the_rock)
-                    < figures.gully
+                    .nearest(point, FOOT_OF_THE_WALL, off_the_rock)
+                    < FOOT_OF_THE_WALL
                 {
-                    with = with.max(reefs::rock_off_the_shore(figures, self.seed, point, 0.0));
+                    with = with.max(reefs::rock_off_the_shore(
+                        figures, self.seed, point, 0.0, 1.0,
+                    ));
                 }
             } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
                 // the sand against the rock: the shoulders of a cove
@@ -1361,7 +1396,8 @@ const BOULDER_FROM: f64 = 0.35;
 /// Low ground of a hard rock near the sea is bare rock and no turf: under this many metres over high water (the
 /// sea works it), within the gully's depth and this much more of the shore.
 const ROCK_UNDER: f64 = 2.5;
-const ROCK_PAST_THE_GULLY: f64 = 3.0;
+/// How far inland of the shore a rib's root stands against the wall, in metres.
+const FOOT_OF_THE_WALL: f64 = 6.0;
 
 /// The kinds with rock at their foot that the sea's shores of `chains` border, each once.
 fn reef_shores(chains: &[Chain]) -> Vec<(TileKind, &'static Reefs)> {

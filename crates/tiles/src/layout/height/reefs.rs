@@ -5,13 +5,13 @@
 //! shore: nothing is counted along a shore, so an edit far away moves no rock, and the prints need nothing
 //! more than the shore's segments they already note. Smaller than a hex, so no tile says where a rock is.
 //!
-//! - **Ribs** lie on lines that all run one way (the beds' strike), one line about every `spacing` metres,
-//!   each with its own width, height, reach and breaks. A rib's crest stands `height` over high water at
-//!   the shore and goes down to under the bed as far out as its `reach`, so its outer end is awash, and
-//!   breaks into rocks where the crest dips. One side of it is long and the other steep, as tilted beds.
-//! - **Gullies** are cut into the cliff between ribs: the face begins that far inland, on a floor at high
-//!   water, so the wall is a row of ribs and clefts and no straight line.
-//! - **Islets** are low humps off the shore, long the way the beds run.
+//! - **The shore is rocky in stretches**: a slow noise says where, and drives how high, wide and far the rock
+//!   is. Elsewhere the wall stands in open water.
+//! - **The apron** is the broad broken rock close to the wall.
+//! - **Ribs** run out of it on lines that all run one way (the beds' strike): most narrow, a few broad, with
+//!   lines that hold none between them. A rib is broadest at the wall, tapers outward and ends as separate
+//!   rocks. Where the coast runs along the strike they are short, ledges along the wall.
+//! - **Islets** are loose rocks off the shore, long the way the beds run.
 //! - **Boulders** lie on the sand within a few metres of the rock: the shoulders of a cove.
 
 use crate::kinds::Reefs;
@@ -28,6 +28,9 @@ const SALT_BOULDER: u64 = 0x5EEF_0003;
 const SALT_BEND: u64 = 0x5EEF_0004;
 const SALT_CREST: u64 = 0x5EEF_0005;
 const SALT_BLOCK: u64 = 0x5EEF_0006;
+const SALT_ROCKY: u64 = 0x5EEF_0007;
+const SALT_LUMP: u64 = 0x5EEF_0008;
+const SALT_EDGE: u64 = 0x5EEF_0009;
 
 /// The joints break the rock into blocks this long along the beds and this wide across them, in metres, each
 /// standing up to `BLOCK_STEP` metres over or under its neighbour: by eye, a rock of the sketches is a heap of
@@ -83,59 +86,110 @@ fn on_the_beds(reefs: &Reefs, point: Point) -> (f64, f64) {
     )
 }
 
-/// The line of the beds `point` is on, where it lies across it (0 to 1) and how far along it: the lines
-/// bend a little, so none is a ruler's.
-fn line_of(reefs: &Reefs, seed: u64, point: Point) -> (i64, f64, f64) {
+/// `point` along the beds' strike and across it, the lines bent a little so none is a ruler's.
+fn bent(reefs: &Reefs, seed: u64, point: Point) -> (f64, f64) {
     let (u, v) = on_the_beds(reefs, point);
-    let bent = v + reefs.bend * (2.0 * along(seed, 0, SALT_BEND, u, reefs.spacing * 2.0) - 1.0);
-    let place = bent / reefs.spacing;
-    (place.floor() as i64, place - place.floor(), u)
+    let bend = 2.0 * along(seed, 0, SALT_BEND, u, reefs.spacing * 3.0) - 1.0;
+    (u, v + reefs.bend * bend)
 }
 
 /// The share of a rib's height that stands `across` metres from its middle line, for a rib `width` metres
-/// wide: a long side rising over seven tenths of it and a steep one falling over the rest.
+/// wide: a long side rising, a back, and a steep side falling.
 fn section(across: f64, width: f64) -> f64 {
     let place = across / width + 0.5;
     if !(0.0..=1.0).contains(&place) {
         0.0
-    } else if place < 0.7 {
-        smoothstep(0.0, 0.7, place)
     } else {
-        smoothstep(1.0, 0.7, place)
+        smoothstep(0.0, 0.4, place) * smoothstep(1.0, 0.82, place)
     }
 }
 
-/// How high the rib at `point` stands, `out` metres from the shore, in metres over high water; `UNDER`
-/// where there is none.
-fn rib(reefs: &Reefs, seed: u64, point: Point, out: f64) -> f64 {
-    let (line, across, u) = line_of(reefs, seed, point);
-    let pick = |which: u64, (least, most): (f64, f64)| {
-        least + (most - least) * cell_unit(seed, which as i64, line, SALT_RIB)
-    };
-    let (width, height, reach) = (
-        pick(0, reefs.width),
-        pick(1, reefs.height),
-        pick(2, reefs.reach),
-    );
-    let crest = height - (height - UNDER) * (out.max(0.0) / reach);
-    if crest <= UNDER {
+/// A number from 0 to 1 that goes smoothly over the map, a new one every `every` metres.
+fn patchy(seed: u64, salt: u64, every: f64, point: Point) -> f64 {
+    let row = (point.y / every).floor();
+    let share = smoothstep(0.0, 1.0, point.y / every - row);
+    let of_row = |row: i64| along(seed, row, salt, point.x, every);
+    of_row(row as i64) * (1.0 - share) + of_row(row as i64 + 1) * share
+}
+
+/// How rocky the shore is at `point`: 0 where the wall stands in open water, 1 where the rock is broadest,
+/// highest and reaches furthest.
+pub(super) fn rockiness(reefs: &Reefs, seed: u64, point: Point) -> f64 {
+    smoothstep(0.22, 0.46, patchy(seed, SALT_ROCKY, reefs.stretch, point))
+}
+
+/// The broad broken rock close to the wall, `out` metres from the shore.
+fn apron(reefs: &Reefs, seed: u64, point: Point, out: f64, rocky: f64) -> f64 {
+    let (least, most) = reefs.apron;
+    let ragged = patchy(seed, SALT_EDGE, 13.0, point);
+    let width = rocky * (least + (most - least) * ragged);
+    if out >= width {
         return UNDER;
     }
-    // the crest is broken: it dips and stands up again along it, so a rib ends as a row of rocks
-    let broken = crest + reefs.broken * (2.0 * along(seed, line, SALT_CREST, u, width) - 1.0);
-    let share = section((across - 0.5) * reefs.spacing, width);
+    // humps and holes, so it is a heap of rocks with water standing in it and no shelf
+    let lump = patchy(seed, SALT_LUMP, 6.0, point);
+    let top = reefs.apron_height * rocky * (1.0 - out / width) + 3.0 * (lump - 0.55);
+    let edge = smoothstep(width, 0.7 * width, out);
+    UNDER + (top.max(UNDER) - UNDER) * edge + block(seed, on_the_beds(reefs, point)) * edge
+}
+
+/// How high the rib of the line `line` stands at `(u, v)`, the place along the beds and across them, `out`
+/// metres from the shore; `UNDER` where it is not.
+fn rib_of_line(
+    reefs: &Reefs,
+    seed: u64,
+    line: i64,
+    (u, v): (f64, f64),
+    out: f64,
+    (rocky, reaching): (f64, f64),
+) -> f64 {
+    let number = |which: u64| cell_unit(seed, which as i64, line, SALT_RIB);
+    if number(0) < reefs.gap_share {
+        return UNDER;
+    }
+    let pick = |which: u64, (least, most): (f64, f64)| least + (most - least) * number(which);
+    let broad = number(1) < reefs.broad_share;
+    let width = pick(2, if broad { reefs.broad } else { reefs.narrow });
+    // most are short and a few reach far; a broad one is a buttress and reaches at least halfway
+    let far = if broad {
+        0.5 + 0.5 * number(3)
+    } else {
+        number(3).powf(1.5)
+    };
+    let reach = (reefs.reach.0 + (reefs.reach.1 - reefs.reach.0) * far) * rocky * reaching;
+    if out >= reach {
+        return UNDER;
+    }
+    let middle = (line as f64 + 0.5 + 0.7 * (number(4) - 0.5)) * reefs.spacing;
+    let outward = out.max(0.0) / reach;
+    let share = section(v - middle, width * (1.0 - 0.65 * outward));
     if share <= 0.0 {
         return UNDER;
     }
-    let shape = UNDER + (broken.max(UNDER) - UNDER) * share;
-    shape + block(seed, on_the_beds(reefs, point)) * share.min(0.5) * 2.0
+    let height = pick(5, reefs.height) * (0.4 + 0.6 * rocky);
+    let crest = height - (height - UNDER) * outward * outward;
+    // the crest is broken along it, and its outer half is cut through into separate rocks
+    let broken = crest + reefs.broken * (2.0 * along(seed, line, SALT_CREST, u, 9.0) - 1.0);
+    let cut = smoothstep(0.55, 0.35, along(seed, line, SALT_EDGE, u, 7.0));
+    let top = broken - 6.0 * cut * smoothstep(0.35, 0.65, outward);
+    UNDER + (top.max(UNDER) - UNDER) * share + block(seed, (u, v)) * share.min(0.5) * 2.0
 }
 
-/// How high the islet nearest `point` stands there, `out` metres from the shore; `UNDER` where there is
-/// none.
-fn islet(reefs: &Reefs, seed: u64, point: Point, out: f64) -> f64 {
+/// How high the ribs stand at `point`, `out` metres from the shore.
+fn rib(reefs: &Reefs, seed: u64, point: Point, out: f64, stretch: (f64, f64)) -> f64 {
+    let (u, v) = bent(reefs, seed, point);
+    let line = (v / reefs.spacing).floor() as i64;
+    // a broad rib lies over its neighbours' lines too
+    (line - 2..=line + 2)
+        .map(|line| rib_of_line(reefs, seed, line, (u, v), out, stretch))
+        .fold(UNDER, f64::max)
+}
+
+/// How high the loose rock nearest `point` stands there, `out` metres from the shore; `UNDER` where there
+/// is none.
+fn islet(reefs: &Reefs, seed: u64, point: Point, out: f64, rocky: f64) -> f64 {
     let (least, most) = reefs.islet_out;
-    if !(least..=most).contains(&out) {
+    if !(least..=most).contains(&out) || rocky <= 0.0 {
         return UNDER;
     }
     let (u, v) = on_the_beds(reefs, point);
@@ -144,7 +198,7 @@ fn islet(reefs: &Reefs, seed: u64, point: Point, out: f64) -> f64 {
         SALT_ISLET,
         (u, v),
         reefs.islet_apart,
-        reefs.islet_share,
+        reefs.islet_share * rocky,
         reefs.islet_radius,
         reefs.islet_top,
         UNDER,
@@ -197,20 +251,21 @@ fn hump(
     highest
 }
 
-/// How high the rock off the shore stands at `point`, `out` metres out to sea, in metres over high water:
-/// a rib or an islet. Under the sea's bed where there is none.
-pub(super) fn rock_off_the_shore(reefs: &Reefs, seed: u64, point: Point, out: f64) -> f64 {
-    rib(reefs, seed, point, out).max(islet(reefs, seed, point, out))
-}
-
-/// How far inland the cliff's face begins at `point` for a gully between two ribs, in metres; 0 on a rib.
-pub(super) fn gully(reefs: &Reefs, seed: u64, point: Point) -> f64 {
-    let (line, across, _) = line_of(reefs, seed, point);
-    // between a line's middle and the next one's: deepest at the line between them
-    let between = smoothstep(0.55, 1.0, (2.0 * across - 1.0).abs());
-    let beside = if across < 0.5 { line - 1 } else { line + 1 };
-    // one depth for each pair of lines, the same seen from both
-    reefs.gully * cell_unit(seed, 3, line.min(beside), SALT_RIB) * between
+/// How high the rock off the shore stands at `point`, `out` metres out to sea, in metres over high water.
+/// Under the sea's bed where there is none. `across` is how far the shore there is across the beds' strike,
+/// 1 where the ribs run straight out of it and 0 where it runs along them.
+pub(super) fn rock_off_the_shore(
+    reefs: &Reefs,
+    seed: u64,
+    point: Point,
+    out: f64,
+    across: f64,
+) -> f64 {
+    let rocky = rockiness(reefs, seed, point);
+    let reaching = 0.3 + 0.7 * smoothstep(0.1, 0.6, across);
+    apron(reefs, seed, point, out, rocky)
+        .max(rib(reefs, seed, point, out, (rocky, reaching)))
+        .max(islet(reefs, seed, point, out, rocky))
 }
 
 /// How far a shoulder's bare rock reaches at `point`, as a share of the figures': patchy over some metres, from
@@ -259,51 +314,89 @@ mod tests {
         }
     }
 
-    /// The highest rock and the share of places that stand over high water, `out` metres off a shore.
-    fn off(out: f64, seed: u64) -> (f64, f64) {
-        let mut highest = f64::MIN;
-        let mut dry = 0;
-        let count = 200 * 200;
-        for row in 0..200 {
-            for column in 0..200 {
-                let point = Point::new(f64::from(column), f64::from(row));
-                let height = rock_off_the_shore(slate(), seed, point, out);
-                highest = highest.max(height);
-                dry += usize::from(height > 0.0);
-            }
-        }
-        (highest, dry as f64 / f64::from(count))
+    /// Whether rock stands over high water, place by place along a shore that runs across the strike, `out`
+    /// metres off it: one place a metre, over 2 km.
+    fn dry_along(out: f64, seed: u64) -> Vec<bool> {
+        let (sine, cosine) = slate().strike.sin_cos();
+        (0..2000)
+            .map(|step| {
+                let across = f64::from(step);
+                let point = Point::new(-sine * across, cosine * across);
+                rock_off_the_shore(slate(), seed, point, out, 1.0) > 0.0
+            })
+            .collect()
+    }
+
+    /// Whether a rib stands over high water, place by place as `dry_along`, on a fully rocky shore.
+    fn ribs_along(out: f64, seed: u64) -> Vec<bool> {
+        let (sine, cosine) = slate().strike.sin_cos();
+        (0..2000)
+            .map(|step| {
+                let across = f64::from(step);
+                let point = Point::new(-sine * across, cosine * across);
+                rib(slate(), seed, point, out, (1.0, 1.0)) > 0.0
+            })
+            .collect()
+    }
+
+    /// The lengths of the runs of `wanted`, in metres.
+    fn runs(places: &[bool], wanted: bool) -> Vec<usize> {
+        places
+            .split(|place| *place != wanted)
+            .map(<[bool]>::len)
+            .filter(|length| *length > 0)
+            .collect()
     }
 
     #[test]
-    fn the_rock_stands_high_and_broken_at_the_foot_and_is_gone_far_out() {
-        let reefs = slate();
-        for seed in 0..10 {
-            let (at_the_foot, near) = (off(1.0, seed), off(20.0, seed));
+    fn the_ribs_and_the_water_between_them_are_of_very_different_widths() {
+        for seed in 0..20 {
+            // the ribs alone, near the wall
+            let near = ribs_along(4.0, seed);
+            let (rocks, gaps) = (runs(&near, true), runs(&near, false));
+            let count = |lengths: &[usize], keep: fn(usize) -> bool| {
+                lengths.iter().filter(|length| keep(**length)).count()
+            };
             assert!(
-                at_the_foot.0 > 1.5 && at_the_foot.0 <= reefs.height.1 + reefs.broken + BLOCK_STEP
+                count(&rocks, |length| length >= 15) >= 2,
+                "{seed}: {rocks:?}"
             );
-            // ribs with water between them: neither a shelf nor nothing
             assert!(
-                (0.1..0.6).contains(&at_the_foot.1),
-                "{seed}: {at_the_foot:?}"
+                count(&rocks, |length| length <= 6) >= 10,
+                "{seed}: {rocks:?}"
             );
-            assert!(near.1 > 0.01 && near.1 < at_the_foot.1, "{seed}: {near:?}");
-            let past = reefs.reach.1.max(reefs.islet_out.1) + 1.0;
-            assert_eq!(off(past, seed).0, UNDER);
+            assert!(count(&gaps, |length| length >= 25) >= 3, "{seed}: {gaps:?}");
+            assert!(count(&gaps, |length| length <= 6) >= 5, "{seed}: {gaps:?}");
         }
     }
 
     #[test]
-    fn a_gully_is_cut_between_ribs_and_no_deeper_than_the_figures_say() {
+    fn some_stretches_of_shore_have_no_rock_and_some_have_much() {
+        for seed in 0..20 {
+            let shares: Vec<f64> = dry_along(30.0, seed)
+                .chunks(50)
+                .map(|stretch| stretch.iter().filter(|dry| **dry).count() as f64 / 50.0)
+                .collect();
+            let bare = shares.iter().filter(|share| **share == 0.0).count();
+            let rocky = shares.iter().filter(|share| **share > 0.2).count();
+            assert!(
+                bare >= 3 && rocky >= 4,
+                "{seed}: {bare} bare, {rocky} rocky"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rock_is_gone_far_out_and_short_where_the_shore_runs_along_the_beds() {
         let reefs = slate();
-        let deepest = (0..40_000)
-            .map(|step| Point::new(f64::from(step % 200), f64::from(step / 200)))
-            .map(|point| gully(reefs, 4, point))
-            .fold((0.0_f64, 0.0_f64), |(most, sum), depth| {
-                (most.max(depth), sum + depth)
-            });
-        assert!(deepest.0 > 0.5 * reefs.gully && deepest.0 <= reefs.gully);
-        assert!(deepest.1 / 40_000.0 < 0.3 * reefs.gully);
+        let past = reefs.reach.1.max(reefs.islet_out.1) + 1.0;
+        for seed in 0..5 {
+            assert!(dry_along(past, seed).iter().all(|dry| !dry));
+            let ledge = reefs.reach.1 * 0.25;
+            assert!((0..2000).all(|step| {
+                let point = Point::new(f64::from(step), 3.0);
+                rib(reefs, seed, point, ledge, (1.0, 0.2)) <= UNDER
+            }));
+        }
     }
 }

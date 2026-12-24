@@ -106,20 +106,27 @@ pub(crate) struct Cliff {
 pub(crate) struct Reefs {
     /// The way the beds run, all along a coast: counter-clockwise from east, in radians.
     pub(crate) strike: f64,
-    /// How far apart the lines of the ribs are, and how far a line bends either way, in metres.
+    /// How far the shore is rocky or open water before it changes, in metres.
+    pub(crate) stretch: f64,
+    /// How far apart the lines of the ribs are on average, and how far a line bends either way, in metres.
     pub(crate) spacing: f64,
     pub(crate) bend: f64,
-    /// A rib's width, its height over high water at the shore, and how far out it goes under, in metres,
-    /// each the least and the most.
-    pub(crate) width: (f64, f64),
+    /// The width at the wall of most ribs and of the few broad ones, in metres, the share of the lines with
+    /// a broad one, and the share with none.
+    pub(crate) narrow: (f64, f64),
+    pub(crate) broad: (f64, f64),
+    pub(crate) broad_share: f64,
+    pub(crate) gap_share: f64,
+    /// How high a rib stands over high water at the wall, how far out it goes, the least and the most, and
+    /// how far its crest dips and stands up again, in metres.
     pub(crate) height: (f64, f64),
     pub(crate) reach: (f64, f64),
-    /// How far its crest dips and stands up either way, in metres.
     pub(crate) broken: f64,
-    /// How far inland a gully is cut at the most, in metres.
-    pub(crate) gully: f64,
-    /// Islets: one cell of `islet_apart` metres in `islet_share` holds one, its middle `islet_out` metres
-    /// off the shore, `islet_radius` half its length and `islet_top` its top over high water.
+    /// How far out the broken rock close to the wall reaches, and how high it stands there, in metres.
+    pub(crate) apron: (f64, f64),
+    pub(crate) apron_height: f64,
+    /// Loose rocks off the shore: a lattice this far apart, this share of it filled, this far out, this half
+    /// length and this top over high water.
     pub(crate) islet_apart: f64,
     pub(crate) islet_share: f64,
     pub(crate) islet_out: (f64, f64),
