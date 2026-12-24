@@ -198,6 +198,35 @@ const SOIL_UNDER_GRASS: f32 = 0.9;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
+// The ground of a heath and round it (`Ground::with_heath`, `Ground::rock`'s number): `heath_colour` over the drawing
+// where its colour is a heath's: its buff fill, redder than green, or its drifts' mauve, and not the lighter cream of
+// sand or a path, nor where the mesh has bare sand (a shaded slope of which is no lighter than heath). So it ends where the drawing's heath ends, its edge ragged by looking a little off its place, not in
+// the metre steps of the mesh's triangles. The drifts of heather are told by how much bluer their mauve is than the
+// fill. A height's box and figures are painted over.
+const HEATH_MARK: i32 = 12;
+const HEATH_EDGE_ACROSS: f32 = 2.2;
+const HEATH_EDGE_RAGGED: f32 = 0.06;
+
+fn heath_ground(under: vec3<f32>, drawn: vec3<f32>, fragment: GroundFragment, footprint: f32, ground_normal: vec3<f32>) -> vec3<f32> {
+    let margin = drawn.r - drawn.g;
+    // ragged only where there is an edge to make ragged: well inside a heath the noise changes nothing
+    var ragged = 0.0;
+    if ((margin > -0.035 && margin < 0.05) || fragment.bare_sand > 0.02) {
+        ragged = (pasture_patches(fragment.world, HEATH_EDGE_ACROSS, 1907u) - 0.5) * HEATH_EDGE_RAGGED;
+    }
+    let cream = smoothstep(0.74, 0.80, drawn.g) * (1.0 - smoothstep(0.68, 0.74, drawn.b));
+    // a height's white box and its grey figures, which a heath's colours are never as grey as
+    let grey = (1.0 - smoothstep(0.02, 0.045, abs(drawn.r - drawn.g))) * (1.0 - smoothstep(0.07, 0.12, abs(drawn.g - drawn.b)));
+    let sand = smoothstep(0.15, 0.65, fragment.bare_sand + 4.0 * ragged);
+    let share = max(smoothstep(0.0, 0.035, margin + ragged) * (1.0 - cream), grey) * (1.0 - sand);
+    if (share <= 0.0) {
+        return under;
+    }
+    let drift = smoothstep(-0.17, -0.03, drawn.b - drawn.g) * (1.0 - smoothstep(0.72, 0.82, drawn.b));
+    let slope = -ground_normal.xy / max(ground_normal.z, 0.2);
+    return mix(under, heath_colour(fragment.world, drift, slope, footprint), share);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -213,6 +242,10 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // a heath's ground, over the drawing's flat fill, its tile lines and its contours
+    if (i32(fragment.rock) == HEATH_MARK) {
+        mossy = heath_ground(mossy, colour, fragment, footprint, ground_normal);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);

@@ -121,14 +121,14 @@ const BUSH_SPACING: f32 = 0.7;
 const BUSH_SHARE: f32 = 1.0;
 const BUSH_WIDEST: f32 = 1.3;
 const SHOOT_WIDTH: f32 = 2.4;
-const HEATHER_GREEN: vec3<f32> = vec3<f32>(0.47, 0.55, 0.25);
+const HEATHER_GREEN: vec3<f32> = vec3<f32>(0.46, 0.49, 0.28);
 const SPIKE_FROM: f32 = 0.38;
 const GREEN_TIP_FROM: f32 = 0.93;
 const FLOWERING_BUSHES: f32 = 0.75;
 const FLOWERING_SHOOTS: f32 = 0.6;
 const GREEN_BUSH_SHOOTS: f32 = 0.2;
-const HEATHER_PALE: vec3<f32> = vec3<f32>(0.82, 0.56, 0.76);
-const HEATHER_DEEP: vec3<f32> = vec3<f32>(0.64, 0.38, 0.6);
+const HEATHER_PALE: vec3<f32> = vec3<f32>(0.81, 0.59, 0.66);
+const HEATHER_DEEP: vec3<f32> = vec3<f32>(0.64, 0.43, 0.52);
 const SHOOT_LEAN_MIDDLE: f32 = 0.1;
 const SHOOT_ARCH: f32 = 0.6;
 const BUSH_RELIEF: f32 = 1.2;
@@ -291,13 +291,15 @@ const TULIP_LEAF_OUT: f32 = 0.5;
 const TULIP_LEAF_UP: f32 = 0.62;
 const TULIP_GREEN: vec3<f32> = vec3<f32>(0.38, 0.56, 0.34);
 const TULIP_SHADE: f32 = 0.12;
-// between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
-// and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
+// between the drifts: wavy hair-grass this tall in metres, in its ground's colour (`heath_grass_colour`) times this, on
+// this share of the tufts' places,
+// and only this share of them where a smooth noise this many metres across is above this (the grass wears thin)
 const HEATH_GRASS_HEIGHT: f32 = 0.3;
-const HEATH_GRASS: vec3<f32> = vec3<f32>(0.68, 0.65, 0.37);
+const HEATH_GRASS_TONE: vec3<f32> = vec3<f32>(0.97, 1.01, 0.95);
 const HEATH_GRASS_SHARE: f32 = 1.0;
 const BARE_PATCH: f32 = 4.0;
 const BARE_FROM: f32 = 0.85;
+const HEATH_GRASS_THIN: f32 = 0.35;
 // the mounds grass grows in: a smooth noise about this many metres across, a second this share of it
 // turned across the first, and how steep they are (their slopes times this)
 const MOUND: f32 = 2.0;
@@ -722,9 +724,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             || noise_and_slope(foot.xy / GREY_DUNE_PATCH + 13.0, 1409u).x > GREY_DUNE_BARE_FROM)) {
         return made;
     }
-    // between the drifts the hair-grass is sparse, and none on bare sand
+    // between the drifts the hair-grass, thin where it wears
     if (heath && !heather
-        && (unit(second) >= HEATH_GRASS_SHARE || noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
+        && unit(second) >= select(HEATH_GRASS_SHARE, HEATH_GRASS_THIN, noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
         return made;
     }
     // a tramline's wheel tracks are bare: how far off a track, from how far the tramline's middle is
@@ -894,7 +896,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         own = RUSH_GREEN * (1.0 + shade);
     }
     if (heath) {
-        own = select(HEATH_GRASS, HEATHER_GREEN, heather) * (1.0 + shade);
+        own = HEATHER_GREEN;
+        if (!heather) {
+            own = heath_grass_colour(heath_bent(foot.xy), 1.0 / scale) * HEATH_GRASS_TONE;
+        }
+        own = own * (1.0 + shade);
     }
     if (grey_dune) {
         own = GREY_DUNE_GREEN * (1.0 + shade);
@@ -973,7 +979,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     let lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip) {
+    if (mound.w > DRY_FROM && !rush && !heath && !marram && !wheat && !tulip) {
         // drier grass, gone a little to straw
         own = mix(own, DRY, DRY_MIX);
     }
@@ -986,6 +992,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         leaf = vec2<f32>(cos(turn), sin(turn)) * height * TULIP_LEAF_OUT * (0.67 + 0.66 * unit(sixth));
         leaf_up = TULIP_LEAF_UP * (0.67 + 0.66 * unit(first));
         tint_or_beds = vec2<u32>(bitcast<u32>(beds), pack2x16float(vec2<f32>(nearest.z, grown.y)));
+    }
+    if (heath) {
+        // a tuft too small to see goes to the ground painted under it, not to the drawing's: told by an alpha of 1
+        let slope = vec2<f32>(up_east, up_north);
+        tint_or_beds = packed_colour(vec4<f32>(heath_colour(foot.xy, grown.z, slope, 1.0 / scale), 1.0));
     }
     made.foot = foot;
     made.flags = SEEN
@@ -1246,7 +1257,9 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
         let bed = unpack2x16float(tuft.extra.y);
         fragment.sunlit = bed_sunlit(beds, BED_WIDTH, BED_PATH, bed_lie(bed.x, BED_DIRECTIONS), bed.y - height * along);
     } else {
-        fragment.ground = unpacked_colour(tuft.extra).rgb;
+        // (a heath's is its ground's own colour, not a tint on the drawing: told negative)
+        let ground = unpacked_colour(tuft.extra);
+        fragment.ground = select(ground.rgb, -ground.rgb, ground.a > 0.5);
     }
     return fragment;
 }
@@ -1263,7 +1276,10 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     if (texel.a <= 0.0) {
         discard;
     }
-    let drawing = texel.rgb / texel.a * fragment.ground;
+    var drawing = texel.rgb / texel.a * fragment.ground;
+    if (fragment.ground.x < 0.0) {
+        drawing = -fragment.ground;
+    }
     let along = fragment.shape.x;
     var colour = fragment.own;
     let plume = fragment.head.w > 1.5 && fragment.head.w < 2.5 && along > HEAD_FROM;

@@ -222,6 +222,92 @@ const PASTURE_DRIFT_BLUSH: f32 = 0.24;
 const PASTURE_DRIFT_BLUSH_NEAR: f32 = 0.13;
 const PASTURE_BLOOM: f32 = 0.2;
 
+// A heath's ground and its grass, by eye from Pascal's `docs/sketches/open-heide-tile.png`: olive, straw and a rusty
+// brown running into each other over a few metres, and under the heather's drifts a dark brown-green foot. The ground
+// and the tufts on it ask the same functions, so a tuft stands on its own colour.
+const HEATH_OLIVE: vec3<f32> = vec3<f32>(0.565, 0.545, 0.320);
+const HEATH_STRAW: vec3<f32> = vec3<f32>(0.700, 0.605, 0.390);
+const HEATH_RUST: vec3<f32> = vec3<f32>(0.585, 0.430, 0.285);
+// The foot of the heather near by, and what a drift is from too far to see its bushes.
+const HEATHER_FOOT: vec3<f32> = vec3<f32>(0.445, 0.380, 0.260);
+const HEATHER_AFAR: vec3<f32> = vec3<f32>(0.650, 0.475, 0.470);
+// How far across the patches of straw and of rust are, how far two waves bend them and how far across those are, and
+// how far across the bushes a drift breaks into are, in metres.
+const HEATH_PATCH: f32 = 4.5;
+const HEATH_BEND: f32 = 1.4;
+const HEATH_BEND_ACROSS: vec2<f32> = vec2<f32>(9.7, 13.9);
+const HEATH_CLUMP: f32 = 1.7;
+// How much of the patches is left where the tufts are too small to see, the size of a tuft that says so, and the size of
+// what shows the dark foot between the heather's shoots, in metres.
+const HEATH_PATCHES_AFAR: f32 = 0.45;
+const HEATH_TUFT_SEEN: f32 = 0.3;
+const HEATHER_FOOT_SEEN: f32 = 0.12;
+// The grain of the sward, so the ground near by is not a sheet, and how much lighter or darker it is.
+const HEATH_GRAIN: f32 = 0.16;
+const HEATH_GRAIN_TONE: f32 = 0.16;
+// How much the ground is lighter on a slope that faces the light, as the drawing's hill shading is, which the heath's
+// colours are painted over.
+const HEATH_RELIEF: f32 = 0.55;
+
+// Two smooth noises from 0 to 1 at once, from one hash a corner (`moss_hash`'s bits halved): the ground under a
+// heath is asked at every pixel of it, and two `pasture_noise`s cost twice the hashes.
+fn heath_noise(at: vec2<f32>, salt: u32) -> vec2<f32> {
+    let cell = vec2<i32>(floor(at));
+    let part = fract(at);
+    let blend = part * part * (3.0 - 2.0 * part);
+    let corners = vec4<f32>(
+        moss_hash(cell, salt),
+        moss_hash(cell + vec2<i32>(1, 0), salt),
+        moss_hash(cell + vec2<i32>(0, 1), salt),
+        moss_hash(cell + vec2<i32>(1, 1), salt),
+    );
+    let weights = vec4<f32>((1.0 - blend.x) * (1.0 - blend.y), blend.x * (1.0 - blend.y), (1.0 - blend.x) * blend.y, blend.x * blend.y);
+    return vec2<f32>(dot(corners, weights), dot(fract(corners * 4096.0), weights));
+}
+
+// `world` bent by two waves, so no patch or bush shows the noise's lattice (waves, not a noise: a fraction of the cost).
+fn heath_bent(world: vec2<f32>) -> vec2<f32> {
+    let turn = 6.2831853 / HEATH_BEND_ACROSS;
+    return world + HEATH_BEND * vec2<f32>(sin(world.y * turn.x) + sin((world.x + world.y) * turn.y), sin(world.x * turn.x) - sin((world.x - world.y) * turn.y));
+}
+
+// The colour of a heath's grass at `bent` (`heath_bent`), where a pixel is `footprint` metres across.
+fn heath_grass_colour(bent: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let patches = heath_noise(bent / HEATH_PATCH, 1902u);
+    let straw = smoothstep(0.40, 0.66, patches.x);
+    let rust = smoothstep(0.52, 0.90, patches.y);
+    // gentler from high up, where the tufts are too small to see and whole heaths of patches would be camouflage
+    let seen = mix(HEATH_PATCHES_AFAR, 1.0, detail_seen(HEATH_TUFT_SEEN, footprint));
+    let colour = mix(HEATH_OLIVE, HEATH_STRAW, mix(0.5, straw, seen));
+    return mix(colour, HEATH_RUST, mix(0.2, rust, seen) * 0.65);
+}
+
+// The ground of a heath at `world`, `drift` far in a drift of heather (0 to 1), where a pixel is `footprint` metres
+// across and the ground rises `slope` east and north a metre.
+fn heath_colour(world: vec2<f32>, drift: f32, slope: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let bent = heath_bent(world);
+    var bush = 0.0;
+    var under = vec3<f32>(0.0);
+    if (drift > 0.0) {
+        // a drift is loose bushes, more of them the further in
+        let clump = pasture_noise(bent / HEATH_CLUMP + 23.0, 1904u);
+        bush = smoothstep(0.30, 0.72, drift * 1.05 + (clump - 0.5) * 1.1 * detail_seen(HEATH_CLUMP, footprint));
+        let near = detail_seen(HEATHER_FOOT_SEEN, footprint);
+        under = mix(HEATHER_AFAR * (0.86 + 0.28 * clump), HEATHER_FOOT, near);
+    }
+    var colour = under;
+    // no grass is asked for where the heather covers it
+    if (bush < 1.0) {
+        colour = mix(heath_grass_colour(bent, footprint), under, bush);
+    }
+    let grain = detail_seen(HEATH_GRAIN, footprint);
+    if (grain > 0.0) {
+        colour = colour * (1.0 + (pasture_noise(world / HEATH_GRAIN, 1905u) - 0.5) * 2.0 * HEATH_GRAIN_TONE * grain);
+    }
+    let normal = normalize(vec3<f32>(-slope, 1.0));
+    return colour * (1.0 + HEATH_RELIEF * (dot(normal, view.light.xyz) - view.light.z));
+}
+
 // The other grasses (meadow, hay, damp ground, dike, orchard, a verge) against the drawing's light greens, by the sketches'
 // measured grass (meadow 150, 144, 70; damp ground 154, 160, 90; a dike 159, 158, 93): what a colour of the drawing is
 // multiplied by, all of it where the colour is a light green and 1 where it is anything else.

@@ -1,0 +1,15 @@
+shows:  A wide heath with pines by a wood, the heather in loose drifts in olive grass, seen whole
+scene:  tiles
+seed:   3
+map:
+  wo wo he he he he he he
+   wo he he he he he he he
+  he he he he he he he he
+   he he he he he he he he
+  he he he he he he he he
+   he he he he he he he he
+  pa pa he he he he he he
+camera: view=130,-90,240 tilt=45 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/open-heide-tile.png crop=0.03,0.09,0.97,0.94
