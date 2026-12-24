@@ -482,7 +482,9 @@ README, "Chalk stands as downs"): plain chalk a down of 16 m, raised chalk 12 m 
 
 The turf is `Form::Downland`: the pasture's way with its own patches (`downland_place`, `downland_tint` in `shader.wgsl`):
 an 8 cm sward, rank tufts of 25 cm, thyme mats and white flowers. On the ground it replaces the drawing's khaki, contours
-and tile lines where the sample is chalk (`CHALK_ROCK`); paths and height labels are blue enough to stay. Turf hangs over
+and tile lines where the sample is chalk (`CHALK_ROCK`); paths are blue enough to stay. The drawing's contours and height
+labels are painted out first (`rock_unmarked`, slate's too), from far as well; the path is told by the mesh
+(`Ground::earth_path`), as a label is as pale as it. Turf hangs over
 the brow in tongues (`chalk_overhang`, none on a scar under 8 m, or it ate the ledges' risers). The face, soil, splash
 band and shingle are warmer and paler than the photographs' figures, towards the sketches' (`water.look`).
 
@@ -490,7 +492,7 @@ band and shingle are warmer and paler than the photographs' figures, towards the
   tufts, for a speckle the ground's patches already give.
 - **Three noises for the ground's patches and no more.** Six cost 3 ms at 2560x1720 on a down; this costs about 1.
 - **Not done:** the sketches' hawthorn bushes (chalk grows no trees), the fallen blocks' colour (in the model, whiter
-  than the sketches' cream), the drawn height labels, and a brow of loose tufts that stand out past the edge.
+  than the sketches' cream), and a brow of loose tufts that stand out past the edge.
 
 #### The face (2026-12-19)
 
@@ -1262,8 +1264,9 @@ and when a wave breaks is as before.
 - **A salt marsh's floor** is clumps of grass with bare mud between, the sea lavender's drifts flecked
   (`salt_floor`). The ground is told it in the place of a cliff's foot (`Ground::with_salt_marsh`), which only
   ground of a rock has, so no vertex attribute or varying was added.
-- **Not yet:** the drawing's beach line (`#f3ead0`, `crates/tiles` `border.rs`) still shows as a cream rim along
-  high water, which the sketch does not have; the lines of surf run along the shore, not slantwise; a thin line of
+- **The drawing's beach line** (`#f3ead0`, `crates/tiles` `border.rs`) is painted over with the beach's sand (`dry_sand`),
+  told by its colour with water beside it: the mesh's last sample of sand ends a metre short of it, in teeth.
+- **Not yet:** the lines of surf run along the shore, not slantwise; a thin line of
   the drawing's blue stays at the water's last edge.
 
 ### Constants and where each came from
@@ -2731,6 +2734,8 @@ sand's and crop's. The tiles lay a bale by a row about every 500 m² (`crates/ti
 margin was the hay's row and is now its own (`plants::crop_margin`), unchanged. Measured: stubble 172 166 89 (sketch
 173 167 89), straw 201 176 97 (204 179 96). Missing: the bales are the straw bale's model, browner than the sketch's
 gold, and a windrow runs east and west whatever way its field lies.
+A row thinner than a pixel is the share of the pixel it covers, and the rows run into the field's mean only when the
+space between two is lost (`HAY_ROWS_SEEN`); told by the row's own width they stopped at a line across the field.
 No contour or height of the drawing is on it (`hay-on-a-hill-tiles`); only in the last metre of the field does the
 drawing's dark line stay, as the field's side.
 
@@ -2924,8 +2929,9 @@ heath, a marsh and a bog can follow as rows.
   lilac spikes and straw seed heads, each kind thicker here and thinner there.
   - The drawing has no flower marks for a meadow any more: its 7 m pattern of four dots showed as a lattice.
   - Heads are at the wide end of the real plants (an umbel 18 cm, a buttercup spray 11 cm), and the flowers stand
-    over the grass; smaller and lower ones were lost in it. A head's colour fades into its stem's by its own width
-    (`detail_seen`).
+    over the grass; smaller and lower ones were lost in it. A head's colour fades into its stem's by its width
+    as it is drawn (`detail_seen`): from far one tuft stands for many, its head as wide as theirs together. By the
+    width of a single head the colour was gone while the head was still drawn, and a meadow from 80 m had no flowers.
   - Its ground is painted whole (`meadow_ground`): between the stems darker than a blade's foot, from where no tuft
     is seen the meadow's mean, so the drawing's flat green showed in pale gaps no longer and nothing jumps while
     zooming. Patches 4 m across go to straw or deep green, one function (`meadow_patches`) asked by the ground and

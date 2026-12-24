@@ -382,8 +382,8 @@ impl Land {
                         | TileKind::Carr
                         | TileKind::Heath,
                     ) if path[index] => 1.0,
-                    // (slate's stays the drawing's too, but its ground is painted round it)
-                    Some(TileKind::Slate) if path[index] => 1.0,
+                    // (a rock's stays the drawing's too, but its ground is painted round it)
+                    Some(TileKind::Slate | TileKind::Chalk) if path[index] => 1.0,
                     Some(TileKind::Sand) => (0.5 - off_the_path[index] / 2.0).clamp(0.0, 1.0),
                     _ => 0.0,
                 }

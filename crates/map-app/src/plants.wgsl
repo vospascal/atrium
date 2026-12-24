@@ -1397,8 +1397,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             let colours = array<vec3<f32>, 5>(UMBEL_CREAM, BUTTERCUP_YELLOW, CLOVER_PINK, MEADOW_LILAC, SEED_STRAW);
             let widths = array<f32, 5>(UMBEL_WIDTH, BUTTERCUP_WIDTH, CLOVER_WIDTH, LILAC_WIDTH, SEED_WIDTH);
             // the head's colour fades into its stem's as the head goes under what the screen shows
-            // (earlier than its width says: from far the cream dots were busier than the sketch's)
-            let seen = detail_seen(MEADOW_HEAD_SEEN * widths[meadow - 1u], 1.0 / scale);
+            // (earlier than its width says: from far the cream dots were busier than the sketch's). Its width as it is
+            // drawn: from far one tuft stands for many, its head as wide as theirs together
+            let seen = detail_seen(MEADOW_HEAD_SEEN * widths[meadow - 1u] * width / TUFT_WIDTH, 1.0 / scale);
             let bright = colours[meadow - 1u] * (1.0 + shade);
             // lit as its stem (a lilac spike is coloured up its stem, as heather's is)
             head = vec4<f32>(mix(own, bright, seen), select(1.0, 3.0, meadow == LILAC && !far));

@@ -42,7 +42,9 @@ Pascal: the bench pictures (about 90 differ from the approved ones, so that test
   9.9), nothing on a reed marsh and on the swatches of every kind. Map-app README, "A chunk pays for its own looks".
 - **Fixed after:** a reed marsh's creeks have its pools' water, slate and hay have no contour lines or heights, and the
   dunes' grass is tussocks from afar (0.1 ms at most).
-- **Still off:** a meadow's flowers are lost from afar.
+- **Fixed after the before-and-after sheets:** no height labels on chalk, hay rows that run on into the distance, a
+  meadow's flowers from afar, no cream rim along a beach. No measurable cost.
+- **Still off:** raised pasture keeps the drawing's height labels (`sandbanks-tiles`).
 
 | # | Step | State |
 |---|---|---|
