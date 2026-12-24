@@ -39,6 +39,8 @@ pub struct Shader {
     pub shared: File,
     /// The clouds' WGSL, in every shader.
     pub clouds: File,
+    /// What rain does to surfaces, in every shader.
+    pub wet: File,
     pub constants: fn() -> String,
     pub own: File,
 }
@@ -55,6 +57,12 @@ const CLOUDS: File = File {
     compiled_in: include_str!("cloud.wgsl"),
 };
 
+/// What rain does to the land and the water.
+const WET: File = File {
+    name: "wet.wgsl",
+    compiled_in: include_str!("wet.wgsl"),
+};
+
 /// Every shader of the app. **A new shader is one WGSL file, one entry here, a variant of
 /// `ShaderId` and the pipeline that uses it in the renderer** (README, "Shaders and the bench").
 pub const LIST: &[Shader] = &[
@@ -63,6 +71,7 @@ pub const LIST: &[Shader] = &[
         name: "water",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: water_shader::constants,
         own: File {
             name: "water.wgsl",
@@ -74,6 +83,7 @@ pub const LIST: &[Shader] = &[
         name: "plants",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: plants_shader::constants,
         own: File {
             name: "plants.wgsl",
@@ -85,6 +95,7 @@ pub const LIST: &[Shader] = &[
         name: "trees",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: trees_shader::constants,
         own: File {
             name: "trees.wgsl",
@@ -96,6 +107,7 @@ pub const LIST: &[Shader] = &[
         name: "rain",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: rain::constants,
         own: File {
             name: "rain.wgsl",
@@ -138,6 +150,10 @@ impl Shader {
             Part {
                 name: self.clouds.name.into(),
                 text: read(&self.clouds)?,
+            },
+            Part {
+                name: self.wet.name.into(),
+                text: read(&self.wet)?,
             },
             Part {
                 name: "constants written from Rust".into(),

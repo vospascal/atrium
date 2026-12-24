@@ -3473,7 +3473,8 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
-        colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);
+        let rained_on = rain_on_water(living.rgb, fragment.world, footprint);
+        colour = mix(colour, rained_on, max(water_cover, living.a) * in_the_water);
     }
     return vec4<f32>(under_the_clouds(colour, fragment.clip), texel.a);
 }

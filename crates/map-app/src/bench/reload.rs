@@ -44,6 +44,7 @@ impl Watch {
         [
             self.shader.shared.name,
             self.shader.clouds.name,
+            self.shader.wet.name,
             self.shader.own.name,
         ]
         .iter()
@@ -164,7 +165,7 @@ mod tests {
     fn copy_of_the_files(name: &str) -> PathBuf {
         let directory = scratch(name);
         let shader = ShaderId::Water.shader();
-        for file in [&shader.shared, &shader.clouds, &shader.own] {
+        for file in [&shader.shared, &shader.clouds, &shader.wet, &shader.own] {
             std::fs::write(directory.join(file.name), file.compiled_in).unwrap();
         }
         directory
