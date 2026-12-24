@@ -44,9 +44,11 @@ enum GroundLook {
     Bulbs,
     Sand,
     Path,
+    /// Not a kind of land: the sea's look in a rough wind (`storm.wgsl`), which the renderer asks for.
+    Storm,
 }
 
-const GROUND: [(GroundLook, &str); 19] = [
+const GROUND: [(GroundLook, &str); 20] = [
     (GroundLook::Crop, "CROP"),
     (GroundLook::Pasture, "PASTURE"),
     (GroundLook::Damp, "DAMP"),
@@ -66,6 +68,7 @@ const GROUND: [(GroundLook, &str); 19] = [
     (GroundLook::Bulbs, "BULBS"),
     (GroundLook::Sand, "SAND"),
     (GroundLook::Path, "PATH"),
+    (GroundLook::Storm, "STORM"),
 ];
 
 /// The number and what asks it, in front of a shader's own text.
@@ -80,6 +83,9 @@ pub fn constants() -> String {
     }
     text
 }
+
+/// The look of a rough sea, which a chunk with water is drawn with while the wind makes one.
+pub const STORM: Looks = 1 << GroundLook::Storm as u32;
 
 /// Whether a ground with `looks` has slate.
 pub fn has_slate(looks: Looks) -> bool {
@@ -114,17 +120,18 @@ pub fn of_ground(vertices: &[MeshVertex]) -> Looks {
                 GroundLook::Bulbs => vertex.bulbs > 0.0,
                 GroundLook::Sand => vertex.sand || vertex.bare_sand,
                 GroundLook::Path => vertex.earth_path > 0.0,
+                GroundLook::Storm => false,
             })
             .fold(looks, |looks, (look, _)| looks | 1 << *look as u32)
     })
 }
 
-/// The versions of the ground's shader besides the whole one: the eight that together leave the least in for the
+/// The versions of the ground's shader besides the whole one: each of these also with the sea of a rough wind, for a chunk with water. They are the eight that together leave the least in for the
 /// chunks of nine start maps (the three coasts, three seeds, 40 by 34 tiles), which have 2.7 looks each on average and
 /// are drawn with 5.8 of the 19. A chunk that fits none is drawn with the whole shader.
-pub fn ground_mixes() -> [Looks; 8] {
+pub fn ground_mixes() -> Vec<Looks> {
     use GroundLook::*;
-    [
+    let calm = [
         // a chunk with no look of its own: plain water, or plain grass
         &[][..],
         &[SaltMarsh, Chalk],
@@ -141,7 +148,8 @@ pub fn ground_mixes() -> [Looks; 8] {
             Crop, Pasture, Damp, SaltMarsh, Hay, Dike, Meadow, Heath, Floor, Bulbs, Sand, Path,
         ],
     ]
-    .map(|looks| looks.iter().fold(0, |mix, look| mix | 1 << *look as u32))
+    .map(|looks| looks.iter().fold(0, |mix, look| mix | 1 << *look as u32));
+    calm.iter().flat_map(|mix| [*mix, mix | STORM]).collect()
 }
 
 /// The versions of the tufts' shader besides the whole one, found the same way: 2.9 forms a chunk, drawn with 6.1 of
@@ -208,10 +216,10 @@ mod tests {
 
     #[test]
     fn the_mixes_are_different_and_none_is_near_the_whole_shader() {
-        for mixes in [ground_mixes(), tuft_mixes()] {
+        for mixes in [&ground_mixes()[..], &tuft_mixes()[..]] {
             for (place, mix) in mixes.iter().enumerate() {
                 assert!(!mixes[..place].contains(mix));
-                assert!(mix.count_ones() <= 12);
+                assert!(mix.count_ones() <= 13);
             }
         }
     }

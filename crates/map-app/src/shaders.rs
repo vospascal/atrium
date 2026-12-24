@@ -30,7 +30,7 @@ pub struct File {
 }
 
 /// How a shader is made of files: the map's shared file, the constants written from Rust, then
-/// the shader's own file.
+/// the shader's own files.
 pub struct Shader {
     pub id: ShaderId,
     pub name: &'static str,
@@ -38,7 +38,7 @@ pub struct Shader {
     /// The clouds' WGSL, in every shader.
     pub clouds: File,
     pub constants: fn() -> String,
-    pub own: File,
+    pub own: &'static [File],
 }
 
 /// The map's shared WGSL, the base of every shader.
@@ -68,10 +68,16 @@ pub const LIST: &[Shader] = &[
         shared: SHARED,
         clouds: CLOUDS,
         constants: water_shader::constants,
-        own: File {
-            name: "water.wgsl",
-            compiled_in: include_str!("water.wgsl"),
-        },
+        own: &[
+            File {
+                name: "storm.wgsl",
+                compiled_in: include_str!("storm.wgsl"),
+            },
+            File {
+                name: "water.wgsl",
+                compiled_in: include_str!("water.wgsl"),
+            },
+        ],
     },
     Shader {
         id: ShaderId::Plants,
@@ -79,10 +85,10 @@ pub const LIST: &[Shader] = &[
         shared: SHARED,
         clouds: CLOUDS,
         constants: plants_shader::constants,
-        own: File {
+        own: &[File {
             name: "plants.wgsl",
             compiled_in: include_str!("plants.wgsl"),
-        },
+        }],
     },
     Shader {
         id: ShaderId::Trees,
@@ -90,10 +96,10 @@ pub const LIST: &[Shader] = &[
         shared: SHARED,
         clouds: CLOUDS,
         constants: trees_shader::constants,
-        own: File {
+        own: &[File {
             name: "trees.wgsl",
             compiled_in: include_str!("trees.wgsl"),
-        },
+        }],
     },
 ];
 
@@ -114,12 +120,12 @@ impl ShaderId {
 
 impl Shader {
     /// The shader's text in its parts, with each file read by `read`: the order is the shared
-    /// file, the constants, the shader's own file.
+    /// file, the constants, the shader's own files.
     pub fn parts(
         &self,
         read: &dyn Fn(&File) -> Result<String, String>,
     ) -> Result<Vec<Part>, String> {
-        Ok(vec![
+        let mut parts = vec![
             Part {
                 name: self.shared.name.into(),
                 text: read(&self.shared)?,
@@ -140,16 +146,21 @@ impl Shader {
                 name: "constants written from Rust".into(),
                 text: (self.constants)(),
             },
-            Part {
-                name: self.own.name.into(),
-                text: read(&self.own)?,
-            },
-        ])
+        ];
+        for file in self.own {
+            parts.push(Part {
+                name: file.name.into(),
+                text: read(file)?,
+            });
+        }
+        Ok(parts)
     }
 
     /// The files the shader is made of, in the order of its parts.
-    pub fn files(&self) -> [&File; 4] {
-        [&self.shared, &WIND, &self.clouds, &self.own]
+    pub fn files(&self) -> impl Iterator<Item = &File> {
+        [&self.shared, &WIND, &self.clouds]
+            .into_iter()
+            .chain(self.own)
     }
 
     /// The shader as the program was built with it.

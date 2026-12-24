@@ -37,6 +37,18 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 `rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
+## A stormy sea (2026-12-24, built, in `look-all`; its pictures wait for Pascal)
+
+In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
+at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
+README, "The storm"). Scenes `storm-beach-faked`, `storm-slate-headland-tiles`, `storm-estuary-tiles` have no approved
+picture yet. **For Pascal:** `sea-faked-dutch-beach-12ms` differs on purpose (over
+8 m/s), and white horses, which begin at force 4, change 0.2 to 0.3 % of `sea-bay-tiles-8ms`,
+`sea-faked-dutch-beach-8ms` and `steep-shore-rocks-and-a-wall-faked` (two times). **Cost at 2560x1720: nothing at
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: thin dark arcs in the water round the
+spit of `storm-estuary-tiles`, streaks hardly seen, surf rows weak on a flat beach, waves a tone
+and not a height.
+
 ## Queue
 
 **Irish and English beaches (2026-12-24, research only; Pascal chose Irish first: Portrush, then Ballybunion).** Figures, feature lists and an order

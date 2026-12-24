@@ -189,6 +189,88 @@ pub fn near_map(depths: &[f32], sea: &[bool], outside: &[bool], across: usize) -
     near.then_some(bytes)
 }
 
+/// One place along a steep shore where a storm throws spray up, as the shader is given it: where it is in
+/// world metres, the way into the land from it as an angle (radians from east, anticlockwise) and how deep the
+/// water is at the face's foot.
+pub type SpraySite = [f32; 4];
+
+/// The least depth within a few metres off a shore's line for it to be a face the waves slam into, in metres: a
+/// beach of 1 in 50 has a few centimetres there.
+const SPRAY_FOOT_FROM: f32 = 0.4;
+/// How near a step of a steep shore the line must be for spray, as `near_map` holds it: within about 4 m. A
+/// deep river bank or a channel's edge without a step is no wall.
+const SPRAY_NEAR_FROM: u8 = 200;
+/// One site to a square of this many metres.
+const SPRAY_APART: usize = 3;
+
+/// The sites along the steep shores of a square field of `across` by `across` samples a metre apart (`depths`,
+/// `sea`), those whose sample lies in `inner` rows and columns, so that neighbouring chunks do not both have a
+/// site. `near` is the field's `near_map`, and `first` the world place of the field's first sample; rows go
+/// south.
+pub fn spray_sites(
+    near: &[u8],
+    depths: &[f32],
+    sea: &[bool],
+    outside: &[bool],
+    across: usize,
+    inner: std::ops::Range<usize>,
+    first: (f64, f64),
+) -> Vec<SpraySite> {
+    let at = |column: isize, row: isize| {
+        (column >= 0 && row >= 0 && (column as usize) < across && (row as usize) < across)
+            .then(|| depths[row as usize * across + column as usize])
+    };
+    let mut sites = Vec::new();
+    for square_row in inner.clone().step_by(SPRAY_APART) {
+        for square_column in inner.clone().step_by(SPRAY_APART) {
+            let square = (0..SPRAY_APART * SPRAY_APART)
+                .map(|step| {
+                    (
+                        square_column + step % SPRAY_APART,
+                        square_row + step / SPRAY_APART,
+                    )
+                })
+                .filter(|(column, row)| inner.contains(column) && inner.contains(row));
+            let found = square.into_iter().find_map(|(column, row)| {
+                let here = row * across + column;
+                let line = WATERLINE_DEPTH as f32;
+                if !sea[here]
+                    || outside[here]
+                    || depths[here] <= line
+                    || near[here] < SPRAY_NEAR_FROM
+                {
+                    return None;
+                }
+                let (column, row) = (column as isize, row as isize);
+                // the way to a dry neighbour, and the water the other way
+                [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                    .into_iter()
+                    .find_map(|(east, south)| {
+                        let dry = at(column + east, row + south)? <= line;
+                        // past the rim of the map is no face
+                        if outside[(row + south) as usize * across + (column + east) as usize] {
+                            return None;
+                        }
+                        let toe = (1..=8)
+                            .filter_map(|off| at(column - off * east, row - off * south))
+                            .fold(0.0, f32::max);
+                        (dry && toe >= SPRAY_FOOT_FROM).then_some((column, row, east, south, toe))
+                    })
+            });
+            if let Some((column, row, east, south, toe)) = found {
+                let (first_east, first_north) = first;
+                sites.push([
+                    (first_east + column as f64 + 0.5 * east as f64) as f32,
+                    (first_north - row as f64 - 0.5 * south as f64) as f32,
+                    f32::atan2(-south as f32, east as f32),
+                    toe,
+                ]);
+            }
+        }
+    }
+    sites
+}
+
 /// What happens to the waves at a shore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -656,5 +738,31 @@ mod tests {
         let text = report(0.4, 3.0, 1.0);
         assert_eq!(text.lines().count(), 5);
         assert!(text.contains("Standing") || text.contains("Impact"));
+    }
+
+    #[test]
+    fn spray_is_thrown_at_a_wall_and_not_off_a_beach() {
+        let across = 12;
+        // water to the east of column 6, land to the west
+        let field = |depth_at: fn(usize) -> f32| -> (Vec<f32>, Vec<bool>) {
+            let depths: Vec<f32> = (0..across * across).map(|i| depth_at(i % across)).collect();
+            let sea = depths.iter().map(|depth| *depth > 0.0).collect();
+            (depths, sea)
+        };
+        let (depths, sea) = field(|column| if column > 5 { 2.0 } else { 0.0 });
+        let outside = vec![false; across * across];
+        let near = vec![255; across * across];
+        let sites = spray_sites(&near, &depths, &sea, &outside, across, 0..12, (100.0, 50.0));
+        assert_eq!(sites.len(), 4);
+        for [east, _, landward, toe] in sites {
+            assert_eq!(east, 105.5);
+            assert!((landward.abs() - std::f32::consts::PI).abs() < 1e-5);
+            assert_eq!(toe, 2.0);
+        }
+        let (depths, sea) = field(|column| column.saturating_sub(5) as f32 * 0.02);
+        assert!(spray_sites(&near, &depths, &sea, &outside, across, 0..12, (0.0, 0.0)).is_empty());
+        let (depths, sea) = field(|column| if column > 5 { 2.0 } else { 0.0 });
+        let far = vec![0; across * across];
+        assert!(spray_sites(&far, &depths, &sea, &outside, across, 0..12, (0.0, 0.0)).is_empty());
     }
 }

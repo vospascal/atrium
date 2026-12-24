@@ -138,6 +138,7 @@ pub struct WaterField {
     /// texel has either, which is drawn with a texel of nothing (far, and salt).
     shore: Option<Vec<[u8; 2]>>,
     wet: Option<MetreRect>,
+    spray: Vec<crate::steep_shore::SpraySite>,
 }
 
 /// How many textures of what the sea's current is made of beyond the flow a chunk's water has: one of the
@@ -389,6 +390,19 @@ impl WaterField {
             outside.push(sample.off_the_map);
         }
         let shore = crate::steep_shore::near_map(&depths, &sea, &outside, Self::ACROSS);
+        let spray = shore.as_deref().map_or(Vec::new(), |near| {
+            let (east, north) = piece.corner();
+            let margin = MARGIN_METRES as f64;
+            crate::steep_shore::spray_sites(
+                near,
+                &depths,
+                &sea,
+                &outside,
+                Self::ACROSS,
+                MARGIN_METRES..MARGIN_METRES + Heights::ACROSS - 1,
+                (east - margin, north + margin),
+            )
+        });
         let all_fresh = fresh_shares(&waters, side);
         let shore: Vec<[u8; 2]> = (0..Self::ACROSS * Self::ACROSS)
             .map(|index| {
@@ -410,8 +424,14 @@ impl WaterField {
             tides,
             currents,
             shore,
+            spray,
             wet,
         })
+    }
+
+    /// Where along its steep shores a storm throws spray up.
+    pub fn spray_sites(&self) -> &[crate::steep_shore::SpraySite] {
+        &self.spray
     }
 
     /// The texels as bytes for a texture of `WaterField::ACROSS` squared.

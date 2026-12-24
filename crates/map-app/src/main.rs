@@ -91,6 +91,8 @@ mod spots;
 mod stats;
 mod stats_svg;
 mod steep_shore;
+mod storm;
+mod storm_texture;
 mod stroke;
 mod sun;
 mod surroundings;

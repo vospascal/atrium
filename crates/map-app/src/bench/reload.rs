@@ -43,7 +43,6 @@ impl Watch {
     fn stamps(&self) -> Vec<Option<(SystemTime, u64)>> {
         self.shader
             .files()
-            .iter()
             .map(|file| {
                 let metadata = std::fs::metadata(self.directory.join(file.name)).ok()?;
                 Some((metadata.modified().ok()?, metadata.len()))
