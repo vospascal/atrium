@@ -3,8 +3,8 @@
 //! to water and land is `wet.wgsl`'s, and the rules of the weather itself are `weather.rs`'s.
 
 /// Walking: the most streaks round the eye, in the near box and in the far one. By eye.
-const WALK_NEAR: u32 = 1400;
-const WALK_FAR: u32 = 4500;
+const WALK_NEAR: u32 = 2300;
+const WALK_FAR: u32 = 8000;
 /// From above: the most streaks in each of the two levels of the veil. By eye.
 const VEIL_LEVEL: u32 = 2200;
 /// The rain, in mm an hour, from which the most streaks are drawn.
@@ -28,6 +28,27 @@ pub fn streaks(rain: f64, walking: bool) -> [std::ops::Range<u32>; 2] {
     [0..count(first), FIRST_LAYER..FIRST_LAYER + count(second)]
 }
 
+/// How far one sees through `rain` mm an hour alone, in metres, at the 2 % contrast of the haze (`frame.look`):
+/// the extinction of rain, about 0.25 R^0.63 a kilometre (Atlas 1953, from V = 11.6 R^-0.63 km at its 5.5 %).
+pub fn visibility_metres(rain: f64) -> f64 {
+    1000.0 * 3.912 / (0.25 * rain.powf(0.63))
+}
+
+/// The grey the haze of rain turns towards, against the clear horizon's colour. By eye.
+pub const HAZE_GREY: [f32; 3] = [0.66, 0.69, 0.73];
+
+/// The haze of a walk (`colour`, and `visibility` in metres) with `rain` falling in it: the two
+/// extinctions add, and the colour greys by the share of the whole the rain is.
+pub fn haze(colour: [f32; 3], visibility: f64, rain: f64) -> ([f32; 3], f64) {
+    if rain <= 0.0 {
+        return (colour, visibility);
+    }
+    let both = 1.0 / (1.0 / visibility + 1.0 / visibility_metres(rain));
+    let share = (1.0 - both / visibility) as f32;
+    let mixed = [0, 1, 2].map(|at| colour[at] + (HAZE_GREY[at] - colour[at]) * share);
+    (mixed, both)
+}
+
 /// The constants `rain.wgsl` reads, as WGSL.
 pub fn constants() -> String {
     // the shared file asks for numbers of the ground and of what grows, which the trees' shader has too
@@ -41,6 +62,17 @@ pub fn constants() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn heavy_rain_hides_the_far_land_and_drizzle_hardly_does() {
+        let clear = ([0.8, 0.85, 0.9], 10_000.0);
+        assert_eq!(haze(clear.0, clear.1, 0.0), clear);
+        let (_, drizzle) = haze(clear.0, clear.1, 0.3);
+        let (grey, downpour) = haze(clear.0, clear.1, 30.0);
+        assert!(drizzle > 7_000.0, "{drizzle}");
+        assert!((1_000.0..2_000.0).contains(&downpour), "{downpour}");
+        assert!(grey[2] < clear.0[2]);
+    }
 
     #[test]
     fn more_rain_is_more_streaks_and_no_rain_none() {

@@ -1745,10 +1745,11 @@ impl Screen {
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
-                    plan.with_ground_shadow(towards.and_then(|towards| {
-                        self.ground_shadows
-                            .under(towards, crate::tide::fall(self.tide) as f32)
-                    }))
+                    plan.with_rain(self.weather.rain())
+                        .with_ground_shadow(towards.and_then(|towards| {
+                            self.ground_shadows
+                                .under(towards, crate::tide::fall(self.tide) as f32)
+                        }))
                 })
             }),
         })
