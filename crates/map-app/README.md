@@ -697,15 +697,17 @@ Their samples carry the face-height code `FOOT_ROCK_STEPS` (all six bits): bare 
 no buttresses. It is a code in the byte and not a forced steep slope: forced slopes that faced apart cancelled to flat
 ground between two samples and showed the drawing's blue sea in stairs, and drew dark strips on a face.
 
-- **Slate's stone is slabs as tilted planes** (`slate_slabs`; references in `docs/coast-look-references.md` section 7):
-  many-sided cells in the frame of the beds (strike 215, dip 55), each its own tone, pale along its top and dark on the
-  side under it, a few deep gaps between slabs, thin straight cracks between blocks. It replaced even, wavy, dark lines,
-  which read as wood grain; slate takes no ruled bands and no buttress shading over it. Cells are long along the
-  strike, or a flat top cuts them across and they read as cobbles.
-  - **Three of them to choose from**, `slate_variant` in `water.look` (1 close to the sketches, 2 calm, 3 blocky):
-    the two not chosen go, with the look key.
-  - **What it costs** is kept down: one hash of three numbers a cell (`slate_hash`), no smooth noise but the lichen's
-    on upper edges.
+- **Slate's stone is outlined blocks** (`slate_slabs`; references in `docs/coast-look-references.md` section 7):
+  many-sided cells long down the dip, each a solid with its face sloping its own way, its upper edges lit and its lower
+  ones shaded, and a crack round it that is strong where slabs meet and faint mid-face; finer cracks end inside a
+  block, a few long gaps open between slabs, ochre lichen and grass lie on upper edges, and slate's turf hangs further
+  over the brow than chalk's (`SLATE_HANG`). It takes no ruled bands and no buttress shading.
+  - **Ruled beds were tried twice and read as wood grain** (even dark wavy lines, then straight beds each with a lit
+    top): anything that runs on at one spacing does. Small blocks read as rubble.
+  - **The facet's contrast and the turf's hang are held down by `a_face_of_rock_has_no_posts_or_planks_standing_in_it`**:
+    on side walls seen nearly edge on, long turf tongues and strong facets stand as upright stripes.
+  - **Three of them to choose from**, `slate_variant` in `water.look` (1 closest to the sketches, 2 lighter and
+    calmer, 3 more cracks and contrast): settings of one stone, the two not chosen go with the look key.
 - **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
   `slate_splash_dark` 0.42 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
   with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
@@ -720,8 +722,9 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
   with it: `slate-headland-tiles` 10.0 to 11.1 ms a frame, of which about 0.8 is rock shaded where open water was and
   0.3 water and foam; `slate-bluff-tiles` 8.9 to 9.8, about half of each. The aim was 0.5 ms; the rest is the rock's
   area on the screen, so only less rock would give it.
-- The new stone costs 0.1 to 0.2 ms a frame more than the lines did (`slate-headland-tiles` 10.8 to 11.0,
-  `slate-bluff-tiles` 9.8 to 9.9).
+- The blocks cost little more than the lines did: two lattices of cells a pixel, as before.
+- Known gap: the sketches' long diagonal bundles with turf along their ledges. A tone by bundle hardly showed; they
+  are the wall's shape, which this stone does not change.
 - Known gap: the wall's outline against sea and turf is stair-stepped. The heights are sampled every metre and a 12 m
   wall of 75 degrees is about three samples across, so the waterline and the turf's edge follow the mesh's triangles;
   only a finer mesh along walls would end it.
