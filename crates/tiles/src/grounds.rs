@@ -30,6 +30,9 @@ pub struct Grounds {
     tramlines: Vec<u8>,
     /// Whether each sample is in a harvested field; empty for a piece with no crop.
     harvested: Vec<bool>,
+    /// Which way the drill rows of the field each sample is in run, `NO_ROWS` where it is in none; empty for a
+    /// piece with no crop.
+    crop_rows: Vec<u8>,
     /// What each sample is of a planted field of bulbs: `NO_BULB_FIELD` in none, else which way across its
     /// beds lie (`Grounds::BED_DIRECTIONS` steps) and, `PLANTED` more, that a bed is planted there; empty for a
     /// piece with no bulbs.
@@ -86,6 +89,8 @@ pub struct BedsAt {
     pub planted: bool,
 }
 const NO_FIELD: u8 = u8::MAX;
+/// In `crop_rows`, a sample in no field of a crop.
+const NO_ROWS: u8 = u8::MAX;
 
 impl Grounds {
     /// How many samples there are along a side: both ends are counted.
@@ -94,6 +99,8 @@ impl Grounds {
     pub const BED_DIRECTIONS: u16 = crate::layout::BED_DIRECTIONS;
     /// How far from a tramline's middle a distance is told, in metres: past it, only that it is far.
     pub const TRAMLINE_TOLD: f64 = crate::layout::TRAMLINE_TOLD;
+    /// How many steps a half turn is cut into for `crop_rows`.
+    pub const ROW_DIRECTIONS: u8 = crate::layout::ROW_DIRECTIONS;
 
     /// How far the sample `column` from the west side and `row` from the north side is from the middle of
     /// the nearest tramline of its field, in metres, signed (below 0 on one side of it) and up to
@@ -119,6 +126,17 @@ impl Grounds {
                 .get(row * Grounds::ACROSS + column)
                 .copied()
                 .unwrap_or(false)
+    }
+
+    /// Which way the drill rows of the crop field at the sample `column` from the west side and `row` from the
+    /// north side run, along its long way: so many steps of `Grounds::ROW_DIRECTIONS` in a half turn,
+    /// counter-clockwise from east. `None` where it is in no field of a crop.
+    pub fn crop_rows(&self, column: usize, row: usize) -> Option<u8> {
+        if column >= Grounds::ACROSS || row >= Grounds::ACROSS {
+            return None;
+        }
+        let way = *self.crop_rows.get(row * Grounds::ACROSS + column)?;
+        (way != NO_ROWS).then_some(way)
     }
 
     /// Whether the sample `column` from the west side and `row` from the north side is on a dike: its crest or
@@ -267,9 +285,24 @@ impl Grounds {
                 kinds.push(layout.surface.ground(point));
             }
         }
-        let (tramlines, harvested) = if kinds.contains(&Some(TileKind::Crop)) {
+        let (tramlines, harvested, crop_rows) = if kinds.contains(&Some(TileKind::Crop)) {
             let fields = layout.fields();
-            kinds
+            let crop_rows = kinds
+                .iter()
+                .enumerate()
+                .map(|(sample, kind)| {
+                    let (column, row) = (sample % Grounds::ACROSS, sample / Grounds::ACROSS);
+                    let point = Point::new(
+                        east + column as f64 * Heights::STEP,
+                        north - row as f64 * Heights::STEP,
+                    );
+                    (*kind == Some(TileKind::Crop))
+                        .then(|| fields.rows_way(point))
+                        .flatten()
+                        .unwrap_or(NO_ROWS)
+                })
+                .collect();
+            let (tramlines, harvested) = kinds
                 .iter()
                 .enumerate()
                 .map(|(sample, kind)| {
@@ -288,9 +321,10 @@ impl Grounds {
                     });
                     (step, distance.is_some() && fields.harvested(point))
                 })
-                .unzip()
+                .unzip();
+            (tramlines, harvested, crop_rows)
         } else {
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         };
         let beds = if kinds.contains(&Some(TileKind::Bulbs)) {
             let fields = layout.bulb_fields();
@@ -445,6 +479,7 @@ impl Grounds {
             kinds,
             tramlines,
             harvested,
+            crop_rows,
             beds,
             diked,
             pooled,
@@ -460,6 +495,7 @@ impl Grounds {
         std::mem::size_of_val(self.kinds.as_slice())
             + self.tramlines.len()
             + self.harvested.len()
+            + self.crop_rows.len()
             + std::mem::size_of_val(self.beds.as_slice())
             + self.diked.len()
             + self.pooled.len()
@@ -477,6 +513,9 @@ impl Grounds {
         });
         let hash = self.tramlines.iter().fold(hash, |hash, step| {
             (hash ^ u64::from(*step)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+        let hash = self.crop_rows.iter().fold(hash, |hash, way| {
+            (hash ^ u64::from(*way)).wrapping_mul(0x0000_0100_0000_01b3)
         });
         let hash = self.harvested.iter().fold(hash, |hash, harvested| {
             (hash ^ u64::from(*harvested)).wrapping_mul(0x0000_0100_0000_01b3)

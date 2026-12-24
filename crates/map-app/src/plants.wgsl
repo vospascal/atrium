@@ -277,6 +277,15 @@ const GREY_DUNE_BARE_FROM: f32 = 0.8;
 // flowers: a poppy's red, chamomile's and yarrow's white, a cornflower's blue, corn marigold's yellow, phacelia's
 // mauve (`margin_colour`, by eye from Pascal's photographs of veldzomen).
 const WHEAT_WIDTH: f32 = 1.4;
+// a drill sows its wheat in rows (`DRILL_ROWS` in `shader.wgsl`), a stem this share of a row's width to either side
+const ROW_WANDER: f32 = 0.6;
+// single poppies through the wheat (Pascal's sketch "Crop field", `docs/sketches/field-kinds-v2.png`): this share
+// of the stems, on the mean, thicker in patches this many metres across, standing this much over the ears
+const CROP_POPPIES: f32 = 0.005;
+const CROP_POPPY_PATCH: f32 = 6.0;
+const CROP_POPPY_TALLER: f32 = 1.08;
+// a crop's verge of grass and flowers against its ground, for what of it is too small to see
+const VERGE_TINT: vec3<f32> = vec3<f32>(0.7, 0.8, 0.7);
 // stubble (`plants::STUBBLE_HEIGHT`, 0.15 m, in a crop's row on a harvested field): the row's height is below this
 // where it is (standing wheat's is 0.85 m); a cut stem, bare of leaf and ear, of this pale bleached straw, as
 // thin as this share of a standing stem, on this share of the stems' places, so the ground shows between them
@@ -285,9 +294,9 @@ const STUBBLE_BELOW: f32 = 0.4;
 const STUBBLE_STRAW: vec3<f32> = vec3<f32>(0.9, 0.83, 0.62);
 const STUBBLE_THIN: f32 = 0.45;
 const STUBBLE_SHARE: f32 = 0.6;
-const WHEAT_STRAW: vec3<f32> = vec3<f32>(0.86, 0.73, 0.43);
-const EAR_PALE: vec3<f32> = vec3<f32>(0.9, 0.78, 0.5);
-const EAR_DEEP: vec3<f32> = vec3<f32>(0.74, 0.57, 0.31);
+const WHEAT_STRAW: vec3<f32> = vec3<f32>(0.8, 0.64, 0.3);
+const EAR_PALE: vec3<f32> = vec3<f32>(0.86, 0.7, 0.34);
+const EAR_DEEP: vec3<f32> = vec3<f32>(0.72, 0.53, 0.22);
 const POPPY_RED: vec3<f32> = vec3<f32>(0.86, 0.16, 0.1);
 const CORNFLOWER_BLUE: vec3<f32> = vec3<f32>(0.33, 0.45, 0.85);
 const CHAMOMILE_WHITE: vec3<f32> = vec3<f32>(0.97, 0.96, 0.9);
@@ -664,6 +673,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let code = i32(nearest.w + 0.5);
     let thinned_over_pools = code >= THINNED_OVER_POOLS;
     let row = code % THINNED_OVER_POOLS - 1;
+    // (the fraction of the row's number is which way a crop's drill rows run, `plants::ROWS_WAY_STEPS`)
+    let rows_way = round((nearest.w - floor(nearest.w + 0.5)) * ROWS_WAY_STEPS);
     if (grown.y <= 0.01 || row < 0) {
         return made;
     }
@@ -712,6 +723,15 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let hay = form == HAY;
     let sedge = form == SEDGE;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
+    let long = bed_lie(rows_way, ROW_DIRECTIONS);
+    if (wheat) {
+        // a drill sows its wheat in rows: the stem stands on the nearest, a little to either side
+        let across_way = vec2<f32>(-long.y, long.x);
+        let across = dot(foot.xy, across_way);
+        let drilled = (floor(across / DRILL_ROWS) + 0.5 + (unit(plant_hash(sixth)) - 0.5) * ROW_WANDER) * DRILL_ROWS;
+        let shift = across_way * (drilled - across);
+        foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+    }
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
         bush = bush_at(foot.xy, grown.z, BUSH_SPACING, BUSH_SHARE, BUSH_WIDEST, 1193u);
@@ -918,7 +938,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x)
         * (1.0 - under * ORCHARD_UNDER_THINNED), pasture);
     let cliff_bloom = cliff && unit(first) < select(CLIFF_IN_FLOWER * drift, GORSE_BLOOM, in_gorse);
-    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !sedge) || cotton || cliff_bloom;
+    // a poppy among the wheat (its share of flowers is its tramline's distance, not flowers): single ones, thicker
+    // where a slow noise is high
+    let poppy = wheat && !stubble && unit(plant_hash(sixth + 1u))
+        < CROP_POPPIES * 2.0 * smoothstep(0.35, 0.75, noise_and_slope(foot.xy / CROP_POPPY_PATCH + 31.0, 1907u).x);
+    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !sedge && !wheat) || poppy || cotton || cliff_bloom;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
@@ -944,6 +968,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (wheat) {
         // a field of wheat stands even
         height = grown.y * (0.92 + 0.16 * unit(second));
+    }
+    if (poppy) {
+        height = height * CROP_POPPY_TALLER;
     }
     if (tulip) {
         // a bed of one kind of tulip stands nearly even; the plant's own height, the same for each of its tufts
@@ -1144,11 +1171,15 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         own = GREY_DUNE_GREEN * (1.0 + shade);
     }
     if (wheat) {
-        own = WHEAT_STRAW * (1.0 + shade) * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH);
+        let streaks = crop_streaks(foot.xy, long, 1.0 / scale, stubble);
+        own = WHEAT_STRAW * streaks * (1.0 + shade) * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH);
         let ear = mix(EAR_PALE, EAR_DEEP, unit(plant_hash(fourth + 5u)));
-        head = vec4<f32>(ear * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH), 2.0);
+        head = vec4<f32>(ear * streaks * select(1.0, TRACK_SHADE, off_the_track < TRACK_SHADE_WIDTH), 2.0);
+        if (poppy) {
+            head = vec4<f32>(POPPY_RED, 1.0);
+        }
         if (stubble) {
-            own = STUBBLE_STRAW * (1.0 + shade);
+            own = STUBBLE_STRAW * streaks * (1.0 + shade);
             head = vec4<f32>(own, 0.0);
         }
     }
@@ -1256,6 +1287,15 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     var leaf = vec2<f32>(0.0);
     var leaf_up = 0.0;
+    // what a tuft too small to see goes to is the drawing's colour: a crop's verge is grass, as its ground is
+    // (a heath's and a sand's drifts share the number that says it is a margin: a margin's row is a grass)
+    if (margin && form == GRASS) {
+        tint = VERGE_TINT;
+    }
+    if (wheat) {
+        // (a crop's own ground, streaked as the ground's shader streaks it, is what it goes to)
+        tint = select(CROP_GROUND, STUBBLE_GROUND, stubble) * crop_streaks(foot.xy, long, 1.0 / scale, stubble);
+    }
     var tint_or_beds = packed_colour(vec4<f32>(tint, 0.0));
     if (tulip) {
         // its leaf's tip: how far out from the foot on the ground's plane, and how far up
@@ -1525,6 +1565,9 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
         fragment.sunlit = bed_sunlit(beds, BED_WIDTH, BED_PATH, bed_lie(bed.x, BED_DIRECTIONS), bed.y - height * along);
     } else {
         fragment.ground = unpacked_colour(tuft.extra).rgb;
+        if (wheat) {
+            fragment.sunlit = -1.0;
+        }
     }
     return fragment;
 }
@@ -1573,6 +1616,10 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     }
     // what is too small to see is the drawing's own colour, which is the field's average
     var afar = drawing;
+    if (fragment.sunlit < 0.0) {
+        // a crop's own ground (`make_tufts`'s tint), in place of the drawing's
+        afar = fragment.ground;
+    }
     if (fragment.head.w > 3.5) {
         // a tulip's flower is its bed's colour, and so is a bed of them too far to see one by one: the ground's
         // shader paints the bed that colour there, and the drawing's own stripes are straight where the beds bend

@@ -84,6 +84,13 @@ pub fn constants() -> String {
     constant("PASTURE_RED", f64::from(pasture[0]));
     constant("PASTURE_GREEN", f64::from(pasture[1]));
     constant("PASTURE_BLUE", f64::from(pasture[2]));
+    // a crop's ground (`Ground::with_crop`)
+    constant("CROP_SAMPLE", f64::from(crate::ground::CROP_SAMPLE));
+    constant("CROP_HARVESTED", f64::from(crate::ground::CROP_HARVESTED));
+    constant(
+        "ROW_DIRECTIONS",
+        f64::from(atrium_tiles::Grounds::ROW_DIRECTIONS),
+    );
     let concrete = crate::landmarks::FOOTING_COLOUR;
     constant("FOOTING_RED", f64::from(concrete[0]));
     constant("FOOTING_GREEN", f64::from(concrete[1]));

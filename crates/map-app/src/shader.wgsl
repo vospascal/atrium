@@ -728,3 +728,62 @@ fn bog_mat(world: vec2<f32>) -> f32 {
     let fray = vec2<f32>(pasture_noise(world / 0.35, 1555u), pasture_noise(world / 0.35, 1556u)) - 0.5;
     return moss_mat(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * world + 0.6 * fray);
 }
+
+// A crop's field, painted by the ground's shader and the stubble's far tufts alike. Its drill rows run along the
+// field's long way (`Grounds::crop_rows`): cereals are drilled 12.5 cm apart and two rows read as one from the
+// heights the map is seen from (the spacing by eye from the sketch `docs/sketches/field-kinds-v2.png`). Soft
+// darker and lighter streaks lie along them, and passes of the drill (3 m) or, on stubble, of the combine's header
+// (9 m) differ a little as the crop lies each way. The tones by eye; each is about its field's own colour, so the
+// mean of a field stays its colour from any height.
+// The ground's colour where the wheat stands (Pascal's sketch "Crop field", `docs/sketches/field-kinds-v2.png`,
+// measured; the drawing's own fill is a brighter yellow and stays the blueprint's)
+const CROP_GROUND: vec3<f32> = vec3<f32>(0.757, 0.604, 0.275);
+const STUBBLE_GROUND: vec3<f32> = vec3<f32>(0.80, 0.65, 0.40);
+const DRILL_ROWS: f32 = 0.25;
+const DRILL_TONE: f32 = 0.055;
+const STREAK_ACROSS: f32 = 0.9;
+const STREAK_LONG: f32 = 9.0;
+const STREAK_TONE: f32 = 0.07;
+const SWATHE_ACROSS: f32 = 4.0;
+const SWATHE_LONG: f32 = 40.0;
+const SWATHE_TONE: f32 = 0.045;
+const DRILL_PASS: f32 = 3.0;
+const COMBINE_PASS: f32 = 9.0;
+const PASS_TONE: f32 = 0.025;
+
+fn crop_hash(cell: vec2<i32>) -> f32 {
+    var value = (bitcast<u32>(cell.x) * 1597334677u) ^ (bitcast<u32>(cell.y) * 3812015801u);
+    value = value * 2654435769u;
+    value = value ^ (value >> 15u);
+    return f32(value >> 8u) / 16777216.0;
+}
+
+// smooth noise from -1 to 1
+fn crop_noise(at: vec2<f32>) -> f32 {
+    let cell = vec2<i32>(floor(at));
+    let within = fract(at);
+    let eased = within * within * (3.0 - 2.0 * within);
+    let south = mix(crop_hash(cell), crop_hash(cell + vec2<i32>(1, 0)), eased.x);
+    let north = mix(crop_hash(cell + vec2<i32>(0, 1)), crop_hash(cell + vec2<i32>(1, 1)), eased.x);
+    return 2.0 * mix(south, north, eased.y) - 1.0;
+}
+
+// the streaks and passes along the rows at `world`, about 1; `long` is the rows' way, `footprint` a pixel's metres
+fn crop_streaks(world: vec2<f32>, long: vec2<f32>, footprint: f32, harvested: bool) -> f32 {
+    let along = dot(world, long);
+    let across = dot(world, vec2<f32>(-long.y, long.x));
+    let streak = crop_noise(vec2<f32>(along / STREAK_LONG, across / STREAK_ACROSS)) * STREAK_TONE
+        * detail_seen(STREAK_ACROSS, footprint);
+    let swathe = crop_noise(vec2<f32>(along / SWATHE_LONG + 17.0, across / SWATHE_ACROSS)) * SWATHE_TONE
+        * detail_seen(SWATHE_ACROSS, footprint);
+    let width = select(DRILL_PASS, COMBINE_PASS, harvested);
+    // one pass lighter and the next darker, their edge soft over a pixel
+    let pass_wave = clamp(sin(3.14159265358979 * across / width) * width / max(footprint, 0.001), -1.0, 1.0);
+    return 1.0 + streak + swathe + pass_wave * PASS_TONE * detail_seen(width, footprint);
+}
+
+// the drill rows at `world`, about 1
+fn crop_rows(world: vec2<f32>, long: vec2<f32>, footprint: f32) -> f32 {
+    let across = dot(world, vec2<f32>(-long.y, long.x));
+    return 1.0 + cos(6.28318530717959 * across / DRILL_ROWS) * DRILL_TONE * detail_seen(DRILL_ROWS, footprint);
+}

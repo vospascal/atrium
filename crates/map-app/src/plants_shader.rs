@@ -24,6 +24,9 @@ pub fn constants() -> String {
         ("PICTURE_SPAN", f64::from(INNER_UV[2] - INNER_UV[0])),
         // the share of flowers of a crop field's margin
         ("MARGIN_FLOWERS", plants::MARGIN_FLOWERS),
+        // the way of a crop's drill rows, and how the plant field carries it beside its row
+        ("ROW_DIRECTIONS", f64::from(Grounds::ROW_DIRECTIONS)),
+        ("ROWS_WAY_STEPS", f64::from(plants::ROWS_WAY_STEPS)),
         // how far from a tramline's middle a crop's field tells the distance, in metres
         ("TRAMLINE_TOLD", Grounds::TRAMLINE_TOLD),
         // the two wheel tracks of a tramline

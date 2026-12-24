@@ -60,6 +60,7 @@ use crate::steps::{Clock, StepTimes};
 
 pub(crate) use beds::{across as bed_across, DIRECTIONS as BED_DIRECTIONS};
 pub(crate) use chains::Chain;
+pub(crate) use fields::ROW_DIRECTIONS;
 pub(crate) use fields::TOLD as TRAMLINE_TOLD;
 use height::Rises;
 pub(crate) use height::{

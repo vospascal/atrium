@@ -413,6 +413,17 @@ fn carr_ground(world: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
 // but many times that across a triangle of the mesh whose corners lie on two sides of the turn between two
 // lines, from far one way to far the other, where the distance is not a distance and no track is drawn.
 fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32, ground_normal: vec3<f32>) -> vec3<f32> {
+    // a crop's ground (`Ground::with_crop`): its own colour, gold where the wheat stands and paler where it is
+    // cut, in place of the drawing's fill and its lines between tiles, with its drill rows and streaks
+    let crop = fragment.bed_direction >= f32(CROP_SAMPLE);
+    var drawn = colour;
+    if (crop) {
+        let harvested = fragment.bed_direction >= f32(CROP_SAMPLE + CROP_HARVESTED);
+        let long = bed_lie(fragment.bed_direction % f32(CROP_HARVESTED), ROW_DIRECTIONS);
+        drawn = select(CROP_GROUND, STUBBLE_GROUND, harvested)
+            * crop_streaks(fragment.world, long, footprint, harvested)
+            * crop_rows(fragment.world, long, footprint);
+    }
     // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
     var pasture = vec3<f32>(1.0);
     if (fragment.shore.z > 0.0) {
@@ -420,7 +431,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     // the drawing's lines between two pastures go where its grass is seen: the sketches have a line round the land only
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
-    let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
+    let toned = drawn * mix(grass_tone(colour), vec3<f32>(1.0), max(fragment.shore.z, select(0.0, 1.0, crop)));
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
     // a salt marsh's floor (`Ground::with_salt_marsh`): its grass in clumps, bare mud between, the drifts of sea
     // lavender the drawing has as a soft lilac in the clumps

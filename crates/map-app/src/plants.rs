@@ -33,6 +33,10 @@ use crate::by_size::Steps;
 use crate::ground::Ground;
 use crate::water_field::half_bits;
 
+/// How many steps of a crop's `rows_way` make one row of the plant field's fourth number: a half float holds them
+/// for a row under 16 (`PlantField`'s texels), and `Grounds::ROW_DIRECTIONS` of them stay under half a row.
+pub const ROWS_WAY_STEPS: f32 = 128.0;
+
 /// What grows on a kind of ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Growth {
@@ -44,6 +48,9 @@ pub struct Growth {
     pub flowers: f64,
     /// Whether it stands thin over a reed marsh's pools (`marsh_wet` in `shader.wgsl`).
     pub thinned_over_pools: bool,
+    /// Which way the drill rows of a crop field run, in steps of `Grounds::ROW_DIRECTIONS` in a half turn; 0
+    /// where nothing is drilled.
+    pub rows_way: u8,
 }
 
 /// What a plant field's kind number has added to it where the plants stand thin over pools (`plants.wgsl`'s
@@ -94,6 +101,7 @@ pub fn growth(kind: TileKind) -> Option<Growth> {
         height,
         flowers,
         thinned_over_pools: false,
+        rows_way: 0,
     })
 }
 
@@ -115,6 +123,7 @@ pub fn salt_meadow(sea_lavender: f64) -> Growth {
         height,
         flowers: SEA_LAVENDER_FLOWERS * sea_lavender.clamp(0.0, 1.0),
         thinned_over_pools: false,
+        rows_way: 0,
     }
 }
 
@@ -233,6 +242,7 @@ pub fn crop_margin(flowers: f64) -> Growth {
         height,
         flowers,
         thinned_over_pools: false,
+        rows_way: 0,
     }
 }
 
@@ -297,7 +307,8 @@ pub enum Form {
     /// flowers). It stops at the field's margin, a strip of grass and wild flowers
     /// (`near_the_edge`). On a harvested field (`Grounds::harvested`) the same row is its stubble, short cut
     /// stems with no ears (`STUBBLE_HEIGHT`; the shader tells the two apart by the height), and its straw is in
-    /// round bales lying on it (`LandmarkKind::RoundBale`).
+    /// round bales lying on it (`LandmarkKind::RoundBale`). Its stems stand in the drill's rows along the field's
+    /// long way (`Growth::rows_way`), with single poppies among them.
     Wheat = 5,
     /// A raised bog's tussocks (Pascal 2026-12-15, "Hoogveen" in `docs/sketches/dutch-nature-tiles-set-2.png`):
     /// hare's-tail cotton grass and purple moor grass in bright green tussocks over the sphagnum, some holding up
@@ -785,7 +796,8 @@ impl PlantField {
                     half_bits(height.unwrap_or(0.0)),
                     half_bits(plants),
                     half_bits(growth.map_or(0.0, |growth| growth.flowers as f32)),
-                    // which row, from 1; 0 where nothing grows
+                    // which row, from 1; 0 where nothing grows. Its fraction is a crop's `rows_way`, in
+                    // `ROWS_WAY_STEPS` to a row: under a half, so the row still rounds to itself
                     half_bits(growth.map_or(0.0, |growth| {
                         let thinned = if growth.thinned_over_pools {
                             THINNED_OVER_POOLS
@@ -793,6 +805,7 @@ impl PlantField {
                             0
                         };
                         (growth.row as u32 + 1 + thinned) as f32
+                            + f32::from(growth.rows_way) / ROWS_WAY_STEPS
                     })),
                 ]);
             }
@@ -1090,6 +1103,9 @@ mod tests {
         let wheat = growth(TileKind::Crop).unwrap();
         assert!((0.7..=1.0).contains(&wheat.height));
         assert_eq!(forms().nth(wheat.row), Some(Form::Wheat));
+        // a half float holds the way of its drill rows beside its row (`ROWS_WAY_STEPS`)
+        assert!(wheat.row + 1 < 16);
+        assert!(f32::from(atrium_tiles::Grounds::ROW_DIRECTIONS) <= ROWS_WAY_STEPS / 2.0);
         // tulips stand 40 to 60 cm in the field
         let tulips = growth(TileKind::Bulbs).unwrap();
         assert!((0.4..=0.6).contains(&tulips.height));
@@ -1277,6 +1293,7 @@ mod tests {
     fn a_field_holds_what_grows_at_each_sample_and_is_none_where_nothing_grows() {
         let ground = Ground::from_fn(|column, _| if column == 0 { f32::NAN } else { 1.5 });
         let hay = Growth {
+            rows_way: 0,
             row: 2,
             height: 0.6,
             flowers: 0.03,
