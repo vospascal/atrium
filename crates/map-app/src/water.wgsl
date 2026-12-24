@@ -1509,7 +1509,9 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let fray = ragged * SURF_FRAY * detail_seen(SURF_FRAY_ACROSS, footprint);
     let frayed = phase + fray / wave_length;
     let behind = fract(frayed) * wave_length;
-    let reach = look_foam_gone_by() * wave_length;
+    // a storm's bores are broad and their foam lasts to the next
+    let broader = 1.0 + 1.5 * world.storm.x;
+    let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
     let ahead = wave_length - behind;
     if (behind > reach && ahead > footprint) {
@@ -1517,7 +1519,7 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     }
     let along = point / look_foam_break_size() + vec2<f32>(f32(crest_number % 61u) * 7.3, 0.0);
     let strength = mix(look_foam_broken_share(), 1.0, smoothstep(0.3, 0.62, pasture_noise(along, 1784u)));
-    let body = max(look_foam_full_by() * wave_length * strength, 0.5 * footprint);
+    let body = max(look_foam_full_by() * broader * wave_length * strength, 0.5 * footprint);
     let net = foam_net(point + vec2<f32>(f32(crest_number % 53u) * 3.1, 0.0), 1785u, footprint);
     // its back edge torn as the lace is, and holes in it: lacy, not a band of paint
     let torn = behind + (LACE_MEAN - net) * 0.9 * body;
@@ -1664,7 +1666,7 @@ fn swell(
         }
     }
     if (near > 0.0) {
-        let phase = wobbled(surf_phase(depth, time), point) + 0.6 * storm_bend(point, time);
+        let phase = wobbled(surf_phase(depth, time), point) + storm_bend(point, time);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
         let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
@@ -1685,6 +1687,12 @@ fn swell(
             let lip = 1.0 - smoothstep(0.02, 0.05, raw_depth + fray);
             let wash = foam_net(point, 1787u + bitcast<u32>(i32(floor(phase))) % 5u, footprint);
             foam = max(foam, near * swash * max(0.9 * lip, 0.55 * wash));
+        }
+        // a storm: what the bores leave between them, and the run-up of the last
+        if (world.storm.x > 0.0) {
+            let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
+            let run_up = storm_run_up(point, time, raw_depth, steepness, height_deep, footprint);
+            foam = max(foam, near * world.storm.x * max(surf, run_up));
         }
     }
     return vec2<f32>(tone, foam);
@@ -2238,6 +2246,10 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         var patches = 0.0;
         if (has(LOOK_SLATE) && world.coast.x > 0.5) {
             patches = rock_surf(point, shore, raw_depth, world.sea.x * reached(point), time, footprint);
+        }
+        // and in a storm a seething band at the foot of any steep shore
+        if (world.storm.x > 0.0) {
+            patches = max(patches, world.storm.x * storm_foot(point, shore, time, footprint));
         }
         shore_foam = swell_share * max(white.x, patches);
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);

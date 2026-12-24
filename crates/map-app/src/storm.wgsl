@@ -155,3 +155,77 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     }
     return white * smoothstep(0.0, 0.35, amount);
 }
+
+// The foam the bores of a storm's surf leave between them: patches carried up the slope with the waves, two
+// copies half their time apart and faded into each other, torn into lace. More the more of the waves break at
+// this depth and the shallower it is. `slope` is the depth's (its way is out to sea).
+fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_deep: f32, footprint: f32) -> f32 {
+    let broken = breaking_over(height_deep * shoaling_at(depth), depth);
+    if (broken <= 0.05 || dot(slope, slope) <= 0.0) {
+        return 0.0;
+    }
+    let shoreward = -normalize(slope);
+    let speed = sqrt(GRAVITY * max(depth, 0.3));
+    var patches = 0.0;
+    for (var copy = 0; copy < 2; copy = copy + 1) {
+        let cycle = time / world.sea.y + 0.5 * f32(copy);
+        let age = fract(cycle) * world.sea.y;
+        let weight = 1.0 - abs(2.0 * fract(cycle) - 1.0);
+        // it rides with the bore a little and then stays behind, so it is carried at a part of the wave's speed
+        let carried = point - shoreward * 0.3 * speed * age;
+        let lane = f32(i32(floor(cycle)) % 31) * 7.1 + 13.0 * f32(copy);
+        patches = patches + weight * pasture_noise(carried / 11.0 + lane, 1830u);
+    }
+    let lace = foam_net(point - shoreward * 0.8 * time, 1831u, footprint);
+    // more of the surface the nearer the shore
+    let inshore = 1.0 - smoothstep(0.3, 2.2, depth);
+    let there = smoothstep(0.62 - 0.22 * inshore, 0.8 - 0.2 * inshore, patches);
+    // churned solid here and a thin lace there
+    let churn = pasture_noise((point - shoreward * 1.5 * time) / 4.3, 1840u);
+    let body = mix(lace, 1.0, smoothstep(0.55, 0.85, churn) * inshore);
+    return broken * there * (0.15 + 0.85 * body) * (0.35 + 0.45 * churn + 0.2 * inshore);
+}
+
+// The sheet of water the last bore throws up the beach and draws back, over the shallows as far as the run-up
+// reaches (Stockdon et al. 2006, a flat beach: `STOCKDON` sqrt(H0 L0), 1.2 m for 5 m waves of 10 s): a lace
+// with a foamy front that runs up in the first third of the period and falls back in the rest, its line ragged
+// along the shore. `steepness` is the bed's, which turns the front's metres into depth.
+fn storm_run_up(point: vec2<f32>, time: f32, raw_depth: f32, steepness: f32, height_deep: f32, footprint: f32) -> f32 {
+    let deep_length = GRAVITY * world.sea.y * world.sea.y / TAU;
+    let run_up = STOCKDON * sqrt(height_deep * deep_length);
+    let ragged = pasture_noise(point / 17.0, 1832u);
+    let age = fract(time / world.sea.y + 0.3 * ragged);
+    let up = smoothstep(0.0, 0.3, age) * (1.0 - smoothstep(0.3, 1.0, age));
+    // the depth of the water at the front of the sheet, deepest when it has drawn back; ragged by metres
+    let front = run_up * (0.05 + 0.3 * (1.0 - up))
+        + steepness * (9.0 * (pasture_noise(point / 9.0, 1833u) - 0.5) + 3.0 * (pasture_noise(point / 2.7, 1838u) - 0.5));
+    if (raw_depth > front + steepness * 2.0) {
+        return 0.0;
+    }
+    let lace = foam_net(point, 1834u, footprint);
+    let pieces = smoothstep(0.3, 0.65, pasture_noise(point / 5.0, 1839u));
+    let lip = (1.0 - smoothstep(0.0, steepness * 1.4, abs(raw_depth - front))) * pieces;
+    let patchy = pasture_noise(point / 8.0 - vec2<f32>(age * 0.6), 1839u);
+    let sheet = (1.0 - smoothstep(front - steepness * 3.0, front, raw_depth)) * (0.15 + 0.5 * lace) * (0.4 + 1.2 * patchy);
+    return max(lip, sheet);
+}
+
+// The white water seething at the foot of a steep shore in a storm: a band several times the wave's height at
+// the foot wide, boiling in patches that come and go.
+fn storm_foot(point: vec2<f32>, found: ShoreFound, time: f32, footprint: f32) -> f32 {
+    if (found.share <= 0.0 || found.across < 0.0) {
+        return 0.0;
+    }
+    let height_deep = world.sea.x * reached(point) * face_share(found);
+    let at_foot = min(height_deep * shoaling_at(max(found.toe, 0.3)), BREAKER_INDEX * max(found.toe, 0.3));
+    let wide = 2.0 + 4.0 * at_foot;
+    let near = 1.0 - smoothstep(0.4 * wide, wide, found.across);
+    if (near <= 0.0) {
+        return 0.0;
+    }
+    let boil = value_noise3(vec3<f32>(point / 3.2, time * 0.8), 1835u);
+    let burst = value_noise3(vec3<f32>(point / 9.0, time / world.sea.y), 1836u);
+    let lace = foam_net(point - world.wind.yz * 0.7 * time, 1837u, footprint);
+    let thick = smoothstep(0.34, 0.66, 0.55 * boil + 0.45 * burst + 0.2 * near);
+    return found.share * smoothstep(0.1, 0.8, at_foot) * near * thick * (0.35 + 0.65 * lace);
+}

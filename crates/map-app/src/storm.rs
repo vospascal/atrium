@@ -76,6 +76,10 @@ pub fn streaks(speed: f64) -> f64 {
         .clamp(0.0, 1.0)
 }
 
+/// The run-up of a flat (dissipative) beach, vertically, as a share of sqrt(H0 L0): Stockdon et al. (2006,
+/// Coastal Engineering, "Empirical parameterization of setup, swash, and runup"), R2 = 0.043 sqrt(H0 L0).
+pub const RUN_UP_STOCKDON: f64 = 0.043;
+
 pub fn cap_half_length(speed: f64) -> f64 {
     (CAP_HALF_PER_SPEED * speed).clamp(CAP_HALF_LEAST_METRES, CAP_HALF_MOST_METRES)
 }
@@ -132,6 +136,7 @@ pub fn constants() -> String {
     let numbers = [
         ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
         ("STREAKS_APART", STREAKS_APART_METRES),
+        ("STOCKDON", RUN_UP_STOCKDON),
         ("CAP_CELL", CAP_CELL_METRES),
         ("CAP_EVERY", CAP_EVERY_SECONDS),
         ("CAP_HALF_PER_SPEED", CAP_HALF_PER_SPEED),
