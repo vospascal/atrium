@@ -1542,6 +1542,10 @@ impl Renderer {
                     let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
                     if let Some(ground) = self.grounds.get(key) {
                         self.ground_pipelines.ask(ground.looks);
+                        if self.waters.contains_key(key) {
+                            let rough = self.rough_sea();
+                            self.ground_pipelines.ask(ground.looks | rough);
+                        }
                     }
                 }
                 Draw::Plants { surface, .. } => {
@@ -2016,6 +2020,14 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         (texture, view)
+    }
+
+    /// The look a chunk with water is drawn with besides its own while the wind makes a rough sea, or none.
+    fn rough_sea(&self) -> looks::Looks {
+        match self.water_world_wind {
+            Some((wind, _)) if crate::storm::is_rough(wind.speed()) => looks::STORM,
+            _ => 0,
+        }
     }
 
     /// Whether the wind is strong enough for a storm's spray (`storm::strength`).
@@ -2683,7 +2695,13 @@ impl Renderer {
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
                         if let (Some(image), Some(ground)) = (image, self.grounds.get(&key)) {
-                            let pipelines = self.ground_pipelines.best(wanted(ground.looks));
+                            let rough = if *living && self.waters.contains_key(&key) {
+                                self.rough_sea()
+                            } else {
+                                0
+                            };
+                            let pipelines =
+                                self.ground_pipelines.best(wanted(ground.looks | rough));
                             // the water of a chunk that has some is painted over its picture
                             match living.then(|| self.waters.get(&key)).flatten() {
                                 Some(water) => {

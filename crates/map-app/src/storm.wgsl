@@ -1,5 +1,14 @@
-// The sea of a strong wind (`storm.rs`): what is laid over the breeze's sea of `water.wgsl` as `world.storm.x`
+// The sea of a strong wind (`storm.rs`): what is laid over the breeze's sea of `water.wgsl` as `storm_strength()`
 // goes from nothing to whole. All of it is in world metres.
+
+// How much of a storm the sea is, 0 to 1: nothing in a shader built without the storm's look, so that the
+// GPU's compiler leaves out all that asks it.
+fn storm_strength() -> f32 {
+    if (has(LOOK_STORM)) {
+        return world.storm.x;
+    }
+    return 0.0;
+}
 
 // Four short waves crossing from inside the wind's spread, peaked at their crests, as a tone: lighter on the
 // crests and on the sides turned to the drawing's north-western light, darker in the troughs. Their interference
@@ -42,18 +51,18 @@ fn storm_sea(point: vec2<f32>, time: f32, depth: f32, footprint: f32) -> f32 {
 fn storm_bend(point: vec2<f32>, time: f32) -> f32 {
     let carried = point - world.wind.yz * time * 3.0;
     // gentle enough that the phase still only goes one way, or a crest's foam tears into loops
-    return world.storm.x * (0.3 * (pasture_noise(carried / 27.0, 1803u) - 0.5)
+    return storm_strength() * (0.3 * (pasture_noise(carried / 27.0, 1803u) - 0.5)
         + 0.05 * (pasture_noise(carried / 8.0, 1804u) - 0.5));
 }
 
 // How much of a breaking crest is there in a storm: a crest breaks in pieces about a dozen metres long (by eye,
 // shorter than the coherence of the peak's crest), others for each crest.
 fn storm_broken(point: vec2<f32>, crest_number: i32) -> f32 {
-    if (world.storm.x <= 0.0) {
+    if (storm_strength() <= 0.0) {
         return 1.0;
     }
     let apart = vec2<f32>(f32(crest_number % 61) * 5.3, f32(crest_number % 47) * 3.1);
-    return mix(1.0, smoothstep(0.34, 0.6, pasture_noise(point / 12.0 + apart, 1805u)), world.storm.x);
+    return mix(1.0, smoothstep(0.34, 0.6, pasture_noise(point / 12.0 + apart, 1805u)), storm_strength());
 }
 
 // The white horses: crests that break, spread and fade within seconds, each leaving a patch that drifts. How

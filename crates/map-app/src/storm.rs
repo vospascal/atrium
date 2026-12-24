@@ -105,6 +105,11 @@ pub fn cap_chance(speed: f64) -> f64 {
     (wanted / (CAP_LAYERS * cap_area_seconds(speed))).min(1.0)
 }
 
+/// Whether a wind of `speed` m/s makes a sea that needs the storm's shader: white horses, or a storm's look.
+pub fn is_rough(speed: f64) -> bool {
+    whitecap_share(speed) > WHITECAPS_SEEN_FROM || strength(speed) > 0.0
+}
+
 /// What the shader is told of the storm (`WaterWorld::storm`): x the strength, y the whitecap share, z how
 /// much foam lies in streaks, w a cell's chance of a horse.
 pub fn words(speed: f64) -> [f32; 4] {
@@ -208,6 +213,12 @@ mod tests {
             assert!(2.0 * CAP_HALF_MOST_METRES * 1.4 < CAP_CELL_METRES);
             assert!(CAP_RUN_METRES < 0.5 * CAP_CELL_METRES);
         }
+    }
+
+    #[test]
+    fn a_breeze_needs_none_of_the_storms_shader() {
+        assert!(!is_rough(4.0) && !is_rough(5.0));
+        assert!(is_rough(6.0) && is_rough(20.0));
     }
 
     #[test]

@@ -1510,7 +1510,7 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let frayed = phase + fray / wave_length;
     let behind = fract(frayed) * wave_length;
     // a storm's bores are broad and their foam lasts to the next
-    let broader = 1.0 + 1.5 * world.storm.x;
+    let broader = 1.0 + 1.5 * storm_strength();
     let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
     let ahead = wave_length - behind;
@@ -1689,10 +1689,10 @@ fn swell(
             foam = max(foam, near * swash * max(0.9 * lip, 0.55 * wash));
         }
         // a storm: what the bores leave between them, and the run-up of the last
-        if (world.storm.x > 0.0) {
+        if (storm_strength() > 0.0) {
             let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
             let run_up = storm_run_up(point, time, raw_depth, steepness, height_deep, footprint);
-            foam = max(foam, near * world.storm.x * max(surf, run_up));
+            foam = max(foam, near * storm_strength() * max(surf, run_up));
         }
     }
     return vec2<f32>(tone, foam);
@@ -2209,10 +2209,10 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
-    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * world.storm.x) * sea_chop(point, toward, time, footprint));
+    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * storm_strength()) * sea_chop(point, toward, time, footprint));
     // a storm's sea is duller and greyer: the bubbles and spindrift in it
-    if (world.storm.x > 0.0) {
-        let exposed = world.storm.x * salt_water * reached(point);
+    if (storm_strength() > 0.0) {
+        let exposed = storm_strength() * salt_water * reached(point);
         colour = mix(colour, look_storm_colour(), exposed * look_storm_amount());
     }
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
@@ -2248,14 +2248,14 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             patches = rock_surf(point, shore, raw_depth, world.sea.x * reached(point), time, footprint);
         }
         // and in a storm a seething band at the foot of any steep shore
-        if (world.storm.x > 0.0) {
-            patches = max(patches, world.storm.x * storm_foot(point, shore, time, footprint));
+        if (storm_strength() > 0.0) {
+            patches = max(patches, storm_strength() * storm_foot(point, shore, time, footprint));
         }
         shore_foam = swell_share * max(white.x, patches);
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
         colour = colour * (1.0 + swell_share * moving.x);
-        if (world.storm.x > 0.0) {
-            let storm = swell_share * world.storm.x * reached(point) * smoothstep(0.15, 1.2, raw_depth);
+        if (storm_strength() > 0.0) {
+            let storm = swell_share * storm_strength() * reached(point) * smoothstep(0.15, 1.2, raw_depth);
             if (storm > 0.0) {
                 colour = colour * (1.0 + storm * storm_sea(point, time, raw_depth, footprint));
             }
@@ -2263,13 +2263,13 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
-        if (world.storm.z > 0.0) {
+        if (has(LOOK_STORM) && world.storm.z > 0.0) {
             let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
             if (open > 0.0) {
                 streaked = swell_share * open * foam_streaks(point, time, footprint);
             }
         }
-        if (world.storm.y > WHITECAPS_SEEN_FROM) {
+        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM) {
             let shelter = reached(point);
             let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
             if (open > 0.0) {
@@ -2312,7 +2312,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         );
     }
     // a storm's sea has no ripples' glints: its short waves are `storm_sea`
-    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - world.storm.x * salt_water * reached(point)));
+    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - storm_strength() * salt_water * reached(point)));
     // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line
