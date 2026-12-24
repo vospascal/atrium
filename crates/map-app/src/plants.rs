@@ -124,12 +124,16 @@ pub const PASTURE_DAISY_HEIGHT: f64 = 0.13;
 /// And its cuckoo flowers, which stand close together as a low bush of lilac (0.3 to 0.5 m in Heukels' Flora).
 pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
 
-/// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
+/// How tall a soft rush of a tussock in damp grassland stands, in metres: 30 to 150 cm, most near 0.8.
+pub const RUSH_HEIGHT: f64 = 0.8;
+
+/// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass, and damp
+/// grassland's rushes over its own.
 fn tallest_of(growth: Growth) -> f64 {
-    if ROWS[growth.row].3 == Form::Pasture {
-        growth.height.max(PASTURE_TUFT_HEIGHT)
-    } else {
-        growth.height
+    match ROWS[growth.row].3 {
+        Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
+        Form::Rushy => growth.height.max(RUSH_HEIGHT),
+        _ => growth.height,
     }
 }
 
@@ -144,7 +148,7 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
-    (TileKind::Damp, 0.45, 0.03, Form::Rushy),
+    (TileKind::Damp, 0.13, 0.005, Form::Rushy),
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),

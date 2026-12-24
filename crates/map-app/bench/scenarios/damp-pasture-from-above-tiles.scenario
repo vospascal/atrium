@@ -1,0 +1,10 @@
+shows:  Damp pasture from higher up, as the sketch draws it: clumps of rush, short grass and puddles
+scene:  tiles
+map:
+  da da da da
+   da da da da
+  da da da da
+   da da da da
+camera: view=55,-40,34 tilt=40 turn=0
+wind:   4,225
+times:  0

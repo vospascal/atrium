@@ -206,13 +206,22 @@ const LEAVES_GAP: f32 = 0.2;
 fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32, ground_normal: vec3<f32>) -> vec3<f32> {
     // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
     var pasture = vec3<f32>(1.0);
-    if (fragment.shore.z > 0.0) {
-        pasture = mix(pasture, pasture_tint(fragment.world, pasture_place(fragment.world), BANK_GROUND, footprint), fragment.shore.z);
+    let in_pasture = max(fragment.shore.z, 0.0);
+    let in_damp = max(-fragment.shore.z, 0.0);
+    if (in_pasture > 0.0) {
+        pasture = mix(pasture, pasture_tint(fragment.world, pasture_place(fragment.world), BANK_GROUND, footprint), in_pasture);
     }
     // the drawing's lines between two pastures go where its grass is seen: the sketches have a line round the land only
-    let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
-    let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
+    let plain = in_pasture * detail_seen(PASTURE_TUFT_SEEN, footprint);
+    let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), in_pasture);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // damp grassland, painted whole where its grass is seen, so the drawing's flecks and the lines between its tiles
+    // go, and in its patches; not over a path, which is redder than green
+    if (in_damp > 0.0) {
+        let green = 1.0 - smoothstep(-0.03, 0.01, colour.r - colour.g);
+        let whole = in_damp * green * detail_seen(DAMP_BLADES_SEEN, footprint);
+        mossy = mix(mossy, DAMP_GROUND, whole) * mix(vec3<f32>(1.0), damp_tint(fragment.world, footprint), in_damp * green);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
@@ -615,7 +624,9 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.tramline = vertex.colour.a;
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
+    // in z, 1 for pasture and -1 for damp grassland (`renderer.rs`, `DAMP_CODE`), so that no new varying is needed
     fragment.shore = vertex.shore;
+    fragment.shore.z = select(vertex.shore.z, -1.0, abs(vertex.shore.z - 128.0 / 255.0) < 0.05);
     return fragment;
 }
 
@@ -1614,7 +1625,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     }
     // the shallows are paler towards the bank and the deep a little darker
     // a pool of a bog or of damp ground is the drawing's water with no field (no depth, no wetness): it is not shallow,
-    // only unmeasured, and keeps the drawing's colour (a bog's peat water took the shallows' pale blue)
+    // only unmeasured, and a bog's keeps the drawing's colour (its peat water took the shallows' pale blue); damp
+    // ground's is painted as a puddle (`puddled`)
     let measured = smoothstep(0.0, 0.05, field.w);
     // fresh water is darker and greyer than the sea, and darker still under its bank, where the reeds stand
     // in it and are mirrored: not paler, as the sea is over its sand
@@ -2552,6 +2564,34 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     return vec4<f32>(colour, texel.a);
 }
 
+// The drawing's colour of a puddle of damp ground (the tiles' `damp.rs`).
+const PUDDLE_DRAWN: vec3<f32> = vec3<f32>(157.0 / 255.0, 181.0 / 255.0, 176.0 / 255.0);
+// A puddle's water, the lighter streaks on it, and the darker wet ground round it, matched to the sketch's by eye.
+const PUDDLE_WATER: vec3<f32> = vec3<f32>(132.0 / 255.0, 147.0 / 255.0, 108.0 / 255.0);
+const PUDDLE_SKY: vec3<f32> = vec3<f32>(143.0 / 255.0, 159.0 / 255.0, 128.0 / 255.0);
+const PUDDLE_MUD: vec3<f32> = vec3<f32>(128.0 / 255.0, 138.0 / 255.0, 80.0 / 255.0);
+// how many metres across the fray of a puddle's edge is, how far it moves the edge, and the streaks' length and width
+const PUDDLE_FRAY_ACROSS: f32 = 0.5;
+const PUDDLE_FRAY: f32 = 0.55;
+const PUDDLE_BAYS: f32 = 1.3;
+const PUDDLE_BAY: f32 = 0.9;
+const PUDDLE_STREAK: vec2<f32> = vec2<f32>(0.9, 0.18);
+
+// A puddle and its wet edge over `ground` at `world`, where the drawing's water covers `cover` of a pixel.
+fn puddled(ground: vec3<f32>, world: vec2<f32>, cover: f32, footprint: f32) -> vec3<f32> {
+    let fray = (pasture_noise(world / PUDDLE_FRAY_ACROSS, 1781u) - 0.5) * PUDDLE_FRAY * detail_seen(PUDDLE_FRAY_ACROSS, footprint);
+    let bays = (pasture_noise(world / PUDDLE_BAYS, 1783u) - 0.5) * PUDDLE_BAY * detail_seen(PUDDLE_BAYS, footprint);
+    // a round pool of the drawing's is no round puddle: bays and tongues of grass
+    let inside = cover + (fray + bays) * smoothstep(0.0, 0.2, cover);
+    // under the drawing's soft edge the pale pool colour is taken out again
+    let grass = DAMP_GROUND * damp_tint(world, footprint);
+    var colour = mix(grass, PUDDLE_MUD, smoothstep(0.05, 0.4, inside));
+    colour = mix(ground, colour, smoothstep(0.0, 0.15, cover));
+    let streak = smoothstep(0.55, 0.8, pasture_noise(world / PUDDLE_STREAK, 1782u)) * detail_seen(PUDDLE_STREAK.y, footprint);
+    let water = mix(PUDDLE_WATER, PUDDLE_SKY, streak);
+    return mix(colour, water, smoothstep(0.3, 1.0, inside));
+}
+
 // The ground with the water of its chunk painted over the picture.
 @fragment
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
@@ -2627,8 +2667,15 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
             land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a);
         }
     }
-    let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip);
+    // a puddle of damp ground, told by the drawing's colour of it: unmeasured as a bog's pool is, but shallow and still
+    // in the grass, grey blue green, its edge going softly over into it (after `docs/sketches/field-kinds-v2.png`)
+    let puddle = unmeasured * (1.0 - fragment.moss) * (1.0 - land_strip)
+        * (1.0 - smoothstep(0.02, 0.04, distance(cover.rgb / max(cover.a, 0.004), PUDDLE_DRAWN)));
+    let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip) * (1.0 - puddle);
     colour = mix(colour, wet_sand(0.0), land_strip);
+    if (puddle > 0.0 && cover.a > 0.004) {
+        colour = mix(colour, puddled(colour, fragment.world, cover.a, footprint), puddle);
+    }
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));

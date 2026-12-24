@@ -233,6 +233,28 @@ fn grass_tone(drawn: vec3<f32>) -> vec3<f32> {
     return mix(vec3<f32>(1.0), GRASS_TONE, green);
 }
 
+// Damp grassland (`Ground::damp`, after the damp pasture of `docs/sketches/field-kinds-v2.png`): its grass is the
+// drawing's fill in the grasses' tone, and paler yellowish patches and deeper ones lie in it, this many metres across,
+// with a grain of the sward; by eye against the sketch's, about the plain fill on average.
+const DAMP_GROUND: vec3<f32> = vec3<f32>(149.0 / 255.0, 153.0 / 255.0, 89.0 / 255.0);
+const DAMP_PALE: f32 = 4.0;
+const DAMP_PALE_TINT: vec3<f32> = vec3<f32>(1.09, 1.07, 1.10);
+const DAMP_DEEP: f32 = 6.0;
+const DAMP_DEEP_TINT: vec3<f32> = vec3<f32>(0.91, 0.945, 0.91);
+const DAMP_GRAIN: f32 = 0.3;
+const DAMP_GRAIN_TONE: f32 = 0.05;
+// the ground is painted whole where blades this long are seen
+const DAMP_BLADES_SEEN: f32 = 0.45;
+
+// What damp grassland's colour is multiplied by at `world`, where a pixel is `footprint` metres across.
+fn damp_tint(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let pale = smoothstep(0.44, 0.76, pasture_patches(world, DAMP_PALE, 1791u));
+    let deep = smoothstep(0.44, 0.76, pasture_patches(world, DAMP_DEEP, 1793u)) * (1.0 - pale);
+    var tint = mix(vec3<f32>(1.0), DAMP_PALE_TINT, pale * detail_seen(DAMP_PALE, footprint));
+    tint = tint * mix(vec3<f32>(1.0), DAMP_DEEP_TINT, deep * detail_seen(DAMP_DEEP, footprint));
+    return tint * (1.0 + (pasture_noise(world / DAMP_GRAIN, 1795u) - 0.5) * 2.0 * DAMP_GRAIN_TONE * detail_seen(DAMP_GRAIN, footprint));
+}
+
 fn pasture_noise(at: vec2<f32>, salt: u32) -> f32 {
     let cell = vec2<i32>(floor(at));
     let part = fract(at);

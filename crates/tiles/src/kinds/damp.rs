@@ -24,11 +24,13 @@ pub(super) const RULES: KindRules = KindRules {
             relief: 0.2,
         }),
     }),
+    // small faint flecks of wet grass, uneven: the rushes are the map app's plants, and a dark mark in the drawing
+    // shows as a smudge under its short grass
     pattern: Some(Pattern {
-        width: 5.0,
-        height: 5.0,
+        width: 7.0,
+        height: 7.0,
         rotation: 0.0,
-        content: r##"<path d="M1,2 l0.5,-1.4 M3.6,4.6 l0.5,-1.4" stroke="#6f8a45" stroke-width="0.3" stroke-linecap="round" fill="none"/>"##,
+        content: r##"<path d="M1.2,1.6 l0.2,-0.4 M4.9,0.9 l0.1,-0.3 M5.8,4.2 l0.2,-0.4 M2.6,5.4 l0.1,-0.3 M3.4,3.1 l0.15,-0.35" stroke="#94a35a" stroke-width="0.25" stroke-linecap="round" fill="none"/>"##,
     }),
     trees: None,
     pools: Some(PoolRules {

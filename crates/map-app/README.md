@@ -2772,15 +2772,22 @@ heath, a marsh and a bog can follow as rows.
 - **The other grasses are toned to the sketches** (2026-12-24, `grass_tone` in `shader.wgsl`): the drawing's light greens,
   and nothing else of it, times (0.90, 0.86, 0.87), on the ground and in the tufts alike, so a meadow, a dike and an orchard lie
   beside a pasture as one land. Before, a meadow measured 185 191 99 against the sketch's 150 144 70, lime beside olive.
-- **Damp grassland has tussocks of soft rush** (2026-12-13, `plants::Form::Rushy`), the usual sign of wet
-  ground in a Dutch pasture: one may stand in each cell of a lattice 3.5 m across (45 % of them do), up to
-  1.1 m wide, and a tuft in one is rush, a deeper green than the grass (darker, it read as nearly black:
-  Pascal), about 0.8 m (soft rush stands 30 to 150 cm), stiff, its
-  stems fanning out from the middle and shorter towards the edge. A rush tuft is 2.5 times as wide as a
-  grass one, since a tussock has hundreds of stems to the tufts' few dozen: thinner, a tussock read as a
-  dark tuft of grass. Placed in the shader (`tussock_at`), by eye; a tussock never reaches out of its cell,
-  so one cell is looked at. It costs nothing measured (`damp-ground-with-rushes-tiles` 7 ms a frame with or
-  without it).
+- **Damp grassland is a grazed sward with clumps of rush and shallow puddles** (2026-12-13; 2026-12-24 after
+  the damp pasture of `docs/sketches/field-kinds-v2.png`; `plants::Form::Rushy`, `tussock_at`, `damp_tint`,
+  `puddled` in `water.wgsl`).
+  - A rush reads as a clump only when its stems are drawn in to one foot and fan out, dark there and light at the
+    tips, with short dark leaves round the foot and a few brown heads. Clumps are one in 8 m² on average, up to
+    1.9 m across, in loose groups with open ground between: even and alike, they read as planted. A block's
+    tallest plant is told as the rush (`tallest_of`, `RUSH_HEIGHT`).
+  - The grass between is built as a pasture's: a sward of 13 cm with small tufts to 22 cm, leaning. A blade 10 cm
+    high, 1.8 times as wide and darker than the ground read as pebbles on a sheet: what makes it grass is slender
+    blades close to the ground's own colour (`DAMP_FOOT` and `DAMP_TIP` take out `EVEN_BLADE`'s contrast).
+  - The mesh says where damp ground is (`Ground::damp`), so that the ground and the blades take the same paler
+    and deeper patches and the drawing's flecks and tile lines go. It is half a byte in `WorldGpuVertex::shore`'s
+    pasture channel (`DAMP_CODE`), -1 to the fragment: there was no varying left.
+  - A puddle is the drawing's water with no field, as a bog's pool is, and is told apart from it by the moss and
+    by the drawing's colour of it (`PUDDLE_DRAWN`, the tiles' `damp.rs`: change both together).
+  - Still not the sketch: its puddles are smaller and longer than the generator's round pools.
 - **A heath grows ling as bushes of plumes, in drifts** (2026-12-15, `plants::Form::Heather`, approved
   by Pascal the same day). It follows Pascal's `docs/sketches/open-heide-tile.png` and his pictures of single plants: a bush is
   many thin shoots fanning out from one foot, the outer ones arching out. Each shoot is a leafy green lower

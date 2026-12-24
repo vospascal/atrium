@@ -56,6 +56,8 @@ pub struct Ground {
     sea_mud: Vec<f32>,
     /// Whether each sample is plain pasture, whose worn and lush patches the shader paints (`pasture_tint`).
     pasture: Vec<bool>,
+    /// Whether each sample is damp grassland, whose paler and darker patches the shader paints (`damp_tint`).
+    damp: Vec<bool>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
 }
@@ -119,6 +121,7 @@ impl Ground {
         let strand = vec![0.0; samples.len()];
         let sea_mud = vec![0.0; samples.len()];
         let pasture = vec![false; samples.len()];
+        let damp = vec![false; samples.len()];
         let earth_path = vec![false; samples.len()];
         Ground {
             samples,
@@ -135,6 +138,7 @@ impl Ground {
             strand,
             sea_mud,
             pasture,
+            damp,
             earth_path,
         }
     }
@@ -440,6 +444,23 @@ impl Ground {
         column < Heights::ACROSS
             && row < Heights::ACROSS
             && self.pasture[row * Heights::ACROSS + column]
+    }
+
+    /// The ground with the samples where `damp(column, row)` is true damp grassland (`Ground::damp`).
+    pub fn with_damp(mut self, damp: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.damp[row * Heights::ACROSS + column] = damp(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is damp grassland.
+    pub fn damp(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.damp[row * Heights::ACROSS + column]
     }
 
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).

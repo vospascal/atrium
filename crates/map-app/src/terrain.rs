@@ -337,6 +337,8 @@ pub struct MeshVertex {
     pub sea_mud: f32,
     /// Whether it is plain pasture (`Ground::pasture`).
     pub pasture: bool,
+    /// Whether it is damp grassland (`Ground::damp`).
+    pub damp: bool,
     /// Whether it is a path of earth through grass (`Ground::earth_path`).
     pub earth_path: bool,
 }
@@ -513,6 +515,7 @@ impl GroundMesh {
                     strand: heights.strand(column, row),
                     sea_mud: heights.sea_mud(column, row),
                     pasture: heights.pasture(column, row),
+                    damp: heights.damp(column, row),
                     earth_path: heights.earth_path(column, row),
                 });
             }

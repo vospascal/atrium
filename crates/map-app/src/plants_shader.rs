@@ -31,6 +31,7 @@ pub fn constants() -> String {
         // a pasture's grazed grass, the tufts left in it and its flowers, tall and low
         ("PASTURE_HEIGHT", pasture.height),
         ("PASTURE_TUFT_HEIGHT", plants::PASTURE_TUFT_HEIGHT),
+        ("RUSH_HEIGHT", plants::RUSH_HEIGHT),
         ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
         ("PASTURE_DAISY_HEIGHT", plants::PASTURE_DAISY_HEIGHT),
         ("PASTURE_LILAC_HEIGHT", plants::PASTURE_LILAC_HEIGHT),
