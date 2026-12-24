@@ -3010,6 +3010,10 @@ hummock 139, 125, 75, the damp margin 153, 144, 83), with sedge tussocks and her
   is drawn over it; stopped at the water's samples it ended in teeth a metre long.
 - **It is ground, not water**: no waves and no reflections, only a soft sheen in patches. Sand and earth in the
   drawing stay (they are redder than green), and a path through a carr is trodden earth, as through grass.
+- **A carr block asks for 30% of its places for tufts** (`plants::SEDGE_SLOTS`, `PlantField::slots`), and its
+  sedge has broad blades. A place asked for and left empty still costs a tuft's vertices: asking for all of them,
+  the carr cost 0.8 ms a frame. Measured (release, this Mac, `--bench-profile --size 2560x1720`, best of 8, old and
+  new in turn): `alders-in-a-carr-close-tiles` 3.5 to 4.0 ms, `a-carr-beside-pasture-and-wood-tiles` 4.3 to 4.7 ms.
 - **Known gaps.** The water does not mirror the alders, which is most of what makes the sketch's water read as
   water. The roots, the trunks and the round shadow discs are the trees'. A fern is a broader, greener tuft, not
   a frond. A path crosses the water as dry earth; a real one would be a bank or planks.
