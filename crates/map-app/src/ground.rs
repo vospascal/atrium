@@ -21,6 +21,12 @@ pub const DIKE_MARK: u8 = 4;
 /// which reads the rock as the number's low two bits.
 pub const MEADOW_MARK: u8 = 8;
 
+/// What a sample on a heath or beside one holds in place of a rock's number: no rock (a multiple of 4: its low bits
+/// are a rock's number), the shader tells such ground by it (`HEATH_MARK` in `water.wgsl`). The mesh takes it flat, from
+/// a triangle's first corner, so it reaches past the heath's own samples, to where the drawing's colour says which of
+/// its ground is heath.
+pub const HEATH_MARK: u8 = 12;
+
 /// Metres above the water of each sample of a chunk's ground, row by row from the north side,
 /// with the generator's grid (`Heights::ACROSS` a side): NaN where there is no height.
 #[derive(Debug, Clone, PartialEq)]
@@ -426,6 +432,30 @@ impl Ground {
     pub fn cliff_foot(&self, column: usize, row: usize) -> bool {
         let [number, foot, ..] = self.rock(column, row);
         number & 3 != 0 && foot > 0
+    }
+
+    /// The ground with the samples where `heath(column, row)` marked as a heath's (`HEATH_MARK`); after `with_rock`, and
+    /// a sample of a rock or beside one keeps what it has, so no triangle of a cliff takes the heath's mark for its
+    /// rock. Only the rock's number is written: the other bytes are what they were.
+    pub fn with_heath(mut self, heath: impl Fn(usize, usize) -> bool) -> Ground {
+        let across = Heights::ACROSS;
+        let rocky: Vec<bool> = self.rock.iter().map(|rock| rock[0] & 3 != 0).collect();
+        for row in 0..across {
+            for column in 0..across {
+                let beside_a_rock =
+                    (row.saturating_sub(1)..=(row + 1).min(across - 1)).any(|row| {
+                        (column.saturating_sub(1)..=(column + 1).min(across - 1))
+                            .any(|column| rocky[row * across + column])
+                    });
+                // a dike, a meadow and a salt marsh's floor keep what they have a share of, and not the samples
+                // beside them their marks reach
+                let free = self.rock[row * across + column][1] == 0;
+                if !beside_a_rock && free && heath(column, row) {
+                    self.rock[row * across + column][0] = HEATH_MARK;
+                }
+            }
+        }
+        self
     }
 
     /// The ground with the samples where `bare(column, row)` is true as bare dry sand.
@@ -957,6 +987,21 @@ mod tests {
         assert_eq!(ground.rock(7, 3)[0], 0);
         assert!(!ground.cliff_foot(2, 3));
         assert_eq!(MEADOW_MARK & 3, 0);
+    }
+
+    #[test]
+    fn a_heaths_mark_is_no_rock_and_stays_off_a_rock_and_what_is_beside_one() {
+        let ground = Ground::from_fn(|_, _| 0.0)
+            .with_rock(
+                |column, row| u8::from(column == 1 && row == 0),
+                |_, _| None,
+                |_, _, _, _| false,
+            )
+            .with_heath(|_, _| true);
+        assert_eq!(ground.rock(5, 5)[..2], [HEATH_MARK, 0]);
+        assert_eq!(HEATH_MARK % 4, 0, "no rock to the shader");
+        assert_eq!(ground.rock(1, 0)[0] & 3, 1, "the rock keeps its number");
+        assert_eq!(ground.rock(2, 1)[0], 0, "a sample beside a rock is left");
     }
 
     #[test]

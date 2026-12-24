@@ -39,6 +39,9 @@ const SLUFTER_SAND_FROM: f32 = 0.5;
 /// shader's strand covers as much as the wood's floor.
 const STRAND_BARE: f32 = 0.5;
 
+/// How far from a heath its mark reaches, in samples (metres): every triangle with a corner on the heath has it.
+const HEATH_REACH: isize = 1;
+
 /// The sample of the world at (`column`, `row`) counted from `piece`'s north-west corner, which may lie in another
 /// piece, as that piece and its own column and row: a sample on the side between two is the east or the south one's.
 fn sample_of_the_world(piece: Piece, column: isize, row: isize) -> (Piece, usize, usize) {
@@ -354,6 +357,7 @@ impl Land {
                                 | TileKind::Hay
                                 | TileKind::Orchard
                                 | TileKind::Carr
+                                | TileKind::Heath
                         )
                     )
                     || (path[row * PlantField::ACROSS + column]
@@ -513,6 +517,33 @@ impl Land {
             pieces.grounds(near).is_some_and(|grounds| {
                 grounds.at(column, row) == Some(TileKind::Meadow) && !grounds.on_a_dike(column, row)
             })
+        });
+        // a heath's ground, and the ground round it its mark reaches, painted by the shader where the drawing's colour
+        // says heath
+        let heath_at = |column: isize, row: isize| {
+            let (near, column, row) = sample_of_the_world(piece, column, row);
+            pieces.grounds(near).is_some_and(|grounds| {
+                grounds.at(column, row) == Some(TileKind::Heath) && !grounds.on_a_dike(column, row)
+            })
+        };
+        // only in a piece with a heath in it or one round it
+        let heath_near = (-1..=1).any(|row_step| {
+            (-1..=1).any(|column_step| {
+                let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
+                pieces.grounds(near).is_some_and(|grounds| {
+                    (0..Heights::ACROSS).any(|row| {
+                        (0..Heights::ACROSS)
+                            .any(|column| grounds.at(column, row) == Some(TileKind::Heath))
+                    })
+                })
+            })
+        });
+        let heights = heights.with_heath(|column, row| {
+            let (column, row) = (column as isize, row as isize);
+            heath_near
+                && (-HEATH_REACH..=HEATH_REACH).any(|up| {
+                    (-HEATH_REACH..=HEATH_REACH).any(|across| heath_at(column + across, row + up))
+                })
         });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {

@@ -3115,6 +3115,18 @@ heath, a marsh and a bog can follow as rows.
   pasture has grass now, seen as specks on 0.11 to 0.15 % of the pixels. They were approved again with that
   reason; the other 22 are within their tolerance.
 
+**The heath by the sketches (2026-12-24)** (`open-heide-tile.png`, "Stuifzand"; scenarios `heather-*`,
+`pines-on-a-heath-close-tiles`, `heath-wide-tiles`). The heather is a dusty mauve, not pink. **The ground is painted**
+(`heath_colour` in `shader.wgsl`): olive, straw and rust running into each other over a few metres, a dark foot under
+the heather near by and speckled mauve from far up, lit by the ground's slope. The hair grass takes its colour from the
+same function (`heath_grass_colour`), and a tuft too small to see goes to the ground's colour, not the drawing's. Where
+the drifts are is read from the drawing (its mauve is bluer than the buff fill), so the drawing is unchanged. The mesh
+marks heath and the metre round it with `HEATH_MARK` (12 in the rock bytes, no rock in it); where the paint ends is
+read from the drawing's colour, ragged by noise, and it paints over the drawing's tile lines, contours and height
+labels. **It stops where the mesh has bare sand**: a shaded sand slope is by its colour a heath, and was painted as one
+in saw teeth. A path on a heath is trodden earth (`Ground::earth_path`), in the pasture's `PATH_EARTH`, browner than the
+sketches' pale sand, with metre steps. Missing: the sketches' small shrubs and pines.
+
 ### Measured (release, this Mac, 1440x900, 2026-12-11)
 
 | view | tufts asked | a frame without | with |
