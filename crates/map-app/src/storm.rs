@@ -62,6 +62,20 @@ pub const CAP_BREAKING_SECONDS: f64 = 1.1;
 /// and checked on a picture (README, "The storm").
 pub const CAP_LACE_FILL: f64 = 0.55;
 
+/// Foam is first blown in streaks along the wind in Beaufort force 7 (13.9 m/s), the streaks are well marked
+/// in force 8 and dense in 9 (the WMO's descriptions); by force 10 (24.5 m/s) they are as dense as here.
+pub const STREAKS_FROM_METRES_PER_SECOND: f64 = 13.9;
+pub const STREAKS_FULL_METRES_PER_SECOND: f64 = 24.5;
+/// How far apart the streaks lie, in metres. Windrows are 1 to 300 m apart (Langmuir circulation); over a
+/// shallow shelf they were about ten times the depth apart (Marmorino et al. 2005), and the sea's floor is 2.5 m.
+pub const STREAKS_APART_METRES: f64 = 22.0;
+
+pub fn streaks(speed: f64) -> f64 {
+    ((speed - STREAKS_FROM_METRES_PER_SECOND)
+        / (STREAKS_FULL_METRES_PER_SECOND - STREAKS_FROM_METRES_PER_SECOND))
+        .clamp(0.0, 1.0)
+}
+
 pub fn cap_half_length(speed: f64) -> f64 {
     (CAP_HALF_PER_SPEED * speed).clamp(CAP_HALF_LEAST_METRES, CAP_HALF_MOST_METRES)
 }
@@ -83,13 +97,13 @@ pub fn cap_chance(speed: f64) -> f64 {
     (wanted / (CAP_LAYERS * cap_area_seconds(speed))).min(1.0)
 }
 
-/// What the shader is told of the storm (`WaterWorld::storm`): x the strength, y the whitecap share, z
-/// nothing, w a cell's chance of a horse.
+/// What the shader is told of the storm (`WaterWorld::storm`): x the strength, y the whitecap share, z how
+/// much foam lies in streaks, w a cell's chance of a horse.
 pub fn words(speed: f64) -> [f32; 4] {
     [
         strength(speed) as f32,
         whitecap_share(speed) as f32,
-        0.0,
+        streaks(speed) as f32,
         cap_chance(speed) as f32,
     ]
 }
@@ -117,6 +131,7 @@ pub fn constants() -> String {
     array("STORM_TURNS", SHORT_TURNS_RADIANS);
     let numbers = [
         ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
+        ("STREAKS_APART", STREAKS_APART_METRES),
         ("CAP_CELL", CAP_CELL_METRES),
         ("CAP_EVERY", CAP_EVERY_SECONDS),
         ("CAP_HALF_PER_SPEED", CAP_HALF_PER_SPEED),
@@ -160,6 +175,14 @@ mod tests {
             .map(|i| whitecap_share(f64::from(i) * 0.5))
             .collect();
         assert!(shares.windows(2).all(|pair| pair[1] >= pair[0]));
+    }
+
+    #[test]
+    fn streaks_of_foam_begin_in_force_seven_and_are_dense_in_ten() {
+        assert_eq!(streaks(13.0), 0.0);
+        assert!(streaks(15.0) > 0.0 && streaks(15.0) < 0.2);
+        assert!(streaks(19.0) > 0.4);
+        assert_eq!(streaks(26.0), 1.0);
     }
 
     #[test]

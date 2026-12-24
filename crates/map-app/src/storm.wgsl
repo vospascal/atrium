@@ -30,9 +30,11 @@ fn storm_sea(point: vec2<f32>, time: f32, depth: f32, footprint: f32) -> f32 {
         sum = sum + high * (crest * crest * crest * crest - 0.2734);
         slope = slope - way * (high * 2.0 * crest * crest * crest * sin(phase));
     }
-    // mostly the light on the slopes, which makes a lit side and a shaded one of each wave
-    let lit = dot(slope, vec2<f32>(-0.7071, 0.7071));
-    return look_storm_sea_tone() * (0.3 * sum - 0.6 * lit);
+    // mostly the light on the slopes, which makes a lit side and a shaded one of each wave: their lee faces dark
+    // and their backs light, a little turned to the drawing's light from the north west. With that light alone the
+    // waves that happen to lie across it would be all that is seen
+    let lit = dot(slope, vec2<f32>(-0.28, 0.28) - 0.7 * toward);
+    return look_storm_sea_tone() * (0.3 * sum - 0.55 * lit);
 }
 
 // How far a crest is pushed out of its line in a storm, in cycles: two noises, one a few wavelengths across and
@@ -114,4 +116,42 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
         white = max(white, here);
     }
     return mix(world.storm.y, white, seen);
+}
+
+// The foam blown in streaks along the wind (`storm::streaks`): broad ones `STREAKS_APART` apart and fainter
+// ones between, each wandering, broken along its length and drawn out into threads, moving with the water's
+// drift. Returns how white the point is.
+fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
+    let amount = world.storm.z;
+    let toward = world.wind.yz;
+    let along = dot(point, toward) - world.wind.w * time;
+    let across = dot(point, vec2<f32>(-toward.y, toward.x));
+    var white = 0.0;
+    for (var rank = 0; rank < 2; rank = rank + 1) {
+        let apart = STREAKS_APART * select(1.0, 0.37, rank == 1);
+        let salt = 1820u + u32(rank) * 3u;
+        // wandering: the same bend for neighbouring streaks, or they would cross
+        let bent = across + 0.4 * apart * (pasture_noise(vec2<f32>(along / 37.0, across / (3.0 * apart)), salt) - 0.5) * 2.0
+            + 3.0 * (pasture_noise(vec2<f32>(along / 9.0, across / apart), salt + 2u) - 0.5);
+        let lane = floor(bent / apart);
+        let own = hash4(vec2<i32>(i32(lane), rank), salt + 1u);
+        // wide in one place and pinched in the next
+        let half = (1.0 + 2.2 * own.y) * (0.45 + 1.1 * pasture_noise(vec2<f32>(along / 7.0, lane * 2.3), salt + 2u)) * select(1.0, 0.55, rank == 1);
+        let off = abs(bent - (lane + 0.3 + 0.4 * own.x) * apart);
+        let pixel = max(footprint, 0.001);
+        let covered = saturate((half - off) / pixel + 0.5) * saturate(2.0 * half / pixel);
+        if (covered <= 0.0) {
+            continue;
+        }
+        // broken along the streak, the more the less wind there is
+        let run = pasture_noise(vec2<f32>(along / 24.0 + own.z * 31.0, lane * 1.7), salt + 2u);
+        let there = smoothstep(0.72 - 0.42 * amount, 0.92 - 0.3 * amount, run);
+        // threads and holes, drawn out along the wind
+        let threads = smoothstep(0.3, 0.7, pasture_noise(vec2<f32>(along / 2.6, bent / 0.7), 1825u))
+            * smoothstep(0.2, 0.55, pasture_noise(vec2<f32>(along, bent) / 1.7, 1826u));
+        let soft = 1.0 - smoothstep(0.2, 1.0, off / half);
+        let torn = mix(0.35, threads, detail_seen(1.0, footprint));
+        white = max(white, covered * there * torn * soft * select(1.0, 0.65, rank == 1));
+    }
+    return white * smoothstep(0.0, 0.35, amount);
 }

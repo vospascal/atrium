@@ -2227,6 +2227,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     }
     var foam = 0.0;
     var horses = 0.0;
+    var streaked = 0.0;
     // the white water at a steep shore, over the water and up the face the tide has uncovered
     var shore_foam = 0.0;
     if (swell_share > 0.01) {
@@ -2250,6 +2251,12 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
+        if (world.storm.z > 0.0) {
+            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
+            if (open > 0.0) {
+                streaked = swell_share * open * foam_streaks(point, time, footprint);
+            }
+        }
         if (world.storm.y > WHITECAPS_SEEN_FROM) {
             let shelter = reached(point);
             let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
@@ -2303,7 +2310,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
-    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(max(foam, horses)) * running_out);
+    let white_water = max(max(foam, horses), look_streak_strength() * streaked);
+    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(white_water) * running_out);
     // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
     // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
     // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
