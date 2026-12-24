@@ -154,12 +154,16 @@ pub const DOWNLAND_FLOWER_HEIGHT: f64 = 0.22;
 /// the tufts were made in a far view, and from there the ground paints the bushes.
 pub const GORSE_HEIGHT: f64 = 1.1;
 
+/// How tall a soft rush of a tussock in damp grassland stands, in metres: 30 to 150 cm, most near 0.8.
+pub const RUSH_HEIGHT: f64 = 0.8;
+
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts, and a downland's, stand over its
-/// grazed grass.
+/// grazed grass, and damp grassland's rushes over its own.
 fn tallest_of(growth: Growth) -> f64 {
     match ROWS[growth.row].3 {
         Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
         Form::Downland => growth.height,
+        Form::Rushy => growth.height.max(RUSH_HEIGHT),
         Form::Hay => growth.height.max(HAY_WINDROW_HEIGHT),
         _ => growth.height,
     }
@@ -252,7 +256,7 @@ const ROWS: [(TileKind, f64, f64, Form); 17] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, HAY_STUBBLE_HEIGHT, 0.0, Form::Hay),
-    (TileKind::Damp, 0.45, 0.03, Form::Rushy),
+    (TileKind::Damp, 0.13, 0.005, Form::Rushy),
     (TileKind::Dike, 0.20, 0.04, Form::Grass),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),

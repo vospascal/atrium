@@ -335,6 +335,13 @@ impl Land {
             })
             // an orchard's floor, which knows how close its apple trees' trunks are
             .with_orchard(orchard)
+            // damp grassland, its puddles too
+            .with_damp(|column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Damp)
+                    && dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+                    && !on_a_dike(column, row)
+            })
             // a path through grass is trodden earth; one through sand or a wood is the drawing's
             .with_earth_path(|column, row| {
                 path[row * PlantField::ACROSS + column]

@@ -53,6 +53,10 @@ struct ScreenVertex {
     colour: [u8; 4],
 }
 
+/// The byte of `WorldGpuVertex::shore`'s blue that says damp grassland; `vertex_ground` reads it apart from
+/// pasture's 255 (and gives the fragment -1 for it).
+const DAMP_CODE: u8 = 128;
+
 /// A vertex in the world, in metres east, north and up.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -70,7 +74,8 @@ struct WorldGpuVertex {
     /// Nothing but the ground has one: zero.
     rock: [u8; 4],
     /// What the shore is: in red how much of the ground is a strand (`Ground::strand`), in green how much of the
-    /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`), in
+    /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`, 255) or damp
+    /// grassland (`Ground::damp`, `DAMP_CODE`), in
     /// alpha whether it is a path of earth through grass (`Ground::earth_path`). Nothing but the ground has one: zero.
     shore: [u8; 4],
     /// What a field or a wild ground is: in red whether it is a cut hay meadow (`Ground::hay`), in green how much of it
@@ -1522,7 +1527,14 @@ impl Renderer {
                 shore: [
                     (vertex.strand.clamp(0.0, 1.0) * 255.0).round() as u8,
                     (vertex.sea_mud.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    if vertex.pasture { 255 } else { 0 },
+                    // a whole byte is pasture, a half one damp grassland
+                    if vertex.pasture {
+                        255
+                    } else if vertex.damp {
+                        DAMP_CODE
+                    } else {
+                        0
+                    },
                     if vertex.earth_path { 255 } else { 0 },
                 ],
                 field: [

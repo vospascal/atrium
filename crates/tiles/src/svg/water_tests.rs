@@ -277,8 +277,10 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // tint and the contours differ, the walking path's line and casing are 536 bytes longer each, and a dozen trees
     // moved. And once more when the bulb beds and their soil took the colours of the sketch "Bollenland"
     // (`kinds/bulbs.rs`; it was 0x5d57_a69e_5f6b_0f67): the fills of the beds and their headland, no byte more or less.
+    // And once more when damp ground's pattern got small faint flecks for two dark marks (`kinds/damp.rs`;
+    // it was 0x5d57_a69e_5f6b_0f67): the pattern's definition only.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x4109_bc98_550c_f3d2);
+    assert_eq!(hash_of_texts(&pieces), 0x58cd_1fb6_6b11_fdef);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -293,8 +295,9 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // fields' fourth bed, a rect of 57 bytes in their pattern; 5_529_061 before the bulbs were laid by whole
     // parcels, 7_907 fewer; 5_521_154 before each field of bulbs was drawn per field, its outline and its
     // beds, 12_929 more; 5_534_083 before the coasts' rounds, 12_097 more: the sea lavender's
-    // shapes are 46_157, the depth tint and the contours 22_895 fewer.)
-    assert_eq!(whole.len(), 5_546_180);
+    // shapes are 46_157, the depth tint and the contours 22_895 fewer. 5_546_180 before damp ground's faint
+    // flecks, 64 more.)
+    assert_eq!(whole.len(), 5_546_244);
 }
 
 #[test]

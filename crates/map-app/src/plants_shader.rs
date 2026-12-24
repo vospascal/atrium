@@ -36,6 +36,7 @@ pub fn constants() -> String {
         ("GORSE_HEIGHT", plants::GORSE_HEIGHT),
         ("PASTURE_HEIGHT", pasture.height),
         ("PASTURE_TUFT_HEIGHT", plants::PASTURE_TUFT_HEIGHT),
+        ("RUSH_HEIGHT", plants::RUSH_HEIGHT),
         ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
         ("PASTURE_DAISY_HEIGHT", plants::PASTURE_DAISY_HEIGHT),
         ("PASTURE_LILAC_HEIGHT", plants::PASTURE_LILAC_HEIGHT),

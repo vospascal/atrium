@@ -95,18 +95,50 @@ const PLUME_DARK: vec3<f32> = vec3<f32>(0.60, 0.47, 0.32);
 const PLUME_FOOT: f32 = 0.75;
 const PLUME_WIDTH: f32 = 2.3;
 const PLUME_NOD: f32 = 0.22;
-// soft rush (the `RUSHY` form): tussocks about this many metres apart, this share of the places having one,
-// each this wide across at most; a rush's height in metres (30 to 150 cm, most near 0.8), its green, deeper
-// than the grass's (by eye), and
-// how far a stem at the tussock's edge leans out, as a share of its height; and how much wider a rush tuft
-// is than a grass one, since a tussock has hundreds of stems to the tufts' few dozen
-const TUSSOCK_SPACING: f32 = 3.5;
-const TUSSOCK_SHARE: f32 = 0.45;
-const TUSSOCK_WIDEST: f32 = 1.1;
-const RUSH_HEIGHT: f32 = 0.8;
-const RUSH_GREEN: vec3<f32> = vec3<f32>(0.42, 0.50, 0.24);
-const RUSH_FAN: f32 = 0.45;
-const RUSH_WIDTH: f32 = 2.5;
+// soft rush (the `RUSHY` form, after the damp pasture of Pascal's `docs/sketches/field-kinds-v2.png`): tussocks
+// about this many metres apart, this share of the places having one (one in 9 m2, as the sketch's), each this wide
+// across at most. A rush's feet are drawn in towards the tussock's middle by this much and its stems fan out this
+// far at the edge, as a share of their height (`RUSH_HEIGHT`, 30 to 150 cm, most near 0.8), so a clump reads as
+// one with blades of its own; it is dark at its foot and goes to a light yellow green at its tips (`EVEN_BLADE`), and a
+// few stems carry a brown flower head. A rush tuft is this much wider than a grass one. The grass between them is
+// grazed short (the row's height), its blades light at their tips and a fifth lighter or darker than each other.
+// The colours are matched to the sketch's by eye and by measuring both.
+const TUSSOCK_SPACING: f32 = 2.1;
+const TUSSOCK_WIDEST: f32 = 1.9;
+// they gather in loose groups with open ground between: the share of the cells that have one goes from few to nearly
+// all with a slow noise this many metres across, about half on average (one in 9 m2, as before)
+const TUSSOCK_GROUP: f32 = 7.0;
+const RUSH_GATHER: f32 = 1.8;
+const RUSH_FAN: f32 = 1.0;
+const RUSH_WIDTH: f32 = 1.8;
+const RUSH_GREEN: vec3<f32> = vec3<f32>(0.42, 0.49, 0.23);
+const RUSH_TIP: vec3<f32> = vec3<f32>(0.64, 0.65, 0.33);
+const RUSH_HEAD: vec3<f32> = vec3<f32>(0.58, 0.44, 0.27);
+const RUSH_HEADS: f32 = 0.09;
+// this share of a tussock's tufts are its short old leaves round its foot, dark and broad: the shade a clump stands in
+const RUSH_FOOT_SHARE: f32 = 0.3;
+const RUSH_FOOT_HEIGHT: f32 = 0.28;
+const RUSH_FOOT_WIDTH: f32 = 1.7;
+const RUSH_FOOT_GREEN: vec3<f32> = vec3<f32>(0.38, 0.44, 0.20);
+// The grass between them is a grazed sward with small tufts in it, built as a pasture's: the ground's own colour and
+// patches (`damp_tint`), its blades slender and leaning, little lighter or darker than each other and than the ground,
+// so it reads as a soft texture. A tuft may stand in each cell of a lattice this many metres across, on this share of
+// them, this wide at most, its blades drawn in and arching out, this tall; the sward between is the row's height to
+// this much more.
+const DAMP_SPACING: f32 = 0.8;
+const DAMP_TUFTS: f32 = 0.65;
+const DAMP_WIDEST: f32 = 0.6;
+const DAMP_GATHER: f32 = 1.4;
+const DAMP_TUFT_HEIGHT: f32 = 0.22;
+const DAMP_SWARD_TALLEST: f32 = 1.3;
+const DAMP_BLADE_WIDTH: f32 = 0.9;
+const DAMP_BLADE_SHADE: f32 = 0.11;
+// a blade is painted by `EVEN_BLADE`, dark at its foot and light at its tip: its foot is lifted and its tip lowered
+// by these, so it stands out little from the ground
+const DAMP_FOOT: f32 = 1.03;
+const DAMP_TIP: f32 = 1.03;
+// a tuft of it stands out a little deeper than the sward
+const DAMP_TUFT_TINT: vec3<f32> = vec3<f32>(0.93, 0.96, 0.9);
 // heather (the `HEATHER` form, ling, by eye from Pascal's `docs/sketches/open-heide-tile.png` and the pictures of
 // single plants he showed: a bush is many thin shoots fanning out from one foot, the outer ones arching out,
 // each a leafy green lower part and a long flower spike, often with a green tip). The heath is in the drifts
@@ -464,24 +496,30 @@ fn mound_at(at: vec2<f32>) -> vec4<f32> {
 }
 
 // The tussock of rush at `at` (metres east and north), if it stands in one: in xy the way out from the
-// tussock's middle, in z how far out, 0 at the middle and 1 at its edge, and in w 1 inside one, 0 outside.
-// One may stand in each cell of a lattice of `TUSSOCK_SPACING` metres, of its own size, its middle in the
-// cell's inner 60 %: at least 0.7 m from the cell's sides, more than a tussock reaches, so the cell the point is
-// in is the only one to look at.
+// tussock's middle, in z how far out, 0 at the middle and 1 at its edge, and in w its radius, 0 outside one.
+// One may stand in each cell of a lattice of `TUSSOCK_SPACING` metres, in loose groups (`TUSSOCK_GROUP`), of its own size, its middle anywhere in
+// the cell's inner 80 % (in less, the eye found the rows). A tussock reaches less than half a cell, so the point's
+// cell and the nearer one beside it each way are looked at, and the one the point is furthest inside of is it.
 fn tussock_at(at: vec2<f32>) -> vec4<f32> {
-    let cell = floor(at / TUSSOCK_SPACING);
-    let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + 911u));
-    if (unit(seed) >= TUSSOCK_SHARE) {
-        return vec4<f32>(0.0);
+    let home = floor(at / TUSSOCK_SPACING);
+    let nearer = select(vec2<f32>(0.0), vec2<f32>(-1.0), at / TUSSOCK_SPACING - home < vec2<f32>(0.5));
+    var best = vec4<f32>(0.0, 0.0, 1.0, 0.0);
+    for (var beside = 0u; beside < 4u; beside++) {
+        let cell = home + nearer + vec2<f32>(f32(beside & 1u), f32(beside >> 1u));
+        let seed = plant_hash(bitcast<u32>(i32(cell.x)) + plant_hash(bitcast<u32>(i32(cell.y)) + 911u));
+        let middle = (cell + 0.1 + 0.8 * vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * TUSSOCK_SPACING;
+        let grouped = smoothstep(0.35, 0.65, noise_and_slope(middle / TUSSOCK_GROUP + 41.0, 1797u).x);
+        if (unit(seed) >= 0.25 + 0.6 * grouped) {
+            continue;
+        }
+        let radius = 0.5 * TUSSOCK_WIDEST * (0.4 + 0.6 * unit(plant_hash(seed + 3u)));
+        let out = at - middle;
+        let distance = length(out);
+        if (distance < radius * best.z) {
+            best = vec4<f32>(out / max(distance, 0.0001), distance / radius, radius);
+        }
     }
-    let middle = (cell + 0.2 + 0.6 * vec2<f32>(unit(plant_hash(seed + 1u)), unit(plant_hash(seed + 2u)))) * TUSSOCK_SPACING;
-    let radius = 0.5 * TUSSOCK_WIDEST * (0.55 + 0.45 * unit(plant_hash(seed + 3u)));
-    let out = at - middle;
-    let distance = length(out);
-    if (distance >= radius) {
-        return vec4<f32>(0.0);
-    }
-    return vec4<f32>(out / max(distance, 0.0001), distance / radius, 1.0);
+    return best;
 }
 
 // A bush of heather a shoot stands in, or a tussock of marram a blade does.
@@ -709,7 +747,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (form == RUSHY) {
         tussock = tussock_at(foot.xy);
     }
-    let rush = tussock.w > 0.5;
+    let rush = tussock.w > 0.0;
     let heath = form == HEATHER;
     let dune = form == MARRAM;
     let wheat = form == WHEAT;
@@ -730,6 +768,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         let across = dot(foot.xy, across_way);
         let drilled = (floor(across / DRILL_ROWS) + 0.5 + (unit(plant_hash(sixth)) - 0.5) * ROW_WANDER) * DRILL_ROWS;
         let shift = across_way * (drilled - across);
+        foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+    }
+    if (rush) {
+        // drawn in to the tussock's middle, on the ground as it slopes here
+        let shift = -tussock.xy * tussock.z * tussock.w * (1.0 - 1.0 / RUSH_GATHER);
         foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
     }
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
@@ -780,6 +823,14 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // an orchard's grass is a pasture's, but for its tones, its flowers and the ground worn under its trees
     let orchard = pasture && row == i32(ORCHARD_ROW);
     var under = 0.0;
+    let damp = form == RUSHY && !rush;
+    if (damp) {
+        bush = bush_at(foot.xy, 1.0, DAMP_SPACING, DAMP_TUFTS, DAMP_WIDEST * DAMP_GATHER, 1801u + 2u);
+        if (bush.size > 0.0) {
+            let shift = -bush.out * bush.far * 0.5 * DAMP_WIDEST * bush.size * (DAMP_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
     var place_in_pasture = PasturePlace(0.0, 0.0, vec2<f32>(0.0));
     if (pasture) {
         let world = foot.xy;
@@ -942,13 +993,23 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // where a slow noise is high
     let poppy = wheat && !stubble && unit(plant_hash(sixth + 1u))
         < CROP_POPPIES * 2.0 * smoothstep(0.35, 0.75, noise_and_slope(foot.xy / CROP_POPPY_PATCH + 31.0, 1907u).x);
-    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !sedge && !wheat) || poppy || cotton || cliff_bloom;
+    let rush_head = rush && unit(first) < RUSH_HEADS;
+    let rush_foot = rush && !rush_head && unit(fifth) < RUSH_FOOT_SHARE;
+    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !sedge && !wheat) || poppy || cotton || cliff_bloom || rush_head;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
     let bloom = select(floor(unit(fourth) * select(3.0, 2.0, orchard)), place_in_pasture.drift.y, place_in_pasture.drift.x > 0.0);
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
+    let damp_tuft = damp && bush.size > 0.0 && !flower;
+    if (damp) {
+        // grazed short, the tufts in it a little over it
+        height = grown.y * mix(0.8, DAMP_SWARD_TALLEST, unit(second));
+        if (damp_tuft) {
+            height = DAMP_TUFT_HEIGHT * (0.75 + 0.25 * unit(second)) * (0.55 + 0.45 * bush.size) * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far));
+        }
+    }
     if (heath) {
         if (heather) {
             // the middle shoots stand tallest, the outer ones arch out lower; a bigger bush is taller
@@ -1035,7 +1096,13 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (rush) {
         // shorter towards the tussock's edge, as the stems there lean out
-        height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
+        height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z) * (0.5 + tussock.w / TUSSOCK_WIDEST);
+        if (rush_head) {
+            height = height * 1.15;
+        }
+        if (rush_foot) {
+            height = height * RUSH_FOOT_HEIGHT;
+        }
     }
     if (hay) {
         // lower where the hay ends, as its grass is
@@ -1056,7 +1123,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft) * select(1.0, GORSE_WIDTH, in_gorse)
         * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse)
         * select(1.0, HAY_BLADE_WIDTH, in_windrow) * select(1.0, HAY_CLUMP_BLADE, hay && !in_windrow && bush.size > 0.0)
-        * select(1.0, select(SEDGE_WIDTH, FERN_WIDTH, fern), tussocked);
+        * select(1.0, select(SEDGE_WIDTH, FERN_WIDTH, fern), tussocked)
+        * select(1.0, DAMP_BLADE_WIDTH, damp) * select(1.0, RUSH_FOOT_WIDTH, rush_foot);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -1114,7 +1182,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (in_gorse) {
         lean = lean * REED_LEAN + gorse.xy * mix(0.1, 0.7, gorse.z);
     }
-    if (pasture_tuft || tussocked) {
+    if (pasture_tuft || tussocked || damp_tuft) {
         lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
     }
     if (in_windrow) {
@@ -1163,6 +1231,24 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (rush) {
         own = RUSH_GREEN * (1.0 + shade);
+        head = vec4<f32>(RUSH_TIP * (1.0 + 2.0 * shade), EVEN_BLADE);
+        if (rush_head) {
+            head = vec4<f32>(RUSH_HEAD, 1.0);
+        }
+        if (rush_foot) {
+            own = RUSH_FOOT_GREEN * (1.0 + shade);
+            head = vec4<f32>(RUSH_GREEN, EVEN_BLADE);
+        }
+    }
+    if (damp) {
+        // the ground's own patches, so blade and ground are one colour
+        tint = damp_tint(foot.xy, 1.0 / scale);
+        own = colour * tint * (1.0 + (unit(plant_hash(fourth + 11u)) - 0.5) * 2.0 * DAMP_BLADE_SHADE);
+        if (damp_tuft) {
+            own = own * DAMP_TUFT_TINT;
+        }
+        head = vec4<f32>(select(own * DAMP_TIP, head.rgb, flower), select(EVEN_BLADE, 1.0, flower));
+        own = own * DAMP_FOOT;
     }
     if (heath) {
         own = select(HEATH_GRASS, HEATHER_GREEN, heather) * (1.0 + shade);
@@ -1259,7 +1345,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
     // (a pasture's grass has no mounds: grazed, its patches are its ground's)
     var mound = vec4<f32>(0.0, 0.0, 1.0, 0.0);
-    if (!pasture && !cliff && !sedge) {
+    if (!pasture && !cliff && !sedge && !damp) {
         mound = mound_at(foot.xy);
     }
     var surface = mound.xyz;
