@@ -18,11 +18,11 @@ pub const OKTAS: f64 = 8.0;
 /// The covers the `K` key goes through, in oktas: clear, few, scattered, broken, overcast.
 const KEY_OKTAS: [f64; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
 
-/// Under rain the sky is at least broken, 6 oktas, and this much more of it is cloud for each mm an hour of
-/// rain, up to all of it at 2.5 mm an hour, where rain is no longer light. A rule of the map, by eye: rain
-/// comes from a closed or nearly closed layer of cloud, a passing shower from a broken sky.
-const COVER_UNDER_RAIN: f64 = 0.75;
-const COVER_PER_MILLIMETRE: f64 = 0.1;
+/// Under rain at least this much of the sky is cloud, nearly all of it, and this much more for each mm an hour of
+/// rain, all of it from 2.5 mm an hour, where rain is no longer light. A rule of the map, by eye: drizzle and
+/// rain come from a closed or nearly closed layer of cloud, and a bright sky over them looked wrong.
+const COVER_UNDER_RAIN: f64 = 0.96;
+const COVER_PER_MILLIMETRE: f64 = 0.016;
 /// The water a surface holds before it is as dark as it gets, in mm: porous surfaces darken at a few tenths of
 /// a millimetre. By eye.
 const FILM_MILLIMETRES: f64 = 0.4;
@@ -180,9 +180,9 @@ mod tests {
     #[test]
     fn rain_closes_the_sky_and_no_rain_leaves_it_as_asked() {
         assert_eq!(Weather::new(0.2, 0.0).unwrap().sky_cover(), 0.2);
-        assert!((Weather::new(0.0, 0.3).unwrap().sky_cover() - 0.78).abs() < 1e-9);
+        assert!((Weather::new(0.0, 0.3).unwrap().sky_cover() - 0.9648).abs() < 1e-9);
         assert_eq!(Weather::new(0.0, 8.0).unwrap().sky_cover(), 1.0);
-        assert_eq!(Weather::new(0.9, 0.3).unwrap().sky_cover(), 0.9);
+        assert_eq!(Weather::new(0.99, 0.3).unwrap().sky_cover(), 0.99);
     }
 
     #[test]

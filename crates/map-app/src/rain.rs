@@ -3,16 +3,16 @@
 //! to water and land is `wet.wgsl`'s, and the rules of the weather itself are `weather.rs`'s.
 
 /// Walking: the most streaks round the eye, in the near box and in the far one. By eye.
-const WALK_NEAR: u32 = 2300;
-const WALK_FAR: u32 = 8000;
+const WALK_NEAR: u32 = 6000;
+const WALK_FAR: u32 = 18000;
 /// From above: the most streaks in each of the two levels of the veil. By eye.
-const VEIL_LEVEL: u32 = 2200;
+const VEIL_LEVEL: u32 = 3000;
 /// The rain, in mm an hour, from which the most streaks are drawn.
 const FULL_FROM: f64 = 30.0;
 
 /// The most instances there are of the first layer (walking the near box, from above the first level), which the
 /// shader tells the layers apart by.
-const FIRST_LAYER: u32 = 2400;
+const FIRST_LAYER: u32 = 6000;
 
 /// The instances to draw for `rain` mm an hour: the first layer's are the numbers from 0, the second's from
 /// `FIRST_LAYER`. The share of the most streaks goes with the square root of the rain: drizzle is seen, and a

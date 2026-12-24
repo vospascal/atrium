@@ -3516,13 +3516,13 @@ heaps.
 Rain is the weather's second number, mm an hour, from drizzle to a downpour (100 at most). With none, nothing of
 it is drawn. It is seen falling, on the water and on the land.
 
-**The sky rain needs.** Under any rain the cover is at least `0.75 + 0.1 × mm/h` of the sky, up to all of it at
+**The sky rain needs.** Under any rain the cover is at least `0.96 + 0.016 × mm/h` of the sky, all of it from
 2.5 mm/h (`Weather::sky_cover`): the person's cover is kept and comes back when the rain stops. By eye: rain
-comes from a closed or nearly closed layer of cloud, a passing shower from a broken sky.
+and drizzle come from a closed or nearly closed layer of cloud (a shower out of a broken sky is not made).
 
 **Falling** (`rain.rs`, `rain.wgsl`): one quad a streak, no vertex data, drawn last in the world, so that what is
-nearer hides it. A streak is where a drop goes in one look of 22 ms, at the speed of the median drop of the rain,
-leaning with the wind. Walking there are two boxes of drops round the eye (5.5 and 30 m); from above a light veil
+nearer hides it. A streak is where a drop goes in one look of 30 ms, at the speed of the median drop of the rain,
+leaning with the wind. Walking there are two boxes of drops round the eye (4.5 and 18 m); from above a light veil
 of short strokes, anchored in the world in two levels of a lattice that cross-fade as the view grows. The number
 of streaks goes with the square root of the rain (all of them from 30 mm/h). No grid and no repeat: every drop's
 place is a hash of its number, the walking drops fall and drift a little each their own way, and the veil's

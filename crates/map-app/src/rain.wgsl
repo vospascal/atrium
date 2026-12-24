@@ -12,15 +12,15 @@ const RAIN_SLOPE: f32 = 4.1;
 const RAIN_SLOPE_POWER: f32 = -0.21;
 const RAIN_MEDIAN: f32 = 3.67;
 // how long one look takes in a drop, in seconds: what a streak's length is. By eye.
-const RAIN_EXPOSURE: f32 = 0.022;
+const RAIN_EXPOSURE: f32 = 0.03;
 // the wind at the drops' height against the wind at 10 m
 const RAIN_WIND: f32 = 0.6;
 // walking: the boxes' half widths and heights, metres; a drop nearer the eye than this is not drawn
-const RAIN_NEAR_BOX: vec2<f32> = vec2<f32>(5.5, 7.0);
-const RAIN_FAR_BOX: vec2<f32> = vec2<f32>(30.0, 24.0);
+const RAIN_NEAR_BOX: vec2<f32> = vec2<f32>(4.5, 6.0);
+const RAIN_FAR_BOX: vec2<f32> = vec2<f32>(18.0, 11.0);
 const RAIN_NEAREST: f32 = 0.6;
 // widths in pixels and how much of a streak is seen. By eye.
-const RAIN_WIDTH: f32 = 1.5;
+const RAIN_WIDTH: f32 = 1.7;
 const RAIN_WALK_SEEN: f32 = 0.65;
 const RAIN_VEIL_SEEN: f32 = 0.5;
 // from above: a stroke's length and how far it runs down the screen in one go, pixels; how often it does, a
