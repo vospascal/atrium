@@ -3414,7 +3414,7 @@ which the field (a sample a metre) cannot tell from 2 in 1.
   field has none, with the field's water within 8 m (`water_beside`), for the foreshore's wet sand
   (`land_strip`, `water.wgsl`): a bog's pool has no measured water beside it and keeps its blue. Three bench
   scenarios with a sea dike lose their blue strip by it (`chalk-cliff-end-tiles`, `sandbanks-tiles`,
-  `slate-headland-tiles`); their approved pictures still show it, until Pascal approves the new ones. The thin grey line that stayed along the strip's outer edge at low tide was the bed's mud, not water: the
+  `slate-headland-tiles`); Pascal approved the new pictures on 2026-12-24. The thin grey line that stayed along the strip's outer edge at low tide was the bed's mud, not water: the
   sea's share falls to 0 with the water across the field's last texel, so that texel's bed was a river's mud; the bed
   reads the sea's share at its largest within a metre (`sea_nearby`). Left: a soft step in tone, with the field's stair
   edge, between the strip's sand and the wet sand beyond it, and the generator's drawing, which should not paint the sea there.

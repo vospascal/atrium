@@ -366,3 +366,6 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-20 `chalk-ledges-tiles@0.png`: Pascal approved 2026-12-20: the chalk face has no flint bands, the fallen blocks are broken white slabs, a rock's bare wall takes the sea's water only to the sea's level, and slipped ground ends against one rounded scarp
 - 2026-12-20 `slate-bluff-tiles@0.png`: Pascal approved 2026-12-20: the wall's toe is the wall, so the sea no longer runs up it in teeth, and the sea's water is painted on it only to the sea's level
 - 2026-12-20 `slate-headland-tiles@0.png`: Pascal approved 2026-12-20: the wall's toe is the wall, so the sea no longer runs up it in teeth, and the sea's water is painted on it only to the sea's level
+- 2026-12-24 `chalk-cliff-end-tiles@0.png`: the strip of drawn sea at a dike's foot is the beach (c91d408b): sand where there was a blue band; approved by Pascal 2026-12-24
+- 2026-12-24 `sandbanks-tiles@0.png`: the strip of drawn sea at a dike's foot is the beach (c91d408b): sand where there was a blue band; approved by Pascal 2026-12-24
+- 2026-12-24 `slate-headland-tiles@0.png`: the strip of drawn sea at a dike's foot is the beach (c91d408b): sand where there was a blue band; approved by Pascal 2026-12-24
