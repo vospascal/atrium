@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::by_size::Steps;
 use crate::camera::{Camera, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::chunks;
+use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
@@ -37,6 +38,7 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::walk;
+use crate::weather::Weather;
 use crate::wind::{Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
@@ -216,6 +218,7 @@ pub struct Screen {
     seconds: f32,
     /// The wind of the world, which the water is made from.
     wind: Wind,
+    weather: Weather,
     /// What the water's drawing shows in place of the look (`debug_view.rs`).
     debug: DebugView,
     /// The numbers of the water's look (`look.rs`).
@@ -319,6 +322,7 @@ impl Screen {
             day: crate::daytime::Day::default(),
             seconds: 0.0,
             wind: Wind::default(),
+            weather: Weather::default(),
             debug: DebugView::Off,
             look: look::WATER.defaults(),
             passes: Passes::START,
@@ -356,6 +360,14 @@ impl Screen {
 
     pub fn wind(&self) -> Wind {
         self.wind
+    }
+
+    pub fn set_weather(&mut self, weather: Weather) {
+        self.weather = weather;
+    }
+
+    pub fn weather(&self) -> Weather {
+        self.weather
     }
 
     pub fn set_debug(&mut self, debug: DebugView) {
@@ -1619,6 +1631,15 @@ impl Screen {
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
         };
+        let light = self.hour.map(Light::at);
+        let [east, north, up] = crate::trees::light_direction();
+        let clouds = CloudWords::of(
+            self.weather,
+            self.wind,
+            f64::from(self.seconds),
+            light.as_ref(),
+            [east, north, up],
+        );
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
@@ -1681,7 +1702,9 @@ impl Screen {
             } else {
                 Vec::new()
             },
-            light: self.hour.map(Light::at),
+            light,
+            weather: self.weather,
+            clouds,
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,
@@ -1703,7 +1726,6 @@ impl Screen {
                     [view.position[0], view.position[1]],
                     crate::waves::sea_slope(self.wind.speed()),
                 );
-                let light = self.hour.map(Light::at);
                 passes::plan(
                     self.passes,
                     self.debug,
@@ -1713,6 +1735,7 @@ impl Screen {
                     light.as_ref(),
                     Some(self.sky_colours().horizon),
                     lamps,
+                    clouds,
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));

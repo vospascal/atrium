@@ -9,7 +9,7 @@ use atrium_tiles::Coast;
 use crate::by_size::{Quality, Steps};
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
-use crate::control::world::{ShotRequest, World, WorldState};
+use crate::control::world::{ShotRequest, WeatherState, World, WorldState};
 use crate::debug_view::DebugView;
 use crate::requests::MapSource;
 
@@ -50,7 +50,7 @@ impl MapOptions {
     }
 }
 
-/// The command that draws the picture again: the same size, camera, wind and time.
+/// The command that draws the picture again: the same size, camera, wind, weather and time.
 pub fn redraw_command(
     map: &MapOptions,
     output: &Path,
@@ -85,6 +85,10 @@ pub fn redraw_command(
     }
     if scale_factor != 1.0 {
         command.push_str(&format!(" --scale {scale_factor}"));
+    }
+    let WeatherState { cloud_cover, rain } = state.weather;
+    if cloud_cover > 0.0 || rain > 0.0 {
+        command.push_str(&format!(" --weather {cloud_cover},{rain}"));
     }
     if !state.living_water {
         command.push_str(" --no-water");
@@ -205,6 +209,10 @@ mod tests {
     #[test]
     fn the_command_reads_back_as_the_same_picture_request() {
         let state = WorldState {
+            weather: WeatherState {
+                cloud_cover: 0.5,
+                rain: 2.0,
+            },
             wind: WindState {
                 speed: 8.0,
                 from: 270.0,
@@ -288,6 +296,11 @@ mod tests {
             "the view that was on is on again"
         );
         assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
+        assert_eq!(
+            (picture.weather.cover(), picture.weather.rain()),
+            (0.5, 2.0),
+            "and the weather"
+        );
         assert!(
             !picture.plants && !picture.trees && !picture.birds,
             "and what was off is off"

@@ -370,6 +370,11 @@ impl Bench {
                     if let Some(show) = &mut self.show {
                         show.water_toggled();
                     }
+                } else if text.eq_ignore_ascii_case("k") {
+                    let back = self.modifiers.shift_key();
+                    if let Some(show) = &mut self.show {
+                        show.weather_stepped(back);
+                    }
                 } else if text.eq_ignore_ascii_case("g") {
                     if let Some(show) = &mut self.show {
                         let on = show.plants_toggled();

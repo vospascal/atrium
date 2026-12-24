@@ -951,6 +951,12 @@ For Pascal to decide, nothing approved or blessed:
   on, and the strand lies on the wood's ground and in the water only, never on the rock or at a cliff's foot
   (`a_wood_behind_a_cliff_on_a_sheltered_shore_...`). The pocket beach's shore is exposed: no mud, no strand.
 
+## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
+
+A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
+thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved (2026-12-24). Open: clouds cost 0.6
+to 0.9 ms against 0.5 aimed at; rain is carried and not drawn.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).

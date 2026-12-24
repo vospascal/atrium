@@ -2,6 +2,9 @@
 //! This file only reads the command line and starts one of the two things the
 //! app can do; see `README.md` beside this crate.
 
+// the `world` tool's schema is one `json!` of many properties
+#![recursion_limit = "256"]
+
 mod app;
 mod bench;
 mod birds;
@@ -12,6 +15,7 @@ mod carr;
 mod chunks;
 mod clarity;
 mod clock;
+mod clouds;
 mod command_line;
 mod control;
 mod day_panel;
@@ -105,6 +109,7 @@ mod water_picture;
 mod water_shader;
 mod wave_current;
 mod waves;
+mod weather;
 mod wind;
 mod workers;
 
@@ -120,8 +125,17 @@ fn main() -> ExitCode {
             threads,
             living_water,
             wind,
+            weather,
             control,
-        }) => app::run(source, timings, threads, living_water, wind, control),
+        }) => app::run(
+            source,
+            timings,
+            threads,
+            living_water,
+            wind,
+            weather,
+            control,
+        ),
         Ok(Command::Remote(remote)) => control::command::run(remote),
         Ok(Command::Picture {
             source,
