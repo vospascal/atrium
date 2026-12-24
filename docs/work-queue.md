@@ -35,6 +35,16 @@ and Dutch untouched. The three slate bench pictures differ on purpose and wait f
 the smooth wall (aim 0.5). Missing against the sketches: wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
+## A stormy sea (2026-12-24, built, on branch `claude/weather-stormy-sea-c3d24d`)
+
+In a strong wind: short crossing waves, white horses by the measured share, foam streaks, a wide surf with run-up,
+seething water and spray at steep shores (map-app README, "The storm"). Contains the rocky foot branch below. Scenes
+`storm-beach-faked`, `storm-slate-headland-tiles`, `storm-estuary-tiles` have no approved picture yet. Besides the
+three slate pictures: `sea-faked-dutch-beach-12ms` differs on purpose (over 8 m/s); `sea-bay-tiles-8ms`,
+`river-mouth-headland-tiles-8ms` (white horses, which begin at force 4) and `steep-shore-rocks-and-a-wall-faked`
+(white horses too) differ by 0.1 to 0.2 % of their pixels. **Cost: nothing at 4 m/s, 5 to 7 ms a frame at 20 m/s at
+2560x1720 (aim 0.5).** Next: noise and lace from textures; the streaks and the lace's honeycomb.
+
 ## Queue
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
