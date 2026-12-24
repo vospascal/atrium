@@ -29,6 +29,10 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 ## Queue
 
+**Irish and English beaches (2026-12-24, research only, waits for Pascal's yes).** Figures, feature lists and an order
+for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
+Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
+
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
 after the sketches, each made on its own branch (`claude/look-*`) and merged here. Sixteen bench scenes compared with
 their own branch: the same, but where a neighbour's new look shows. A bridge over sand keeps its deck. Pascal
