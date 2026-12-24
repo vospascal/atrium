@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use atrium_tiles::{
-    Grounds, Heights, Landmark, Piece, Pieces, Plant, StandingTree, TileKind, WaterKind,
+    Grounds, Growth, Heights, Landmark, Piece, Pieces, Plant, StandingTree, TileKind, WaterKind,
 };
 
 use crate::ground::{BulbGround, Ground};
@@ -153,6 +153,36 @@ impl Land {
                 plants::POOL_RIM_CLEAR,
             )
         });
+        // an orchard's samples, with how close the nearest apple tree's trunk is, the trees of the pieces round
+        // this one counted too: looked for only where the piece has an orchard
+        let in_an_orchard = |column: usize, row: usize| {
+            grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Orchard)
+                && dry(column, row)
+                && !path[row * PlantField::ACROSS + column]
+                && !on_a_dike(column, row)
+        };
+        let has_orchard = (0..Heights::ACROSS)
+            .any(|row| (0..Heights::ACROSS).any(|column| in_an_orchard(column, row)));
+        let trunks = has_orchard.then(|| {
+            let trunks = (-1..=1).flat_map(|column_step| {
+                (-1..=1).flat_map(move |row_step| {
+                    pieces.trees(Piece::new(
+                        piece.column() + column_step,
+                        piece.row() + row_step,
+                    ))
+                })
+            });
+            plants::trunk_closeness(
+                piece.corner(),
+                trunks
+                    .filter(|tree| tree.growth() == Growth::Apple)
+                    .map(|tree| (tree.east(), tree.north())),
+            )
+        });
+        let orchard = |column: usize, row: usize| {
+            let trunks = trunks.as_ref()?;
+            in_an_orchard(column, row).then(|| trunks[row * PlantField::ACROSS + column])
+        };
         // the lighthouse's dune is grown over with grass
         let dune_grass = crate::landmarks::grass_round_the_lighthouse(pieces, piece);
         // sand with no water on it, no path over it and no marram or dune grass on it is bare: the wind ripples
@@ -248,13 +278,20 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
                     && !on_a_dike(column, row)
             })
+            // an orchard's floor, which knows how close its apple trees' trunks are
+            .with_orchard(orchard)
             // a path through grass is trodden earth; one through sand or a wood is the drawing's
             .with_earth_path(|column, row| {
                 path[row * PlantField::ACROSS + column]
                     && dry(column, row)
                     && matches!(
                         grounds.and_then(|grounds| grounds.at(column, row)),
-                        Some(TileKind::Pasture | TileKind::Meadow | TileKind::Hay)
+                        Some(
+                            TileKind::Pasture
+                                | TileKind::Meadow
+                                | TileKind::Hay
+                                | TileKind::Orchard
+                        )
                     )
             })
             // a bulb field, where it is not water or a path
@@ -423,6 +460,13 @@ impl Land {
                 return Some(plants::Growth {
                     flowers: plants::MARGIN_FLOWERS,
                     ..plants::growth(TileKind::Hay)?
+                });
+            }
+            if kind == TileKind::Orchard {
+                // in an orchard's row the share of flowers is how close a trunk is
+                return Some(plants::Growth {
+                    flowers: orchard(column, row).map_or(0.0, f64::from),
+                    ..growth
                 });
             }
             if kind == TileKind::Heath || kind == TileKind::Sand {

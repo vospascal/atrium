@@ -133,6 +133,46 @@ fn tallest_of(growth: Growth) -> f64 {
     }
 }
 
+/// How far from an apple tree's trunk the ground still knows of it, in metres: past a standard's crown
+/// (2.2 to 2.6 m in radius, the orchard's `TreeRules`), where its last apples lie.
+pub const ORCHARD_TRUNK_REACH: f64 = 4.0;
+
+/// How close each sample of the chunk whose north-west corner is at `corner` (east, north, metres) is to the
+/// nearest of `trunks` (east, north): 1 at a trunk, 0 from `ORCHARD_TRUNK_REACH` on, straight in between. Row
+/// by row from the north side. The trunks of the pieces round a chunk are given too, or its side shows.
+pub fn trunk_closeness(corner: (f64, f64), trunks: impl Iterator<Item = (f64, f64)>) -> Vec<f32> {
+    let across = Heights::ACROSS;
+    let mut closeness = vec![0.0_f32; across * across];
+    // the samples within reach of a place this many steps from the chunk's side, along one side
+    let near = |steps: f64| {
+        let reach = ORCHARD_TRUNK_REACH / Heights::STEP;
+        let first = (steps - reach).ceil().max(0.0) as usize;
+        let last = (steps + reach).floor().min((across - 1) as f64);
+        first..if last < 0.0 { 0 } else { last as usize + 1 }
+    };
+    for (east, north) in trunks {
+        let column_of = (east - corner.0) / Heights::STEP;
+        let row_of = (corner.1 - north) / Heights::STEP;
+        for row in near(row_of) {
+            for column in near(column_of) {
+                let away = (column as f64 - column_of).hypot(row as f64 - row_of) * Heights::STEP;
+                let at = &mut closeness[row * across + column];
+                *at = at.max((1.0 - away / ORCHARD_TRUNK_REACH).max(0.0) as f32);
+            }
+        }
+    }
+    closeness
+}
+
+/// The constants of an orchard's ground as WGSL, for every shader that has `shader.wgsl`.
+pub fn orchard_constants() -> String {
+    format!(
+        "const ORCHARD_REACH: f32 = {ORCHARD_TRUNK_REACH:?};\n\
+         const ORCHARD_LEAST: f32 = {:?};\n",
+        crate::ground::ORCHARD_LEAST
+    )
+}
+
 /// How tall the stubble of a harvested field stands, in metres: a combine cuts wheat 10 to 20 cm over the ground
 /// (Pascal 2026-12-15: "harvested field, same tracks but crops cut off"). The shader tells it from standing wheat,
 /// 0.85 m, by its height (`STUBBLE_BELOW`).
@@ -152,8 +192,9 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     (TileKind::Crop, 0.85, 0.0, Form::Wheat),
     (TileKind::Bog, 0.45, 0.0, Form::Bog),
     // an orchard's floor is mostly low grass (Pascal 2026-12-16: "orchard mostly have just low grass as base"),
-    // a pasture's
-    (TileKind::Orchard, 0.10, 0.01, Form::Grass),
+    // a pasture's, and grazed as one; in its row the field's share of flowers is how close a trunk is
+    // (`trunk_closeness`)
+    (TileKind::Orchard, 0.10, 0.0, Form::Pasture),
     (TileKind::Bulbs, 0.54, 0.0, Form::Tulip),
     // a slufter's salt meadow (`salt_meadow`), which `growth` does not give for a marsh
     (TileKind::Marsh, 0.10, 0.0, Form::SaltMeadow),
@@ -1103,6 +1144,26 @@ mod tests {
         assert!(!as_triangles(0.1, 0.001, &Steps::ALL_IN_FULL));
     }
 
+    #[test]
+    fn a_trunk_is_known_as_far_as_its_reach_and_from_past_the_chunks_side() {
+        let across = Heights::ACROSS;
+        // a trunk 10 m east and 20 m south of the corner, and one 2 m west of the chunk
+        let closeness =
+            trunk_closeness((100.0, 500.0), [(110.0, 480.0), (98.0, 450.0)].into_iter());
+        let at = |column: usize, row: usize| closeness[row * across + column];
+        assert_eq!(at(10, 20), 1.0);
+        assert!((at(12, 20) - 0.5).abs() < 1e-6);
+        assert_eq!(at(14, 20), 0.0);
+        assert_eq!(at(30, 30), 0.0);
+        // the neighbour's trunk reaches over the side, and no further than its reach
+        assert!((at(0, 50) - 0.5).abs() < 1e-6);
+        assert_eq!(at(2, 50), 0.0);
+        // a trunk a long way off the chunk marks nothing
+        assert!(trunk_closeness((0.0, 0.0), [(-900.0, 900.0)].into_iter())
+            .iter()
+            .all(|closeness| *closeness == 0.0));
+    }
+
     /// The shader makes a pasture's tufts and flowers from its own numbers, over the field's grazed grass: a block that
     /// told only the grass's height would ask for none from where they are still seen.
     #[test]
@@ -1114,8 +1175,10 @@ mod tests {
         };
         assert!((tallest(TileKind::Pasture) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         const { assert!(PASTURE_FLOWER_HEIGHT <= PASTURE_TUFT_HEIGHT) };
-        let orchard = growth(TileKind::Orchard).unwrap().height;
-        assert!((tallest(TileKind::Orchard) - orchard).abs() < 1e-6);
+        // an orchard's grass is grazed as a pasture's, tufts and all
+        assert!((tallest(TileKind::Orchard) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
+        let meadow = growth(TileKind::Meadow).unwrap().height;
+        assert!((tallest(TileKind::Meadow) - meadow).abs() < 1e-6);
     }
 
     #[test]

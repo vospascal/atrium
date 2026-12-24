@@ -58,7 +58,14 @@ pub struct Ground {
     pasture: Vec<bool>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
+    /// Each sample of an orchard's ground, which the shader paints (`orchard_ground`): 0 for any other ground,
+    /// else `ORCHARD_LEAST` and up with how close the nearest apple tree's trunk is (`plants::trunk_closeness`).
+    orchard: Vec<f32>,
 }
+
+/// The least of `Ground::orchard` an orchard's sample has, a long way from every trunk: the shader takes what
+/// is between it and 0 as the orchard's soft edge.
+pub const ORCHARD_LEAST: f32 = 0.25;
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
 /// of bare soil, the grass of the bank, the ditch).
@@ -120,6 +127,7 @@ impl Ground {
         let sea_mud = vec![0.0; samples.len()];
         let pasture = vec![false; samples.len()];
         let earth_path = vec![false; samples.len()];
+        let orchard = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -136,6 +144,7 @@ impl Ground {
             sea_mud,
             pasture,
             earth_path,
+            orchard,
         }
     }
 
@@ -440,6 +449,29 @@ impl Ground {
         column < Heights::ACROSS
             && row < Heights::ACROSS
             && self.pasture[row * Heights::ACROSS + column]
+    }
+
+    /// The ground with the samples where `orchard(column, row)` is how close a trunk is an orchard's
+    /// (`Ground::orchard`), and `None` other ground.
+    pub fn with_orchard(mut self, orchard: impl Fn(usize, usize) -> Option<f32>) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.orchard[row * Heights::ACROSS + column] = orchard(column, row)
+                    .map_or(0.0, |closeness| {
+                        ORCHARD_LEAST + (1.0 - ORCHARD_LEAST) * closeness.clamp(0.0, 1.0)
+                    });
+            }
+        }
+        self
+    }
+
+    /// What the sample at (`column`, `row`) is of an orchard (`Ground::orchard`).
+    pub fn orchard(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.orchard[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).

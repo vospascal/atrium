@@ -220,6 +220,14 @@ const PASTURE_STRAY_FLOWERS: f32 = 0.006;
 const PASTURE_FAR_HEAD_FROM: f32 = 0.35;
 const PASTURE_FAR_HEAD_WIDER: f32 = 1.5;
 const PASTURE_WORN_GRASS: f32 = 0.25;
+// an orchard (the pasture's grass, `orchard_ground` in `shader.wgsl`): many more small flowers than a pasture, this
+// share of the places white daisies and yellow ones anywhere, standing this low; under a tree this much less of the
+// grass and its flowers, and this much shorter.
+const ORCHARD_STRAY_FLOWERS: f32 = 0.09;
+const ORCHARD_BUTTERCUP_HEIGHT: f32 = 0.17;
+const ORCHARD_DAISY_HEIGHT: f32 = 0.11;
+const ORCHARD_UNDER_THINNED: f32 = 0.55;
+const ORCHARD_UNDER_SHORTER: f32 = 0.45;
 const SPIKED_TUSSOCKS: f32 = 0.55;
 const SPIKE_STEMS: f32 = 0.12;
 const SPIKE_TALLER: f32 = 1.3;
@@ -670,16 +678,24 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         let shift = -bush.out * bush.far * 0.5 * REED_WIDEST * bush.size * (REED_GATHER - 1.0);
         foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
     }
+    // an orchard's grass is a pasture's, but for its tones, its flowers and the ground worn under its trees
+    let orchard = pasture && row == i32(ORCHARD_ROW);
+    var under = 0.0;
     var place_in_pasture = PasturePlace(0.0, 0.0, vec2<f32>(0.0));
     if (pasture) {
         let world = foot.xy;
-        place_in_pasture = pasture_place(world);
-        bush = bush_at(world, mix(PASTURE_TUFTS, PASTURE_TUFTS_LUSH, place_in_pasture.lush), PASTURE_SPACING, 1.0,
+        if (orchard) {
+            under = orchard_under(world, orchard_away(grown.z));
+            place_in_pasture = orchard_place(world);
+        } else {
+            place_in_pasture = pasture_place(world);
+        }
+        bush = bush_at(world, mix(PASTURE_TUFTS, PASTURE_TUFTS_LUSH, place_in_pasture.lush) * (1.0 - under), PASTURE_SPACING, 1.0,
             PASTURE_WIDEST * PASTURE_GATHER, 1753u);
         if (bush.size > 0.0) {
             let shift = -bush.out * bush.far * 0.5 * PASTURE_WIDEST * bush.size * (PASTURE_GATHER - 1.0);
             foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
-        } else if (unit(second) < place_in_pasture.worn * (1.0 - PASTURE_WORN_GRASS)) {
+        } else if (unit(second) < max(place_in_pasture.worn * (1.0 - PASTURE_WORN_GRASS), under * ORCHARD_UNDER_THINNED)) {
             return made;
         }
     }
@@ -747,13 +763,15 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let in_flower = heather && unit(first) < flowering(bush.pick);
     // (a heath's share of flowers is how far in a drift of heather it is, not meadow flowers)
-    let in_bloom = select(grown.z, PASTURE_STRAY_FLOWERS
-        + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x, pasture);
+    // (an orchard's is how close a trunk is, and under one there are few flowers)
+    let in_bloom = select(grown.z, (select(PASTURE_STRAY_FLOWERS, ORCHARD_STRAY_FLOWERS, orchard)
+        + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x)
+        * (1.0 - under * ORCHARD_UNDER_THINNED), pasture);
     let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog) || cotton;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
-    let bloom = select(floor(unit(fourth) * 3.0), place_in_pasture.drift.y, place_in_pasture.drift.x > 0.0);
+    let bloom = select(floor(unit(fourth) * select(3.0, 2.0, orchard)), place_in_pasture.drift.y, place_in_pasture.drift.x > 0.0);
     let band = band_at(foot.xy);
     var height = grown.y * (0.85 + 0.3 * unit(second)) * mix(BAND_LOW, BAND_HIGH, band);
     if (heath) {
@@ -804,6 +822,12 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
                 * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far));
         } else {
             height = whole * PASTURE_HEIGHT * mix(0.8, PASTURE_SWARD_TALLEST, unit(second) * unit(second));
+        }
+        if (orchard) {
+            if (flower && bloom < 1.5) {
+                height = whole * select(ORCHARD_BUTTERCUP_HEIGHT, ORCHARD_DAISY_HEIGHT, bloom > 0.5) * (0.75 + 0.5 * unit(second));
+            }
+            height = height * (1.0 - under * ORCHARD_UNDER_SHORTER);
         }
     }
     if (rush) {
@@ -916,7 +940,12 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     if (pasture) {
         // the ground's own patches in its grass, and in what a tuft too small to see goes to
-        tint = pasture_tint(foot.xy, place_in_pasture, colour, 1.0 / scale);
+        if (orchard) {
+            own = own / colour * ORCHARD_GROUND;
+            colour = ORCHARD_GROUND;
+        }
+        tint = pasture_tint(foot.xy, place_in_pasture, colour, 1.0 / scale)
+            * mix(vec3<f32>(1.0), ORCHARD_UNDER_TINT, under);
         own = own * tint;
         if (pasture_tuft) {
             own = colour * PASTURE_TUFT_TINT * tint;
@@ -924,6 +953,10 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         own = own * (1.0 + (unit(plant_hash(fourth + 11u)) - 0.5) * 2.0 * PASTURE_BLADE_SHADE);
         // lilac is a spike of flowers up its stem, the others a head on theirs
         head = vec4<f32>(select(own, pasture_flower(bloom) * (1.0 + 2.0 * shade), flower), select(EVEN_BLADE, select(1.0, 3.0, bloom > 1.5 && !far), flower));
+        if (orchard) {
+            // what multiplies the drawing under a tuft too small to see takes it to the orchard's ground
+            tint = tint * ORCHARD_GROUND / ROW_COLOURS[row];
+        }
     }
     if (cotton) {
         own = MOOR_GREEN * (1.0 + shade);

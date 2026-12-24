@@ -155,6 +155,7 @@ pub fn constants() -> String {
     text.push_str(&crate::steep_shore::constants());
     // the look: how many numbers, and a function for each (`look.rs`)
     text.push_str(&crate::plants::bed_constants());
+    text.push_str(&crate::plants::orchard_constants());
     text.push_str(&crate::look::WATER.wgsl());
     text
 }

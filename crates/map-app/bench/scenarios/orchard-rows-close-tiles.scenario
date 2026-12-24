@@ -1,0 +1,10 @@
+shows:  An orchard's ground seen near between the rows, a pasture beside it: patches, flowers, the worn ground and fallen apples under the trees
+scene:  tiles
+map:
+  or or pa pa
+   or or pa pa
+  or or pa pa
+   or or pa pa
+camera: view=57,-52,40 tilt=55 turn=0
+wind:   4,225
+times:  0

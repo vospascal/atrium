@@ -33,6 +33,8 @@ struct WorldVertex {
     // what the shore is: in x how much of it is a strand, in y how much of the sea's bed is mud
     // (`WorldGpuVertex::shore`)
     @location(5) shore: vec4<f32>,
+    // what a farmed field is (`WorldGpuVertex::field`): in w what it is of an orchard
+    @location(6) field: vec4<f32>,
 }
 
 struct Fragment {
@@ -312,6 +314,92 @@ fn pasture_tint(world: vec2<f32>, place: PasturePlace, own: vec3<f32>, footprint
         tint = tint * (1.0 + (pasture_noise(world / PASTURE_GRAIN, 1741u) - 0.5) * 2.0 * PASTURE_GRAIN_TONE * grain_seen);
     }
     return tint;
+}
+
+// An orchard's ground (`Ground::orchard`, and the orchard's row of the `PASTURE` form), by eye from "Polderboomgaard"
+// of Pascal's `docs/sketches/dutch-3d-layouts-dijk-and-heath.png`: a pasture's sward and patches in a cooler olive of
+// its own (its grass is 150, 152, 90 measured, the pasture's in the same sketch 156, 157, 95), before `PASTURE_TONE`.
+const ORCHARD_GROUND: vec3<f32> = vec3<f32>(0.618, 0.664, 0.378);
+// It has none of a pasture's worn patches, only the ground worn under its trees, and its lilac drifts are left only
+// in broad patches this many metres across: the rest of them are daisies.
+const ORCHARD_LILAC_PATCH: f32 = 23.0;
+// Round a trunk the ground is worn and darker: not at all from this far, wholly from this near, in metres, ragged by
+// so much; what its colour is multiplied by there, and the earth that shows at the stem's foot.
+const ORCHARD_UNDER_FROM: f32 = 2.9;
+const ORCHARD_UNDER_FULL: f32 = 0.9;
+const ORCHARD_UNDER_RAGGED: f32 = 0.7;
+const ORCHARD_UNDER_TINT: vec3<f32> = vec3<f32>(0.90, 0.85, 0.86);
+const ORCHARD_EARTH: vec3<f32> = vec3<f32>(0.52, 0.45, 0.29);
+const ORCHARD_EARTH_MOST: f32 = 0.6;
+// Fallen apples, 7 cm across: one at most in each cell of a lattice this many metres across, on this share of the
+// cells between so near a trunk and so far from it. Red, some still yellow-orange.
+const APPLE_ACROSS: f32 = 0.07;
+const APPLE_CELL: f32 = 0.35;
+const APPLE_SHARE: f32 = 0.14;
+const APPLE_NEAREST: f32 = 0.45;
+const APPLE_FURTHEST: f32 = 3.0;
+const APPLE_RED: vec3<f32> = vec3<f32>(0.71, 0.20, 0.13);
+const APPLE_YELLOW: vec3<f32> = vec3<f32>(0.82, 0.52, 0.17);
+
+// A place in an orchard: a pasture's (`pasture_place`), never worn, and with less lilac.
+fn orchard_place(world: vec2<f32>) -> PasturePlace {
+    // (one octave where the pasture has two: asked at every pixel of the ground)
+    let lush = smoothstep(0.5, 0.78, pasture_noise(world / PASTURE_LUSH, 1701u));
+    var drift = pasture_drift(world);
+    if (drift.x > 0.0 && drift.y > 1.5 && pasture_noise(world / ORCHARD_LILAC_PATCH, 1941u) < 0.68) {
+        drift.y = 1.0;
+    }
+    return PasturePlace(lush, 0.0, drift);
+}
+
+// How far from the nearest apple tree's trunk a place is, in metres, `closeness` as `plants::trunk_closeness` has it.
+fn orchard_away(closeness: f32) -> f32 {
+    return (1.0 - closeness) * ORCHARD_REACH;
+}
+
+// How far under a tree the ground at `world` is, 0 to 1, `away` metres from its trunk.
+fn orchard_under(world: vec2<f32>, away: f32) -> f32 {
+    // (most of an orchard is further than this from every trunk, and asks nothing)
+    if (away >= ORCHARD_UNDER_FROM + 0.5 * ORCHARD_UNDER_RAGGED) {
+        return 0.0;
+    }
+    let ragged = (pasture_noise(world / 0.8, 1942u) - 0.5) * ORCHARD_UNDER_RAGGED;
+    return 1.0 - smoothstep(ORCHARD_UNDER_FULL, ORCHARD_UNDER_FROM, away + ragged);
+}
+
+// The ground of an orchard at `world`, `away` metres from the nearest trunk, where a pixel is `footprint` metres
+// across, with the apples that lie there.
+fn orchard_ground(world: vec2<f32>, away: f32, footprint: f32) -> vec3<f32> {
+    let under = orchard_under(world, away);
+    var colour = ORCHARD_GROUND * pasture_tint(world, orchard_place(world), ORCHARD_GROUND, footprint)
+        * mix(vec3<f32>(1.0), ORCHARD_UNDER_TINT, under);
+    if (away < 1.6) {
+        let trodden = 1.0 - smoothstep(0.35, 1.3, away + (pasture_noise(world / 0.35, 1943u) - 0.5) * 0.6);
+        colour = mix(colour, ORCHARD_EARTH, trodden * ORCHARD_EARTH_MOST);
+    }
+    let seen = detail_seen(APPLE_ACROSS, footprint);
+    if (seen <= 0.0 || away > APPLE_FURTHEST) {
+        return colour;
+    }
+    let cell = vec2<i32>(floor(world / APPLE_CELL));
+    let share = APPLE_SHARE * smoothstep(APPLE_NEAREST, APPLE_NEAREST + 0.3, away)
+        * (1.0 - smoothstep(APPLE_FURTHEST - 0.8, APPLE_FURTHEST, away));
+    if (moss_hash(cell, 1951u) >= share) {
+        return colour;
+    }
+    let radius = 0.5 * APPLE_ACROSS;
+    let inside = radius / APPLE_CELL + 0.05;
+    let middle = (vec2<f32>(cell) + inside
+        + (1.0 - 2.0 * inside) * vec2<f32>(moss_hash(cell, 1952u), moss_hash(cell, 1953u))) * APPLE_CELL;
+    let pixel = max(footprint, 0.001);
+    let sun = normalize(view.light.xy + vec2<f32>(0.00001, 0.0));
+    // its shade on the grass, on the side away from the light
+    let shade = clamp(0.5 + (radius - distance(world, middle + sun * -0.6 * radius)) / pixel, 0.0, 1.0);
+    colour = colour * (1.0 - 0.3 * shade * seen);
+    let cover = clamp(0.5 + (radius - distance(world, middle)) / pixel, 0.0, 1.0);
+    let lit = 1.0 + 0.22 * clamp(dot(world - middle, sun) / radius, -1.0, 1.0);
+    let skin = mix(APPLE_RED, APPLE_YELLOW, smoothstep(0.6, 0.9, moss_hash(cell, 1954u)));
+    return mix(colour, skin * lit, cover * seen);
 }
 
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.

@@ -305,5 +305,6 @@ pub fn constants() -> String {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
     }
     text.push_str(&tree_species::wgsl());
+    text.push_str(&crate::plants::orchard_constants());
     text
 }

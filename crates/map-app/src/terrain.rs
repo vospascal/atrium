@@ -339,6 +339,8 @@ pub struct MeshVertex {
     pub pasture: bool,
     /// Whether it is a path of earth through grass (`Ground::earth_path`).
     pub earth_path: bool,
+    /// What it is of an orchard (`Ground::orchard`).
+    pub orchard: f32,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -514,6 +516,7 @@ impl GroundMesh {
                     sea_mud: heights.sea_mud(column, row),
                     pasture: heights.pasture(column, row),
                     earth_path: heights.earth_path(column, row),
+                    orchard: heights.orchard(column, row),
                 });
             }
         }

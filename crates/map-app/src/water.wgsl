@@ -119,6 +119,8 @@ struct GroundFragment {
     // and in z how much of it is plain pasture (`Ground::pasture`)
     // (in z whether it is a pasture, in w a path of earth through grass)
     @location(14) shore: vec4<f32>,
+    // what a farmed field is (`renderer.rs`'s `WorldGpuVertex::field`): in w what it is of an orchard
+    @location(15) field: vec4<f32>,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -213,6 +215,12 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // an orchard's floor, painted whole over the drawing's fill and its lines
+    if (fragment.field.w > 0.0) {
+        let orchard = min(fragment.field.w / ORCHARD_LEAST, 1.0);
+        let closeness = clamp((fragment.field.w / orchard - ORCHARD_LEAST) / (1.0 - ORCHARD_LEAST), 0.0, 1.0);
+        mossy = mix(mossy, orchard_ground(fragment.world, orchard_away(closeness), footprint), orchard);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
@@ -616,6 +624,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
     fragment.shore = vertex.shore;
+    fragment.field = vertex.field;
     return fragment;
 }
 
