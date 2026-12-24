@@ -81,6 +81,11 @@ pub fn constants() -> String {
     text
 }
 
+/// Whether a ground with `looks` has slate.
+pub fn has_slate(looks: Looks) -> bool {
+    looks & (1 << GroundLook::Slate as u32) != 0
+}
+
 /// The looks of a chunk's ground. What the shader asks of a point is mixed between the corners of a triangle, or one
 /// corner's, so a look none of the vertices has is at no point of it.
 pub fn of_ground(vertices: &[MeshVertex]) -> Looks {

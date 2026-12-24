@@ -151,7 +151,7 @@ fn straight_shore(kind: TileKind) -> String {
 fn off_a_cliff_with_a_platform_the_sea_s_bed_falls_at_its_slope_and_dries_at_low_water_that_far_out(
 ) {
     for (kind, _, cliff) in cliff_kinds() {
-        let layout = Layout::new(&TileMap::parse(&straight_shore(kind)).unwrap(), 1);
+        let layout = Layout::bare_of_reefs(&TileMap::parse(&straight_shore(kind)).unwrap(), 1);
         let Role::OpenWater(sea) = rules(TileKind::Sea).role else {
             panic!("the sea is open water");
         };
@@ -221,9 +221,9 @@ fn beside_sand(kind: TileKind) -> String {
 fn the_sea_s_bed_has_no_step_where_a_shore_with_a_platform_meets_a_shore_without() {
     for (kind, ..) in cliff_kinds() {
         for seed in 1..=2 {
-            let layout = Layout::new(&TileMap::parse(&beside_sand(kind)).unwrap(), seed);
+            let layout = Layout::bare_of_reefs(&TileMap::parse(&beside_sand(kind)).unwrap(), seed);
             // the same map with heath for the cliff's kind: what the bed does there without any platform
-            let without = Layout::new(
+            let without = Layout::bare_of_reefs(
                 &TileMap::parse(&beside_sand(TileKind::Heath)).unwrap(),
                 seed,
             );

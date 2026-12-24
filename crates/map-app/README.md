@@ -631,9 +631,8 @@ contours on it. What is its own, from the photographs (`docs/coast-look-referenc
 
 - **Three colours by height.** Black at the water, the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to
   #3a3939 in sun, P), then the orange lichen over it in patches of 1.5 m over 45 per cent of the band, the dark rock
-  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 9 m (`splash_height`: the whole zone
-  stands tens of metres up very exposed cliffs, F, and every slate shore is the exposed one; how high each band is is
-  not published, so three quarters of the wall, by eye). Over it the rock's own dark brown-grey (`slate_lower`) going
+  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 2 m (`splash_height`, by eye; "The
+  rock at the foot" says why it is not the 9 m it was). Over it the rock's own dark brown-grey (`slate_lower`) going
   over to the pale grey-buff of the crags with their crusts of lichen (`slate_face`, the median of four measured,
   #a59784) by 25 m: the 12 m wall is brown-grey at its top, the Rumps' #6f5f52 half way; the pale grey is the slope's
   crags, which the generator does not make bare.
@@ -654,7 +653,7 @@ the whole frame): `slate-bluff-tiles` 3.2 to 3.3 ms before, 3.6 after; `slate-he
 `chalk-cliff-tiles` 3.5 to 3.7 and 3.6 to 3.7. A slate wall costs what a chalk face does; chalk does not pay for the
 lichen's patches.
 
-Not built: zawns, stacks and reefs; the orange lichen keyed to ledge tops rather than to height.
+Not built: zawns and high stacks; the orange lichen keyed to ledge tops rather than to height.
 
 **The wall's toe is the wall** (2026-12-20). Where the sea meets the wall the edge was teeth as high as the wall: a
 triangle of the mesh is one rock, its first corner's, and the sea's samples beside a wall with no foot had none, so
@@ -690,6 +689,27 @@ median about 124, 116, 100 with crevices about 75 and faces about 170):
   so a path over slate is given as a path (`Ground::earth_path`) and stays as drawn.
 - Left: the sea's foam rings and the creek's mud are the water's, the sketches' rounded knolls are the generator's
   heights.
+
+#### The rock at the foot (2026-12-24)
+
+The apron, ribs, islets, shoulders and boulders of the tiles (`Grounds::foot_rock`) are painted as slate's wall is.
+Their samples carry the face-height code `FOOT_ROCK_STEPS` (all six bits): bare whatever the slope, no soil, no bands,
+no buttresses. It is a code in the byte and not a forced steep slope: forced slopes that faced apart cancelled to flat
+ground between two samples and showed the drawing's blue sea in stairs, and drew dark strips on a face.
+
+- **Slabs strike as the ribs do** (215 degrees, dipping 55), long, with a cross joint at some ends only: a joint at
+  every end read as brickwork.
+- **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
+  `slate_splash_dark` 0.35 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
+  with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
+- **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides.
+- **Broken white water** lies in patches over the shallows within 11 m of a steep shore (`rock_surf`, by eye). Only on a
+  map with slate, which the water's uniform is told (`WaterWorld::coast`): a shader built with every look has the code
+  on a chalk or Dutch map too, and their pictures changed.
+- **Cost** (release, this Mac, `--bench-profile`, 2560x1720, least of five rounds taken in turn), before the rock and
+  with it: `slate-headland-tiles` 10.0 to 11.1 ms a frame, of which about 0.8 is rock shaded where open water was and
+  0.3 water and foam; `slate-bluff-tiles` 8.9 to 9.8, about half of each. The aim was 0.5 ms; the rest is the rock's
+  area on the screen, so only less rock would give it.
 
 ### The orchard's ground (2026-12-24)
 

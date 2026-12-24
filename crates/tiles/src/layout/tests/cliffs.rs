@@ -178,7 +178,7 @@ fn every_shore_of_a_kind_with_a_cliff_is_at_0_and_the_ground_rises_from_it_by_th
     for (kind, _, cliff) in cliff_kinds() {
         let mut tested = 0;
         for (map, seed) in maps(kind) {
-            let layout = Layout::new(&map, seed);
+            let layout = Layout::bare_of_reefs(&map, seed);
             for chain in shores(&layout, kind) {
                 let ends = [chain.line[0], chain.line[chain.line.len() - 1]];
                 for (index, point) in inner_points(chain) {
@@ -260,7 +260,7 @@ fn only_the_face_of_a_cliff_is_steeper_than_turf_holds_and_it_is_no_steeper_than
         let step = 0.25;
         let (mut walked, mut steepest_turf, mut steepest_face) = (0, 0.0_f64, 0.0_f64);
         for (map, seed) in maps(kind) {
-            let layout = Layout::new(&map, seed);
+            let layout = Layout::bare_of_reefs(&map, seed);
             let junctions = junctions(&layout);
             // where another land comes to the shore, its sea dike may stand over the cliff's foot (a known gap)
             let shore_ends: Vec<Point> = shores(&layout, kind)
@@ -392,7 +392,7 @@ fn across_a_cliff_the_height_is_its_profile_under_the_brow_and_its_top_is_the_do
         let length = cliff_distance_to(cliff, lowest_top + 2.0 * land.roughness + cliff.brow) + 5.0;
         let mut walks = 0;
         for seed in 1..=3 {
-            let layout = Layout::new(&TileMap::parse(&of(PLATEAU, kind)).unwrap(), seed);
+            let layout = Layout::bare_of_reefs(&TileMap::parse(&of(PLATEAU, kind)).unwrap(), seed);
             for walk in walks_in(&layout, kind, length, face_reach(land, cliff) + 1.0, 3) {
                 let mut steepest = 0.0_f64;
                 for pair in walk.windows(2) {
@@ -438,8 +438,8 @@ fn with_and_without_the_down(text: &str, seed: u64) -> (TileMap, Layout, Layout)
     let plain = TileMap::parse(&text.replace('+', " ")).unwrap();
     (
         map.clone(),
-        Layout::new(&map, seed),
-        Layout::new(&plain, seed),
+        Layout::bare_of_reefs(&map, seed),
+        Layout::bare_of_reefs(&plain, seed),
     )
 }
 
@@ -660,7 +660,8 @@ fn slate_s_cliff_is_a_wall_from_the_water_to_twelve_metres_and_a_convex_slope_of
     let mut walks = 0;
     let (mut steepest_slope, mut highest_wall) = (0.0_f64, 0.0_f64);
     for seed in 1..=3 {
-        let layout = Layout::new(&TileMap::parse(&of(BLUFF, TileKind::Slate)).unwrap(), seed);
+        let layout =
+            Layout::bare_of_reefs(&TileMap::parse(&of(BLUFF, TileKind::Slate)).unwrap(), seed);
         for walk in walks_in(&layout, TileKind::Slate, 40.0, wall_top + 2.0, 2) {
             // the plain slate's top here, past the cliff
             let top = walk.last().unwrap().2;
@@ -705,7 +706,8 @@ fn a_narrow_slate_headland_is_a_spine_with_a_rounded_crest_and_no_knife_edge() {
         .slope_over_wall
         .expect("slate's cliff is a slope over a wall");
     for seed in 1..=3 {
-        let layout = Layout::new(&TileMap::parse(&of(RIDGE, TileKind::Slate)).unwrap(), seed);
+        let layout =
+            Layout::bare_of_reefs(&TileMap::parse(&of(RIDGE, TileKind::Slate)).unwrap(), seed);
         // across the ridge, west to east, at the middle of each of its raised rows of three
         for row in 4..=7 {
             let centre = crate::api::hex_at(row, 5).centre();

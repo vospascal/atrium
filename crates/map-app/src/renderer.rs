@@ -342,6 +342,8 @@ pub struct Renderer {
     water_world_buffer: wgpu::Buffer,
     /// The wind and the days since a storm the water's uniform was last written for.
     water_world_wind: Option<(Wind, Option<u32>)>,
+    /// Whether the water's uniform was last told that the map has slate.
+    water_slate: bool,
     /// The tides of the sea's current last written to the water's uniform.
     water_tides: Option<atrium_tiles::CurrentTides>,
     /// The look the buffer holds after the wind's numbers (`look.rs`).
@@ -1397,6 +1399,7 @@ impl Renderer {
             view_buffer,
             water_world_buffer,
             water_world_wind: None,
+            water_slate: false,
             water_tides: None,
             passes: None,
             timer: None,
@@ -2237,6 +2240,19 @@ impl Renderer {
                 bytemuck::cast_slice(&water_shader::tides(&tides)),
             );
             self.water_tides = Some(tides);
+        }
+        // whether there is slate anywhere, after the tides
+        let slate = self
+            .grounds
+            .values()
+            .any(|ground| looks::has_slate(ground.looks));
+        if slate != self.water_slate {
+            self.gpu.queue.write_buffer(
+                &self.water_world_buffer,
+                ((water_shader::WORLD_VECS - 1) * 16) as u64,
+                bytemuck::cast_slice(&[[f32::from(slate), 0.0, 0.0, 0.0]]),
+            );
+            self.water_slate = slate;
         }
         // a new shelter (the wind turned, or a chunk changed) is 64 kB written over the old
         if let Some(shelter) = shelter.filter(|shelter| {

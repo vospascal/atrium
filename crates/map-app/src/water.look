@@ -498,7 +498,7 @@ slate_face = 0.62 0.57 0.48
 # Slate low on its wall, over the splash zone: the rock's own dark brown-grey (the dark hornfels and slate, P section
 # 7), so that half way up a wall of 12 m it is the Rumps' brown-grey walls (#6f5f52, P).
 # range: 0 to 1
-slate_lower = 0.43 0.41 0.37
+slate_lower = 0.50 0.47 0.41
 
 # How high over the water the slate's own dark has gone over into its pale crust, in metres: the pale grey is the
 # crags high on the slope (P section 7), so a 12 m wall is darker than half way to it at its top.
@@ -523,10 +523,11 @@ slate_bed = 0.56 0.52 0.45
 # range: 0 to 1
 slate_bed_strength = 0.25
 
-# The black of the wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in
-# sun at the Crowns, P section 7).
+# The wet zone at the water: the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to #3a3939 in sun at the
+# Crowns, P section 7). Lighter than measured, in the sketches' soft tones: the measured black made the low rocks
+# black blobs (Pascal 2026-12-24: "try to keep with the theme, don't make it too dark").
 # range: 0 to 1
-slate_splash_dark = 0.23 0.23 0.23
+slate_splash_dark = 0.35 0.33 0.29
 
 # The orange lichen over the black, on the ledges' tops (#6f5b3d to #7a633e as medians at the Crowns, P section 7).
 # range: 0 to 1

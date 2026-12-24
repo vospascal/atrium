@@ -180,8 +180,10 @@ const CURRENT_VECS: usize =
 
 /// The `vec4`s of the world before the look: the wind's, then one that says where the grid of the
 /// shelter is (`Shelter::place`), which the renderer writes when it uploads a shelter, then the map's tides of
-/// the sea's current (`tides`).
-pub const WORLD_VECS: usize = WIND_VECS + 1 + TIDES_VECS;
+/// the sea's current (`tides`), then one for the coast: in x whether any ground of the map is slate, off which
+/// the white water lies in patches among the rocks. A shader with every look has slate's code on every map, so
+/// this is told and not compiled in.
+pub const WORLD_VECS: usize = WIND_VECS + 1 + TIDES_VECS + 1;
 
 /// The `vec4`s the tides of the sea's current take: the three of the current square to the shore and the one
 /// its bar's crest dries at, then the four of the current along the shore.
