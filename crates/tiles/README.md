@@ -583,6 +583,27 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     sea). The 70 by 70 start map of seed 1 (not one the tests lay out; the app opens 30 by 26, which has none) has one of 17 m between heath: the dune behind it, up to 7.8 m, is a
     berm at 1.5 m over 3868 samples, the bar gone over 2884, and a raised sand tile there now stands its whole hill
     (`room` is 1 where no foredune stands). Left for the owner to decide (`layout/tests/pocket.rs` pins the one).
+- **Raised rock behind a sand beach at the sea ends in a cliff wall, not in a grassy scarp** (`height/back_wall.rs`,
+  `cliff::behind_a_beach`, 2026-12-24, the first step of the Portrush Whiterocks coast:
+  `docs/irish-and-english-beach-figures.md` section 1). The rule, for any painted map and per stretch of border: a
+  border between a ground with a cliff (chalk, slate) and a ground with a foredune (sand) is a *wall* where the rock is
+  **raised** (the down adds `RAISED` m or more) and a shore of the sea and of sand is within `AT_THE_SEA` = 120 m,
+  whichever way the border runs, so a sea cliff turns the corner and runs on behind the beach. Plain rock, a dry
+  valley (the way down to the beach), rock farther back or beside grass, crops, heath or a lake keep the scarp. A wall
+  shorter than `SHORTEST` = 24 m stays a slope: a few metres of bare rock read as a fault.
+  - **The border itself is moved in and out** (`SWINGS`, buttresses and bays of 13 and 32 m) before anything is made
+    of the chains, because a laid-out border runs dead straight with the warp held still. Moving the height alone
+    would leave turf on a bay's floor and sand painted over a buttress. The rock's wander also runs to the wall, so
+    its top goes up and down as a sea cliff's does.
+  - **The foot** is made of models, not of ground: under chalk a fall with its fan, lone blocks or a bare bay, under
+    slate heaps of rounded boulders (`height/wall_rocks.rs`, `scripts/wall-rocks.py`), and under chalk a broken band of
+    shingle told to the shader as strand (`beach_shingle` in `water.wgsl`). Boulders as humps of the 1 m height field
+    came out as spiky stars: a height field cannot hold a rounded 2 m block. No foredune, and no cove boulders of
+    `reefs.rs`, at a wall.
+  - **The face's foot is the map app's** (`land.rs`, `under_a_face`): the sand samples under a face are that rock to
+    the mesh, which colours a triangle by its first sample, and the shader paints it only where it is steep. Without
+    it the face stood in teeth of sand; marking the samples as bare rock in the tiles drew a stair of 1 m squares.
+  - Known gaps: at a walker's height the face still meets the sand in straight 1 m facets.
 - **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
   "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
   warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own

@@ -7,7 +7,7 @@
 //! is a slope of 0.41 to 0.47 between two tile centres, and a lone raised tile is a rise of 12 m and no
 //! spike. The down is laid on the downs' own ground only: the land beside it is never lifted by it.
 //!
-//! The sea's shore is left out of all of this: there the cliff cuts the down off at its full height (`cliff.rs`).
+//! So are the walls behind a sand beach (`back_wall.rs`). The sea's shore is left out of all of this: there the cliff cuts the down off at its full height (`cliff.rs`).
 //!
 //! Where it meets other land it comes down to it on its own ground, no steeper than `scarp_slope` (a scarp):
 //! the height is capped by the other land's level plus `scarp_slope` times the distance to the border, and the
@@ -28,6 +28,7 @@ use crate::layout::lines::Line;
 use crate::layout::regions::Region;
 use crate::point::{smooth_min, Point};
 
+use super::back_wall::BackWalls;
 use super::{prints, Pond, Surface};
 
 /// Over how many metres of height the brow of a scarp is rounded, where it meets the down: by eye, a rounding
@@ -79,6 +80,7 @@ impl Scarps {
         chains: &[Chain],
         lines: &[Line],
         ponds: &[Pond],
+        walls: Option<&BackWalls>,
         bounds: (Point, Point),
     ) -> Option<Scarps> {
         let reach = regions
@@ -95,6 +97,8 @@ impl Scarps {
             .enumerate()
             .filter(|(_, chain)| is_scarp(chain.grounds.0, chain.grounds.1))
             .flat_map(|(owner, chain)| segments_of(&chain.line, chain.closed, owner))
+            // a wall behind a beach is a cliff and no scarp (`back_wall.rs`)
+            .filter(|segment| !walls.is_some_and(|walls| walls.holds(segment)))
             .collect();
         let (mut water, mut halves) = (Vec::new(), Vec::new());
         let inland =

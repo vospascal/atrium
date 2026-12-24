@@ -3,6 +3,7 @@
 //! adds to the sea's bed and only near slate, and a coast with none is untouched.
 
 use crate::kinds::{rules, Role, TileKind};
+use crate::landmark::LandmarkKind;
 use crate::point::Point;
 use crate::{Coast, Layout, Start, TileMap};
 
@@ -81,12 +82,22 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
             // about 6 m2 a place: ribs standing out of the water along the foot, and some clear of it
             assert!(dry > 100, "{name}: {dry} places of rock out of the sea");
             assert!(islets > 5, "{name}: {islets} places of rock off the foot");
-            // the coves: bare shoulders over the sand, and boulders where the sand meets them
+            // the coves: bare shoulders over the sand, and boulders where the sand meets them; at a wall behind the
+            // beach they give way to the wall's heaps (`back_wall.rs`), which are landmarks
             assert!(
                 shoulders > 10,
                 "{name}: {shoulders} places of bare shoulder"
             );
-            assert!(boulders > 10, "{name}: {boulders} places of boulder");
+            let heaps = with
+                .surface
+                .landmarks(&with.relief().samples)
+                .iter()
+                .filter(|mark| mark.kind() == LandmarkKind::SlateBoulders)
+                .count();
+            assert!(
+                boulders > 10 || heaps > 0,
+                "{name}: {boulders} places of boulder and {heaps} heaps"
+            );
         }
     }
 }

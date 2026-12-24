@@ -43,6 +43,12 @@ fn lands_without_a_cliff() -> Vec<(TileKind, f64)> {
         .collect()
 }
 
+/// Whether rock beside `other` at the sea is a wall and no scarp: raised rock beside a beach (`back_wall.rs`,
+/// with tests of its own).
+fn walled(other: TileKind, raised: &str) -> bool {
+    !raised.is_empty() && matches!(rules(other).role, Role::Ground(land) if land.foredune)
+}
+
 /// Where the border between `cliff` and `other` meets the sea: its end nearer the sea, the north.
 fn junction(layout: &Layout, cliff: TileKind, other: TileKind) -> Point {
     layout
@@ -70,6 +76,9 @@ fn where_a_cliff_meets_other_land_at_the_sea_nothing_is_steeper_than_its_face_an
         let mut steepest_face = 0.0_f64;
         for (other, _) in &others {
             for raised in ["", "+"] {
+                if walled(*other, raised) {
+                    continue;
+                }
                 let text = beside(&format!("{}{raised}", rules(kind).code), rules(*other).code);
                 let layout = Layout::bare_of_reefs(&TileMap::parse(&text).unwrap(), 1);
                 let at = junction(&layout, kind, *other);
@@ -131,6 +140,9 @@ fn a_cliff_comes_down_along_the_shore_to_the_land_beside_it_by_its_scarp_and_its
         let downs = land.downs.expect("a kind with a cliff stands as downs");
         for (other, other_level) in lands_without_a_cliff() {
             for raised in ["", "+"] {
+                if walled(other, raised) {
+                    continue;
+                }
                 let text = beside(&format!("{}{raised}", rules(kind).code), rules(other).code);
                 let layout = Layout::bare_of_reefs(&TileMap::parse(&text).unwrap(), 1);
                 let at = junction(&layout, kind, other);

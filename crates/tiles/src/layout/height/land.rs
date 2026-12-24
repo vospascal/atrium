@@ -145,6 +145,9 @@ fn up_to_the_land_beside(
     lifted
 }
 
+/// Over how far from a wall behind a beach its border takes the wander of the rock away, in metres: by eye.
+const WALL_WANDER: f64 = 30.0;
+
 /// The height of `ground` at `point` by its own figures alone.
 fn alone(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
     // Where the sea's foredune reaches, the sand stands at its profile and not
@@ -196,7 +199,15 @@ fn alone(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
         if distance >= reach {
             continue;
         }
-        let fade = 1.0 - smoothstep(0.0, reach, distance);
+        let mut fade = 1.0 - smoothstep(0.0, reach, distance);
+        // a wall behind a beach does not calm the rock's wander: its top is as uneven as a sea cliff's
+        if land.cliff.is_some() && matches!(other, Role::Ground(beside) if beside.foredune) {
+            if let Some(walls) = surface.walls.as_ref() {
+                fade *= walls
+                    .nearest(point, WALL_WANDER)
+                    .map_or(1.0, |(from, _)| smoothstep(0.0, WALL_WANDER, from));
+            }
+        }
         let weight = fade / distance.max(1e-9);
         pulls += weight * if held { 0.0 } else { edge - level };
         weights += weight;
@@ -240,9 +251,10 @@ fn alone(surface: &Surface, point: Point, ground: TileKind, land: Land) -> f64 {
         let down = land.downs.map_or(base, |downs| {
             downs::height(surface, point, ground, downs, base)
         });
-        let cut = land
-            .cliff
-            .map_or(down, |profile| cliff::capped(surface, point, profile, down));
+        let cut = land.cliff.map_or(down, |profile| {
+            let cut = cliff::capped(surface, point, profile, down);
+            cliff::behind_a_beach(surface, point, profile, cut)
+        });
         let shaped = hills::shape(surface, point, cut, over);
         // where the person has lowered chalk at the sea the ground has slipped, and stands in ledges (`ledges`)
         match land

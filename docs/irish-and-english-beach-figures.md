@@ -77,6 +77,17 @@ the cliffs landward of the Gulls Point arch at the east end, and a fault at Dunl
 | Dutch: beach, bar and muis, foredune and dunes | Arch and stack models |
 | Cornish: heath and grass on top, paths | Basalt: a dark cap or shore at one end |
 
+**Where the cliff meets the beach** (looked for 2026-12-24, both Irish beaches; no published figure found):
+
+- Whiterocks' sand is "backed by an extensive sand dune system, with rocks, cliffs and caves at its eastern end",
+  about 3 km with Curran Strand (T, [bathing water profile][wr-bwp]).
+- P, [Commons][c-wr]: the white face drops straight onto flat beach sand, with no dune or platform between; dark
+  cobbles lie against it in places (under an arch, about as big as a child's head to a boulder of 0.5 m); two white
+  stacks stand out of the sand. Behind the east end the ground is two white tiers with grass ledges between.
+- P, [Commons][c-bb]: at Ballybunion the flat sand runs to the foot of the dark cliff; little rubble at the foot.
+- Cliff height and how high the sand stands against the rock: **not found**. The map's wall stands on the sand's
+  3 m, about 1.5 m over the beach's berm (by eye).
+
 ## 2. Ballybunion, County Kerry
 
 **Recognised by:** a dark layered stack with an arch through it standing in shallow surf, low dark cliffs with long
@@ -232,6 +243,7 @@ The GCR chapters on Chesil (c6) and Northumberland (c11) and the JNCC sector 5 r
 (sector 5 is cited from search summaries); the Scottish GeoGuide pages ask for a login; geograph.org.uk asks for a
 human check. These would give most of the missing heights and widths if someone downloads them.
 
+[wr-bwp]: https://www.daera-ni.gov.uk/sites/default/files/2026-06/NEW%20DRAFT%20Portrush%20%28Whiterocks%29%20bathing%20water%20profile%202026.pdf
 [wr-pdf]: https://www.daera-ni.gov.uk/sites/default/files/publications/doe/White-Rocks-ASSI-citation-documents-and-map.pdf
 [daera]: https://www.daera-ni.gov.uk/protected-areas/white-rocks-assi
 [uwl]: https://en.wikipedia.org/wiki/Ulster_White_Limestone_Group

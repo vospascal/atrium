@@ -53,6 +53,12 @@ and not a height.
 
 **Irish and English beaches (2026-12-24, research only; Pascal chose Irish first: Portrush, then Ballybunion).** Figures, feature lists and an order
 for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
+Built (2026-12-24, first step of Whiterocks, on branch `claude/vibrant-poincare-fa407b`, waits for Pascal's eye):
+raised rock behind a sand beach at the sea ends in a cliff wall, with no foredune before it (tiles README, "Raised
+rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, not approved. Still to do for the
+coast: the coast itself, arch and stack models, basalt. Second round done: one ragged wall round the beach's end,
+a foot of rock models (chalk falls and lone blocks, slate boulder heaps) and a shingle band, the chalk blocks toned to
+the wall (changes the sea cliffs' falls too: chalk bench pictures await approval).
 Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own

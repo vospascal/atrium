@@ -39,6 +39,7 @@
 //! runs on beyond it.
 
 mod arrivals;
+mod back_wall;
 mod bar_state;
 mod beach;
 mod bed;
@@ -68,6 +69,7 @@ mod shore;
 mod slufter;
 mod swales;
 mod tidal;
+mod wall_rocks;
 mod water;
 
 use std::sync::Arc;
@@ -86,6 +88,7 @@ use crate::point::{smoothstep, Point};
 
 use locate::Locator;
 
+pub(crate) use back_wall::BackWalls;
 pub(crate) use circulation::Circulation;
 pub use circulation::{
     CurrentTides, SeaCurrent, ANGLED_TIDES, CURRENT_LEAST_STIRRING, CURRENT_WAVE_HEIGHT,
@@ -219,6 +222,8 @@ struct Pond {
 pub(crate) struct Rises {
     pub(crate) hills: Hills,
     pub(crate) bars: Vec<Bar>,
+    /// The walls behind the sand beaches, cut into the chains before the regions were made of them.
+    pub(crate) walls: Option<BackWalls>,
     /// The dry valleys cut into the downs (`layout/valleys.rs`).
     pub(crate) valleys: Vec<crate::layout::valleys::Valley>,
 }
@@ -244,6 +249,9 @@ pub(crate) struct Surface {
     hills: Hills,
     /// Where a down comes down to other land and to inland water, when the map has ground that stands as downs.
     scarps: Option<downs::Scarps>,
+    /// The borders where raised rock stands behind a sand beach at the sea (`back_wall.rs`), `None` when there
+    /// is none.
+    walls: Option<back_wall::BackWalls>,
     /// The dry valleys cut into the downs, when the map has one (`cuts.rs`).
     cuts: Option<cuts::Cuts>,
     /// How wide the foot of a cliff is along each shore of a kind with a cliff, when one has a foot (`foot.rs`).
@@ -291,6 +299,7 @@ impl Surface {
             hills,
             bars,
             valleys,
+            walls,
         } = rises;
         let ponds: Vec<Pond> = ponds
             .iter()
@@ -470,7 +479,7 @@ impl Surface {
             seed,
             days_since_storm,
         );
-        let scarps = downs::Scarps::new(regions, chains, lines, &ponds, bounds);
+        let scarps = downs::Scarps::new(regions, chains, lines, &ponds, walls.as_ref(), bounds);
         let mut highest_down = 0.0_f64;
         hills.each_down(|_, amplitude| highest_down = highest_down.max(amplitude));
         let cuts = cuts::Cuts::new(valleys, highest_down);
@@ -489,6 +498,7 @@ impl Surface {
             arrivals,
             hills,
             scarps,
+            walls,
             cuts,
             feet,
             platforms,
@@ -739,6 +749,17 @@ impl Surface {
     /// uncovers, `STRAND_UP` metres up from the high-water line and `STRAND_DOWN` down it, its edges soft over
     /// `STRAND_EDGE`. The trees stand at its top (`scatter/trees.rs`), and above it is the wood's floor.
     pub(crate) fn strand(&self, point: Point) -> f64 {
+        // under a wall behind a beach, its shingle
+        if let Some(walls) = self.walls.as_ref() {
+            let shingle = walls.shingle(self.seed, point);
+            if shingle > 0.0
+                && self.ground(point).is_some_and(
+                    |kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune),
+                )
+            {
+                return shingle;
+            }
+        }
         let reach = STRAND_UP.max(STRAND_DOWN) + STRAND_EDGE;
         let from = self.tidal.wooded_shores.nearest(point, reach, |_| true);
         if from >= reach {
@@ -779,6 +800,15 @@ impl Surface {
         let smoothstep = crate::point::smoothstep;
         smoothstep(-MUD_BLEND, MUD_BLEND, exposed - sheltered)
             * (1.0 - smoothstep(0.5 * MUD_REACH, MUD_REACH, sheltered))
+    }
+
+    /// Whether the box from `low` to `high` may have a strand or shingle (`strand`).
+    pub(crate) fn strand_reaches(&self, low: Point, high: Point) -> bool {
+        self.sheltered_shores_reach(low, high)
+            || self
+                .walls
+                .as_ref()
+                .is_some_and(|walls| walls.reaches(low, high))
     }
 
     /// Whether the box from `low` to `high` comes within reach of a sheltered shore of the sea: where it may have a
@@ -935,7 +965,9 @@ impl Surface {
                 )
             })
             .collect();
-        landmarks.extend(lighthouse(&beach.posts, samples));
+        // back from the edge of a wall behind a beach, or its grass would hang over it
+        let clear = |at: Point| !self.is_at_a_back_wall(at, LIGHTHOUSE_BACK);
+        landmarks.extend(lighthouse(&beach.posts, samples, &clear));
         let stretches = [
             (beach::Built::OfPoles, LandmarkKind::GroynePoles),
             (beach::Built::OfStone, LandmarkKind::GroyneStones),
@@ -958,18 +990,59 @@ impl Surface {
             Some(Landmark::on_the_bed(kind, (at.x, at.y), turn, bed))
         }));
         landmarks.extend(self.fallen_blocks(samples));
+        landmarks.extend(self.fallen_off_walls(samples));
         landmarks.extend(self.in_the_water.iter().copied());
         landmarks
+    }
+
+    /// What has come off the walls behind the sand beaches and lies on the sand under them (`wall_rocks.rs`), where
+    /// there is sand for it: not out in the water, and not up against the next buttress.
+    fn fallen_off_walls(&self, samples: &relief::Samples) -> Vec<Landmark> {
+        let Some(walls) = self.walls.as_ref() else {
+            return Vec::new();
+        };
+        let on_sand = |point: Point| {
+            self.ground(point)
+                .is_some_and(|kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune))
+        };
+        walls
+            .runs()
+            .iter()
+            .flat_map(|run| wall_rocks::under(self.seed, run))
+            .filter(|fallen| {
+                let along = Point::new(-fallen.out.y, fallen.out.x);
+                [(0.0, 0.0), (0.0, 3.5), (0.0, -3.5), (2.5, 0.0)]
+                    .iter()
+                    .all(|&(out, side)| on_sand(fallen.at + fallen.out * out + along * side))
+            })
+            .filter_map(|fallen| {
+                // the sand under its middle and on out, clear of the face, which would tilt it
+                let (middle, far) = (
+                    samples.height_at(fallen.at)?,
+                    samples.height_at(fallen.at + fallen.out * 3.0)?,
+                );
+                let bed = Bed {
+                    level: middle,
+                    rise: (far - middle) / 3.0,
+                };
+                Some(Landmark::on_the_bed(
+                    fallen.kind,
+                    (fallen.at.x, fallen.at.y),
+                    fallen.out.y.atan2(fallen.out.x),
+                    bed,
+                ))
+            })
+            .collect()
     }
 
     /// The heaps of fallen blocks at the foot of the cliffs of a ground that has them (`blocks.rs`), each on the
     /// bed under its middle and out to the end of its model, so it follows the foot's and the sea's bed's slope;
     /// none on a map with no such ground.
     fn fallen_blocks(&self, samples: &relief::Samples) -> Vec<Landmark> {
+        let ground = |point: Point| samples.height_at(point);
         let Some(feet) = self.feet.as_ref() else {
             return Vec::new();
         };
-        let ground = |point: Point| samples.height_at(point);
         feet.block_shores()
             .iter()
             .flat_map(|shore| shore.heaps(self.seed, &ground))
@@ -1185,6 +1258,19 @@ impl Surface {
             }) < figures.shoulder
     }
 
+    /// Whether the map has a wall behind a beach anywhere.
+    #[cfg(test)]
+    pub(crate) fn has_back_walls(&self) -> bool {
+        self.walls.is_some()
+    }
+
+    /// Whether a wall behind a beach is within `reach` of `point`: the rock there has no foot in the sea.
+    fn is_at_a_back_wall(&self, point: Point, reach: f64) -> bool {
+        self.walls
+            .as_ref()
+            .is_some_and(|walls| walls.nearest(point, reach).is_some())
+    }
+
     /// How far the shore near `point`, `out` metres from it, runs across the beds' strike: 1 where the
     /// ribs run straight out of it, 0 where it runs along them. The mean over the shore's parts that are
     /// about as near, so that it has no step where the nearest changes.
@@ -1248,7 +1334,9 @@ impl Surface {
                 let across = self.across_the_beds(point, out, figures, off_the_rock);
                 let rock = reefs::rock_off_the_shore(figures, self.seed, point, out, across);
                 with = with.max(rock - fade * (rock - height).max(0.0));
-            } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
+            } else if matches!(rules(ground).role, Role::Ground(land) if land.foredune)
+                && !self.is_at_a_back_wall(point, figures.boulder_reach)
+            {
                 // the sand against the rock: the shoulders of a cove
                 let from_rock = self
                     .chains
@@ -1531,6 +1619,9 @@ fn widest_half<Section>(sections: &[(f64, Section)]) -> f64 {
 const LIGHTHOUSE_BEHIND: (f64, f64) = (40.0, 500.0);
 const LIGHTHOUSE_STEP: f64 = 5.0;
 
+/// How far the lighthouse stands at least from a wall behind a beach, in metres: by eye.
+const LIGHTHOUSE_BACK: f64 = 30.0;
+
 /// The ground the lighthouse needs under it at least, in metres over high water: a dune, not the beach.
 /// By eye.
 const LIGHTHOUSE_LEAST: f64 = 4.0;
@@ -1540,14 +1631,18 @@ const LIGHTHOUSE_LEAST: f64 = 4.0;
 /// (`LIGHTHOUSE_LEAST`). The first of equal heights, so the same map has it in the same place. It is turned
 /// with its door to the land, the way from the post it was found behind (Pascal's model has its door to the
 /// south, its foot's porch and steps; a quarter turn more than the landward way's angle).
-fn lighthouse(posts: &[beach::Post], samples: &relief::Samples) -> Option<Landmark> {
+fn lighthouse(
+    posts: &[beach::Post],
+    samples: &relief::Samples,
+    clear: &dyn Fn(Point) -> bool,
+) -> Option<Landmark> {
     let steps = ((LIGHTHOUSE_BEHIND.1 - LIGHTHOUSE_BEHIND.0) / LIGHTHOUSE_STEP) as usize;
     let mut best: Option<(f64, Point, Point)> = None;
     for post in posts {
         for step in 0..=steps {
             let behind = LIGHTHOUSE_BEHIND.0 + step as f64 * LIGHTHOUSE_STEP;
             let at = post.at + post.landward * behind;
-            if let Some(height) = samples.height_at(at) {
+            if let Some(height) = samples.height_at(at).filter(|_| clear(at)) {
                 if best.is_none_or(|(highest, _, _)| height > highest) {
                     best = Some((height, at, post.landward));
                 }

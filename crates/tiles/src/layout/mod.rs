@@ -523,6 +523,10 @@ impl Layout {
         clock.step("creeks");
         let mut chains = borders.build(&lines, &ponds, bounds, &warp);
         clock.step("chains");
+        let (hills, valleys) = lifts::build(map, &grounds, seed);
+        clock.step("hills");
+        // the borders behind the sand beaches are moved before anything is made of the chains
+        let walls = height::BackWalls::cut(&mut chains, &hills, seed, bounds);
         let mut regions = regions::build(&grounds, &patches, &chains);
         clock.step("regions");
         let hex_list: Vec<Hex> = map.hexes().map(|(hex, _)| hex).collect();
@@ -534,8 +538,6 @@ impl Layout {
         bars::attach(&bars, &mut regions, &mut chains);
         clock.step("bars");
 
-        let (hills, valleys) = lifts::build(map, &grounds, seed);
-        clock.step("hills");
         let surface = Surface::new(
             &regions,
             &chains,
@@ -550,6 +552,7 @@ impl Layout {
                 hills,
                 bars,
                 valleys,
+                walls,
             },
         );
         clock.step("surface");

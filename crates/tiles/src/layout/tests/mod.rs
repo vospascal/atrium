@@ -4,6 +4,7 @@
 
 mod awkward;
 mod axes;
+mod back_wall;
 mod bars;
 mod beach;
 mod blocks;

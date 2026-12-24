@@ -1,0 +1,18 @@
+shows:  Raised chalk behind a sand beach on real tiles: a cliff wall stands at the back of the beach on the sand, with no foredune before it; at the north end the chalk reaches the sea, and on the land side it comes down to pasture under its scarp, as inland
+scene:  tiles
+seed:   1
+map:
+  se  se  se  se  ch+ ch+ ch+ ch+ pa  pa  pa
+   se  se  se  ch+ ch+ ch+ ch+ ch  pa  pa  pa
+  se  se  se  sa  sa  ch+ ch+ ch+ pa  pa  pa
+   se  se  se  sa  sa  ch+ ch+ ch+ pa  pa  pa
+  se  se  se  sa  sa  ch+ ch+ ch  pa  pa  pa
+   se  se  se  sa  sa  ch+ ch+ ch+ pa  pa  pa
+  se  se  se  sa  sa  ch+ ch+ ch+ pa  pa  pa
+   se  se  se  sa  sa  sa  ch+ ch  pa  pa  pa
+  se  se  se  sa  sa  sa  sa  pa  pa  pa  pa
+   se  se  se  sa  sa  sa  sa  sa  pa  pa  pa
+camera: view=150,-125,260 tilt=60 turn=90
+wind:   4,225
+hour:   15
+times:  0
