@@ -37,16 +37,14 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 `rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
-## A stormy sea (2026-12-24, built, in `look-all`; its pictures wait for Pascal)
+## A stormy sea (2026-12-24, built, in `look-all`; one picture waits)
 
 In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
 at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
-README, "The storm"). Scenes `storm-beach-faked`, `storm-slate-headland-tiles`, `storm-estuary-tiles` have no approved
-picture yet. **For Pascal:** `sea-faked-dutch-beach-12ms` differs on purpose (over
-8 m/s), and white horses, which begin at force 4, change 0.2 to 0.3 % of `sea-bay-tiles-8ms`,
-`sea-faked-dutch-beach-8ms` and `steep-shore-rocks-and-a-wall-faked` (two times). **Cost at 2560x1720: nothing at
-4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: thin dark arcs in the water round the
-spit of `storm-estuary-tiles`, streaks hardly seen, surf rows weak on a flat beach, waves a tone
+README, "The storm"). Pascal approved the beach and headland storm scenes and the five changed sea pictures
+(2026-12-25); `storm-estuary-tiles` has no approved picture until the thin dark arcs in the water round its spit are
+gone. **Cost at 2560x1720: nothing at
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: streaks hardly seen, surf rows weak on a flat beach, waves a tone
 and not a height.
 
 ## Queue
@@ -55,10 +53,10 @@ and not a height.
 for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
 Built (2026-12-24, first step of Whiterocks, in `look-all`):
 raised rock behind a sand beach at the sea ends in a cliff wall, with no foredune before it (tiles README, "Raised
-rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, not approved. Still to do for the
+rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, approved 2026-12-25. Still to do for the
 coast: the coast itself, arch and stack models, basalt. Second round done: one ragged wall round the beach's end,
 a foot of rock models (chalk falls and lone blocks, slate boulder heaps) and a shingle band, the chalk blocks toned to
-the wall (changes the sea cliffs' falls too: seven chalk bench pictures await approval). Still off: the slate
+the wall (changes the sea cliffs' falls too; approved 2026-12-25). Still off: the slate
 boulders are a flat grey beside the wall's stone, and slivers of sand show in the slate's foot.
 The other coasts are not built; their shared new pieces would be arches and stacks, and a tide per coast.
 
