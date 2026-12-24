@@ -595,13 +595,15 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     of the chains, because a laid-out border runs dead straight with the warp held still. Moving the height alone
     would leave turf on a bay's floor and sand painted over a buttress. The rock's wander also runs to the wall, so
     its top goes up and down as a sea cliff's does.
-  - **The foot**: chalk sheds heaps of blocks (`blocks.rs`, one about every 45 m) and has patches of cobbles told to
-    the shader as strand (`cobbled` in `water.wgsl`); slate has a few large boulders gathered against the wall
-    (`reefs::hump`). Never strewn over the sand. No foredune, and no cove boulders of `reefs.rs`, at a wall.
-  - The sand samples within `TOE` of a wall or round a boulder are the rock (`foot_rock`): the mesh colours a triangle
-    by its first sample, and faces stood in teeth of sand without it.
-  - Known gaps: seen from close by, the toe is a stair of 1 m samples, and slate's gathered boulders read as lumps of
-    the wall more than as boulders (a height field at 1 m; chalk's blocks are models).
+  - **The foot** is made of models, not of ground: under chalk a fall with its fan, lone blocks or a bare bay, under
+    slate heaps of rounded boulders (`height/wall_rocks.rs`, `scripts/wall-rocks.py`), and under chalk a broken band of
+    shingle told to the shader as strand (`beach_shingle` in `water.wgsl`). Boulders as humps of the 1 m height field
+    came out as spiky stars: a height field cannot hold a rounded 2 m block. No foredune, and no cove boulders of
+    `reefs.rs`, at a wall.
+  - **The face's foot is the map app's** (`land.rs`, `under_a_face`): the sand samples under a face are that rock to
+    the mesh, which colours a triangle by its first sample, and the shader paints it only where it is steep. Without
+    it the face stood in teeth of sand; marking the samples as bare rock in the tiles drew a stair of 1 m squares.
+  - Known gaps: at a walker's height the face still meets the sand in straight 1 m facets.
 - **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
   "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
   warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own

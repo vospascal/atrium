@@ -69,6 +69,7 @@ mod shore;
 mod slufter;
 mod swales;
 mod tidal;
+mod wall_rocks;
 mod water;
 
 use std::sync::Arc;
@@ -748,15 +749,15 @@ impl Surface {
     /// uncovers, `STRAND_UP` metres up from the high-water line and `STRAND_DOWN` down it, its edges soft over
     /// `STRAND_EDGE`. The trees stand at its top (`scatter/trees.rs`), and above it is the wood's floor.
     pub(crate) fn strand(&self, point: Point) -> f64 {
-        // under a wall behind a beach, its cobbles
+        // under a wall behind a beach, its shingle
         if let Some(walls) = self.walls.as_ref() {
-            let cobbles = walls.cobbles(self.seed, point);
-            if cobbles > 0.0
+            let shingle = walls.shingle(self.seed, point);
+            if shingle > 0.0
                 && self.ground(point).is_some_and(
                     |kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune),
                 )
             {
-                return cobbles;
+                return shingle;
             }
         }
         let reach = STRAND_UP.max(STRAND_DOWN) + STRAND_EDGE;
@@ -801,7 +802,7 @@ impl Surface {
             * (1.0 - smoothstep(0.5 * MUD_REACH, MUD_REACH, sheltered))
     }
 
-    /// Whether the box from `low` to `high` may have a strand or cobbles (`strand`).
+    /// Whether the box from `low` to `high` may have a strand or shingle (`strand`).
     pub(crate) fn strand_reaches(&self, low: Point, high: Point) -> bool {
         self.sheltered_shores_reach(low, high)
             || self
@@ -989,8 +990,49 @@ impl Surface {
             Some(Landmark::on_the_bed(kind, (at.x, at.y), turn, bed))
         }));
         landmarks.extend(self.fallen_blocks(samples));
+        landmarks.extend(self.fallen_off_walls(samples));
         landmarks.extend(self.in_the_water.iter().copied());
         landmarks
+    }
+
+    /// What has come off the walls behind the sand beaches and lies on the sand under them (`wall_rocks.rs`), where
+    /// there is sand for it: not out in the water, and not up against the next buttress.
+    fn fallen_off_walls(&self, samples: &relief::Samples) -> Vec<Landmark> {
+        let Some(walls) = self.walls.as_ref() else {
+            return Vec::new();
+        };
+        let on_sand = |point: Point| {
+            self.ground(point)
+                .is_some_and(|kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune))
+        };
+        walls
+            .runs()
+            .iter()
+            .flat_map(|run| wall_rocks::under(self.seed, run))
+            .filter(|fallen| {
+                let along = Point::new(-fallen.out.y, fallen.out.x);
+                [(0.0, 0.0), (0.0, 3.5), (0.0, -3.5), (2.5, 0.0)]
+                    .iter()
+                    .all(|&(out, side)| on_sand(fallen.at + fallen.out * out + along * side))
+            })
+            .filter_map(|fallen| {
+                // the sand under its middle and on out, clear of the face, which would tilt it
+                let (middle, far) = (
+                    samples.height_at(fallen.at)?,
+                    samples.height_at(fallen.at + fallen.out * 3.0)?,
+                );
+                let bed = Bed {
+                    level: middle,
+                    rise: (far - middle) / 3.0,
+                };
+                Some(Landmark::on_the_bed(
+                    fallen.kind,
+                    (fallen.at.x, fallen.at.y),
+                    fallen.out.y.atan2(fallen.out.x),
+                    bed,
+                ))
+            })
+            .collect()
     }
 
     /// The heaps of fallen blocks at the foot of the cliffs of a ground that has them (`blocks.rs`), each on the
@@ -998,10 +1040,11 @@ impl Surface {
     /// none on a map with no such ground.
     fn fallen_blocks(&self, samples: &relief::Samples) -> Vec<Landmark> {
         let ground = |point: Point| samples.height_at(point);
-        let at_the_sea = self.feet.iter().flat_map(|feet| feet.block_shores());
-        let at_walls = self.walls.iter().flat_map(|walls| walls.fallen());
-        at_the_sea
-            .chain(at_walls)
+        let Some(feet) = self.feet.as_ref() else {
+            return Vec::new();
+        };
+        feet.block_shores()
+            .iter()
             .flat_map(|shore| shore.heaps(self.seed, &ground))
             .filter_map(|heap| {
                 // the bed from the middle out to the model's far end, so the cliff's side of the heap, which the
@@ -1174,18 +1217,10 @@ impl Surface {
     /// The kind of rock that lies bare at `point` at a hard-rock cliff's foot (`reefs.rs`): a rib or an islet
     /// that stands over the sea's bed, a cove's shoulder, a boulder on the sand. `None` elsewhere.
     pub(crate) fn foot_rock(&self, point: Point) -> Option<TileKind> {
-        let ground = self.ground(point);
-        let on_sand = ground
-            .is_some_and(|kind| matches!(rules(kind).role, Role::Ground(land) if land.foredune));
-        if let Some(walls) = self.walls.as_ref().filter(|_| on_sand) {
-            if let Some(rock) = walls.at_the_foot(self.seed, point) {
-                return Some(rock);
-            }
-        }
         if self.reefs.is_empty() {
             return None;
         }
-        let ground = ground?;
+        let ground = self.ground(point)?;
         let kind = match rules(ground).role {
             Role::OpenWater(bed) if bed.sea => {
                 let bed = bed::height(self, point, ground, bed);
@@ -1227,14 +1262,6 @@ impl Surface {
     #[cfg(test)]
     pub(crate) fn has_back_walls(&self) -> bool {
         self.walls.is_some()
-    }
-
-    /// Whether `point` is on one of the boulders under a wall behind a beach, whose sides are steep.
-    #[cfg(test)]
-    pub(crate) fn on_a_wall_s_boulder(&self, point: Point) -> bool {
-        self.walls
-            .as_ref()
-            .is_some_and(|walls| walls.boulder(self.seed, point) > 0.0)
     }
 
     /// Whether a wall behind a beach is within `reach` of `point`: the rock there has no foot in the sea.
@@ -1318,12 +1345,6 @@ impl Surface {
                         self.chains.separates(chain, *kind) && self.chains.separates(chain, ground)
                     });
                 with += reefs::boulder(figures, self.seed, point, from_rock);
-            }
-        }
-        // under a wall behind a beach, its own gathered boulders and not a cove's
-        if let Some(walls) = self.walls.as_ref() {
-            if matches!(rules(ground).role, Role::Ground(land) if land.foredune) {
-                with += walls.boulder(self.seed, point);
             }
         }
         with

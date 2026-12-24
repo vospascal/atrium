@@ -40,6 +40,11 @@ const MARRAM_GROUND: f32 = 0.7;
 /// the drawing's sand plain is as much sand as meadow.
 const SLUFTER_SAND_FROM: f32 = 0.5;
 
+/// A sample of sand is under a face of rock where ground of a rock within this many samples stands this many metres
+/// over it.
+const FACE_OVER_SAND_REACH: usize = 2;
+const FACE_OVER_SAND: f32 = 1.0;
+
 /// How much of a sample must be a strand for no plant to grow on it (`atrium_tiles::Grounds::strand`): half, where the
 /// shader's strand covers as much as the wood's floor.
 const STRAND_BARE: f32 = 0.5;
@@ -222,6 +227,25 @@ impl Land {
                 })
             })
         });
+        // the sand under a face of rock is that rock to the mesh: a triangle of it is its first corner's ground, so
+        // one from a sample of sand up the face was sand, and the face stood in teeth. The shader paints the face
+        // only where the ground is steep, so the foot is where the face leaves the sand and not a line of samples
+        let under_a_face = |column: usize, row: usize| -> Option<u8> {
+            if grounds.and_then(|grounds| grounds.at(column, row)) != Some(TileKind::Sand) {
+                return None;
+            }
+            let here = pieces.heights(piece)?.at(column, row)?;
+            let reach = FACE_OVER_SAND_REACH as isize;
+            (-reach..=reach)
+                .flat_map(|up| (-reach..=reach).map(move |across| (across, up)))
+                .find_map(|(across, up)| {
+                    let (near, column, row) =
+                        sample_of_the_world(piece, column as isize + across, row as isize + up);
+                    let (number, _) = rock::rock_of(pieces.grounds(near)?.at(column, row)?)?;
+                    (pieces.heights(near)?.at(column, row)? > here + FACE_OVER_SAND)
+                        .then_some(number)
+                })
+        };
         let heights = Ground::of(pieces.heights(piece)?)
             // and a dike's grass greens the ground of a field that is not grass in the drawing
             .with_grass(|column, row| {
@@ -454,6 +478,9 @@ impl Land {
                     // of the sea up the wall were the drawing's sea in teeth as high as the wall
                     if !rock_near {
                         return 0;
+                    }
+                    if let Some(number) = under_a_face(column, row) {
+                        return number;
                     }
                     let low_here = {
                         let (near, column, row) =

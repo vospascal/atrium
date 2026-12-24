@@ -213,7 +213,7 @@ fn islet(reefs: &Reefs, seed: u64, point: Point, out: f64, rocky: f64) -> f64 {
 /// half length from `radius` (half as wide across), standing on `base`; the highest at the place
 /// `(u, v)`, or `base`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hump(
+fn hump(
     seed: u64,
     salt: u64,
     (u, v): (f64, f64),

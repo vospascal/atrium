@@ -13,8 +13,9 @@
 # clean box with one corner cut read as a crate, not as rock), flat shaded, lying tilted, the lowest sunk into the
 # ground to the model's 0.4 m. Ground is at z = 0 (glTF's y = 0).
 #
-# Colours are measured on photographs (`docs/coast-look-references.md`, "Fallen blocks and fans"): tops white
-# #f2f0ec, the lowest part dark green weed #444f46, over it yellow-green algae #c0b48a. The algae reach half a
+# Colours: the chalk toned down to the wall's as the app draws it (a fall's own white, #f2f0ec on photographs, stood
+# out from the face; Pascal 2026-12-24), the lowest part dark green weed #444f46 and over it yellow-green algae
+# #c0b48a, both measured (`docs/coast-look-references.md`, "Fallen blocks and fans"). The algae reach half a
 # metre over the weed and fade out there (by eye: with the whole side in the algae's colour the heap was cream
 # boxes); over them a side is the chalk, a little greyer than a top. The picture's rows are heights, so the weed's
 # and the algae's edges are level lines along each block and not its faces' sawtooth, with a band at the top of the
@@ -38,8 +39,8 @@ SIZE = (0.5, 3.0)  # a block's longest side, the least and the most
 BEDS = (0.3, 0.8)  # the thickness of a bed of chalk
 SUNK = 0.4  # the most a block goes into the ground
 SIDE_UP = 0.55  # a face whose normal points up by more than this is a top
-TOP = (255 * 0.949, 255 * 0.941, 255 * 0.925)  # #f2f0ec
-SIDE = (0xE6, 0xE3, 0xDB)  # the chalk of a side, a little greyer than a top; by eye
+TOP = (0xE2, 0xDE, 0xD0)
+SIDE = (0xCF, 0xCA, 0xBA)  # the chalk of a side, a little greyer than a top; by eye
 ALGAE = (0xC0, 0xB4, 0x8A)
 ALGAE_OVER_WEED = 0.5  # how far over the weed's edge the algae reach, in metres, and
 ALGAE_FADE = 0.3  # over how many metres they fade out into the chalk; by eye

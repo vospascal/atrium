@@ -8,12 +8,14 @@
 
 mod beach_post;
 mod chalk_blocks;
+mod chalk_singles;
 mod groyne_poles;
 mod groyne_stones;
 mod lamp;
 mod lighthouse;
 mod offshore_lighthouse;
 mod round_bale;
+mod slate_boulders;
 
 use std::sync::{Arc, OnceLock};
 
@@ -84,6 +86,8 @@ fn form(kind: LandmarkKind) -> &'static Form {
         LandmarkKind::GroynePoles => &groyne_poles::FORM,
         LandmarkKind::GroyneStones => &groyne_stones::FORM,
         LandmarkKind::ChalkBlocks => &chalk_blocks::FORM,
+        LandmarkKind::ChalkSingles => &chalk_singles::FORM,
+        LandmarkKind::SlateBoulders => &slate_boulders::FORM,
     }
 }
 

@@ -10,14 +10,14 @@
 
 use std::collections::BTreeSet;
 
-use crate::kinds::{rules, Blocks, Land, Role, TileKind};
+use crate::kinds::{rules, Land, Role, TileKind};
 use crate::layout::chains::Chain;
 use crate::layout::index::{segments_of, Segment, SegmentIndex};
 use crate::point::{smoothstep, Point};
 use crate::random::value_noise;
 
 use super::hills::Hills;
-use super::{blocks, reefs};
+use super::wall_rocks::Run;
 
 /// How far from a shore of the sea and of sand a border is at most to be the back of a beach, in metres: a
 /// beach up to four tiles deep. Farther back the dunes stand between the sea and the rock. By eye.
@@ -39,31 +39,14 @@ const SWINGS: [(f64, f64); 2] = [(9.0, 32.0), (3.0, 13.0)];
 /// chain's end, so that the ends stay where the other chains meet them.
 const EASE_POINTS: usize = 4;
 const FROM_AN_END: f64 = 14.0;
-/// How far out from a wall the ground is its rock, in metres: more than a sample of the mesh.
-const TOE: f64 = 1.5;
-/// How far out from a wall its cobbles lie, in metres, over what length of wall a patch of them runs, and the
+/// How far out from a wall its shingle lies, in metres, over what length of wall a patch of them runs, and the
 /// noise over which there is one: a thin line in places. By eye.
-const COBBLES: f64 = 4.0;
-const COBBLE_PATCH: f64 = 22.0;
-const COBBLES_FROM: f64 = 0.1;
-/// Fallen blocks under a wall: a heap about every 45 m under a face of 20 m, closer than under a sea cliff
-/// (`kinds::Blocks`), where the sea takes the small ones away. By eye.
-const HEAPS_APART: f64 = 45.0;
-const HEAPS_UNDER: f64 = 20.0;
-/// Boulders gathered under a wall of a rock with reefs (slate): how far out, one place every so many metres,
-/// the length of a gathering and the noise over which there is one, and their radius and height. By eye.
-const BOULDERS: f64 = 7.0;
-const BOULDERS_APART: f64 = 7.0;
-const GATHERING: f64 = 22.0;
-const GATHERED_FROM: f64 = 0.0;
-const BOULDER_RADIUS: (f64, f64) = (2.6, 4.0);
-const BOULDER_TOP: (f64, f64) = (1.4, 2.6);
-
+const SHINGLES: f64 = 4.5;
+const SHINGLE_PATCH: f64 = 22.0;
+const SHINGLES_FROM: f64 = -0.2;
 const SALT_EAST: u64 = 0x6261_636b_0001;
 const SALT_NORTH: u64 = 0x6261_636b_0002;
-const SALT_COBBLES: u64 = 0x6261_636b_0003;
-const SALT_GATHERED: u64 = 0x6261_636b_0004;
-const SALT_BOULDER: u64 = 0x6261_636b_0005;
+const SALT_SHINGLES: u64 = 0x6261_636b_0003;
 /// The side of a bucket of the index, in metres.
 const BUCKET: f64 = 64.0;
 
@@ -75,8 +58,8 @@ pub(crate) struct BackWalls {
     sides: Vec<Option<Side>>,
     /// The ends of every wall segment, to the bit.
     held: BTreeSet<[u64; 4]>,
-    /// The walls with fallen blocks, as shores for `blocks.rs`.
-    fallen: Vec<blocks::Shore>,
+    /// Each wall from end to end, for what lies under it (`wall_rocks.rs`).
+    runs: Vec<Run>,
 }
 
 /// The two sides of a chain with rock beside sand.
@@ -84,7 +67,6 @@ pub(crate) struct BackWalls {
 struct Side {
     /// The sand's level, which the wall stands on.
     level: f64,
-    kind: TileKind,
     rock: Land,
     rock_on_the_left: bool,
 }
@@ -109,15 +91,14 @@ fn land(kind: TileKind) -> Option<Land> {
 fn side((first, second): (TileKind, TileKind)) -> Option<Side> {
     let rock = |kind| land(kind).filter(|land| land.cliff.is_some());
     let sand = |kind| land(kind).filter(|land| land.foredune);
-    let (kind, rock, sand, rock_on_the_left) =
+    let (rock, sand, rock_on_the_left) =
         match (rock(first), sand(second), sand(first), rock(second)) {
-            (Some(rock), Some(sand), _, _) => (first, rock, sand, true),
-            (_, _, Some(sand), Some(rock)) => (second, rock, sand, false),
+            (Some(rock), Some(sand), _, _) => (rock, sand, true),
+            (_, _, Some(sand), Some(rock)) => (rock, sand, false),
             _ => return None,
         };
     Some(Side {
         level: sand.level,
-        kind,
         rock,
         rock_on_the_left,
     })
@@ -198,7 +179,7 @@ impl BackWalls {
         let beaches = SegmentIndex::with_buckets(bounds, beaches, BUCKET);
         let mut sides = vec![None; chains.len()];
         let mut walls = Vec::new();
-        let mut fallen = Vec::new();
+        let mut runs = Vec::new();
         for (owner, chain) in chains.iter_mut().enumerate() {
             let Some(side) = side(chain.grounds) else {
                 continue;
@@ -234,10 +215,10 @@ impl BackWalls {
                         owner,
                     });
                 } else {
-                    shore_of(&mut run, side, &mut fallen);
+                    end_run(&mut run, side, &mut runs);
                 }
             }
-            shore_of(&mut run, side, &mut fallen);
+            end_run(&mut run, side, &mut runs);
             if chain.closed {
                 points.pop();
             }
@@ -250,7 +231,7 @@ impl BackWalls {
             held: walls.iter().map(key).collect(),
             index: SegmentIndex::with_buckets(bounds, walls, BUCKET),
             sides,
-            fallen,
+            runs,
         })
     }
 
@@ -276,24 +257,6 @@ impl BackWalls {
         found
     }
 
-    /// The kind of rock of the wall whose foot, or whose boulder, `point`, on the sand, is at. The mesh's triangles
-    /// up a wall or a boulder from a sample of the sand are drawn by that sample, so without this they stand in
-    /// teeth of sand: the samples round them are rock too.
-    pub(super) fn at_the_foot(&self, seed: u64, point: Point) -> Option<TileKind> {
-        if let Some((_, side)) = self.nearest_side(point, TOE) {
-            return Some(side.kind);
-        }
-        let on_a_boulder = [(0.0, 0.0), (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
-            .iter()
-            .any(|&(east, north)| self.boulder(seed, point + Point::new(east, north)) > 0.2);
-        if on_a_boulder {
-            self.nearest_side(point, BOULDERS + TOE)
-                .map(|(_, side)| side.kind)
-        } else {
-            None
-        }
-    }
-
     /// How much the sand at `point` is the beach under a wall, which has no foredune: 0 to 1.
     pub(super) fn beach(&self, point: Point) -> f64 {
         self.nearest(point, CLEAR.1).map_or(0.0, |(distance, _)| {
@@ -301,70 +264,38 @@ impl BackWalls {
         })
     }
 
-    /// How much of the sand at `point` is cobbles lying against a wall with no reefs (chalk's flints and
+    /// How much of the sand at `point` is shingle lying against a wall with no reefs (chalk's flints and
     /// rubble), in patches, 0 to 1.
-    pub(super) fn cobbles(&self, seed: u64, point: Point) -> f64 {
+    pub(super) fn shingle(&self, seed: u64, point: Point) -> f64 {
         let patch = value_noise(
             seed,
-            point.x / COBBLE_PATCH,
-            point.y / COBBLE_PATCH,
-            SALT_COBBLES,
+            point.x / SHINGLE_PATCH,
+            point.y / SHINGLE_PATCH,
+            SALT_SHINGLES,
         );
-        if patch <= COBBLES_FROM {
+        if patch <= SHINGLES_FROM {
             return 0.0;
         }
-        match self.nearest_side(point, COBBLES) {
+        match self.nearest_side(point, SHINGLES) {
             Some((distance, side))
                 if side.rock.cliff.is_some_and(|cliff| cliff.reefs.is_none()) =>
             {
-                smoothstep(COBBLES_FROM, COBBLES_FROM + 0.2, patch)
-                    * (1.0 - smoothstep(0.6 * COBBLES, COBBLES, distance))
+                smoothstep(SHINGLES_FROM, SHINGLES_FROM + 0.3, patch) * (1.0 - distance / SHINGLES)
             }
             _ => 0.0,
         }
     }
 
-    /// Whether the box from `low` to `high` may hold cobbles.
+    /// Whether the box from `low` to `high` may hold shingle.
     pub(super) fn reaches(&self, low: Point, high: Point) -> bool {
         let middle = (low + high) * 0.5;
-        let reach = (high - low).length() * 0.5 + COBBLES;
+        let reach = (high - low).length() * 0.5 + SHINGLES;
         self.index.nearest(middle, reach, |_| true) < reach
     }
 
-    /// How high a boulder stands on the sand at `point` under a wall of a rock with reefs, in metres over the
-    /// sand: a few, larger than a cove's, gathered against the wall and nowhere else.
-    pub(super) fn boulder(&self, seed: u64, point: Point) -> f64 {
-        let gathered = value_noise(
-            seed,
-            point.x / GATHERING,
-            point.y / GATHERING,
-            SALT_GATHERED,
-        );
-        if gathered <= GATHERED_FROM {
-            return 0.0;
-        }
-        match self.nearest_side(point, BOULDERS) {
-            Some((distance, side))
-                if side.rock.cliff.is_some_and(|cliff| cliff.reefs.is_some()) =>
-            {
-                reefs::hump(
-                    seed,
-                    SALT_BOULDER,
-                    (point.x, point.y),
-                    BOULDERS_APART,
-                    1.0 - 0.5 * distance / BOULDERS,
-                    BOULDER_RADIUS,
-                    BOULDER_TOP,
-                    0.0,
-                )
-            }
-            _ => 0.0,
-        }
-    }
-
-    /// The walls with fallen blocks, each as a shore (`blocks.rs`).
-    pub(super) fn fallen(&self) -> &[blocks::Shore] {
-        &self.fallen
+    /// Each wall from end to end.
+    pub(super) fn runs(&self) -> &[Run] {
+        &self.runs
     }
 
     /// Each wall, for the prints (`prints.rs`).
@@ -394,25 +325,15 @@ fn leave_the_short(points: &[Point], walled: &mut [bool]) {
     }
 }
 
-/// Makes a shore of `run`, a wall's stretch, if its rock sheds blocks, and empties it.
-fn shore_of(run: &mut Vec<Point>, side: Side, fallen: &mut Vec<blocks::Shore>) {
+/// Takes `run`, a wall's stretch, into `runs` and empties it.
+fn end_run(run: &mut Vec<Point>, side: Side, runs: &mut Vec<Run>) {
     let points = std::mem::take(run);
-    let Some(figures) = side.rock.cliff.and_then(|cliff| cliff.blocks) else {
-        return;
-    };
     if points.len() >= 2 {
-        let widths = vec![0.0; points.len()];
-        let figures = Blocks {
-            spacing: HEAPS_APART,
-            face: HEAPS_UNDER,
-            ..*figures
-        };
-        fallen.push(blocks::Shore::new(
+        runs.push(Run {
             points,
-            widths,
-            side.rock_on_the_left,
-            figures,
-        ));
+            rock_on_the_left: side.rock_on_the_left,
+            sheds_blocks: side.rock.cliff.is_some_and(|cliff| cliff.blocks.is_some()),
+        });
     }
 }
 

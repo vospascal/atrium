@@ -1233,7 +1233,9 @@ fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
         LandmarkKind::RoundBale
         | LandmarkKind::GroynePoles
         | LandmarkKind::GroyneStones
-        | LandmarkKind::ChalkBlocks => {
+        | LandmarkKind::ChalkBlocks
+        | LandmarkKind::ChalkSingles
+        | LandmarkKind::SlateBoulders => {
             (hash ^ landmark.turn().to_bits()).wrapping_mul(0x0000_0100_0000_01b3)
         }
         _ => hash,

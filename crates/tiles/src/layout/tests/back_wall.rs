@@ -155,11 +155,6 @@ fn a_wall_begins_and_ends_with_no_step_beside_any_neighbour() {
                 Point::new(point.x + step, point.y),
                 Point::new(point.x, point.y + step),
             ] {
-                if layout.surface.on_a_wall_s_boulder(point)
-                    || layout.surface.on_a_wall_s_boulder(next)
-                {
-                    continue;
-                }
                 if let (Some(here), Some(there)) = (height(point), height(next)) {
                     if (here - there).abs() > most {
                         steps.push((point, here, there, layout.surface.ground(point)));

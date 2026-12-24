@@ -650,7 +650,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         mossy = mix(mossy, marsh_ground(fragment, footprint), marsh);
     }
     // a strand of shale, shingle and weed under the wood's edge along a sheltered creek of the sea, over its floor
-    // (on sand it is a wall's cobbles, which `dry_sand` has painted)
+    // (on sand it is a wall's shingle, which `dry_sand` has painted)
     if (has(LOOK_STRAND) && fragment.shore.x > 0.0) {
         mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x * (1.0 - fragment.bare_sand.y));
     }
@@ -3080,7 +3080,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // slate's turf and the crags through it (`cliff_tint`, `slate_crag`), only on its own fill: a path keeps its earth
     var crag = 0.0;
     // (not on the foot's rock, which no turf or crag lies on)
-    if (has(LOOK_SLATE) && rock == SLATE_ROCK && !foot_rock) {
+    if (has(LOOK_SLATE) && rock == SLATE_ROCK && !foot_rock && fragment.bare_sand.y <= 0.0) {
         ground = rock_unmarked(colour, SLATE_FILL, fragment);
         // by its hue, which the drawing's shades of raised ground keep: a path's earth is not it
         let hue = vec2<f32>(ground.r, ground.b) / max(ground.g, 0.01);
@@ -3103,6 +3103,12 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     }
     if (foot_rock) {
         bare = 1.0;
+    }
+    // (a triangle from the sand up a face, the tiles' wall behind a beach, is rock as soon as it leaves the sand:
+    // by the brow's steepness its foot showed the ground under the rock in scallops)
+    if (fragment.bare_sand.y > 0.0) {
+        let ragged = (value_noise3(vec3<f32>(fragment.world / 0.7, 0.0), 2503u) - 0.5) * 0.5 * detail_seen(0.7, footprint);
+        bare = max(bare, smoothstep(0.25, 0.4, slope + ragged * min(slope * 4.0, 1.0)));
     }
     let turf_bare = bare;
     bare = max(bare, crag);
@@ -3485,18 +3491,47 @@ fn dune_sand(point: vec2<f32>, gradient: vec2<f32>, grown: f32, trodden: f32, fo
     return colour;
 }
 
-// Cobbles lying on sand, at the foot of a cliff (the tiles' `back_wall.rs`, told as strand): stones `COBBLE_ACROSS`
-// metres across with the sand between, more of them the more of a strand it is; from too far to see one, their
-// share of the ground in their tone. No weed.
-const COBBLE_ACROSS: f32 = 0.7;
-const COBBLES_MOST: f32 = 0.75;
-fn cobbled(sand: vec3<f32>, point: vec2<f32>, much: f32, footprint: f32) -> vec3<f32> {
-    let cell = point / COBBLE_ACROSS;
-    let stone = hash4(vec2<i32>(floor(cell)), 87u);
-    let round = 1.0 - smoothstep(0.3, 0.5, length(fract(cell) - 0.5));
-    let here = select(0.0, round, stone.x < much * COBBLES_MOST);
-    let cover = mix(0.5 * much * COBBLES_MOST, here, detail_seen(COBBLE_ACROSS, footprint));
-    return mix(sand, look_strand_colour() * (0.8 + 0.5 * stone.y), cover);
+// A band of shingle lying on sand at the foot of a cliff (the tiles' `back_wall.rs`, told as strand, thickest at the
+// wall): the sand under it turned pebbly pale grey, and on it stones of `SHINGLE_STONE` metres across, each at its
+// own place in its cell, its own size and grey. More of both the more of a strand it is; from too far to see a
+// stone, their share of the ground in their tone. By eye.
+const SHINGLE_STONE: f32 = 0.5;
+const SHINGLE_PALE: vec3<f32> = vec3<f32>(0.76, 0.74, 0.69);
+const SHINGLE_DARK: vec3<f32> = vec3<f32>(0.55, 0.53, 0.49);
+fn beach_shingle(sand: vec3<f32>, point: vec2<f32>, much: f32, footprint: f32) -> vec3<f32> {
+    // its edge ragged and gone in places, over a few metres
+    let ragged = (value_noise3(vec3<f32>(point / 2.3, 0.0), 89u) - 0.5) * 0.9 + (pasture_noise(point / 0.6, 2029u) - 0.5) * 0.4;
+    let thick = saturate(much * 1.3 + ragged * min(much * 4.0, 1.0));
+    let grain = (value_noise3(vec3<f32>(point / 0.14, 0.0), 91u) - 0.5) * 0.35 * detail_seen(0.14, footprint);
+    var ground = mix(sand, SHINGLE_PALE * (1.0 + grain), smoothstep(0.1, 0.8, thick) * 0.7);
+    let cell = floor(point / SHINGLE_STONE);
+    var cover = 0.0;
+    var stone = SHINGLE_PALE;
+    for (var x = -1; x <= 1; x++) {
+        for (var y = -1; y <= 1; y++) {
+            let here = cell + vec2<f32>(f32(x), f32(y));
+            let dice = hash4(vec2<i32>(here), 87u);
+            if (dice.x >= thick * 0.8) {
+                continue;
+            }
+            let middle = (here + 0.15 + 0.7 * dice.yz) * SHINGLE_STONE;
+            let radius = SHINGLE_STONE * (0.2 + 0.55 * dice.w * dice.w);
+            // a little longer one way than the other, each its own way
+            let way = vec2<f32>(cos(dice.y * 17.0), sin(dice.y * 17.0));
+            let offset = point - middle;
+            let away = length(vec2<f32>(dot(offset, way), 1.5 * dot(offset, vec2<f32>(-way.y, way.x))));
+            let inside = 1.0 - smoothstep(radius - footprint, radius + footprint, away);
+            if (inside > cover) {
+                cover = inside;
+                // lit from the north-west
+                let lit = dot(offset / radius, vec2<f32>(-0.7, 0.7)) * 0.18;
+                stone = mix(SHINGLE_DARK, SHINGLE_PALE * 1.08, dice.z) * (1.0 + lit);
+            }
+        }
+    }
+    let seen = detail_seen(SHINGLE_STONE, footprint);
+    ground = mix(ground, mix(SHINGLE_DARK, SHINGLE_PALE, 0.5), thick * 0.35 * (1.0 - seen));
+    return mix(ground, stone, cover * seen);
 }
 
 // The drawing's colour, or dry sand painted over it (`dune_sand`) where the mesh says sand, with the ripples the
@@ -3531,7 +3566,7 @@ fn dry_sand(drawn: vec3<f32>, fragment: GroundFragment, footprint: f32, by_water
         colour = colour * ripple_light(point, normalize(wind), DRY_RIPPLE_LENGTH, DRY_RIPPLE_HEIGHT, DRY_RIPPLE_STOSS, amount, 61u, footprint);
     }
     if (has(LOOK_STRAND) && fragment.shore.x > 0.0) {
-        colour = cobbled(colour, point, fragment.shore.x, footprint);
+        colour = beach_shingle(colour, point, fragment.shore.x, footprint);
     }
     return mix(drawn, colour, share);
 }
