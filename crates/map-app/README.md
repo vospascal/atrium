@@ -1184,6 +1184,27 @@ How it is made, in the order the data goes:
   the shore and wavelength, even in the square root of depth) from it. A test assembles the shader and
   validates it with naga without a GPU.
 
+### The sea, the surf, the wet sand and the salt marsh by the sketches (2026-12-24)
+
+Against "Zeeduin", "Kwelder", `de-slufter-wide.png` and the river mouth. Only drawn shapes and colours: where
+and when a wave breaks is as before.
+
+- **The sea's colour is the shader's** (`sea_colour`, `sea_amount`), over everything salt: not fresh water
+  (`fresh_shares`) and where the tide or the sea's share reaches. A marsh's creek far from both keeps the drawing's
+  colour (`still_shallow_colour`), or a reed marsh inland turned sea grey. Small waves are two-tone streaks
+  (`sea_chop`); the swell's broad tones are at about half.
+- **Foam is a ragged front and a torn net behind it** (`crest_foam`, `foam_net`), strong along some stretches of a
+  crest and nearly gone along others (`foam_break_size`, `foam_broken_share`), which is what makes two or three of
+  the many breaking rows read as the lines. The first net had a noise for every wall and cost 5 to 8 ms a frame at
+  2560x1720; its bends are two sines and its torn walls the cell's own random number.
+- **Wet sand is a colour of its own** (`wet_sand_colour`, a greyer tan), not the dry sand darkened.
+- **A salt marsh's floor** is clumps of grass with bare mud between, the sea lavender's drifts flecked
+  (`salt_floor`). The ground is told it in the place of a cliff's foot (`Ground::with_salt_marsh`), which only
+  ground of a rock has, so no vertex attribute or varying was added.
+- **Not yet:** the drawing's beach line (`#f3ead0`, `crates/tiles` `border.rs`) still shows as a cream rim along
+  high water, which the sketch does not have; the lines of surf run along the shore, not slantwise; a thin line of
+  the drawing's blue stays at the water's last edge.
+
 ### Constants and where each came from
 
 | constant | value | source |

@@ -175,7 +175,7 @@ const MOOR_GREEN: vec3<f32> = vec3<f32>(0.66, 0.68, 0.42);
 // A slufter's salt meadow (`SALT_MEADOW`, `plants::salt_meadow`): the grey green of salt grass and sea plantain, and
 // sea lavender's flowers over it, a pale to a deeper lilac, 20 to 40 cm high (Heukels' Flora; colours by eye from
 // Pascal's photograph of De Slufter in flower).
-const SALT_GREEN: vec3<f32> = vec3<f32>(0.52, 0.62, 0.36);
+const SALT_GREEN: vec3<f32> = vec3<f32>(0.61, 0.65, 0.42);
 const SEA_LAVENDER_PALE: vec3<f32> = vec3<f32>(0.70, 0.60, 0.82);
 const SEA_LAVENDER_DEEP: vec3<f32> = vec3<f32>(0.52, 0.40, 0.68);
 const SEA_LAVENDER_HEIGHT: f32 = 0.3;

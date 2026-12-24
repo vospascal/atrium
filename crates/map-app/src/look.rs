@@ -473,7 +473,7 @@ mod tests {
         assert_eq!(parsed.scalar("foam_strength"), 0.92);
         assert_eq!(
             parsed.to_json()["shallow_colour"],
-            json!([0.70, 0.80, 0.74])
+            json!([0.61, 0.64, 0.56])
         );
     }
 
@@ -546,7 +546,7 @@ mod tests {
             .unwrap_err()
             .contains("1 number, not 2"));
         assert!(WATER
-            .parse(&with("foam_colour = 0.97 0.98 0.96", "foam_colour = 0.97"))
+            .parse(&with("foam_colour = 0.93 0.94 0.90", "foam_colour = 0.97"))
             .unwrap_err()
             .contains("3 numbers, not 1"));
         assert!(WATER
@@ -555,7 +555,7 @@ mod tests {
             .contains("`key = value`"));
         assert!(WATER
             .parse(&with(
-                "foam_colour = 0.97 0.98 0.96",
+                "foam_colour = 0.93 0.94 0.90",
                 "foam_colour = 0.97 1.5 0.96"
             ))
             .unwrap_err()
@@ -574,8 +574,8 @@ mod tests {
             .parse(&widened)
             .unwrap_err()
             .contains("out of its range 0 to 1"));
-        let crossed = with("foam_gone_by = 0.24", "foam_gone_by = 0.1").replacen(
-            "foam_full_by = 0.07",
+        let crossed = with("foam_gone_by = 0.28", "foam_gone_by = 0.1").replacen(
+            "foam_full_by = 0.11",
             "foam_full_by = 0.3",
             1,
         );
@@ -637,7 +637,7 @@ mod tests {
         let words = look.words();
         assert_eq!(words.len(), WATER.schema().len());
         let at = look.position("shallow_colour").unwrap();
-        assert_eq!(words[at], [0.70, 0.80, 0.74, 0.0]);
+        assert_eq!(words[at], [0.61, 0.64, 0.56, 0.0]);
         let text = WATER.wgsl();
         for (index, key) in WATER.schema().iter().enumerate() {
             assert!(

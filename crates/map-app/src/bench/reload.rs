@@ -295,7 +295,7 @@ mod tests {
             // 1. a valid change: the deep water goes dark and the foam goes red
             rewrite(&file, |text| {
                 text.replace("deep_darken = 0.1", "deep_darken = 0.5")
-                    .replace("foam_colour = 0.97 0.98 0.96", "foam_colour = 1.0 0.1 0.1")
+                    .replace("foam_colour = 0.93 0.94 0.90", "foam_colour = 1.0 0.1 0.1")
             });
             let Some(Ok(changed)) = watch.poll() else {
                 panic!("a valid file is used");
