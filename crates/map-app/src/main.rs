@@ -41,6 +41,8 @@ mod landmarks;
 mod layers;
 mod layers_svg;
 mod look;
+mod look_pipelines;
+mod looks;
 mod map_file;
 mod model;
 mod offscreen;

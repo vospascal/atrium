@@ -15,6 +15,8 @@ use crate::gpu::Gpu;
 use crate::ground::Ground;
 use crate::image::Image;
 use crate::look::Look;
+use crate::look_pipelines::LookPipelines;
+use crate::looks::{self, Looks};
 use crate::pass_timer::PassTimer;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
@@ -25,7 +27,7 @@ use crate::terrain::{GroundMesh, WorldVertex};
 use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::trees_shader;
-use crate::tufts_gpu::TuftsGpu;
+use crate::tufts_gpu::{self, Growing, TuftsGpu};
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
@@ -119,11 +121,15 @@ struct GpuGround {
     /// The triangles of a chunk with a cell left out; every other chunk draws
     /// the shared `complete_indices`.
     own_indices: Option<(wgpu::Buffer, u32)>,
+    /// The looks it has, which its pipeline must have.
+    looks: Looks,
     bytes: u64,
 }
 
 /// What grows in a chunk on the GPU (`plants::PlantField`) and where the chunk is.
 struct GpuPlants {
+    /// The forms that grow in it, which its pipelines must have.
+    looks: Looks,
     bind_group: wgpu::BindGroup,
     _field: wgpu::Texture,
     _corner: wgpu::Buffer,
@@ -291,10 +297,10 @@ pub struct Renderer {
     over_picture_pipeline: wgpu::RenderPipeline,
     over_flat_pipeline: wgpu::RenderPipeline,
     /// The chunks' meshes with their pictures.
-    ground_pipeline: wgpu::RenderPipeline,
-    /// The same with the water of the chunk painted over the picture (`water.wgsl`).
-    ground_water_pipeline: wgpu::RenderPipeline,
-    ground_water_layout: wgpu::PipelineLayout,
+    ground_pipelines: LookPipelines<GroundPipelines>,
+    /// Whether a chunk is drawn with a version of the shaders that has its looks (`draw_by_looks`).
+    by_looks: bool,
+    ground_layouts: GroundLayouts,
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
@@ -315,7 +321,7 @@ pub struct Renderer {
     stands: HashMap<Piece, GpuStand>,
     /// The small plants (`plants.wgsl`): the pipelines of its own shader, replaced as a whole when
     /// the shader's text is, and each chunk's field.
-    plants_pipelines: PlantPipelines,
+    plants_pipelines: LookPipelines<PlantPipelines>,
     plants_pipeline_layout: wgpu::PipelineLayout,
     plants_layout: wgpu::BindGroupLayout,
     plants: HashMap<Piece, GpuPlants>,
@@ -416,6 +422,17 @@ struct Spec<'a> {
     alpha_to_coverage: bool,
     cull_mode: Option<wgpu::Face>,
     topology: wgpu::PrimitiveTopology,
+    /// Which of the shader's looks are in it (`looks.rs`).
+    looks: Looks,
+}
+
+/// The constant that leaves every look but `looks` out of a shader; none for all of them, as most shaders have no looks.
+pub fn looks_constant(looks: Looks) -> Vec<(&'static str, f64)> {
+    if looks == looks::ALL {
+        Vec::new()
+    } else {
+        vec![(looks::NAME, f64::from(looks))]
+    }
 }
 
 fn build_pipeline(
@@ -446,13 +463,18 @@ fn build_pipeline(
         ),
         Depth::Absent => (None, 1),
     };
+    let looks = looks_constant(spec.looks);
+    let compilation_options = || wgpu::PipelineCompilationOptions {
+        constants: &looks,
+        ..Default::default()
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(spec.label),
         layout: Some(spec.layout),
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some(spec.vertex_entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: compilation_options(),
             buffers: spec.buffers,
         },
         primitive: wgpu::PrimitiveState {
@@ -469,7 +491,7 @@ fn build_pipeline(
         fragment: Some(wgpu::FragmentState {
             module: shader,
             entry_point: Some(spec.fragment_entry),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            compilation_options: compilation_options(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: target_format,
                 blend: spec.blend,
@@ -573,36 +595,67 @@ fn upload_levels(gpu: &Gpu, levels: &[Image], label: &str) -> wgpu::Texture {
     texture
 }
 
-/// The ground with the living water's shader: replaced as a whole when the shader's text is.
-fn build_water_pipeline(
-    device: &wgpu::Device,
-    shader: &wgpu::ShaderModule,
-    layout: &wgpu::PipelineLayout,
-    target_format: wgpu::TextureFormat,
-) -> wgpu::RenderPipeline {
-    build_pipeline(
-        device,
-        shader,
-        target_format,
-        &Spec {
-            label: "ground with water",
-            layout,
-            vertex_entry: "vertex_ground",
-            buffers: &[Some(world_vertex_layout())],
-            fragment_entry: "ground_water_main",
-            blend: None,
-            write_mask: wgpu::ColorWrites::COLOR,
-            depth: Depth::Solid,
-            alpha_to_coverage: true,
-            cull_mode: None,
-            topology: wgpu::PrimitiveTopology::TriangleList,
-        },
-    )
+/// The ground's pipelines (`water.wgsl`): replaced as a whole when the shader's text is.
+struct GroundPipelines {
+    /// The chunks' meshes with their pictures.
+    dry: wgpu::RenderPipeline,
+    /// The same with the water of the chunk painted over the picture.
+    water: wgpu::RenderPipeline,
+}
+
+/// The layouts of the two.
+#[derive(Clone)]
+struct GroundLayouts {
+    dry: wgpu::PipelineLayout,
+    water: wgpu::PipelineLayout,
+}
+
+impl GroundPipelines {
+    /// Each with only some of the looks, built as chunks ask for them.
+    fn by_looks(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        layouts: &GroundLayouts,
+        target_format: wgpu::TextureFormat,
+    ) -> LookPipelines<GroundPipelines> {
+        let (device, shader, layouts) = (device.clone(), shader.clone(), layouts.clone());
+        LookPipelines::new(&looks::ground_mixes(), move |looks| {
+            let pipeline = |label, layout, fragment_entry| {
+                build_pipeline(
+                    &device,
+                    &shader,
+                    target_format,
+                    // the ground replaces what it covers, as much of each sample as the picture's alpha
+                    // says, and leaves the target's own alpha (1) alone
+                    &Spec {
+                        label,
+                        layout,
+                        vertex_entry: "vertex_ground",
+                        buffers: &[Some(world_vertex_layout())],
+                        fragment_entry,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::COLOR,
+                        depth: Depth::Solid,
+                        alpha_to_coverage: true,
+                        cull_mode: None,
+                        topology: wgpu::PrimitiveTopology::TriangleList,
+                        looks,
+                    },
+                )
+            };
+            GroundPipelines {
+                dry: pipeline("ground", &layouts.dry, "ground_main"),
+                water: pipeline("ground with water", &layouts.water, "ground_water_main"),
+            }
+        })
+    }
 }
 
 /// The small plants' pipelines, with their own shader: replaced as a whole when the shader's text
 /// is. A tuft has no vertices of its own, so neither has buffers.
 struct PlantPipelines {
+    /// What makes the tufts before they are drawn.
+    make: wgpu::ComputePipeline,
     /// A tuft in full: an instance a tuft, each the strip of `TUFT_VERTICES`.
     strips: wgpu::RenderPipeline,
     /// A far tuft, one triangle: one list of `TRIANGLE_VERTICES` a tuft, not an instance a tuft.
@@ -613,45 +666,53 @@ struct PlantPipelines {
 }
 
 impl PlantPipelines {
-    fn build(
+    /// Each with only some of the forms, built as chunks ask for them.
+    fn by_looks(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
         layout: &wgpu::PipelineLayout,
+        make_layout: &wgpu::PipelineLayout,
         target_format: wgpu::TextureFormat,
-    ) -> PlantPipelines {
-        let pipeline = |label, vertex_entry, topology| {
-            build_pipeline(
-                device,
-                shader,
-                target_format,
-                &Spec {
-                    label,
-                    layout,
-                    vertex_entry,
-                    buffers: &[],
-                    fragment_entry: "tuft_main",
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::COLOR,
-                    depth: Depth::Solid,
-                    alpha_to_coverage: false,
-                    cull_mode: None,
-                    topology,
-                },
-            )
-        };
-        PlantPipelines {
-            // a tuft is one strip: each of its points is worked out once
-            strips: pipeline(
-                "plants",
-                "vertex_tuft",
-                wgpu::PrimitiveTopology::TriangleStrip,
-            ),
-            triangles: pipeline(
-                "plants as triangles",
-                "vertex_far_tuft",
-                wgpu::PrimitiveTopology::TriangleList,
-            ),
-        }
+    ) -> LookPipelines<PlantPipelines> {
+        let (device, shader) = (device.clone(), shader.clone());
+        let (layout, make_layout) = (layout.clone(), make_layout.clone());
+        LookPipelines::new(&looks::tuft_mixes(), move |looks| {
+            let pipeline = |label, vertex_entry, topology| {
+                build_pipeline(
+                    &device,
+                    &shader,
+                    target_format,
+                    &Spec {
+                        label,
+                        layout: &layout,
+                        vertex_entry,
+                        buffers: &[],
+                        fragment_entry: "tuft_main",
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::COLOR,
+                        depth: Depth::Solid,
+                        alpha_to_coverage: false,
+                        cull_mode: None,
+                        topology,
+                        looks,
+                    },
+                )
+            };
+            PlantPipelines {
+                make: tufts_gpu::make_pipeline(&device, &shader, &make_layout, looks),
+                // a tuft is one strip: each of its points is worked out once
+                strips: pipeline(
+                    "plants",
+                    "vertex_tuft",
+                    wgpu::PrimitiveTopology::TriangleStrip,
+                ),
+                triangles: pipeline(
+                    "plants as triangles",
+                    "vertex_far_tuft",
+                    wgpu::PrimitiveTopology::TriangleList,
+                ),
+            }
+        })
     }
 }
 
@@ -723,6 +784,7 @@ impl TreePipelines {
                     alpha_to_coverage: false,
                     cull_mode: Some(cull),
                     topology: wgpu::PrimitiveTopology::TriangleList,
+                    looks: looks::ALL,
                 },
             )
         };
@@ -743,6 +805,7 @@ impl TreePipelines {
                     alpha_to_coverage: true,
                     cull_mode: None,
                     topology: wgpu::PrimitiveTopology::TriangleList,
+                    looks: looks::ALL,
                 },
             ),
             trunk: pipeline(
@@ -769,6 +832,7 @@ impl TreePipelines {
                     alpha_to_coverage: true,
                     cull_mode: None,
                     topology: wgpu::PrimitiveTopology::TriangleList,
+                    looks: looks::ALL,
                 },
             ),
         }
@@ -980,7 +1044,7 @@ impl Renderer {
                 shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
             ),
         });
-        let tufts = TuftsGpu::new(device, &plants_shader, &view_layout, &plants_layout);
+        let tufts = TuftsGpu::new(device, &view_layout, &plants_layout);
         let plants_pipeline_layout = layout(
             "plants",
             &[
@@ -989,10 +1053,11 @@ impl Renderer {
                 Some(&tufts.draw_layout),
             ],
         );
-        let plants_pipelines = PlantPipelines::build(
+        let plants_pipelines = PlantPipelines::by_looks(
             device,
             &plants_shader,
             &plants_pipeline_layout,
+            &tufts.make_pipeline_layout,
             target_format,
         );
 
@@ -1030,6 +1095,7 @@ impl Renderer {
                     alpha_to_coverage,
                     cull_mode,
                     topology: wgpu::PrimitiveTopology::TriangleList,
+                    looks: looks::ALL,
                 },
             )
         };
@@ -1102,22 +1168,12 @@ impl Renderer {
             false,
             None,
         );
-        // the ground replaces what it covers, as much of each sample as the picture's alpha
-        // says, and leaves the target's own alpha (1) alone
-        let ground_pipeline = pipeline(
-            "ground",
-            &ground_layout,
-            "vertex_ground",
-            &[Some(world_vertices.clone())],
-            "ground_main",
-            None,
-            wgpu::ColorWrites::COLOR,
-            Depth::Solid,
-            true,
-            None,
-        );
-        let ground_water_pipeline =
-            build_water_pipeline(device, &shader, &ground_water_layout, target_format);
+        let ground_layouts = GroundLayouts {
+            dry: ground_layout.clone(),
+            water: ground_water_layout,
+        };
+        let ground_pipelines =
+            GroundPipelines::by_looks(device, &shader, &ground_layouts, target_format);
         let solid_pipeline = pipeline(
             "world solid",
             &world_flat_layout,
@@ -1313,9 +1369,9 @@ impl Renderer {
             screen_tint_pipeline,
             over_picture_pipeline,
             over_flat_pipeline,
-            ground_pipeline,
-            ground_water_pipeline,
-            ground_water_layout,
+            ground_pipelines,
+            by_looks: false,
+            ground_layouts,
             solid_pipeline,
             overlay_pipeline,
             through_pipeline,
@@ -1378,26 +1434,24 @@ impl Renderer {
         });
         // built first and kept only if the device says nothing against them
         enum Rebuilt {
-            Water(wgpu::RenderPipeline),
-            Plants(PlantPipelines, wgpu::ComputePipeline),
+            Water(LookPipelines<GroundPipelines>),
+            Plants(LookPipelines<PlantPipelines>),
             Trees(TreePipelines),
         }
         let rebuilt = match id {
-            shaders::ShaderId::Water => Rebuilt::Water(build_water_pipeline(
+            shaders::ShaderId::Water => Rebuilt::Water(GroundPipelines::by_looks(
                 device,
                 &module,
-                &self.ground_water_layout,
+                &self.ground_layouts,
                 self.target_format,
             )),
-            shaders::ShaderId::Plants => Rebuilt::Plants(
-                PlantPipelines::build(
-                    device,
-                    &module,
-                    &self.plants_pipeline_layout,
-                    self.target_format,
-                ),
-                self.tufts.rebuilt(device, &module),
-            ),
+            shaders::ShaderId::Plants => Rebuilt::Plants(PlantPipelines::by_looks(
+                device,
+                &module,
+                &self.plants_pipeline_layout,
+                &self.tufts.make_pipeline_layout,
+                self.target_format,
+            )),
             shaders::ShaderId::Trees => Rebuilt::Trees(TreePipelines::build(
                 device,
                 &module,
@@ -1409,11 +1463,8 @@ impl Renderer {
             return Err(why.to_string());
         }
         match rebuilt {
-            Rebuilt::Water(water) => self.ground_water_pipeline = water,
-            Rebuilt::Plants(pipelines, make) => {
-                self.plants_pipelines = pipelines;
-                self.tufts.replace(make);
-            }
+            Rebuilt::Water(pipelines) => self.ground_pipelines.replace(pipelines),
+            Rebuilt::Plants(pipelines) => self.plants_pipelines.replace(pipelines),
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
         }
         Ok(())
@@ -1426,6 +1477,43 @@ impl Renderer {
 
     pub fn device(&self) -> &wgpu::Device {
         &self.gpu.device
+    }
+
+    /// Draws each chunk with a version of the shaders that has little more than its looks (`looks.rs`), or with the whole
+    /// shaders; what it was. It is for a window and for a measurement. A picture is drawn with the whole ones: they
+    /// are there at once, and the versions differ from them by the GPU's rounding in a pixel here and there.
+    pub fn draw_by_looks(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.by_looks, on)
+    }
+
+    /// Takes in the versions that were built, and asks for those the chunks in `draws` need: what is never looked at
+    /// has none built.
+    fn take_versions(&mut self, draws: &[Draw]) {
+        self.ground_pipelines.take_built();
+        self.plants_pipelines.take_built();
+        for draw in draws {
+            match draw {
+                Draw::Mesh { surface, .. } => {
+                    let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
+                    if let Some(ground) = self.grounds.get(key) {
+                        self.ground_pipelines.ask(ground.looks);
+                    }
+                }
+                Draw::Plants { surface, .. } => {
+                    let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
+                    if let Some(plants) = self.plants.get(key) {
+                        self.plants_pipelines.ask(plants.looks);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Waits until the versions that were asked for are built: a measurement draws a frame, which asks, and waits.
+    pub fn finish_versions(&mut self) {
+        self.ground_pipelines.finish();
+        self.plants_pipelines.finish();
     }
 
     /// Times each pass of the frames drawn from now on, or stops; whether they are timed (the device
@@ -1488,6 +1576,7 @@ impl Renderer {
     /// Replaces a chunk's ground, the mesh of its heights.
     pub fn set_ground(&mut self, key: Piece, heights: &Ground) {
         let mesh = GroundMesh::of(key, heights, self.flat_ground);
+        let looks = looks::of_ground(&mesh.vertices);
         let vertices: Vec<WorldGpuVertex> = mesh
             .vertices
             .iter()
@@ -1574,6 +1663,7 @@ impl Renderer {
             GpuGround {
                 vertices: buffer("chunk ground", vertex_bytes, wgpu::BufferUsages::VERTEX),
                 own_indices,
+                looks,
                 bytes,
             },
         );
@@ -1664,6 +1754,7 @@ impl Renderer {
         self.plants.insert(
             key,
             GpuPlants {
+                looks: field.forms(),
                 bind_group,
                 _field: texture,
                 _corner: corner,
@@ -2094,6 +2185,12 @@ impl Renderer {
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
         self.keep_modelled(draws);
+        if self.by_looks {
+            self.take_versions(draws);
+        }
+        // the looks to draw what has `looks` with
+        let by_looks = self.by_looks;
+        let wanted = |looks: Looks| if by_looks { looks } else { looks::ALL };
         // the world is drawn at its own size (`Draw::WorldScale`), and stretched over the window after
         let world_scale = draws.iter().find_map(|draw| match draw {
             Draw::WorldScale(scale) => Some(*scale),
@@ -2336,24 +2433,28 @@ impl Renderer {
                 label: Some("frame"),
             });
         // the frame's tufts are made first, for all the chunks at once
-        let growing: Vec<(usize, &wgpu::BindGroup, &[plants::Block])> = runs
+        let growing: Vec<(usize, Growing)> = runs
             .iter()
             .filter_map(|run| match run {
                 Run::Plants { surface, draw } => match (surface, &draws[*draw]) {
                     (Surface::Chunk(key) | Surface::Detail(key), Draw::Plants { blocks, .. }) => {
                         let plants = self.plants.get(key)?;
-                        Some((*draw, &plants.bind_group, blocks.as_slice()))
+                        Some((
+                            *draw,
+                            Growing {
+                                pipeline: &self.plants_pipelines.best(wanted(plants.looks)).make,
+                                field: &plants.bind_group,
+                                blocks,
+                            },
+                        ))
                     }
                     _ => None,
                 },
                 _ => None,
             })
             .collect();
-        let fields: Vec<_> = growing
-            .iter()
-            .map(|(_, group, blocks)| (*group, *blocks))
-            .collect();
-        let timestamps = if fields.is_empty() {
+        let (draws_of, growing): (Vec<usize>, Vec<Growing>) = growing.into_iter().unzip();
+        let timestamps = if growing.is_empty() {
             None
         } else {
             self.timer
@@ -2365,9 +2466,9 @@ impl Renderer {
             &mut encoder,
             timestamps,
             &self.view_group,
-            &fields,
+            &growing,
         );
-        let made: HashMap<usize, _> = growing.iter().map(|(draw, ..)| *draw).zip(made).collect();
+        let made: HashMap<usize, _> = draws_of.into_iter().zip(made).collect();
         // what is drawn into the frame itself: up to where the rest is drawn when the frame is finished
         let frame_end = runs
             .iter()
@@ -2471,6 +2572,7 @@ impl Renderer {
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
                         if let (Some(image), Some(ground)) = (image, self.grounds.get(&key)) {
+                            let pipelines = self.ground_pipelines.best(wanted(ground.looks));
                             // the water of a chunk that has some is painted over its picture
                             match living.then(|| self.waters.get(&key)).flatten() {
                                 Some(water) => {
@@ -2479,10 +2581,10 @@ impl Renderer {
                                         Surface::Chunk(_) => None,
                                     }
                                     .unwrap_or(&water.base);
-                                    pass.set_pipeline(&self.ground_water_pipeline);
+                                    pass.set_pipeline(&pipelines.water);
                                     pass.set_bind_group(2, &cover.bind_group, &[]);
                                 }
-                                None => pass.set_pipeline(&self.ground_pipeline),
+                                None => pass.set_pipeline(&pipelines.dry),
                             }
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
@@ -2579,9 +2681,14 @@ impl Renderer {
                             Surface::Chunk(key) => self.chunks.get(key),
                             Surface::Detail(key) => self.details.get(key),
                         };
-                        if let (Some(image), Some(tufts), Some(blocks)) =
-                            (image, self.tufts.draw_group(), made.get(draw))
-                        {
+                        let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
+                        if let (Some(image), Some(plants), Some(tufts), Some(blocks)) = (
+                            image,
+                            self.plants.get(key),
+                            self.tufts.draw_group(),
+                            made.get(draw),
+                        ) {
+                            let pipelines = self.plants_pipelines.best(wanted(plants.looks));
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_bind_group(2, tufts, &[]);
@@ -2596,9 +2703,9 @@ impl Renderer {
                                     let last = first + block.count;
                                     if !chosen {
                                         pass.set_pipeline(if as_triangles {
-                                            &self.plants_pipelines.triangles
+                                            &pipelines.triangles
                                         } else {
-                                            &self.plants_pipelines.strips
+                                            &pipelines.strips
                                         });
                                         chosen = true;
                                     }

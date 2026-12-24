@@ -29,7 +29,7 @@ pub(crate) fn float(value: f64) -> String {
 
 /// The constants the water's shader reads, as WGSL: the ones that are the same for every wind.
 pub fn constants() -> String {
-    let mut text = String::new();
+    let mut text = crate::looks::constants();
     let mut constant = |name: &str, value: f64| {
         let _ = writeln!(text, "const {name}: f32 = {};", float(value));
     };

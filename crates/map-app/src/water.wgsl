@@ -495,7 +495,7 @@ fn heath_ground(under: vec3<f32>, drawn: vec3<f32>, fragment: GroundFragment, fo
 fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32, ground_normal: vec3<f32>) -> vec3<f32> {
     // a crop's ground (`Ground::with_crop`): its own colour, gold where the wheat stands and paler where it is
     // cut, in place of the drawing's fill and its lines between tiles, with its drill rows and streaks
-    let crop = fragment.bed_direction >= f32(CROP_SAMPLE);
+    let crop = has(LOOK_CROP) && fragment.bed_direction >= f32(CROP_SAMPLE);
     var drawn = colour;
     if (crop) {
         let harvested = fragment.bed_direction >= f32(CROP_SAMPLE + CROP_HARVESTED);
@@ -508,7 +508,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     var pasture = vec3<f32>(1.0);
     let in_pasture = max(fragment.shore.z, 0.0);
     let in_damp = max(-fragment.shore.z, 0.0);
-    if (in_pasture > 0.0) {
+    if (has(LOOK_PASTURE) && in_pasture > 0.0) {
         pasture = mix(pasture, pasture_tint(fragment.world, pasture_place(fragment.world), BANK_GROUND, footprint), in_pasture);
     }
     // the drawing's lines between two pastures go where its grass is seen: the sketches have a line round the land only
@@ -517,13 +517,13 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
     // a salt marsh's floor (`Ground::with_salt_marsh`): its grass in clumps, bare mud between, the drifts of sea
     // lavender the drawing has as a soft lilac in the clumps
-    if (fragment.rock == 0.0 && fragment.cliff.z > 0.0) {
+    if (has(LOOK_SALT_MARSH) && fragment.rock == 0.0 && fragment.cliff.z > 0.0) {
         mossy = mix(mossy, salt_floor(colour, fragment.world, footprint), fragment.cliff.z);
     }
     // chalk downland: the drawing's khaki, its tile lines and contours, give way to the sward's patches. A path's cream
     // and a height's white box are far bluer than grass and stay.
     // (not on the face far steeper than a tongue of turf holds: the edge of the bare is soft over a slope or so)
-    if ((i32(fragment.rock) & 3) == CHALK_ROCK && length(fragment.cliff.xy) < ROCKS[CHALK_ROCK - 1].brow.x + CHALK_HANG + 2.0) {
+    if (has(LOOK_CHALK) && (i32(fragment.rock) & 3) == CHALK_ROCK && length(fragment.cliff.xy) < ROCKS[CHALK_ROCK - 1].brow.x + CHALK_HANG + 2.0) {
         // (and over the brow's tongues, where the drawing has its bare cream already)
         // on the brow's slope nothing of the drawing is left, however far
         let steep = smoothstep(0.7, 0.85, length(fragment.cliff.xy));
@@ -534,47 +534,49 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     // a cut hay meadow, painted whole: over the drawing's fill, its wavy strokes, its contours and their heights. In the
     // metre along its edge the drawing's darker line stays, which is the field's side
-    if (fragment.field.x > 0.0) {
+    if (has(LOOK_HAY) && fragment.field.x > 0.0) {
         let meadow = smoothstep(0.3, 0.7, fragment.field.x)
             * max(smoothstep(0.6, 0.7, colour.g), smoothstep(0.9, 1.0, fragment.field.x));
         mossy = mix(mossy, hay_ground(fragment.world, footprint), meadow);
     }
     // an alder carr's floor, over whatever the drawing has there but a path or sand, which are redder than green
-    if (fragment.field.y > 0.0) {
+    if (has(LOOK_CARR) && fragment.field.y > 0.0) {
         let ragged = (pasture_noise(fragment.world / CARR_EDGE_ACROSS, 2120u) - 0.5) * CARR_EDGE_FRAY;
         let carr = smoothstep(0.06, 0.4, fragment.field.y + ragged) * smoothstep(0.0, 0.08, fragment.field.y)
             * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
         mossy = mix(mossy, carr_ground(fragment.world, footprint, fragment.field.y), carr);
     }
     // an orchard's floor, painted whole over the drawing's fill and its lines
-    if (fragment.field.w > 0.0) {
+    if (has(LOOK_ORCHARD) && fragment.field.w > 0.0) {
         let orchard = min(fragment.field.w / ORCHARD_LEAST, 1.0);
         let closeness = clamp((fragment.field.w / orchard - ORCHARD_LEAST) / (1.0 - ORCHARD_LEAST), 0.0, 1.0);
         mossy = mix(mossy, orchard_ground(fragment.world, orchard_away(closeness), footprint), orchard);
     }
     // damp grassland, painted whole where its grass is seen, so the drawing's flecks and the lines between its tiles
     // go, and in its patches; not over a path, which is redder than green
-    if (in_damp > 0.0) {
+    if (has(LOOK_DAMP) && in_damp > 0.0) {
         let green = 1.0 - smoothstep(-0.03, 0.01, colour.r - colour.g);
         let whole = in_damp * green * detail_seen(DAMP_BLADES_SEEN, footprint);
         mossy = mix(mossy, DAMP_GROUND, whole) * mix(vec3<f32>(1.0), damp_tint(fragment.world, footprint), in_damp * green);
     }
     // a dike's ground is a pasture's, over the drawing's stripes and contour lines
-    if (i32(fragment.rock) == DIKE_MARK) {
+    if (has(LOOK_DIKE) && i32(fragment.rock) == DIKE_MARK) {
         mossy = dike_ground(mossy, pasture, fragment, footprint);
     }
-    if (i32(fragment.rock) == MEADOW_MARK) {
+    if (has(LOOK_MEADOW) && i32(fragment.rock) == MEADOW_MARK) {
         mossy = meadow_ground(mossy, colour, fragment, footprint);
     }
     // a heath's ground, over the drawing's flat fill, its tile lines and its contours
-    if (i32(fragment.rock) == HEATH_MARK) {
+    if (has(LOOK_HEATH) && i32(fragment.rock) == HEATH_MARK) {
         mossy = heath_ground(mossy, colour, fragment, footprint, ground_normal);
     }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g) * (1.0 - fragment.bare_sand.y)
         * select(1.0, 0.0, (i32(fragment.rock) & 3) == SLATE_ROCK);
-    mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
-    if (fragment.moss > 0.0) {
+    if (has(LOOK_PATH) && trodden > 0.0) {
+        mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
+    }
+    if (has(LOOK_BOG) && fragment.moss > 0.0) {
         // on the moss, its folds lit from their own smooth slope in place of the mesh's facets
         let folds = moss_folds(fragment.world);
         let smooth_normal = normalize(vec3<f32>(-folds, 1.0));
@@ -588,17 +590,17 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         mossy = mix(under, moss_colour(fragment.world, footprint, smooth_normal, bog_palette()), fragment.moss);
     }
     // a wood's floor: the same texture in the floor's colours, lit the same smooth way; its ground is not raised
-    if (fragment.floor > 0.0) {
+    if (has(LOOK_FLOOR) && fragment.floor > 0.0) {
         let smooth_normal = normalize(vec3<f32>(-moss_folds(fragment.world), 1.0));
         mossy = mix(mossy, moss_colour(fragment.world, footprint, smooth_normal, floor_palette()), fragment.floor);
     }
     // a reed marsh, painted whole in place of the drawing; at its edge to other land it goes over into the grass
-    if (fragment.field.z > 0.0) {
+    if (has(LOOK_REED_MARSH) && fragment.field.z > 0.0) {
         let marsh = smoothstep(0.02, 0.3, fragment.field.z);
         mossy = mix(mossy, marsh_ground(fragment, footprint), marsh);
     }
     // a strand of shale, shingle and weed under the wood's edge along a sheltered creek of the sea, over its floor
-    if (fragment.shore.x > 0.0) {
+    if (has(LOOK_STRAND) && fragment.shore.x > 0.0) {
         mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x);
     }
     // (on dry sand `dry_sand` has painted the grass, ragged)
@@ -610,7 +612,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         * select(0.0, 1.0, steepness < 3.0);
     let tracked = mix(grown, SOIL, in_the_track);
     // ground with no bulb field at or round it: nothing below would change it, and its noises are not free
-    if (fragment.bulbs <= 0.0) {
+    if (!has(LOOK_BULBS) || fragment.bulbs <= 0.0) {
         return mix(tracked, FOOTING, fragment.footing);
     }
     // a bulb field (Pascal 2026-12-18, his sketch: the beds, a strip of bare soil, the grass of the bank, the
@@ -2831,7 +2833,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     // the rock's number and the height of its face (`rock::rock_byte`)
     let rock = i32(fragment.rock) & 3;
     let face_height = f32(i32(fragment.rock) >> 2u) * ROCK_FACE_UNIT;
-    if (rock <= 0 || rock > ROCK_COUNT) {
+    if (!has(LOOK_CHALK | LOOK_SLATE) || rock <= 0 || rock > ROCK_COUNT) {
         return colour;
     }
     let beds = ROCKS[rock - 1];
@@ -2841,13 +2843,13 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     let slope = length(gradient);
     var bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
     // (under the bare slope there is no rock to hang over, and most of a down is)
-    if (rock == CHALK_ROCK && slope > beds.brow.x - 0.2) {
+    if (has(LOOK_CHALK) && rock == CHALK_ROCK && slope > beds.brow.x - 0.2) {
         bare = rock_bare(slope, beds.brow.x + chalk_overhang(fragment.world, face_height, footprint), fragment.world, slope_pixel, footprint);
     }
     var ground = colour;
     // slate's turf and the crags through it (`cliff_tint`, `slate_crag`), only on its own fill: a path keeps its earth
     var crag = 0.0;
-    if (rock == SLATE_ROCK) {
+    if (has(LOOK_SLATE) && rock == SLATE_ROCK) {
         ground = slate_unmarked(colour, fragment);
         // by its hue, which the drawing's shades of raised ground keep: a path's earth is not it
         let hue = vec2<f32>(ground.r, ground.b) / max(ground.g, 0.01);
@@ -2915,7 +2917,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     let soiled = clamp((rock_soil_until(beds, face_height) - slope) / soil_slope_pixel + 0.5, 0.0, 1.0) * brow_high;
     face = mix(face, palette.soil * soil_grain(fragment.world, footprint), soiled * (1.0 - crag * (1.0 - turf_bare)));
     var lit = rock_lit(face, gradient, joints.x);
-    if (rock == SLATE_ROCK) {
+    if (has(LOOK_SLATE) && rock == SLATE_ROCK) {
         // the slabs, and on a crag the shade along its south-east edge, so it stands out of the turf
         // a crag on the turf is broken smaller than the wall
         let broken = select(1.0, CRAG_BROKEN, crag > turf_bare);
@@ -3238,6 +3240,9 @@ fn dune_sand(point: vec2<f32>, gradient: vec2<f32>, grown: f32, trodden: f32, fo
 // facing it; with the living water off the wind is not given and there are none. Left as drawn: water, and near the
 // sea (`by_water`) the pale rim along its shore.
 fn dry_sand(drawn: vec3<f32>, fragment: GroundFragment, footprint: f32, by_water: bool) -> vec3<f32> {
+    if (!has(LOOK_SAND)) {
+        return drawn;
+    }
     let point = fragment.world;
     // the edge to other ground is soft and frayed
     var share = fragment.bare_sand.y;
@@ -3323,7 +3328,7 @@ fn puddled(ground: vec3<f32>, world: vec2<f32>, cover: f32, footprint: f32) -> v
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // a path's edge through grass is ragged: its picture is looked up a little off its place
     var picture_uv = fragment.uv;
-    if (fragment.shore.w > 0.0) {
+    if (has(LOOK_PATH) && fragment.shore.w > 0.0) {
         let off = vec2<f32>(pasture_noise(fragment.world / PATH_FRAY_ACROSS, 1751u), pasture_noise(fragment.world / PATH_FRAY_ACROSS, 1752u)) - 0.5;
         picture_uv += off * 2.0 * PATH_FRAY * fragment.shore.w * INNER_SPAN / f32(DATA_CELLS);
     }
@@ -3350,11 +3355,11 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
     // (the sea's pale rim is only looked for where the drawing is that pale and there is water near)
-    let pale = fragment.bare_sand.y > 0.0 && colour.r > 0.915 && water_beside(data_uv(fragment.uv)) > 0.05;
+    let pale = has(LOOK_SAND) && fragment.bare_sand.y > 0.0 && colour.r > 0.915 && water_beside(data_uv(fragment.uv)) > 0.05;
     // a bridge's deck is the drawing's and stays, told by its colour (`BRIDGE_FILL`): redder than any sand or path, and
     // lighter than a thick contour, whose line is as red; over water and as far past it as a deck lies on the bank
     var deck = 0.0;
-    if (fragment.bare_sand.y > 0.0) {
+    if (has(LOOK_SAND) && fragment.bare_sand.y > 0.0) {
         deck = smoothstep(1.13, 1.17, colour.r / max(colour.g, 0.01)) * smoothstep(0.55, 0.59, colour.r);
         if (deck > 0.0) {
             // (the drawing's water, and not the field's, which reaches metres over the bank)

@@ -153,6 +153,32 @@ pub fn parts(
     draws: &[Draw],
     frames: usize,
 ) -> Result<Vec<Line>, String> {
+    as_in_a_window(renderer, size, draws, |renderer| {
+        timed_parts(renderer, size, draws, frames)
+    })
+}
+
+/// Measures with each chunk drawn by its own looks, as a window draws it once its versions of the shaders are built.
+fn as_in_a_window<Measured>(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    measure: impl FnOnce(&mut Renderer) -> Result<Measured, String>,
+) -> Result<Measured, String> {
+    let before = renderer.draw_by_looks(true);
+    renderer.draw(&target(renderer, size), size.0, size.1, draws);
+    renderer.finish_versions();
+    let measured = measure(renderer);
+    renderer.draw_by_looks(before);
+    measured
+}
+
+fn timed_parts(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Vec<Line>, String> {
     let mut lines = vec![Line {
         left_out: None,
         frame: frame_time(renderer, size, draws, frames)?,
@@ -177,6 +203,17 @@ pub fn parts(
 /// The GPU's own time for each pass of a frame of `draws` (`pass_timer.rs`), the median of `frames`
 /// frames; none if the device cannot time them.
 pub fn pass_times(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Vec<(&'static str, Duration)>, String> {
+    as_in_a_window(renderer, size, draws, |renderer| {
+        timed_passes(renderer, size, draws, frames)
+    })
+}
+
+fn timed_passes(
     renderer: &mut Renderer,
     size: (u32, u32),
     draws: &[Draw],

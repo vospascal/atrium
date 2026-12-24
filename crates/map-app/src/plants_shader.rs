@@ -10,7 +10,7 @@ use crate::plants;
 
 /// The constants the plants' shader reads, as WGSL.
 pub fn constants() -> String {
-    let mut text = String::new();
+    let mut text = crate::looks::constants();
     let [east, south] = plants::SPOT_MULTIPLIERS;
     let pasture = plants::growth(TileKind::Pasture).expect("a pasture grows grass");
     let downland = plants::growth(TileKind::Chalk).expect("chalk grows grass");

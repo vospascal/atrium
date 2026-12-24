@@ -771,6 +771,11 @@ fn make_tufts(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation
     }
 }
 
+// Whether a tuft's `form` is `wanted`, which it is not in a chunk that grows none (`has`).
+fn is_a(form: u32, wanted: u32) -> bool {
+    return has(1u << wanted) && form == wanted;
+}
+
 // tuft `tuft` of the chunk, `far` if it is to be one triangle
 fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // not seen until it is known to be
@@ -838,29 +843,29 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // indexed once, not copied into a `var` and indexed again and again: with eleven rows that copy came out wrong on
     // Metal for the far tufts only (a heath's far shoots got a meadow's flowers, 2026-12-16), while ten were right
     let form = ROW_FORMS[row];
-    let reed = form == REED;
+    let reed = is_a(form, REED);
     // a carr's sedge uses only the first of its places (`plants::SEDGE_SLOTS`), which are spread evenly too
-    if (form == SEDGE && f32(number) >= SEDGE_SLOTS * kept * f32(TUFTS_IN_A_BLOCK)) {
+    if (is_a(form, SEDGE) && f32(number) >= SEDGE_SLOTS * kept * f32(TUFTS_IN_A_BLOCK)) {
         return made;
     }
     var tussock = vec4<f32>(0.0);
-    if (form == RUSHY) {
+    if (is_a(form, RUSHY)) {
         tussock = tussock_at(foot.xy);
     }
     let rush = tussock.w > 0.0;
-    let heath = form == HEATHER;
-    let dune = form == MARRAM;
-    let wheat = form == WHEAT;
-    let bog = form == BOG;
-    let tulip = form == TULIP;
-    let salt_meadow = form == SALT_MEADOW;
+    let heath = is_a(form, HEATHER);
+    let dune = is_a(form, MARRAM);
+    let wheat = is_a(form, WHEAT);
+    let bog = is_a(form, BOG);
+    let tulip = is_a(form, TULIP);
+    let salt_meadow = is_a(form, SALT_MEADOW);
     // chalk downland is drawn by the pasture's way, with its own patches, colours and heights
-    let downland = form == DOWNLAND;
-    let dike = form == DIKE;
-    let pasture = form == PASTURE || downland || dike;
-    let cliff = form == CLIFF_TURF;
-    let hay = form == HAY;
-    let sedge = form == SEDGE;
+    let downland = is_a(form, DOWNLAND);
+    let dike = is_a(form, DIKE);
+    let pasture = is_a(form, PASTURE) || downland || dike;
+    let cliff = is_a(form, CLIFF_TURF);
+    let hay = is_a(form, HAY);
+    let sedge = is_a(form, SEDGE);
     // a dike's smoothed slope, east and north, and how much of a slope that is
     var dike_gradient = vec2<f32>(0.0);
     var steep = 0.0;
@@ -873,7 +878,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         dike_gradient = vec2<f32>(east, -south) / vec2<f32>(max(high - low, vec2<i32>(1)));
         steep = dike_steep(foot.xy, dike_gradient);
     }
-    let wild = form == WILDFLOWER;
+    let wild = is_a(form, WILDFLOWER);
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     let long = bed_lie(rows_way, ROW_DIRECTIONS);
     if (wheat) {
@@ -953,7 +958,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // an orchard's grass is a pasture's, but for its tones, its flowers and the ground worn under its trees
     let orchard = pasture && row == i32(ORCHARD_ROW);
     var under = 0.0;
-    let damp = form == RUSHY && !rush;
+    let damp = is_a(form, RUSHY) && !rush;
     if (damp) {
         bush = bush_at(foot.xy, 1.0, DAMP_SPACING, DAMP_TUFTS, DAMP_WIDEST * DAMP_GATHER, 1801u + 2u);
         if (bush.size > 0.0) {
@@ -1358,7 +1363,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // its tip's colour (`EVEN_BLADE`)
         head = vec4<f32>(mix(colour, REED_STRAW, mix(REED_STRAW_LEAST, 1.0, unit(plant_hash(fourth + 13u)))), EVEN_BLADE);
     }
-    if (form == GRASS || form == RUSHY) {
+    if (is_a(form, GRASS) || is_a(form, RUSHY)) {
         tint = grass_tone(colour);
         colour = colour * tint;
     }
@@ -1556,7 +1561,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     var leaf_up = 0.0;
     // what a tuft too small to see goes to is the drawing's colour: a crop's verge is grass, as its ground is
     // (a heath's and a sand's drifts share the number that says it is a margin: a margin's row is a grass)
-    if (margin && form == GRASS) {
+    if (margin && is_a(form, GRASS)) {
         tint = VERGE_TINT;
     }
     if (wheat) {
@@ -1648,7 +1653,7 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
     fragment.head = unpacked_colour(tuft.head);
     fragment.sunlit = 1.0;
     fragment.ground = vec3<f32>(1.0);
-    if ((flags & MOSS_SHOOT) != 0u) {
+    if (has(1u << BOG) && (flags & MOSS_SHOOT) != 0u) {
         // Two short shoots in the tuft strip, with repeated vertices between their triangles.
         let is_second = point >= 4u;
         let tip = point == 2u || point == 3u || point >= 7u;
@@ -1661,15 +1666,15 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
         return fragment;
     }
     let far = (flags & FAR) != 0u;
-    let reed = (flags & IS_REED) != 0u;
-    let rush = (flags & IS_RUSH) != 0u;
-    let heather = (flags & IS_HEATHER) != 0u;
-    let marram = (flags & IS_MARRAM) != 0u;
-    let spike = (flags & IS_SPIKE) != 0u;
-    let wheat = (flags & IS_WHEAT) != 0u;
-    let stubble = (flags & IS_STUBBLE) != 0u;
+    let reed = has(1u << REED) && (flags & IS_REED) != 0u;
+    let rush = has(1u << RUSHY) && (flags & IS_RUSH) != 0u;
+    let heather = has(1u << HEATHER) && (flags & IS_HEATHER) != 0u;
+    let marram = has((1u << MARRAM) | (1u << BOG)) && (flags & IS_MARRAM) != 0u;
+    let spike = has(1u << MARRAM) && (flags & IS_SPIKE) != 0u;
+    let wheat = has(1u << WHEAT) && (flags & IS_WHEAT) != 0u;
+    let stubble = has(1u << WHEAT) && (flags & IS_STUBBLE) != 0u;
     let flower = (flags & IS_FLOWER) != 0u;
-    let tulip = (flags & IS_TULIP) != 0u;
+    let tulip = has(1u << TULIP) && (flags & IS_TULIP) != 0u;
     let pasture = (flags & IS_PASTURE) != 0u;
 
     // the strip (drawn as one, `TUFT_VERTICES`): two points a level for four levels, and the tip

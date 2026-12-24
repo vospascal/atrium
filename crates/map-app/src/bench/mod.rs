@@ -267,6 +267,40 @@ mod tests {
             assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
         }
 
+        /// **A chunk drawn with a version of the shaders that has only some looks is drawn as with the whole ones**
+        /// (`looks.rs`): a look that `of_ground` or a plant field does not tell of would be missing here. The GPU rounds
+        /// a sum otherwise in another program, which moves a tuft's edge by a pixel here and there: at most 0.5 in
+        /// 1000 pixels were off by more than 2 levels when this was written. A look that is missing is far more.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn a_chunk_drawn_by_its_looks_is_drawn_as_with_the_whole_shaders() {
+            const MOST_OFF: f64 = 0.002;
+            let Some(mut show) = headless_or_loud_skip(approved::SIZE) else {
+                return;
+            };
+            let mut failures = Vec::new();
+            for scenario in scenario::load_all(&scenarios_directory()).unwrap() {
+                show.load(&scenario).unwrap();
+                let whole = show.picture(scenario.times[0], scenario.wind).unwrap();
+                show.renderer.draw_by_looks(true);
+                // the first asks for the versions
+                show.picture(scenario.times[0], scenario.wind).unwrap();
+                show.renderer.finish_versions();
+                let by_looks = show.picture(scenario.times[0], scenario.wind).unwrap();
+                show.renderer.draw_by_looks(false);
+                let pixels = whole.pixels.chunks_exact(4);
+                let all = pixels.len() as f64;
+                let off = pixels
+                    .zip(by_looks.pixels.chunks_exact(4))
+                    .filter(|(one, other)| one.iter().zip(*other).any(|(a, b)| a.abs_diff(*b) > 2))
+                    .count() as f64;
+                if off / all > MOST_OFF {
+                    failures.push(format!("{}: {:.4} of the pixels", scenario.name, off / all));
+                }
+            }
+            assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
+        }
+
         /// **Nothing of the drawing shows on a bare face of rock**: no contour, contour number, hex edge or path, on
         /// every map with a cliff and from near and far. The scene is drawn twice, once with its chunks' pictures as
         /// they are and once with every pixel of them magenta, and where the rock's debug view shows the face proper

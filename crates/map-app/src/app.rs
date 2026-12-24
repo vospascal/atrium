@@ -1181,7 +1181,8 @@ pub fn open_window(
         config.format = format;
     }
     surface.configure(&gpu.device, &config);
-    let renderer = Renderer::new(gpu, config.format);
+    let mut renderer = Renderer::new(gpu, config.format);
+    renderer.draw_by_looks(true);
     Ok(Window3d {
         window,
         surface,

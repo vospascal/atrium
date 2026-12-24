@@ -31,6 +31,7 @@ use serde::Serialize;
 
 use crate::by_size::Steps;
 use crate::ground::Ground;
+use crate::looks::Looks;
 use crate::water_field::half_bits;
 
 /// How many steps of a crop's `rows_way` make one row of the plant field's fourth number: a half float holds them
@@ -821,6 +822,8 @@ pub struct PlantField {
     tallest: [f32; BLOCKS_ACROSS * BLOCKS_ACROSS],
     /// The share of each block's places for tufts that what grows in it uses, the most of its samples'.
     slots: [f32; BLOCKS_ACROSS * BLOCKS_ACROSS],
+    /// The forms that grow in it, a bit each (`Form`'s number).
+    forms: Looks,
 }
 
 impl PlantField {
@@ -836,6 +839,7 @@ impl PlantField {
         let mut texels = Vec::with_capacity(PlantField::ACROSS * PlantField::ACROSS);
         let mut tallest = [0.0_f32; BLOCKS_ACROSS * BLOCKS_ACROSS];
         let mut slots = [0.0_f32; BLOCKS_ACROSS * BLOCKS_ACROSS];
+        let mut forms = 0;
         let cells = (PlantField::ACROSS - 1) / BLOCKS_ACROSS;
         for row in 0..PlantField::ACROSS {
             for column in 0..PlantField::ACROSS {
@@ -853,6 +857,7 @@ impl PlantField {
                         *block = block.max(slots_here);
                     }
                 }
+                forms |= growth.map_or(0, |growth| 1 << ROWS[growth.row].3 as u32);
                 texels.push([
                     half_bits(height.unwrap_or(0.0)),
                     half_bits(plants),
@@ -878,6 +883,7 @@ impl PlantField {
                 texels,
                 tallest,
                 slots,
+                forms,
             })
     }
 
@@ -890,6 +896,11 @@ impl PlantField {
     /// The share of each block's places for tufts that are used, row by row as `tallest`.
     pub fn slots(&self) -> &[f32; BLOCKS_ACROSS * BLOCKS_ACROSS] {
         &self.slots
+    }
+
+    /// The forms that grow in it, a bit each: the looks its shader must have (`looks.rs`).
+    pub fn forms(&self) -> Looks {
+        self.forms
     }
 
     /// The texels as bytes for a texture of `PlantField::ACROSS` squared, four half floats each.

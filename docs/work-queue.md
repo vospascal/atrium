@@ -36,8 +36,10 @@ Pascal: the bench pictures (about 90 differ from the approved ones, so that test
 
 - **Cost, 2560x1720, old against new on a quiet computer:** +0.2 to +1.6 ms a frame in most scenes, slate +2.2 (9.2 to
   11.4), sea bay +1.6 (14.5 to 16.1). About half a millisecond is paid by every kind, also where nothing of its own
-  changed: one ground shader and one tuft shader hold all looks (making the tufts went from 0.6 to 1.0 ms). Next: a
-  chunk drawn with a shader of only the looks it has.
+  changed: one ground shader and one tuft shader held all looks (making the tufts went from 0.6 to 1.0 ms).
+- **Faster since:** a chunk is drawn with a version of the two shaders that has little more than its looks, the picture
+  unchanged: 0.3 to 1.4 ms a frame less on 9 of 11 scenes (pasture round a pond 5.8 to 4.8, slate headland 11.3 to
+  9.9), nothing on a reed marsh and on the swatches of every kind. Map-app README, "A chunk pays for its own looks".
 - **Fixed after:** a reed marsh's creeks have its pools' water, slate and hay have no contour lines or heights, and the
   dunes' grass is tussocks from afar (0.1 ms at most).
 - **Still off:** a meadow's flowers are lost from afar.

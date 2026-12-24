@@ -170,6 +170,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `shaders.rs` | **the list of shaders** (`LIST`): each one's files, the one place that joins them into the text the GPU gets, and the check that naga accepts it |
 | `water_shader.rs`, `water.wgsl` | the water's constants written from `waves.rs`, and the water's own WGSL |
 | `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures, the sheet and the profile of a frame (see "Shaders and the bench" and "What a frame costs") |
+| `looks.rs` | which looks a chunk's ground and tufts have, and the few versions of the two shaders (pure) |
+| `look_pipelines.rs` | those versions' pipelines, built on a thread of their own as chunks in view need them |
 | `tufts_gpu.rs` | the frame's tufts, made in a compute pass before they are drawn: the jobs (pure) and the buffers |
 | `pass_timer.rs` | the GPU's own time for each render pass of a frame, while profiling only (see "What a frame costs") |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
@@ -1814,7 +1816,8 @@ It must not:
 3. Build its pipeline from `renderer::Spec` (`build_pipeline`), which is what the water's is made from.
 4. Give each detail its size in metres and its average, and ask `detail_seen` how much of it to draw
    (the contract, above); `--debug detail` shows what size is drawn in full where.
-5. Write scenarios (below) for it. The list's test (`every_shader_of_the_list_is_valid_wgsl...`) checks
+5. A look for one kind of land in `water.wgsl` or `plants.wgsl` goes behind its bit ("A chunk pays for its own looks").
+6. Write scenarios (below) for it. The list's test (`every_shader_of_the_list_is_valid_wgsl...`) checks
    it with naga from the first run, and the bench reloads it from the first save.
 
 ### How to add a scenario
@@ -2177,6 +2180,33 @@ already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way
   too) put the crown too near and drew trees in full that were not.
 - **Small trees at a wood's edge are now the plain ball when they are small** (15 to 20 pixels): that is the rule,
   which the chunk's nearest point had hidden; Pascal approved the pictures ("approve them").
+
+## A chunk pays for its own looks (2026-12-24)
+
+The ground's shader and the tufts' hold the look of every kind of land, and a branch that is not taken still costs a
+pixel. Both take a number, `LOOKS`; what is behind `has(LOOK_X)` (ground) or `is_a(form, X)` (tufts) is left out by the
+GPU's compiler when its bit is not set. A chunk's bits come from its mesh's vertices and its plant field.
+
+**A new look adds** its bit and name to `GROUND` in `looks.rs`, the rule in `of_ground` that finds it (true wherever the
+shader could draw any of it), `has(...)` round its code, and a place in the mixes if it is common. A form of tufts needs
+only `is_a`. `a_chunk_drawn_by_its_looks_is_drawn_as_with_the_whole_shaders` draws every scenario both ways and fails
+when a look goes missing.
+
+Whole frame, 2560x1720, best of three in turn with the version before (ms): pasture close 3.1 to 2.7, pasture round a
+pond 5.8 to 4.8, heath 7.1 to 6.3, slate headland 11.3 to 9.9, slate turf 7.2 to 6.2, dunes 6.2 to 5.6, wheat 7.3 to
+6.3, hay 2.4 to 1.9, wood and orchard 5.0 to 4.7, swatches of every kind 7.4 to 7.3, reed marsh 3.2 to 3.2.
+
+### Decisions that look wrong and are right
+
+- **Eight versions of each shader, not one for each mix.** A version for each mix was built first: 37 to 128 of them on
+  a map at about 0.35 s each, half a minute for one picture. Six looks more than a chunk needs cost it 0.1 ms. The eight
+  are those that leave the least in over nine start maps; a chunk that fits none has the whole shader (a reed marsh, a
+  chunk of every kind), and is as fast as before.
+- **A picture is drawn with the whole shaders, the window and the profile with the versions.** The compiler rounds a sum
+  otherwise in another program, which moves a tuft's edge by a pixel here and there (0.5 in 1000 pixels at most), and a
+  picture must not hang on which version was built in time.
+- **The tramline's sum is not behind the crop's bit**: from very far it tints ground without a crop by a hair, so leaving
+  it out would change the picture.
 
 ## The world at fewer pixels (2026-12-16)
 

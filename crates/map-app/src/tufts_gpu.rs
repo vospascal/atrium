@@ -6,7 +6,9 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::looks::Looks;
 use crate::plants;
+use crate::renderer::looks_constant;
 
 /// The tufts one workgroup makes.
 pub const TUFTS_IN_A_JOB: u32 = 64;
@@ -78,8 +80,8 @@ struct Buffers {
 }
 
 pub struct TuftsGpu {
-    pipeline: wgpu::ComputePipeline,
-    pipeline_layout: wgpu::PipelineLayout,
+    /// The layout of the pipeline that makes them (`make_pipeline`).
+    pub make_pipeline_layout: wgpu::PipelineLayout,
     make_layout: wgpu::BindGroupLayout,
     /// The group the plants are drawn with: the frame's tufts, to read.
     pub draw_layout: wgpu::BindGroupLayout,
@@ -104,11 +106,37 @@ fn storage(
     }
 }
 
+/// The pipeline that makes the tufts of the forms in `looks` (`looks.rs`).
+pub fn make_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    looks: Looks,
+) -> wgpu::ComputePipeline {
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("make tufts"),
+        layout: Some(layout),
+        module: shader,
+        entry_point: Some("make_tufts"),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: &looks_constant(looks),
+            ..Default::default()
+        },
+        cache: None,
+    })
+}
+
+/// A chunk whose tufts are to be made: the pipeline of its forms, its field's group and its blocks.
+pub struct Growing<'a> {
+    pub pipeline: &'a wgpu::ComputePipeline,
+    pub field: &'a wgpu::BindGroup,
+    pub blocks: &'a [plants::Block],
+}
+
 impl TuftsGpu {
     /// `view_layout` is the frame's own group (1) and `field_layout` a chunk's field (2).
     pub fn new(
         device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
         view_layout: &wgpu::BindGroupLayout,
         field_layout: &wgpu::BindGroupLayout,
     ) -> TuftsGpu {
@@ -134,40 +162,11 @@ impl TuftsGpu {
             immediate_size: 0,
         });
         TuftsGpu {
-            pipeline: Self::pipeline(device, shader, &pipeline_layout),
-            pipeline_layout,
+            make_pipeline_layout: pipeline_layout,
             make_layout,
             draw_layout,
             buffers: None,
         }
-    }
-
-    fn pipeline(
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-        layout: &wgpu::PipelineLayout,
-    ) -> wgpu::ComputePipeline {
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("make tufts"),
-            layout: Some(layout),
-            module: shader,
-            entry_point: Some("make_tufts"),
-            compilation_options: wgpu::PipelineCompilationOptions::default(),
-            cache: None,
-        })
-    }
-
-    /// The pipeline of another text of the shader, for the bench's reload.
-    pub fn rebuilt(
-        &self,
-        device: &wgpu::Device,
-        shader: &wgpu::ShaderModule,
-    ) -> wgpu::ComputePipeline {
-        Self::pipeline(device, shader, &self.pipeline_layout)
-    }
-
-    pub fn replace(&mut self, pipeline: wgpu::ComputePipeline) {
-        self.pipeline = pipeline;
     }
 
     pub fn bytes(&self) -> u64 {
@@ -181,7 +180,7 @@ impl TuftsGpu {
         self.buffers.as_ref().map(|held| &held.draw_group)
     }
 
-    /// Records the making of the tufts of every chunk that draws plants (its field's group and its blocks), and says
+    /// Records the making of the tufts of every chunk that draws plants (`Growing`), and says
     /// for each chunk where its blocks' tufts are.
     pub fn make(
         &mut self,
@@ -189,7 +188,7 @@ impl TuftsGpu {
         encoder: &mut wgpu::CommandEncoder,
         timestamps: Option<wgpu::ComputePassTimestampWrites<'_>>,
         view_group: &wgpu::BindGroup,
-        chunks: &[(&wgpu::BindGroup, &[plants::Block])],
+        chunks: &[Growing],
     ) -> Vec<Vec<Made>> {
         let device = &gpu.device;
         let limits = device.limits();
@@ -201,7 +200,7 @@ impl TuftsGpu {
         let (mut jobs, mut tufts) = (Vec::new(), 0);
         let of_chunks: Vec<_> = chunks
             .iter()
-            .map(|(_, blocks)| jobs_of(&mut jobs, &mut tufts, most, blocks))
+            .map(|chunk| jobs_of(&mut jobs, &mut tufts, most, chunk.blocks))
             .collect();
         if tufts > 0 {
             let job_bytes = std::mem::size_of_val(jobs.as_slice()) as u64;
@@ -219,11 +218,11 @@ impl TuftsGpu {
                 label: Some("make tufts"),
                 timestamp_writes: timestamps,
             });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(1, view_group, &[]);
-            for ((field, _), (range, _)) in chunks.iter().zip(&of_chunks) {
+            for (chunk, (range, _)) in chunks.iter().zip(&of_chunks) {
                 if !range.is_empty() {
-                    pass.set_bind_group(2, *field, &[]);
+                    pass.set_pipeline(chunk.pipeline);
+                    pass.set_bind_group(2, chunk.field, &[]);
                     let offset = range.start * std::mem::size_of::<Job>() as u32;
                     pass.set_bind_group(3, &held.make_group, &[offset]);
                     pass.dispatch_workgroups(range.len() as u32, 1, 1);
