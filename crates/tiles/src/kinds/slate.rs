@@ -39,13 +39,13 @@ const REEFS: Reefs = Reefs {
     islet_radius: (2.0, 8.0),
     islet_top: (-0.5, 2.0),
     shoulder: 26.0,
-    boulder_reach: 14.0,
-    boulder_apart: 3.5,
-    boulder_share: 0.7,
-    // 2 to 3 m across, about half as high (section 4: 0.5 to 2 m at Bedruthan, seen in a
-    // photograph; the heights carry none under a metre)
-    boulder_radius: (1.0, 1.6),
-    boulder_top: (0.8, 1.6),
+    boulder_reach: 9.0,
+    boulder_apart: 6.0,
+    boulder_share: 0.8,
+    // 4 to 6 m long, few and close against the rock, by eye: larger than most measured (section 4: 0.5 to 2 m
+    // at Bedruthan), which from the map's height were dark specks
+    boulder_radius: (2.0, 3.2),
+    boulder_top: (1.0, 1.7),
 };
 
 /// How much higher a raised slate tile stands for each ring of raised slate between it and the edge of its raised
