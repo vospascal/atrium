@@ -547,6 +547,9 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         drawn = select(CROP_GROUND, STUBBLE_GROUND, harvested)
             * crop_streaks(fragment.world, long, footprint, harvested)
             * crop_rows(fragment.world, long, footprint);
+        if (!harvested) {
+            drawn *= wheat_light(fragment.world, footprint);
+        }
     }
     // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
     var pasture = vec3<f32>(1.0);
@@ -615,6 +618,13 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     if (has(LOOK_MEADOW) && i32(fragment.rock) == MEADOW_MARK) {
         mossy = meadow_ground(mossy, colour, fragment, footprint);
+    }
+    // the wind's gusts over what grass there is (not a path's earth, which is redder than green)
+    let meadow_marked = i32(fragment.rock) == MEADOW_MARK || i32(fragment.rock) == DIKE_MARK;
+    let grassy = max(max(in_pasture, in_damp), select(0.0, fragment.cliff.z, meadow_marked))
+        * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
+    if (grassy > 0.0) {
+        mossy *= mix(vec3<f32>(1.0), grass_light(fragment.world), min(grassy, 1.0));
     }
     // a heath's ground, over the drawing's flat fill, its tile lines and its contours
     if (has(LOOK_HEATH) && i32(fragment.rock) == HEATH_MARK) {

@@ -47,6 +47,12 @@ const SHARED: File = File {
     compiled_in: include_str!("shader.wgsl"),
 };
 
+/// The gusts and a tree's sway, which the pass that casts the trees' shadows is built with too.
+const WIND: File = File {
+    name: "wind.wgsl",
+    compiled_in: include_str!("wind.wgsl"),
+};
+
 /// The clouds every surface is shaded by.
 const CLOUDS: File = File {
     name: "cloud.wgsl",
@@ -119,6 +125,10 @@ impl Shader {
                 text: read(&self.shared)?,
             },
             Part {
+                name: WIND.name.into(),
+                text: read(&WIND)?,
+            },
+            Part {
                 name: "the clouds' constants written from Rust".into(),
                 text: crate::clouds::constants(),
             },
@@ -135,6 +145,11 @@ impl Shader {
                 text: read(&self.own)?,
             },
         ])
+    }
+
+    /// The files the shader is made of, in the order of its parts.
+    pub fn files(&self) -> [&File; 4] {
+        [&self.shared, &WIND, &self.clouds, &self.own]
     }
 
     /// The shader as the program was built with it.

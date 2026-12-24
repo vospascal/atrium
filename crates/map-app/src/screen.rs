@@ -39,7 +39,7 @@ use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::walk;
 use crate::weather::Weather;
-use crate::wind::{Wind, WindStep};
+use crate::wind::{Travel, Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
 const ZOOM_PER_WHEEL_LINE: f64 = 1.1;
@@ -218,6 +218,8 @@ pub struct Screen {
     seconds: f32,
     /// The wind of the world, which the water is made from.
     wind: Wind,
+    /// How far its air has gone, which the gusts on land are carried by.
+    travel: Travel,
     weather: Weather,
     /// What the water's drawing shows in place of the look (`debug_view.rs`).
     debug: DebugView,
@@ -322,6 +324,7 @@ impl Screen {
             day: crate::daytime::Day::default(),
             seconds: 0.0,
             wind: Wind::default(),
+            travel: Travel::default(),
             weather: Weather::default(),
             debug: DebugView::Off,
             look: look::WATER.defaults(),
@@ -350,12 +353,20 @@ impl Screen {
 
     /// The wind of the world is now `wind`.
     pub fn set_wind(&mut self, wind: Wind) {
+        self.travel = self.travel.changed(self.wind, f64::from(self.seconds));
+        self.wind = wind;
+    }
+
+    /// The wind has been `wind` since the world's time began, so that a picture is of its time and its wind
+    /// alone, whatever was drawn before it (the shader bench).
+    pub fn wind_since_the_start(&mut self, wind: Wind) {
+        self.travel = Travel::default();
         self.wind = wind;
     }
 
     /// What a wind key does: the wind of the world changes by a step.
     pub fn wind_stepped(&mut self, step: WindStep) {
-        self.wind = self.wind.stepped(step);
+        self.set_wind(self.wind.stepped(step));
     }
 
     pub fn wind(&self) -> Wind {
@@ -1710,6 +1721,7 @@ impl Screen {
                 seconds: self.seconds,
                 tide_fall: crate::tide::fall(self.tide) as f32,
                 wind: self.wind,
+                travelled: self.travel.metres(self.wind, f64::from(self.seconds)) as f32,
                 debug: self.debug.for_water(),
                 look: self.look.clone(),
                 shelter: self.sheltered.under(self.wind.towards()),
@@ -1739,6 +1751,8 @@ impl Screen {
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
+                    let travelled = self.travel.metres(self.wind, f64::from(self.seconds)) as f32;
+                    let plan = plan.in_wind(self.wind.words(travelled), self.seconds);
                     plan.with_ground_shadow(towards.and_then(|towards| {
                         self.ground_shadows
                             .under(towards, crate::tide::fall(self.tide) as f32)

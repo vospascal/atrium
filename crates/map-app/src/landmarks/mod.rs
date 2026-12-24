@@ -229,7 +229,8 @@ fn upright(foot: [f64; 3], radius: f64, height: f64) -> trees::TreeInstance {
         crown_colour: [0; 4],
         outline_colour: [0; 4],
         trunk_colour: [0; 4],
-        growth: 0.0,
+        // no tree: it casts and does not sway
+        growth: -1.0,
     }
 }
 

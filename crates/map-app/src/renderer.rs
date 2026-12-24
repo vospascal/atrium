@@ -103,7 +103,7 @@ struct ViewUniform {
     water: [f32; 4],
     /// For every shader's detail: the two steps it is drawn by (`by_size::Steps::detail_words`).
     detail: [f32; 4],
-    /// For what the wind moves on land: its speed and the way it goes (`wind_words`).
+    /// For what the wind moves on land: its speed and the way it goes (`Wind::words`).
     wind: [f32; 4],
     /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour; nothing when clear.
     weather: [f32; 4],
@@ -175,12 +175,6 @@ fn drawn_light_elevation() -> f64 {
 
 fn water_words(seconds: f32, debug: DebugView, tide_fall: f32) -> [f32; 4] {
     [seconds, debug.index() as f32, tide_fall, 0.0]
-}
-
-/// The view uniform's `wind` words: the speed in m/s and the way the wind goes, east and north.
-fn wind_words(wind: Wind) -> [f32; 4] {
-    let [east, north] = wind.towards();
-    [wind.speed() as f32, east as f32, north as f32, 0.0]
 }
 
 /// A picture of a chunk's water with what the shader reads it together with: the bind group has
@@ -3043,13 +3037,14 @@ impl Renderer {
                     seconds,
                     tide_fall,
                     wind,
+                    travelled,
                     debug,
                     ..
                 } => {
                     living = true;
                     if let Some(view) = &mut view {
                         view.water = water_words(*seconds, *debug, *tide_fall);
-                        view.wind = wind_words(*wind);
+                        view.wind = wind.words(*travelled);
                     }
                 }
                 Draw::Mesh { surface, stride } => runs.push(Run::Mesh {
