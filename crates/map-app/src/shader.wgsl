@@ -585,6 +585,37 @@ fn slate_crag(world: vec2<f32>, slope: f32) -> f32 {
     return smoothstep(start, start + 0.025, shape);
 }
 
+// An alder carr's floor (`carr.rs`; by eye, measured from "Elzenbroekbos" of Pascal's
+// `docs/sketches/dutch-nature-tiles-set-2.png`): hummocks of peat, moss and sedge in still brown water, on noise this
+// many metres across, bent by another this far over this many metres so no lattice shows. The water stands at this
+// level of the noise, 0 to 1, deep in the carr, so it is a little over half of the floor there; towards its edge,
+// where its share of the ground is less than the second number, the water sinks away to none below the first.
+const CARR_HUMMOCK_ACROSS: f32 = 4.6;
+const CARR_BEND: f32 = 1.3;
+const CARR_BEND_BY: f32 = 0.7;
+const CARR_WATER_LINE: f32 = 0.53;
+const CARR_FRAY_ACROSS: f32 = 0.55;
+const CARR_FRAY: f32 = 0.09;
+const CARR_DRY_LINE: f32 = 0.1;
+const CARR_WET_FROM: f32 = 0.5;
+const CARR_WET_FULL: f32 = 0.92;
+// Its colours: a hummock's olive sedge and moss, and the damp grass its margin runs over into.
+const CARR_SEDGE: vec3<f32> = vec3<f32>(0.545, 0.49, 0.29);
+const CARR_DAMP: vec3<f32> = vec3<f32>(0.60, 0.565, 0.33);
+
+// How far the carr's floor at `world`, `share` of which is carr, stands over its water, in steps of the noise: a
+// hummock above 0, a wet hollow below it. The ground and the plants both ask it, so nothing grows in the water.
+fn carr_level(world: vec2<f32>, share: f32) -> f32 {
+    // (two waves and not two noises: the ground asks this at every pixel of a carr)
+    let bent = world + CARR_BEND_BY * sin(world.yx / CARR_BEND + 1.7 * sin(world / (2.3 * CARR_BEND)));
+    let turned = vec2<f32>(0.8 * bent.x - 0.6 * bent.y, 0.6 * bent.x + 0.8 * bent.y);
+    let rise = 0.65 * pasture_noise(turned / CARR_HUMMOCK_ACROSS, 2113u)
+        + 0.35 * pasture_noise(bent / (0.4 * CARR_HUMMOCK_ACROSS) + 11.0, 2114u);
+    // moss and roots fray a hummock's edge
+    let fray = (pasture_noise(world / CARR_FRAY_ACROSS, 2115u) - 0.5) * CARR_FRAY;
+    return rise + fray - mix(CARR_DRY_LINE, CARR_WATER_LINE, smoothstep(CARR_WET_FROM, CARR_WET_FULL, share));
+}
+
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.
 fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;

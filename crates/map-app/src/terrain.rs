@@ -343,6 +343,8 @@ pub struct MeshVertex {
     pub reed_marsh: f32,
     /// Whether it is a cut hay meadow (`Ground::hay`).
     pub hay: bool,
+    /// How much of it is an alder carr's (`Ground::carr`).
+    pub carr: f32,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -520,6 +522,7 @@ impl GroundMesh {
                     earth_path: heights.earth_path(column, row),
                     reed_marsh: heights.reed_marsh(column, row),
                     hay: heights.hay(column, row),
+                    carr: heights.carr(column, row),
                 });
             }
         }

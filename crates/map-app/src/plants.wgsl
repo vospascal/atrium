@@ -371,6 +371,28 @@ const HAY_BLADE_WIDTH: f32 = 0.75;
 const HAY_CLUMP_BLADE: f32 = 1.4;
 const HAY_PALE: f32 = 1.12;
 
+// an alder carr's floor (the `SEDGE` form, by eye from "Elzenbroekbos" of Pascal's
+// `docs/sketches/dutch-nature-tiles-set-2.png`): a tussock of sedge may stand in each cell of a lattice this many metres
+// across, on this share of the places that are a hummock and not water (`carr_level`), this wide at most, its blades
+// drawn in and arching out as marram's; this share of the tussocks are a fern, lower, its leaves broader and arching
+// further. Between them short grass on this share of the hummocks' places. The colours: sedge pale olive with paler
+// tips, a fern a fresher green.
+const SEDGE_SPACING: f32 = 1.15;
+const SEDGE_SHARE: f32 = 0.7;
+const SEDGE_WIDEST: f32 = 0.85;
+const SEDGE_GATHER: f32 = 1.6;
+const SEDGE_GRASS_SHARE: f32 = 0.1;
+const SEDGE_GRASS_HEIGHT: f32 = 0.14;
+const SEDGE_GREEN: vec3<f32> = vec3<f32>(0.55, 0.545, 0.27);
+const SEDGE_TIP: vec3<f32> = vec3<f32>(0.76, 0.71, 0.42);
+const FERNS: f32 = 0.18;
+const FERN_HEIGHT: f32 = 0.8;
+const FERN_GREEN: vec3<f32> = vec3<f32>(0.40, 0.49, 0.21);
+const FERN_WIDTH: f32 = 2.6;
+// a tussock's blades stand on this share of its places, each this much wider than a tuft of grass
+const SEDGE_BLADES: f32 = 0.6;
+const SEDGE_WIDTH: f32 = 1.8;
+
 fn plant_hash(value: u32) -> u32 {
     let state = value * 747796405u + 2891336453u;
     let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -680,6 +702,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let pasture = form == PASTURE || downland;
     let cliff = form == CLIFF_TURF;
     let hay = form == HAY;
+    let sedge = form == SEDGE;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -792,6 +815,26 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             }
         }
     }
+    if (sedge) {
+        // a tussock stands whole where its middle is on a hummock, and the grass only where its own place is
+        bush = bush_at(foot.xy, 1.0, SEDGE_SPACING, SEDGE_SHARE, SEDGE_WIDEST * SEDGE_GATHER, 2131u);
+        var stands = foot.xy;
+        if (bush.size > 0.0) {
+            stands = foot.xy - bush.out * bush.far * 0.5 * SEDGE_WIDEST * SEDGE_GATHER * bush.size;
+        }
+        if (select(unit(second) >= SEDGE_GRASS_SHARE, unit(sixth) >= SEDGE_BLADES, bush.size > 0.0)) {
+            return made;
+        }
+        if (carr_level(stands, grown.z) < 0.04) {
+            return made;
+        }
+        if (bush.size > 0.0) {
+            let shift = -bush.out * bush.far * 0.5 * SEDGE_WIDEST * bush.size * (SEDGE_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        }
+    }
+    let tussocked = sedge && bush.size > 0.0;
+    let fern = tussocked && bush.pick < FERNS;
     let heather = heath && bush.size > 0.0;
     // a stem of cotton grass with its white head: in a tussock that holds them up, or alone in a hollow
     let cotton = bog
@@ -859,7 +902,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let in_bloom = select(grown.z, PASTURE_STRAY_FLOWERS
         + select(PASTURE_IN_FLOWER, PASTURE_LILAC_IN_FLOWER, place_in_pasture.drift.y > 1.5) * place_in_pasture.drift.x, pasture);
     let cliff_bloom = cliff && unit(first) < select(CLIFF_IN_FLOWER * drift, GORSE_BLOOM, in_gorse);
-    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog) || cotton || cliff_bloom;
+    let flower = (unit(first) < in_bloom && !rush && !heath && !dune && !bog && !sedge) || cotton || cliff_bloom;
     // a blade of a pasture's tuft
     let pasture_tuft = pasture && bush.size > 0.0 && !flower;
     // which of a pasture's flowers: its drift's, or any where it stands alone
@@ -933,6 +976,14 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             height = grown.y * mix(0.8, CLIFF_SWARD_TALLEST, unit(second) * unit(second));
         }
     }
+    if (sedge) {
+        if (tussocked) {
+            height = grown.y * (0.75 + 0.4 * unit(second)) * (0.55 + 0.45 * bush.size)
+                * (0.6 + 0.4 * sqrt(1.0 - bush.far * bush.far)) * select(1.0, FERN_HEIGHT, fern);
+        } else {
+            height = SEDGE_GRASS_HEIGHT * (0.7 + 0.6 * unit(second));
+        }
+    }
     if (rush) {
         // shorter towards the tussock's edge, as the stems there lean out
         height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
@@ -955,7 +1006,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft) * select(1.0, GORSE_WIDTH, in_gorse)
         * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse)
-        * select(1.0, HAY_BLADE_WIDTH, in_windrow) * select(1.0, HAY_CLUMP_BLADE, hay && !in_windrow && bush.size > 0.0);
+        * select(1.0, HAY_BLADE_WIDTH, in_windrow) * select(1.0, HAY_CLUMP_BLADE, hay && !in_windrow && bush.size > 0.0)
+        * select(1.0, select(SEDGE_WIDTH, FERN_WIDTH, fern), tussocked);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -1013,7 +1065,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (in_gorse) {
         lean = lean * REED_LEAN + gorse.xy * mix(0.1, 0.7, gorse.z);
     }
-    if (pasture_tuft) {
+    if (pasture_tuft || tussocked) {
         lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
     }
     if (in_windrow) {
@@ -1053,6 +1105,12 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             own = HAY_STRAW * (1.0 + 2.0 * shade);
         }
         head = vec4<f32>(own * HAY_PALE, EVEN_BLADE);
+    }
+    if (sedge) {
+        // a blade too small to see goes to the hummock the ground's shader paints, and not to the drawing's fill
+        tint = CARR_SEDGE / colour;
+        own = select(CARR_SEDGE, select(SEDGE_GREEN, FERN_GREEN, fern), tussocked) * (1.0 + shade);
+        head = vec4<f32>(select(own, SEDGE_TIP * (1.0 + shade), tussocked && !fern), EVEN_BLADE);
     }
     if (rush) {
         own = RUSH_GREEN * (1.0 + shade);
@@ -1139,11 +1197,11 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
     // (a pasture's grass has no mounds: grazed, its patches are its ground's)
     var mound = vec4<f32>(0.0, 0.0, 1.0, 0.0);
-    if (!pasture && !cliff) {
+    if (!pasture && !cliff && !sedge) {
         mound = mound_at(foot.xy);
     }
     var surface = mound.xyz;
-    if (heather || marram || pasture_tuft || reed) {
+    if (heather || marram || pasture_tuft || reed || tussocked) {
         // lit as its bush's dome faces, so a bush or a tussock shades as one round mass
         let rise = sqrt(max(1.0 - bush.far * bush.far, 0.0));
         surface = normalize(vec3<f32>(bush.out * bush.far * select(TUFT_RELIEF, BUSH_RELIEF, heather), rise));
@@ -1161,7 +1219,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     let lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip && !hay) {
+    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip && !hay && !sedge) {
         // drier grass, gone a little to straw
         own = mix(own, DRY, DRY_MIX);
     }

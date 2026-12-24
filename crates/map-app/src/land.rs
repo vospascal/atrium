@@ -9,6 +9,7 @@ use atrium_tiles::{
     Grounds, Heights, Landmark, Piece, Pieces, Plant, StandingTree, TileKind, WaterKind,
 };
 
+use crate::carr;
 use crate::ground::{BulbGround, Ground};
 use crate::plants::{self, PlantField};
 use crate::rock;
@@ -87,6 +88,11 @@ impl Land {
             drifts_of(Plant::DuneGrass),
         );
         let path = plants::on_the_path(pieces.paths(piece), piece.corner());
+        let carr = carr::share(|column, row| {
+            let (near, column, row) = sample_of_the_world(piece, column, row);
+            let kind = pieces.grounds(near)?.at(column, row)?;
+            Some(kind == TileKind::Carr)
+        });
         let moss_around = MossAround::of(pieces, piece);
         // a crop field has a margin of grass and wild flowers along its edge: by the ditch, the path or another
         // ground
@@ -266,13 +272,37 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
                     && !on_a_dike(column, row)
             })
+            // an alder carr's wet floor, and a few metres out into the grass or the wood beside it
+            .with_carr(|column, row| {
+                let shares = match carr.as_ref() {
+                    Some(shares) if !on_a_dike(column, row) => shares,
+                    _ => return 0.0,
+                };
+                // and under the water beside it, whose own edge is drawn over it: stopped at the water's samples it
+                // ended at the shore in teeth a metre long
+                if water.is_some_and(|water| water.kind(column, row).is_some()) {
+                    return shares[row * PlantField::ACROSS + column];
+                }
+                match grounds.and_then(|grounds| grounds.at(column, row)) {
+                    Some(
+                        TileKind::Carr
+                        | TileKind::Pasture
+                        | TileKind::Meadow
+                        | TileKind::Hay
+                        | TileKind::Damp
+                        | TileKind::Marsh
+                        | TileKind::Wood,
+                    ) => shares[row * PlantField::ACROSS + column],
+                    _ => 0.0,
+                }
+            })
             // a path through grass is trodden earth; one through sand or a wood is the drawing's
             .with_earth_path(|column, row| {
                 path[row * PlantField::ACROSS + column]
                     && dry(column, row)
                     && matches!(
                         grounds.and_then(|grounds| grounds.at(column, row)),
-                        Some(TileKind::Pasture | TileKind::Meadow | TileKind::Hay)
+                        Some(TileKind::Pasture | TileKind::Meadow | TileKind::Hay | TileKind::Carr)
                     )
             })
             // a bulb field, where it is not water or a path
@@ -423,6 +453,15 @@ impl Land {
             let growth = plants::growth(kind)?;
             if on_a_dike(column, row) {
                 return plants::growth(TileKind::Dike);
+            }
+            if kind == TileKind::Carr {
+                // in a carr's row the share of flowers is how much of the sample is carr, which says how high
+                // the water stands (`carr_level`)
+                let share = carr.as_ref()?[row * PlantField::ACROSS + column];
+                return Some(plants::Growth {
+                    flowers: f64::from(share),
+                    ..growth
+                });
             }
             if kind == TileKind::Bulbs {
                 return match bulbs(column, row)? {

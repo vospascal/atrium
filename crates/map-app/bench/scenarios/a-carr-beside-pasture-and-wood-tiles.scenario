@@ -1,0 +1,12 @@
+shows:  A carr from higher up, beside a pasture, a lake and a wood: its wet floor runs over into the grass without a line
+scene:  tiles
+map:
+  pa pa ca ca wo wo
+   pa pa ca ca wo wo
+  pa ca ca ca ca wo
+   pa pa ca ca la la
+  pa pa pa la la la
+camera: view=93,-56,210 tilt=48 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.67,0.05,0.97,0.6

@@ -226,6 +226,8 @@ const ROWS: [(TileKind, f64, f64, Form); 16] = [
     (TileKind::Slate, 0.06, 0.0, Form::CliffTurf),
     // a crop field's margin (`crop_margin`), which `growth` does not give for hay
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
+    // an alder carr's sedge: tussock and elongated sedge (*Carex paniculata*, *C. elongata*), 0.4 to 0.8 m
+    (TileKind::Carr, 0.65, 0.0, Form::Sedge),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -287,6 +289,10 @@ pub enum Form {
     /// A cut hay meadow (`hay_constants`): sparse short stubble with little clumps of new grass, and in the
     /// windrows loose straw lying along the row.
     Hay = 12,
+    /// An alder carr's floor (`carr.rs`): tussocks of sedge and here and there a fern on its hummocks, a little short
+    /// grass between them, nothing in its water (the field's share of flowers is how much of a sample is carr, which
+    /// `carr_level` needs).
+    Sedge = 13,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -993,7 +999,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tulips_on_the_bulbs_tussocks_on_a_bog_low_grass_in_an_orchard_and_nothing_else_yet(
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tulips_on_the_bulbs_tussocks_on_a_bog_low_grass_in_an_orchard_sedge_in_a_carr_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -1009,6 +1015,7 @@ mod tests {
                 TileKind::Crop,
                 TileKind::Bulbs,
                 TileKind::Orchard,
+                TileKind::Carr,
                 TileKind::Heath,
                 TileKind::Bog,
                 TileKind::Sand,

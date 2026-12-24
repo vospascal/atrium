@@ -104,6 +104,7 @@ pub fn constants() -> String {
         ("DOWNLAND", plants::Form::Downland),
         ("CLIFF_TURF", plants::Form::CliffTurf),
         ("HAY", plants::Form::Hay),
+        ("SEDGE", plants::Form::Sedge),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
