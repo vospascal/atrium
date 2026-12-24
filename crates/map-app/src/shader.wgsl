@@ -333,3 +333,10 @@ fn moss_mat(world: vec2<f32>) -> f32 {
     let east = mix(moss_hash(cell + vec2<i32>(1, 0), 1553u), moss_hash(cell + vec2<i32>(1, 1), 1553u), blend.y);
     return smoothstep(0.32, 0.73, mix(west, east, blend.x));
 }
+
+// A bog's mat: the same patches turned off the lattice and their sides frayed, or seen near they are rectangles (a
+// wood's floor keeps them as they were).
+fn bog_mat(world: vec2<f32>) -> f32 {
+    let fray = vec2<f32>(pasture_noise(world / 0.35, 1555u), pasture_noise(world / 0.35, 1556u)) - 0.5;
+    return moss_mat(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * world + 0.6 * fray);
+}

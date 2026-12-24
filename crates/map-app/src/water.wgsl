@@ -322,6 +322,17 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
 const HUMMOCK_ACROSS: f32 = 1.6;
 // Neighbouring hummocks share a colour patch. Their smaller relief still catches the light.
 const MOSS_PATCH_ACROSS: f32 = 8.0;
+// a raised bog's patches of rust and olive sphagnum: smaller than a wood floor's, with still smaller ones mixed in (by
+// eye from the "Hoogveen" sketch, where the two lie in hummocks a few metres across)
+const BOG_PATCH_ACROSS: f32 = 4.5;
+const BOG_PATCH_FINE: f32 = 1.6;
+const BOG_PATCH_FINE_SHARE: f32 = 0.45;
+const BOG_PATCH_SHARP: f32 = 1.25;
+const BOG_SHOOTS: vec3<f32> = vec3<f32>(0.55, 0.54, 0.29);
+// the drawing's peat water (the tiles' `kinds/bog.rs`, `#65594c`), which a bog's pool is painted in place of with the
+// look's `bog_pool_colour`; and how much darker the water is in under its bank, which it mirrors (by eye)
+const DRAWN_PEAT_WATER: vec3<f32> = vec3<f32>(0.396, 0.349, 0.298);
+const BOG_POOL_UNDER_BANK: f32 = 0.16;
 const MOTTLE_ACROSS: f32 = 0.35;
 const HUMMOCK_TALL: f32 = 0.28;
 // how far from straight up the moss's relief is lit from, in radians
@@ -375,21 +386,42 @@ struct MossPalette {
     wet: vec3<f32>,
     crease: vec3<f32>,
     brightness: f32,
+    // how many metres across its broad patches are, and the smaller patches mixed into them, and their share in
+    // the mix (0 for none: a wood's floor has the broad ones only)
+    patch_across: f32,
+    patch_fine: f32,
+    patch_fine_share: f32,
+    // the colour of the short shoots that tint its mat (`moss_mat`; a bog's `bog_mat`)
+    shoots: vec3<f32>,
 }
 
 fn bog_palette() -> MossPalette {
     return MossPalette(look_moss_top_colour(), look_moss_top_light_colour(), look_moss_hollow_colour(),
-                       look_moss_wet_colour(), look_moss_crease_colour(), look_moss_brightness());
+                       look_moss_wet_colour(), look_moss_crease_colour(), look_moss_brightness(),
+                       BOG_PATCH_ACROSS, BOG_PATCH_FINE, BOG_PATCH_FINE_SHARE,
+                       BOG_SHOOTS);
 }
 
 fn floor_palette() -> MossPalette {
     return MossPalette(look_floor_top_colour(), look_floor_top_light_colour(), look_floor_hollow_colour(),
-                       look_floor_wet_colour(), look_floor_crease_colour(), look_floor_brightness());
+                       look_floor_wet_colour(), look_floor_crease_colour(), look_floor_brightness(),
+                       MOSS_PATCH_ACROSS, 0.0, 0.0, vec3<f32>(0.49, 0.57, 0.27));
 }
 
 // Broad rust and olive patches carry the colour at map distance; smaller variations follow the relief.
-fn moss_tone(world: vec2<f32>, rise: f32, mottle: f32, palette: MossPalette) -> vec3<f32> {
-    let broad = moss_noise(world / MOSS_PATCH_ACROSS, 815u).x;
+fn moss_tone(world: vec2<f32>, rise: f32, mottle: f32, footprint: f32, palette: MossPalette) -> vec3<f32> {
+    var broad: f32;
+    if (palette.patch_fine_share > 0.0) {
+        // a bog's patches are small and ragged, as the sketch's sienna and olive are mixed: the broad ones turned
+        // off the lattice, and smaller ones turned the other way mixed in. Their mean has less spread than one noise,
+        // which is put back.
+        let turned = moss_noise(mat2x2<f32>(0.8, 0.6, -0.6, 0.8) * world / palette.patch_across, 815u).x;
+        let fine = moss_noise(mat2x2<f32>(0.34, -0.94, 0.94, 0.34) * world / palette.patch_fine + 7.0, 817u).x;
+        let share = palette.patch_fine_share * detail_seen(palette.patch_fine, footprint);
+        broad = 0.5 + (mix(turned, fine, share) - 0.5) * BOG_PATCH_SHARP;
+    } else {
+        broad = moss_noise(world / palette.patch_across, 815u).x;
+    }
     let top = smoothstep(0.32, 0.72, mix(broad, rise, 0.18));
     let wet = 1.0 - smoothstep(0.25, 0.4, rise);
     let hummock = mix(palette.top, palette.top_light, mottle);
@@ -564,14 +596,19 @@ fn moss_colour(world: vec2<f32>, footprint: f32, ground_normal: vec3<f32>, palet
     let mottle = mix(0.5, moss_noise(world / MOTTLE_ACROSS, 813u).x, mottle_seen);
     // in the creases between the lobes the moss is a deeper green (the heads there are wetter and in shade), as the
     // reference's colour map has it
-    let colour = mix(palette.crease, moss_tone(world, rise.x, mottle, palette),
+    let colour = mix(palette.crease, moss_tone(world, rise.x, mottle, footprint, palette),
                      mix(1.0 - LOBE_CREASE_GREEN, 1.0, smoothstep(0.35, 0.85, lobe.x)));
     let relief = mix(1.0, moss_light(world, rise, lobe, footprint, ground_normal), 0.72);
     var tone = colour * relief * palette.brightness;
     let mat_seen = detail_seen(0.22, footprint);
     if (mat_seen > 0.0) {
-        let mat = moss_mat(world);
-        let shoots = mix(palette.hollow, vec3<f32>(0.49, 0.57, 0.27), 0.65);
+        var mat: f32;
+        if (palette.patch_fine_share > 0.0) {
+            mat = bog_mat(world);
+        } else {
+            mat = moss_mat(world);
+        }
+        let shoots = mix(palette.hollow, palette.shoots, 0.65);
         tone = mix(tone, shoots * relief * palette.brightness, 0.52 * mat * mat_seen);
     }
     let tips_seen = detail_seen(0.65 * MOSS_TIP_CELL, footprint);
@@ -2649,12 +2686,14 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     // water the drawing has and the field has none of, with the field's water beside it, is not a pool: it is ground the
     // drawing painted the sea over (the foot of a sea dike, a strip a few metres wide whose stair-stepped edge is the
     // field's texels), and is the beach's wet sand, as the foreshore it is
+    // (a bog's pool, known by the drawing's peat water, is water wherever it lies, beside a pond too)
+    let peat = unmeasured * (1.0 - smoothstep(0.04, 0.12, distance(cover.rgb / max(cover.a, 0.004), DRAWN_PEAT_WATER)));
     var land_strip = 0.0;
     if (cover.a > 0.002) {
         let here = field_at(data_uv(fragment.uv));
         let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
         if (dry_here > 0.0) {
-            land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a);
+            land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a) * (1.0 - peat);
         }
     }
     let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip);
@@ -2664,7 +2703,11 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore.xy);
+        // a bog's pool, known by the drawing's peat water: the sketch's lighter, warmer brown, darker under its bank
+        var drawn = cover.rgb / max(cover.a, 0.004);
+        let under_bank = 1.0 - smoothstep(0.55, 1.0, cover.a + fray);
+        drawn = mix(drawn, look_bog_pool_colour() * (1.0 - BOG_POOL_UNDER_BANK * under_bank), peat);
+        let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand, fragment.shore.xy);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);
