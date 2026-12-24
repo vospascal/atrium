@@ -701,8 +701,9 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
   `slate_splash_dark` 0.35 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
   with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.
 - **Slate the field has no water on takes none**, or the drawing's blue lay on the ribs' sides.
-- Cost (release, this Mac, `--bench-profile`, 2560x1720): `slate-headland-tiles` 10.0 to 11.2 ms a frame,
-  `slate-bluff-tiles` 8.9 to 9.7, all of it the ground's shader on more pixels of rock.
+- Cost (release, this Mac, `--bench-profile`, 2560x1720): `slate-headland-tiles` 10.0 to 12.1 ms a frame,
+  `slate-bluff-tiles` 8.9 to 10.5: more pixels of rock in the ground's shader. 0.9 and 0.8 ms of it are the ribs
+  running 25 to 75 m out instead of 10 to 34.
 - The white water round the rocks is the steep shore's as it is (EurOtop's run-up): narrow in a light breeze, where the
   sketches draw wider rings.
 

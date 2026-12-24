@@ -22,9 +22,9 @@ const REEFS: Reefs = Reefs {
     width: (9.0, 15.0),
     // awash at high water at the outer end, and bare further out as the tide falls
     height: (2.0, 6.0),
-    // Hartland's platforms reach 300 m at 160 m mean; the ribs that stand clear of the water here are the
-    // near ones of such a platform
-    reach: (10.0, 34.0),
+    // platforms of 50 to 300 m (section 4): the outer ends are under high water and show as the tide falls. No longer: 30 to 110 m cost the
+    // slate headland 0.9 ms a frame more
+    reach: (25.0, 75.0),
     broken: 1.2,
     gully: 6.0,
     islet_apart: 30.0,
@@ -34,10 +34,12 @@ const REEFS: Reefs = Reefs {
     islet_top: (-0.5, 2.5),
     shoulder: 26.0,
     boulder_reach: 14.0,
-    boulder_apart: 6.0,
+    boulder_apart: 3.5,
     boulder_share: 0.7,
-    boulder_radius: (2.4, 4.8),
-    boulder_top: (1.0, 2.6),
+    // 2 to 3 m across, about half as high (section 4: 0.5 to 2 m at Bedruthan, seen in a
+    // photograph; the heights carry none under a metre)
+    boulder_radius: (1.0, 1.6),
+    boulder_top: (0.8, 1.6),
 };
 
 /// How much higher a raised slate tile stands for each ring of raised slate between it and the edge of its raised

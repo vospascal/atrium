@@ -216,11 +216,11 @@ value, a range or a description. Feet in a source are given with their metre val
 Built (sizes by eye inside what the photographs show, except where a figure is above):
 
 - Ribs one way along the whole coast, 17 m apart, 9 to 15 m broad at the foot, 2 to 6 m over high water at the cliff,
-  lower and broken further out, **running 30 to 110 m out**, so that the low ones show as the tide falls (platforms of
-  50 to 300 m).
+  lower and broken further out, **running 25 to 75 m out**, so that the low ones show as the tide falls (platforms of
+  50 to 300 m; longer ribs cost more to draw).
 - Gullies between them into the wall's foot, up to 6 m deep in plan.
 - Islets of 10 to 26 m across, awash to 2.5 m over high water, out to 60 m.
-- Boulders of **1 to 3 m across** (not 5 to 10 m) packed at the foot of the shoulders where sand meets rock.
+- Boulders of **2 to 3 m across** (not 5 to 10 m) packed at the foot of the shoulders where sand meets rock.
 - Bare rock over the cove's shoulders.
 
 Left out:

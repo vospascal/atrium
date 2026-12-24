@@ -32,7 +32,7 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 Ribs and gullies, islets, bare rock shoulders and boulders at the foot of slate (`Cliff::reefs`; tiles README and
 map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk and Dutch untouched. The three
 slate bench pictures differ on purpose and wait for Pascal. Missing against the sketches: wider white water, high
-stacks, a rock platform at low water (the bay dries to sand), the engine house.
+stacks, a weed band, boulders under 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
 ## Queue
 

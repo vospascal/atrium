@@ -8,8 +8,8 @@ use crate::{Coast, Layout, Start, TileMap};
 
 /// How far apart the places are that the two surfaces are compared at, in metres.
 const APART: f64 = 2.5;
-/// Farther than this from slate no rock stands, in metres: the islets' farthest, and their length.
-const NEAR_SLATE: f64 = 75.0;
+/// Farther than this from slate no rock stands, in metres: the longest rib, and the slack of the rings.
+const NEAR_SLATE: f64 = 90.0;
 
 /// The places of `layout`'s bounds, and their ground.
 fn places(layout: &Layout) -> impl Iterator<Item = (Point, TileKind)> + '_ {
@@ -72,7 +72,8 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
                 );
                 if is_sea(ground) {
                     assert!(rock > bare, "{name}: the bed lowered at {point:?}");
-                    assert!(rock < 6.5, "{name}: a rock of {rock} m in the sea");
+                    // the highest rib, its crest up and its top block up (`kinds::Reefs`)
+                    assert!(rock <= 8.0, "{name}: a rock of {rock} m in the sea");
                     dry += usize::from(rock > 0.0);
                     islets += usize::from(rock > 0.0 && !slate_within(&with, point, 14.0));
                 }
