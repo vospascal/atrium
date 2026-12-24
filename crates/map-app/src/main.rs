@@ -20,6 +20,7 @@ mod daytime;
 mod debug_view;
 mod detail;
 mod dike;
+mod dunes;
 mod extent;
 #[cfg(test)]
 mod fixtures;

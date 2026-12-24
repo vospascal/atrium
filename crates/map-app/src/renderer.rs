@@ -75,8 +75,8 @@ struct WorldGpuVertex {
     rock: [u8; 4],
     /// What the shore is: in red how much of the ground is a strand (`Ground::strand`), in green how much of the
     /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`, 255) or damp
-    /// grassland (`Ground::damp`, `DAMP_CODE`), in
-    /// alpha whether it is a path of earth through grass (`Ground::earth_path`). Nothing but the ground has one: zero.
+    /// grassland (`Ground::damp`, `DAMP_CODE`), in alpha how much it is a path of earth through grass or over sand
+    /// (`Ground::earth_path`). Nothing but the ground has one: zero.
     shore: [u8; 4],
     /// What a field or a wild ground is: in red whether it is a cut hay meadow (`Ground::hay`), in green how much of it
     /// is an alder carr's (`Ground::carr`), in blue how far into a reed marsh (`Ground::reed_marsh`) and in alpha what it
@@ -1494,8 +1494,8 @@ impl Renderer {
             .map(|vertex| WorldGpuVertex {
                 position: vertex.position,
                 uv: vertex.uv,
-                // the ground's colour is not drawn: its red says whether it is bare dry sand (all) or a bog's
-                // sphagnum (half; the two never meet, so between samples it fades from either to none), its green how
+                // the ground's colour is not drawn: its red says whether it is bare dry sand (all), dry sand
+                // grown on (three quarters) or a bog's sphagnum (half), read apart in the vertex shader, its green how
                 // much of it is grown over with grass the drawing does not have, its blue how much of it is a
                 // landmark's concrete footing, its alpha how far a crop's tramline is, as a share of what is told
                 colour: [
@@ -1503,6 +1503,8 @@ impl Renderer {
                         255
                     } else if vertex.moss {
                         128
+                    } else if vertex.sand {
+                        192
                     } else {
                         0
                     },
@@ -1535,7 +1537,7 @@ impl Renderer {
                     } else {
                         0
                     },
-                    if vertex.earth_path { 255 } else { 0 },
+                    (vertex.earth_path.clamp(0.0, 1.0) * 255.0).round() as u8,
                 ],
                 field: [
                     if vertex.hay { 255 } else { 0 },

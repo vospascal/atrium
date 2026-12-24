@@ -313,6 +313,8 @@ pub struct MeshVertex {
     pub uv: [f32; 2],
     /// Whether the ground here is bare dry sand (`Ground::bare_sand`).
     pub bare_sand: bool,
+    /// Whether it is dry sand, bare or grown on (`Ground::sand`).
+    pub sand: bool,
     /// Whether it is a bog's sphagnum (`Ground::moss`).
     pub moss: bool,
     /// Whether it is a wood's floor (`Ground::floor`).
@@ -340,7 +342,7 @@ pub struct MeshVertex {
     /// Whether it is damp grassland (`Ground::damp`).
     pub damp: bool,
     /// Whether it is a path of earth through grass (`Ground::earth_path`).
-    pub earth_path: bool,
+    pub earth_path: f32,
     /// How far into a reed marsh it is (`Ground::reed_marsh`).
     pub reed_marsh: f32,
     /// Whether it is a cut hay meadow (`Ground::hay`).
@@ -511,6 +513,7 @@ impl GroundMesh {
                         INNER_UV[1] + (INNER_UV[3] - INNER_UV[1]) * down,
                     ],
                     bare_sand: heights.bare_sand(column, row),
+                    sand: heights.sand(column, row),
                     moss: heights.moss(column, row),
                     floor: heights.floor(column, row),
                     stones: heights.stones(column, row),

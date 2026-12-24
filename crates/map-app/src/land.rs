@@ -10,6 +10,7 @@ use atrium_tiles::{
 };
 
 use crate::carr;
+use crate::dunes;
 use crate::ground::{BulbGround, Ground};
 use crate::plants::{self, PlantField};
 use crate::rock;
@@ -30,6 +31,10 @@ pub struct Land {
 /// How far in a drift of marram sand must be for the marram to hold it, so the wind does not ripple it: by
 /// eye, about where the drift's tussocks stand close.
 const MARRAM_HOLDS: f32 = 0.5;
+/// How much of the ground under the grass that creeps over sand, and under a drift of marram, is painted as
+/// grown over.
+const CREEP_GROUND: f32 = 0.8;
+const MARRAM_GROUND: f32 = 0.7;
 
 /// How much of a slufter's floor must be sand for it to be bare (`atrium_tiles::SaltMarshFloor::sand`): half, where
 /// the drawing's sand plain is as much sand as meadow.
@@ -96,6 +101,9 @@ impl Land {
             let kind = pieces.grounds(near)?.at(column, row)?;
             Some(kind == TileKind::Carr)
         });
+        let off_the_path = plants::from_the_path(pieces.paths(piece), piece.corner());
+        // on dry sand the marram gathers on the crests, and grass creeps in from the land beside it (`dunes.rs`)
+        let (marram, creep) = sand_growth(pieces, piece, marram);
         let moss_around = MossAround::of(pieces, piece);
         // a crop field has a margin of grass and wild flowers along its edge: by the ditch, the path or another
         // ground
@@ -240,7 +248,19 @@ impl Land {
                     && (field_edge[at] || on_the_bank[at])
                     && dry(column, row)
                     && !path[at];
-                dune_grass.share[at].max(if verge { 1.0 } else { dike })
+                // and on sand, how much of it the plants grow over, which its painted ground goes by
+                let on_sand = if grounds.and_then(|grounds| grounds.at(column, row))
+                    == Some(TileKind::Sand)
+                {
+                    (marram[at] * MARRAM_GROUND)
+                        .max(grey_dune[at])
+                        .max(creep[at] * CREEP_GROUND)
+                } else {
+                    0.0
+                };
+                dune_grass.share[at]
+                    .max(if verge { 1.0 } else { dike })
+                    .max(on_sand)
             })
             .with_footing(|column, row| dune_grass.footing[row * PlantField::ACROSS + column])
             // a tramline's wheel tracks are bare soil, in the wheat and across its margin where the way in from
@@ -345,24 +365,26 @@ impl Land {
                     && !path[row * PlantField::ACROSS + column]
                     && !on_a_dike(column, row)
             })
-            // a path through grass is trodden earth; one through sand or a wood is the drawing's
+            // a path through grass or over sand is trodden; one through a wood is the drawing's. Over sand it is
+            // told by how far off the path a sample is, so its edge is a line and not the samples' metre steps
             .with_earth_path(|column, row| {
-                path[row * PlantField::ACROSS + column]
-                    && dry(column, row)
-                    && matches!(
-                        grounds.and_then(|grounds| grounds.at(column, row)),
-                        Some(
-                            TileKind::Pasture
-                                | TileKind::Meadow
-                                | TileKind::Hay
-                                | TileKind::Orchard
-                                | TileKind::Carr
-                                | TileKind::Heath
-                        )
-                    )
-                    || (path[row * PlantField::ACROSS + column]
-                        && dry(column, row)
-                        && on_a_dike(column, row))
+                if !dry(column, row) {
+                    return 0.0;
+                }
+                let index = row * PlantField::ACROSS + column;
+                match grounds.and_then(|grounds| grounds.at(column, row)) {
+                    _ if path[index] && on_a_dike(column, row) => 1.0,
+                    Some(
+                        TileKind::Pasture
+                        | TileKind::Meadow
+                        | TileKind::Hay
+                        | TileKind::Orchard
+                        | TileKind::Carr
+                        | TileKind::Heath,
+                    ) if path[index] => 1.0,
+                    Some(TileKind::Sand) => (0.5 - off_the_path[index] / 2.0).clamp(0.0, 1.0),
+                    _ => 0.0,
+                }
             })
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
@@ -390,6 +412,11 @@ impl Land {
                     && !dune_grass.tufts[row * PlantField::ACROSS + column]
                     && marram[row * PlantField::ACROSS + column] < MARRAM_HOLDS
                     && grey_dune[row * PlantField::ACROSS + column] < MARRAM_HOLDS
+            })
+            // all sand, grown on or bare: the shader tones it and paints the grass over it. Under water too,
+            // which the water paints over, so the tone does not stop in the mesh's metre steps at a shore
+            .with_sand(|column, row| {
+                grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
             })
             // the bare rock of a cliff (`rock.rs`): which rock each sample's kind has, the slope of every sample, its
             // heights past the chunk's sides read from the pieces round it, and the cliff's foot: ground of a rock
@@ -645,7 +672,8 @@ impl Land {
                 };
                 if kind == TileKind::Sand && in_a_drift <= 0.0 {
                     // behind the foredune, short grey grass where its drifts are (`plants::GREY_DUNE`)
-                    let grass = grey_dune[row * PlantField::ACROSS + column];
+                    let grass = grey_dune[row * PlantField::ACROSS + column]
+                        .max(creep[row * PlantField::ACROSS + column]);
                     return (grass > 0.0).then_some(plants::Growth {
                         height: plants::GREY_DUNE_HEIGHT,
                         flowers: f64::from(grass),
@@ -737,6 +765,51 @@ fn marsh_inland(pieces: &Pieces, piece: Piece, column: usize, row: usize) -> f32
         })
         .count();
     (inside as f32 / MARSH_LOOK.len() as f32).max(1.0 / 255.0)
+}
+
+/// The dry sand of a piece: how far in a drift of marram each of its samples is taken to be (`dunes::marram_share`
+/// of the generator's `drifts`) and how much of it grass creeps over from the land beside it, asked of the world
+/// past the piece's sides, so two pieces answer the same along them. Nothing for other ground.
+fn sand_growth(pieces: &Pieces, piece: Piece, mut marram: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+    let mut creep = vec![0.0_f32; marram.len()];
+    let Some(grounds) = pieces.grounds(piece) else {
+        return (marram, creep);
+    };
+    let kind_at = |column: isize, row: isize| {
+        let (near, column, row) = sample_of_the_world(piece, column, row);
+        pieces.grounds(near)?.at(column, row)
+    };
+    let height_at = |column: isize, row: isize| {
+        let (near, column, row) = sample_of_the_world(piece, column, row);
+        pieces.heights(near)?.at(column, row)
+    };
+    for row in 0..Heights::ACROSS {
+        for column in 0..Heights::ACROSS {
+            if grounds.at(column, row) != Some(TileKind::Sand) {
+                continue;
+            }
+            let index = row * PlantField::ACROSS + column;
+            let (column, row) = (column as isize, row as isize);
+            if let Some(height) = height_at(column, row) {
+                let round: f32 = dunes::ring(dunes::CREST_REACH)
+                    .iter()
+                    .map(|(east, south)| height_at(column + east, row + south).unwrap_or(height))
+                    .sum::<f32>()
+                    / 8.0;
+                marram[index] =
+                    dunes::marram_share(marram[index], dunes::crest(height, round), height);
+            }
+            creep[index] = dunes::CREEP
+                .iter()
+                .find(|(reach, _)| {
+                    dunes::ring(*reach).iter().any(|(east, south)| {
+                        kind_at(column + east, row + south).is_some_and(dunes::creeps)
+                    })
+                })
+                .map_or(0.0, |(_, share)| *share);
+        }
+    }
+    (marram, creep)
 }
 
 /// How far from a bog's edge, its pools and its paths: never more than this many metres is looked for.

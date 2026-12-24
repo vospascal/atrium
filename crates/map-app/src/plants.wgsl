@@ -179,10 +179,10 @@ const SHOOT_ARCH: f32 = 0.6;
 const BUSH_RELIEF: f32 = 1.2;
 // marram (the `MARRAM` form, helmgras, by eye from the dune of Pascal's
 // `docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png`: tussocks of long rolled blades arching out from one
-// foot, grey-green, with bare sand between). It is in the drifts the generator lays on the dunes (the field's share
+// foot, olive, with bare sand between). It is in the drifts the generator lays on the dunes (the field's share
 // of flowers in a sand's row); in a drift a tussock may stand in each cell of a lattice this many metres across,
 // this share of the places having one (less towards the drift's edge), each this wide across at most. A blade is
-// this much wider than a grass tuft (it stands for several); its grey green, and the straw of the dead blades a
+// this much wider than a grass tuft (it stands for several); its olive green, and the straw of the dead blades a
 // tussock keeps, from none to this share of a tussock's; how far a blade leans out at the tussock's middle and at
 // its edge, as a share of its height, how much of the wind's and its patch's lean a stiff blade takes, and how
 // round a tussock's light is. In summer a tussock may hold up its flowering spikes, narrow and pale straw to buff
@@ -193,7 +193,7 @@ const TUFT_SPACING: f32 = 1.6;
 const TUFT_SHARE: f32 = 0.95;
 const TUFT_WIDEST: f32 = 1.6;
 const BLADE_WIDTH: f32 = 1.5;
-const MARRAM_GREEN: vec3<f32> = vec3<f32>(0.5, 0.64, 0.4);
+const MARRAM_GREEN: vec3<f32> = vec3<f32>(0.62, 0.62, 0.36);
 const MARRAM_DRY: vec3<f32> = vec3<f32>(0.84, 0.77, 0.56);
 const MOST_DEAD_BLADES: f32 = 0.25;
 const BLADE_LEAN_MIDDLE: f32 = 0.25;
@@ -346,12 +346,24 @@ const SPIKE_WIDTH: f32 = 1.2;
 const SPIKE_PALE: vec3<f32> = vec3<f32>(0.92, 0.86, 0.64);
 const SPIKE_BUFF: vec3<f32> = vec3<f32>(0.76, 0.66, 0.46);
 // grey dune grass behind the foredune (`plants::GREY_DUNE_HEIGHT`, 0.25 m, in a sand's row where the generator lays
-// its drifts): the row's height is below this where it grows (marram's is 0.8 m); its grey green, by eye from the
-// grey dunes; and where a smooth noise this many metres across is above this, bare sand, the drawing's own colour
+// its drifts): the row's height is below this where it grows (marram's is 0.8 m); its olive, by eye from the
+// sketches' dunes; and where a smooth noise this many metres across is above this, bare sand, the drawing's own colour
 const GREY_DUNE_BELOW: f32 = 0.45;
-const GREY_DUNE_GREEN: vec3<f32> = vec3<f32>(0.66, 0.68, 0.52);
+const GREY_DUNE_GREEN: vec3<f32> = vec3<f32>(0.66, 0.64, 0.41);
 const GREY_DUNE_PATCH: f32 = 3.0;
 const GREY_DUNE_BARE_FROM: f32 = 0.8;
+// the short grass of the sand, grey dune grass and what stands between the marram's tussocks (the ground's shader
+// paints under it, `dune_sand`): this tall, in tufts this far apart, this wide, this share of the places in a
+// cell having one where the cover is whole, and nothing outside one; a blade this much of a
+// grass tuft's width; and between the marram this share of its drift's cover (by eye)
+const SWARD_HEIGHT: f32 = 0.24;
+const SWARD_SPACING: f32 = 0.7;
+const SWARD_WIDEST: f32 = 0.65;
+const SWARD_SHARE: f32 = 0.75;
+const SWARD_WIDTH: f32 = 1.0;
+const SWARD_UNDER_MARRAM: f32 = 0.7;
+// a tuft of the sand's head value: from afar it is its own colour and not the drawing's under it
+const DUNE_HEAD: f32 = 5.0;
 // wheat (the `WHEAT` form, ripe by choice, by eye from Pascal's photographs of a stand of wheat and the front left
 // field of `docs/sketches/polder-crop-fields-wide.png`): straw stems standing close, each a leafy lower part, a bare
 // stem and its ear from where a flower's head begins. A stem is this much wider than a grass tuft (it stands for
@@ -888,6 +900,22 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
             foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
         }
     }
+    // the short grass of the sand: where no tussock of marram stands, thinning out with its drift's cover
+    let sward = dune && (grey_dune || bush.size <= 0.0);
+    if (sward) {
+        let cover = grown.z * select(SWARD_UNDER_MARRAM, 1.0, grey_dune);
+        if (noise_and_slope(foot.xy / GREY_DUNE_PATCH + 13.0, 1409u).x > GREY_DUNE_BARE_FROM) {
+            return made;
+        }
+        // the tufts thin out with the cover, each whole
+        bush = bush_at(foot.xy, cover, SWARD_SPACING, SWARD_SHARE, SWARD_WIDEST * TUFT_GATHER, 1303u);
+        if (bush.size > 0.0) {
+            let shift = -bush.out * bush.far * 0.5 * SWARD_WIDEST * bush.size * (TUFT_GATHER - 1.0);
+            foot = foot + vec3<f32>(shift, up_east * shift.x + up_north * shift.y);
+        } else {
+            return made;
+        }
+    }
     var group = 0.0;
     if (bog) {
         // the tussocks grow in groups: thick where a slow noise is high, none where it is low
@@ -1051,14 +1079,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         return made;
     }
     // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
-    let spike = marram && dune && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
-    // the sand between the tussocks is bare; the grey dune's grass thins out over its drifts' edges and leaves
-    // bare patches
-    if (dune && !marram
-        && (!grey_dune || unit(second) >= grown.z
-            || noise_and_slope(foot.xy / GREY_DUNE_PATCH + 13.0, 1409u).x > GREY_DUNE_BARE_FROM)) {
-        return made;
-    }
+    let spike = marram && dune && !sward && fract(bush.pick * 7.31) < SPIKED_TUSSOCKS && unit(first) < SPIKE_STEMS;
     // between the drifts the hair-grass, thin where it wears
     if (heath && !heather
         && unit(second) >= select(HEATH_GRASS_SHARE, HEATH_GRASS_THIN, noise_and_slope(foot.xy / BARE_PATCH + 7.0, 1201u).x > BARE_FROM)) {
@@ -1229,6 +1250,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (!flower) {
         height = height * (1.0 + DIKE_LONGER * steep) * select(1.0, DIKE_TUFT_HEIGHT, dike && pasture_tuft);
     }
+    if (sward) {
+        height = SWARD_HEIGHT * (0.7 + 0.6 * unit(second));
+    }
     if (height * scale < view.plants.z) {
         return made;
     }
@@ -1238,7 +1262,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         * select(1.0, select(SEDGE_WIDTH, FERN_WIDTH, fern), tussocked)
         * select(1.0, DAMP_BLADE_WIDTH, damp) * select(1.0, RUSH_FOOT_WIDTH, rush_foot)
         * (1.0 - select(DIKE_SLIMMER * steep, 0.0, flower))
-        * select(1.0, MEADOW_BLADE_WIDTH, wild && !flower);
+        * select(1.0, MEADOW_BLADE_WIDTH, wild && !flower)
+        * select(1.0, SWARD_WIDTH, sward);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -1399,7 +1424,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         }
         own = own * (1.0 + shade);
     }
-    if (grey_dune) {
+    if (sward) {
         own = GREY_DUNE_GREEN * (1.0 + shade);
     }
     if (wheat) {
@@ -1490,6 +1515,9 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         let mauve = mix(HEATHER_PALE, HEATHER_DEEP, unit(plant_hash(fourth + 5u)));
         head = vec4<f32>(mauve, 3.0);
     }
+    if (dune && head.w == 0.0) {
+        head = vec4<f32>(own, DUNE_HEAD);
+    }
     // its mound stands on the ground as it slopes here
     let along_east = normalize(vec3<f32>(1.0, 0.0, up_east));
     let along_north = normalize(vec3<f32>(0.0, 1.0, up_north));
@@ -1517,7 +1545,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     let lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heath && !marram && !wheat && !tulip && !hay && !sedge) {
+    if (mound.w > DRY_FROM && !rush && !heath && !marram && !dune && !wheat && !tulip && !hay && !sedge) {
         // drier grass, gone a little to straw
         own = mix(own, DRY, DRY_MIX);
     }
@@ -1899,7 +1927,9 @@ fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
         // a crop's own ground (`make_tufts`'s tint), in place of the drawing's
         afar = fragment.ground;
     }
-    if (fragment.head.w > 3.5) {
+    if (fragment.head.w > 4.5) {
+        afar = fragment.head.rgb;
+    } else if (fragment.head.w > 3.5) {
         // a tulip's flower is its bed's colour, and so is a bed of them too far to see one by one: the ground's
         // shader paints the bed that colour there, and the drawing's own stripes are straight where the beds bend
         afar = fragment.head.rgb;

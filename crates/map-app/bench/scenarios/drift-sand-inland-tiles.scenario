@@ -1,0 +1,13 @@
+shows:  Drift sand inland on real tiles: bare warm sand in wind streaks, marram on the crests of its rises and thinning down their slopes, grass creeping in from the heath and the pasture round it, a fresh breeze from the south west
+scene:  tiles
+map:
+  he he he he sa sa sa sa pa pa
+   he he he sa sa sa sa sa sa pa
+  he he sa sa sa sa sa sa sa pa
+   he sa sa sa sa sa sa sa sa pa
+  he he sa sa sa sa sa sa pa pa
+   he he he sa sa sa sa pa pa pa
+camera: view=150,-70,110 tilt=50 turn=270
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-3d-layouts-dijk-and-heath.png crop=0.51,0.02,0.99,0.49
