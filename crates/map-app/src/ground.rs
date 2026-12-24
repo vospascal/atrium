@@ -56,6 +56,8 @@ pub struct Ground {
     sea_mud: Vec<f32>,
     /// Whether each sample is plain pasture, whose worn and lush patches the shader paints (`pasture_tint`).
     pasture: Vec<bool>,
+    /// How much of each sample is an alder carr's (`carr::share`), whose wet floor the shader paints (`carr_ground`).
+    carr: Vec<f32>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
 }
@@ -120,6 +122,7 @@ impl Ground {
         let sea_mud = vec![0.0; samples.len()];
         let pasture = vec![false; samples.len()];
         let earth_path = vec![false; samples.len()];
+        let carr = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -136,6 +139,7 @@ impl Ground {
             sea_mud,
             pasture,
             earth_path,
+            carr,
         }
     }
 
@@ -440,6 +444,25 @@ impl Ground {
         column < Heights::ACROSS
             && row < Heights::ACROSS
             && self.pasture[row * Heights::ACROSS + column]
+    }
+
+    /// The ground with as much of each sample an alder carr's as `carr(column, row)` says (`Ground::carr`).
+    pub fn with_carr(mut self, carr: impl Fn(usize, usize) -> f32) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.carr[row * Heights::ACROSS + column] = carr(column, row);
+            }
+        }
+        self
+    }
+
+    /// How much of the sample at (`column`, `row`) is an alder carr's, 0 to 1.
+    pub fn carr(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.carr[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).

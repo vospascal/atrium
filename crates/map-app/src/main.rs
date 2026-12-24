@@ -8,6 +8,7 @@ mod birds;
 mod by_size;
 mod camera;
 mod camera_input;
+mod carr;
 mod chunks;
 mod clarity;
 mod clock;

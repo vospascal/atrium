@@ -140,7 +140,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
-const ROWS: [(TileKind, f64, f64, Form); 15] = [
+const ROWS: [(TileKind, f64, f64, Form); 16] = [
     (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
@@ -165,6 +165,8 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
     // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
     (TileKind::Slate, 0.06, 0.04, Form::Grass),
+    // an alder carr's sedge: tussock and elongated sedge (*Carex paniculata*, *C. elongata*), 0.4 to 0.8 m
+    (TileKind::Carr, 0.65, 0.0, Form::Sedge),
 ];
 
 /// How what grows in a row is drawn: the shader's form for it.
@@ -214,6 +216,10 @@ pub enum Form {
     /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
     /// hardly any grass.
     Pasture = 9,
+    /// An alder carr's floor (`carr.rs`): tussocks of sedge and here and there a fern on its hummocks, a little short
+    /// grass between them, nothing in its water (the field's share of flowers is how much of a sample is carr, which
+    /// `carr_level` needs).
+    Sedge = 11,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -913,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tulips_on_the_bulbs_tussocks_on_a_bog_low_grass_in_an_orchard_and_nothing_else_yet(
+    fn grass_grows_on_the_grasslands_reed_in_a_marsh_heather_on_a_heath_marram_on_sand_wheat_on_a_crop_tulips_on_the_bulbs_tussocks_on_a_bog_low_grass_in_an_orchard_sedge_in_a_carr_and_nothing_else_yet(
     ) {
         let grown: Vec<TileKind> = TileKind::ALL
             .into_iter()
@@ -929,6 +935,7 @@ mod tests {
                 TileKind::Crop,
                 TileKind::Bulbs,
                 TileKind::Orchard,
+                TileKind::Carr,
                 TileKind::Heath,
                 TileKind::Bog,
                 TileKind::Sand,

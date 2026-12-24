@@ -119,6 +119,8 @@ struct GroundFragment {
     // and in z how much of it is plain pasture (`Ground::pasture`)
     // (in z whether it is a pasture, in w a path of earth through grass)
     @location(14) shore: vec4<f32>,
+    // what place of its own the ground is: in y how much of it is an alder carr's (`Ground::carr`)
+    @location(15) field: vec4<f32>,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -198,6 +200,60 @@ const SOIL_UNDER_GRASS: f32 = 0.9;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
+// An alder carr's ground (`carr_level` in `shader.wgsl`), measured from the sketch: its water brown, darker where it
+// is deeper, with a soft grey-olive sheen of the sky on patches of it (it is still: no waves), and the wet black peat
+// round a hummock's foot. By eye: how the sheen's patches lie (metres long and across), how fast the level falls per
+// metre, which softens a hummock's edge over a pixel, and how ragged the carr's outer edge is.
+const CARR_WATER: vec3<f32> = vec3<f32>(0.48, 0.43, 0.30);
+const CARR_WATER_DEEP: vec3<f32> = vec3<f32>(0.43, 0.39, 0.265);
+const CARR_SHEEN: vec3<f32> = vec3<f32>(0.53, 0.525, 0.40);
+const CARR_PEAT: vec3<f32> = vec3<f32>(0.46, 0.40, 0.23);
+const CARR_SHEEN_SIZE: vec2<f32> = vec2<f32>(5.0, 2.2);
+const CARR_SLOPE: f32 = 0.2;
+const CARR_EDGE_ACROSS: f32 = 1.8;
+const CARR_EDGE_FRAY: f32 = 0.3;
+const CARR_GRAIN: f32 = 0.35;
+const CARR_GRAIN_TONE: f32 = 0.12;
+const CARR_TUFT: f32 = 1.1;
+const CARR_TUFT_TONE: f32 = 0.07;
+
+// The floor of an alder carr at `world`, `share` of which is carr, where a pixel is `footprint` metres across.
+fn carr_ground(world: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
+    let wet = smoothstep(CARR_WET_FROM, CARR_WET_FULL, share);
+    let grass = mix(CARR_DAMP, CARR_SEDGE, wet) * (1.0
+        + (pasture_patches(world, CARR_TUFT, 2121u) - 0.5) * 2.0 * CARR_TUFT_TONE * detail_seen(CARR_TUFT, footprint)
+        + (pasture_noise(world / CARR_GRAIN, 2123u) - 0.5) * 2.0 * CARR_GRAIN_TONE * detail_seen(CARR_GRAIN, footprint));
+    // the water's share of the floor, for where the hummocks are too small to see
+    let mean = mix(grass, CARR_WATER, 0.52 * wet);
+    let seen = detail_seen(0.5 * CARR_HUMMOCK_ACROSS, footprint);
+    if (seen <= 0.0) {
+        return mean;
+    }
+    let level = carr_level(world, share);
+    let soft = clamp(footprint * CARR_SLOPE, 0.02, 0.3);
+    // the hummock: dark wet peat at its foot in places and moss to its very edge in others, its top a little lighter
+    var hummock = grass * (0.94 + 0.3 * clamp(level, 0.0, 0.25));
+    if (level > -soft && level < 0.05) {
+        let bare = smoothstep(0.35, 0.65, pasture_noise(world / CARR_TUFT, 2127u));
+        hummock = mix(mix(grass * 0.92, CARR_PEAT, bare), hummock, smoothstep(0.0, 0.05, level));
+    }
+    // the water: deeper away from the hummocks, darker under the side of one towards the light (its image in the
+    // water and its shade), a sheen on patches of it
+    var water = CARR_WATER;
+    if (level < soft) {
+        water = mix(water, CARR_WATER_DEEP, smoothstep(0.04, 0.22, -level));
+        let patches = pasture_noise(world / CARR_SHEEN_SIZE, 2125u);
+        water = mix(water, CARR_SHEEN, smoothstep(0.5, 0.8, patches) * 0.75);
+        // (asked only near a hummock: it costs a second `carr_level`)
+        if (level > -0.14) {
+            let toward = view.light.xy / max(length(view.light.xy), 0.001);
+            water *= mix(1.0, 0.86, smoothstep(-0.02, 0.05, carr_level(world + toward * 0.45, share)));
+        }
+    }
+    let near = mix(water, hummock, smoothstep(-soft, soft, level));
+    return mix(mean, near, seen);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -213,6 +269,13 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // an alder carr's floor, over whatever the drawing has there but a path or sand, which are redder than green
+    if (fragment.field.y > 0.0) {
+        let ragged = (pasture_noise(fragment.world / CARR_EDGE_ACROSS, 2120u) - 0.5) * CARR_EDGE_FRAY;
+        let carr = smoothstep(0.06, 0.4, fragment.field.y + ragged) * smoothstep(0.0, 0.08, fragment.field.y)
+            * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
+        mossy = mix(mossy, carr_ground(fragment.world, footprint, fragment.field.y), carr);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
@@ -616,6 +679,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
     fragment.shore = vertex.shore;
+    fragment.field = vertex.field;
     return fragment;
 }
 

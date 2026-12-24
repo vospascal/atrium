@@ -2887,7 +2887,7 @@ heath, a marsh and a bog can follow as rows.
   - **A wood's floor is the same texture in its own colours** (`floor_*` in `water.look`, copies of the bog's
     `moss_*` for now; Pascal 2026-12-16: "perfect as base in a forest", "duplicate them for now"): a ground
     vertex's `kind` attribute says a wood's floor, apart from the colour's codes so it never blends into them.
-    Wood only: a carr is wet alder wood on peat, and its floor is still open ("might be closer to the bog").
+    Wood only: a carr is wet alder wood on peat and has a floor of its own (below, "The carr").
   - **Tussocks and cotton grass grow in groups** (`BOG_GROUP`): thick where a slow 7 m noise is high, open moss
     between, the lone cotton stems only in and round the groups; none within 2 m of a pool
     (`plants::POOL_RIM_CLEAR`), whose edge the shader frays.
@@ -2994,6 +2994,25 @@ known, only that it is under 91 ms.
 - **A tuft casts no shadow.** By the drawing's light a tree's drawn shadow lies under the grass; by the sun a
   tuft takes the shadow of the ground under it ("The trees' shadows by the sun").
 - **Not judged by Pascal yet**, and judged by me on stills only: nothing of the wind's movement was looked at.
+
+### The carr (2026-12-24)
+
+An alder carr is painted whole on the ground (`carr_ground` in `water.wgsl`), after "Elzenbroekbos" of
+`docs/sketches/dutch-nature-tiles-set-2.png`: hummocks in still brown water (measured: water 120, 108, 74, a
+hummock 139, 125, 75, the damp margin 153, 144, 83), with sedge tussocks and here and there a fern on them
+(`Form::Sedge`).
+
+- **One function says where a hummock is** (`carr_level` in `shader.wgsl`), asked by the ground and by the plants,
+  so nothing grows in the water. A tussock stands whole or not at all, by its middle.
+- **The ground is told a share, not a yes** (`carr.rs`, green of the ground's `field` attribute): a half at the
+  carr's edge, none 6 m outside it and all 6 m inside. The water sinks away as the share falls, so the edge is
+  hummock land running into the grass or the wood with no line. It runs on under a lake beside it, whose own edge
+  is drawn over it; stopped at the water's samples it ended in teeth a metre long.
+- **It is ground, not water**: no waves and no reflections, only a soft sheen in patches. Sand and earth in the
+  drawing stay (they are redder than green), and a path through a carr is trodden earth, as through grass.
+- **Known gaps.** The water does not mirror the alders, which is most of what makes the sketch's water read as
+  water. The roots, the trunks and the round shadow discs are the trees'. A fern is a broader, greener tuft, not
+  a frond. A path crosses the water as dry earth; a real one would be a bank or planks.
 
 ## Day and night (2026-12-11)
 
