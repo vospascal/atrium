@@ -489,16 +489,20 @@ chalk_shingle = 0.61 0.56 0.50
 # range: 0 to 1
 chalk_shingle_light = 0.89 0.84 0.73
 
+# TEMPORARY: which of the three stones slate is drawn with, to choose from: 1 close to the sketches, 2 calm, 3 blocky.
+# range: 1 to 3
+slate_variant = 1
+
 # Slate where nothing stains it, high on its wall: pale grey to grey-buff with its crusts of grey and white lichen, the
 # median of the crags and boulders measured at Gurnard's Head, Pentire and the Crowns (#afa68d, #9c8a6c, #a79e95,
 # #a29082: #a59784, P section 7).
 # range: 0 to 1
-slate_face = 0.62 0.57 0.48
+slate_face = 0.60 0.56 0.50
 
 # Slate low on its wall, over the splash zone: the rock's own dark brown-grey (the dark hornfels and slate, P section
 # 7), so that half way up a wall of 12 m it is the Rumps' brown-grey walls (#6f5f52, P).
 # range: 0 to 1
-slate_lower = 0.50 0.47 0.41
+slate_lower = 0.54 0.50 0.45
 
 # How high over the water the slate's own dark has gone over into its pale crust, in metres: the pale grey is the
 # crags high on the slope (P section 7), so a 12 m wall is darker than half way to it at its top.
@@ -527,7 +531,7 @@ slate_bed_strength = 0.25
 # Crowns, P section 7). Lighter than measured, in the sketches' soft tones: the measured black made the low rocks
 # black blobs (Pascal 2026-12-24: "try to keep with the theme, don't make it too dark").
 # range: 0 to 1
-slate_splash_dark = 0.35 0.33 0.29
+slate_splash_dark = 0.42 0.38 0.34
 
 # The orange lichen over the black, on the ledges' tops (#6f5b3d to #7a633e as medians at the Crowns, P section 7).
 # range: 0 to 1
