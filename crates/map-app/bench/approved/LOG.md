@@ -533,3 +533,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-24 `wheat-fields-wide-tiles@0.png`: Pascal approved 2026-12-24: every kind of land, the sea and the trees after his sketches
 - 2026-12-24 `willows-lane-close-tiles@0.png`: Pascal approved 2026-12-24: every kind of land, the sea and the trees after his sketches
 - 2026-12-24 `zwin-at-low-tide-tiles@0.png`: Pascal approved 2026-12-24: every kind of land, the sea and the trees after his sketches
+- 2026-12-24 `sandbanks-tiles@0.png`: Pascal approved 2026-12-24: no height labels or contours on raised pasture
+- 2026-12-24 `ao-trees-on-a-dike-tiles@0.png`: Pascal approved 2026-12-24: no height labels or contours on raised pasture
