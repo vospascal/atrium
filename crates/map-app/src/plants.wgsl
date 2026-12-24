@@ -352,6 +352,25 @@ const DRY_FROM: f32 = 0.82;
 const DRY_MIX: f32 = 0.35;
 const DRY: vec3<f32> = vec3<f32>(0.84, 0.77, 0.47);
 
+// a cut hay meadow (the `HAY` form, by eye from "Hay meadow, cut" of `docs/sketches/field-kinds-v2.png`; its
+// colours and its windrows are the ground's, `shader.wgsl`). Stubble stands on this share of the tufts' places, in
+// this tone against the ground; small clumps of new grass, one at most in each cell of a lattice this many metres
+// across on this share of them, this wide, this tall, in this green. In a windrow the straw lies along the row: a
+// blade's tip this far along it from its foot, as a share of its height, and that much across at most; a blade is
+// this much thinner than a grass tuft, and pales to this much of the straw's colour at its tip.
+const HAY_STUBBLE_SHARE: f32 = 0.45;
+const HAY_STUBBLE_TONE: f32 = 0.9;
+const HAY_CLUMP_SPACING: f32 = 1.5;
+const HAY_CLUMP_SHARE: f32 = 0.55;
+const HAY_CLUMP_WIDE: f32 = 0.55;
+const HAY_CLUMP_HEIGHT: f32 = 0.2;
+const HAY_CLUMP_GREEN: vec3<f32> = vec3<f32>(0.55, 0.58, 0.25);
+const HAY_LIE: f32 = 1.3;
+const HAY_ACROSS: f32 = 0.45;
+const HAY_BLADE_WIDTH: f32 = 0.75;
+const HAY_CLUMP_BLADE: f32 = 1.4;
+const HAY_PALE: f32 = 1.12;
+
 fn plant_hash(value: u32) -> u32 {
     let state = value * 747796405u + 2891336453u;
     let word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
@@ -660,6 +679,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let downland = form == DOWNLAND;
     let pasture = form == PASTURE || downland;
     let cliff = form == CLIFF_TURF;
+    let hay = form == HAY;
     let stubble = wheat && grown.y < STUBBLE_BELOW;
     var bush = Bush(vec2<f32>(0.0), 2.0, 0.0, 0.0);
     if (heath) {
@@ -759,6 +779,19 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     let drift = max(place_on_cliff.thrift, max(place_on_cliff.campion, place_on_cliff.heather));
     let drifted = select(select(2.0, 1.0, place_on_cliff.campion >= place_on_cliff.heather), 0.0,
         place_on_cliff.thrift >= max(place_on_cliff.campion, place_on_cliff.heather));
+    // in a windrow, or else on the stubble: a clump of new grass, or a sparse stem
+    var windrow = vec2<f32>(0.0);
+    var in_windrow = false;
+    if (hay) {
+        windrow = hay_windrow(foot.xy);
+        in_windrow = abs(windrow.x) < 0.5 * HAY_WIDTH;
+        if (!in_windrow) {
+            bush = bush_at(foot.xy, 1.0, HAY_CLUMP_SPACING, HAY_CLUMP_SHARE, HAY_CLUMP_WIDE, 1823u);
+            if (bush.size <= 0.0 && unit(second) >= HAY_STUBBLE_SHARE) {
+                return made;
+            }
+        }
+    }
     let heather = heath && bush.size > 0.0;
     // a stem of cotton grass with its white head: in a tussock that holds them up, or alone in a hollow
     let cotton = bog
@@ -904,11 +937,25 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // shorter towards the tussock's edge, as the stems there lean out
         height = RUSH_HEIGHT * (0.8 + 0.4 * unit(second)) * (1.0 - 0.25 * tussock.z);
     }
+    if (hay) {
+        // lower where the hay ends, as its grass is
+        let whole = min(grown.y / HAY_STUBBLE_HEIGHT, 1.0);
+        if (in_windrow) {
+            // a heap, round across
+            let out = 2.0 * windrow.x / HAY_WIDTH;
+            height = whole * HAY_ROW_HEIGHT * (0.5 + 0.5 * unit(second)) * sqrt(max(1.0 - out * out, 0.2));
+        } else if (bush.size > 0.0) {
+            height = whole * HAY_CLUMP_HEIGHT * (0.7 + 0.6 * unit(second));
+        } else {
+            height = whole * HAY_STUBBLE_HEIGHT * (0.7 + 0.6 * unit(second));
+        }
+    }
     if (height * scale < view.plants.z) {
         return made;
     }
     let width = TUFT_WIDTH / kept * select(1.0, PASTURE_TUFT_WIDTH, pasture_tuft) * select(1.0, GORSE_WIDTH, in_gorse)
-        * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse);
+        * select(1.0, CLIFF_HEAD_WIDER, cliff && flower && !in_gorse)
+        * select(1.0, HAY_BLADE_WIDTH, in_windrow) * select(1.0, HAY_CLUMP_BLADE, hay && !in_windrow && bush.size > 0.0);
     // which way its tip is from over its foot: its patch's way, its own, and the wind's
     let wind_speed = view.wind.x;
     let wind_way = view.wind.yz;
@@ -969,6 +1016,13 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     if (pasture_tuft) {
         lean = lean * BLADE_STIFF + bush.out * mix(BLADE_LEAN_MIDDLE, BLADE_ARCH, bush.far);
     }
+    if (in_windrow) {
+        // straw lying either way along its row, a little across it
+        let way = normalize(vec2<f32>(1.0, windrow.y)) * select(-1.0, 1.0, unit(third) < 0.5);
+        lean = way * HAY_LIE * (0.6 + 0.4 * unit(fourth)) + vec2<f32>(-way.y, way.x) * (unit(fifth) - 0.5) * 2.0 * HAY_ACROSS;
+    } else if (hay && bush.size > 0.0) {
+        lean = lean + bush.out * bush.far * 0.6;
+    }
     // a crop field's margin has far more flowers than a meadow, and its own
     let margin = !wheat && grown.z > 0.75 * MARGIN_FLOWERS;
     var head = vec4<f32>(select(head_colour(unit(fourth)), margin_colour(unit(fourth)), margin), select(0.0, 1.0, flower));
@@ -991,6 +1045,15 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     }
     let shade = (unit(third) - 0.5) * 2.0 * OWN_SHADE + (unit(plant_hash(patch_seed + 2u)) - 0.5) * 2.0 * OWN_SHADE;
     var own = colour * (1.0 + shade) * select(mix(BAND_SHORT_TONE, BAND_TALL_TONE, band), vec3<f32>(1.0), reed || pasture);
+    if (hay) {
+        // what a blade too small to see goes to is the ground the shader paints there, and not the drawing's fill
+        tint = select(HAY_STUBBLE, HAY_STRAW, in_windrow) / colour;
+        own = select(HAY_STUBBLE * HAY_STUBBLE_TONE, HAY_CLUMP_GREEN, bush.size > 0.0) * (1.0 + shade);
+        if (in_windrow) {
+            own = HAY_STRAW * (1.0 + 2.0 * shade);
+        }
+        head = vec4<f32>(own * HAY_PALE, EVEN_BLADE);
+    }
     if (rush) {
         own = RUSH_GREEN * (1.0 + shade);
     }
@@ -1092,13 +1155,13 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         let rise = sqrt(max(1.0 - gorse.z * gorse.z, 0.0));
         surface = normalize(vec3<f32>(gorse.xy * gorse.z * BUSH_RELIEF, rise));
     }
-    if (wheat || tulip) {
+    if (wheat || tulip || hay) {
         // a field of wheat, and a bed of tulips, is level at its top, lit as the ground under it is, with no mounds
         surface = vec3<f32>(0.0, 0.0, 1.0);
     }
     let on_ground = normalize(surface.x * along_east + surface.y * along_north + surface.z * normalize(cross(along_east, along_north)));
     let lit = 0.5 + 0.5 * dot(on_ground, view.light.xyz);
-    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip) {
+    if (mound.w > DRY_FROM && !rush && !heather && !marram && !wheat && !tulip && !hay) {
         // drier grass, gone a little to straw
         own = mix(own, DRY, DRY_MIX);
     }

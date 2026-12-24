@@ -33,7 +33,8 @@ struct WorldVertex {
     // what the shore is: in x how much of it is a strand, in y how much of the sea's bed is mud
     // (`WorldGpuVertex::shore`)
     @location(5) shore: vec4<f32>,
-    // what a field or a wild ground is (`WorldGpuVertex::field`): in z how far into a reed marsh it is
+    // what a field or a wild ground is (`WorldGpuVertex::field`): in x whether it is a cut hay meadow, in y how far
+    // into a carr it is, in z how far into a reed marsh and in w an orchard's
     @location(6) field: vec4<f32>,
 }
 
@@ -277,9 +278,35 @@ fn downland_tint(world: vec2<f32>, place: PasturePlace, own: vec3<f32>, footprin
     return tint;
 }
 
-// The other grasses (meadow, hay, damp ground, dike, orchard, a verge) against the drawing's light greens, by the sketches'
+// A cut hay meadow (`plants::hay_constants`, the `HAY` form of the plants), by eye and measured from "Hay meadow,
+// cut" of Pascal's `docs/sketches/field-kinds-v2.png`: its stubble olive (173, 167, 89) and the straw of its
+// windrows (204, 179, 96). The windrows run east and west, waving gently, each with its own phase.
+const HAY_STUBBLE: vec3<f32> = vec3<f32>(0.68, 0.655, 0.35);
+const HAY_STRAW: vec3<f32> = vec3<f32>(0.80, 0.70, 0.385);
+// the wave of a windrow, two sines: metres either way and metres from crest to crest
+const HAY_WAVE: f32 = 0.18;
+const HAY_WAVE_LONG: f32 = 11.0;
+const HAY_WIGGLE: f32 = 0.06;
+const HAY_WIGGLE_LONG: f32 = 4.3;
+
+// The windrow nearest `world`: in x how many metres north of its middle the point is, in y how fast its middle goes
+// north for each metre east, so the straw in it lies along it.
+fn hay_windrow(world: vec2<f32>) -> vec2<f32> {
+    let row = round(world.y / HAY_SPACING);
+    let phase = 6.2831853 * moss_hash(vec2<i32>(i32(row), 0), 1811u);
+    let long_way = 6.2831853 / HAY_WAVE_LONG;
+    let short_way = 6.2831853 / HAY_WIGGLE_LONG;
+    let middle = row * HAY_SPACING + HAY_WAVE * sin(world.x * long_way + phase)
+        + HAY_WIGGLE * sin(world.x * short_way + 2.7 * phase);
+    let slope = HAY_WAVE * long_way * cos(world.x * long_way + phase)
+        + HAY_WIGGLE * short_way * cos(world.x * short_way + 2.7 * phase);
+    return vec2<f32>(world.y - middle, slope);
+}
+
+// The other grasses (meadow, damp ground, dike, orchard, a verge) against the drawing's light greens, by the sketches'
 // measured grass (meadow 150, 144, 70; damp ground 154, 160, 90; a dike 159, 158, 93): what a colour of the drawing is
-// multiplied by, all of it where the colour is a light green and 1 where it is anything else.
+// multiplied by, all of it where the colour is a light green and 1 where it is anything else. A cut hay meadow's fill
+// is redder than green, so it is not one of them: its ground is `HAY_STUBBLE`.
 const GRASS_TONE: vec3<f32> = vec3<f32>(0.90, 0.86, 0.87);
 
 fn grass_tone(drawn: vec3<f32>) -> vec3<f32> {

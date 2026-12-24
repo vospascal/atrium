@@ -309,6 +309,36 @@ impl Pieces {
     }
 }
 
+/// The round bales of the hay meadows (`hay.rs`), none on or beside a path.
+fn hay_bales(rings: &[Vec<Point>], layout: &Layout) -> Vec<Landmark> {
+    let (mut low, mut high) = (
+        Point::new(f64::INFINITY, f64::INFINITY),
+        Point::new(f64::NEG_INFINITY, f64::NEG_INFINITY),
+    );
+    for point in rings.iter().flatten() {
+        low = Point::new(low.x.min(point.x), low.y.min(point.y));
+        high = Point::new(high.x.max(point.x), high.y.max(point.y));
+    }
+    let on_a_path = |at: Point| {
+        layout.paths.iter().any(|walking| {
+            walking.line.windows(2).any(|pair| {
+                let (from, along) = (pair[0], (pair[1].x - pair[0].x, pair[1].y - pair[0].y));
+                let length_squared = (along.0 * along.0 + along.1 * along.1).max(1e-12);
+                let share = (((at.x - from.x) * along.0 + (at.y - from.y) * along.1)
+                    / length_squared)
+                    .clamp(0.0, 1.0);
+                (at.x - from.x - share * along.0).hypot(at.y - from.y - share * along.1) < 2.0
+            })
+        })
+    };
+    crate::hay::bales(low, high, |at| {
+        layout.surface.ground(at) == Some(TileKind::Hay) && !on_a_path(at)
+    })
+    .into_iter()
+    .map(|(at, turn)| Landmark::turned(LandmarkKind::RoundBale, at.x, at.y, turn))
+    .collect()
+}
+
 /// The sheet cut to pieces on every core, and `water_sheet`, the water of the
 /// same drawing alone, cut the same way. `rings` are the rings of the clip path
 /// (the map's outline) and `margin` is how far a shape may lie from a piece's
@@ -379,7 +409,14 @@ pub(super) fn cut(
         .bales()
         .iter()
         .map(|(at, turn)| Landmark::turned(LandmarkKind::RoundBale, at.x, at.y, *turn));
-    for landmark in layout.surface.landmarks(samples).into_iter().chain(bales) {
+    let hay_bales = hay_bales(rings, layout);
+    for landmark in layout
+        .surface
+        .landmarks(samples)
+        .into_iter()
+        .chain(bales)
+        .chain(hay_bales)
+    {
         landmarks
             .entry(Piece::at(landmark.east(), landmark.north()))
             .or_default()

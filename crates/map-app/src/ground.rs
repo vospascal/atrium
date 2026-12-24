@@ -56,6 +56,8 @@ pub struct Ground {
     sea_mud: Vec<f32>,
     /// Whether each sample is plain pasture, whose worn and lush patches the shader paints (`pasture_tint`).
     pasture: Vec<bool>,
+    /// Whether each sample is a cut hay meadow, whose stubble and windrows the shader paints (`hay_ground`).
+    hay: Vec<bool>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
     earth_path: Vec<bool>,
     /// How far into a reed marsh each sample is, whose whole ground the shader paints (`marsh_ground`): 0 for other
@@ -124,6 +126,7 @@ impl Ground {
         let pasture = vec![false; samples.len()];
         let earth_path = vec![false; samples.len()];
         let reed_marsh = vec![0.0; samples.len()];
+        let hay = vec![false; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -141,6 +144,7 @@ impl Ground {
             pasture,
             earth_path,
             reed_marsh,
+            hay,
         }
     }
 
@@ -480,6 +484,23 @@ impl Ground {
         } else {
             0.0
         }
+    }
+
+    /// The ground with the samples where `hay(column, row)` is true a cut hay meadow (`Ground::hay`).
+    pub fn with_hay(mut self, hay: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.hay[row * Heights::ACROSS + column] = hay(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is a cut hay meadow.
+    pub fn hay(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.hay[row * Heights::ACROSS + column]
     }
 
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).

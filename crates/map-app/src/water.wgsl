@@ -119,7 +119,9 @@ struct GroundFragment {
     // and in z how much of it is plain pasture (`Ground::pasture`)
     // (in z whether it is a pasture, in w a path of earth through grass)
     @location(14) shore: vec4<f32>,
-    // what a field or a wild ground is: in z how far into a reed marsh it is (`Ground::reed_marsh`)
+    // what a field or a wild ground is (`WorldGpuVertex::field`): in x how much of it is a cut hay meadow
+    // (`Ground::hay`), in y how far into a carr it is, in z how far into a reed marsh (`Ground::reed_marsh`) and in w an
+    // orchard's
     @location(15) field: vec4<f32>,
 }
 
@@ -304,6 +306,53 @@ fn fwidth_of_wet(footprint: f32) -> f32 {
     return 0.5 * footprint / (0.5 * MARSH_PATCH * 0.37);
 }
 
+// The stubble of a cut hay meadow is mottled this many metres across by this share, and grained this fine; the straw
+// of a windrow lies in strands this long and wide, lighter and darker by that share, and frays its edge by this many
+// metres; the side of a windrow away from the light is darker and throws this much shade on the stubble. By eye.
+const HAY_MOTTLE: f32 = 1.1;
+const HAY_MOTTLE_TONE: f32 = 0.06;
+const HAY_GRAIN: f32 = 0.2;
+const HAY_GRAIN_TONE: f32 = 0.09;
+const HAY_STRAND: vec2<f32> = vec2<f32>(0.32, 0.045);
+const HAY_STRAND_TONE: f32 = 0.34;
+const HAY_FRAY: f32 = 0.26;
+const HAY_SIDE_TONE: f32 = 0.11;
+const HAY_SHADE: f32 = 0.86;
+const HAY_SHADE_REACH: f32 = 0.22;
+
+// Short straws `size` long and wide at `at`, turned by `angle` radians: -0.5 to 0.5, a smooth noise drawn out.
+fn strands(at: vec2<f32>, size: vec2<f32>, angle: f32, salt: u32) -> f32 {
+    let turned = vec2<f32>(cos(angle) * at.x + sin(angle) * at.y, cos(angle) * at.y - sin(angle) * at.x);
+    return pasture_noise(turned / size, salt) - 0.5;
+}
+
+// The ground of a cut hay meadow at `world`, where a pixel is `footprint` metres across.
+fn hay_ground(world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let row = hay_windrow(world);
+    let stubble = HAY_STUBBLE * (1.0
+        + (pasture_patches(world, HAY_MOTTLE, 1813u) - 0.5) * 2.0 * HAY_MOTTLE_TONE * detail_seen(HAY_MOTTLE, footprint)
+        + (pasture_patches(world, HAY_GRAIN, 1815u) - 0.5) * 2.0 * HAY_GRAIN_TONE * detail_seen(HAY_GRAIN, footprint));
+    let in_row = vec2<f32>(world.x, row.x);
+    // two crossing lays of straw, a little off the row's way
+    let strand = strands(in_row, HAY_STRAND, 0.14, 1817u) + strands(in_row, HAY_STRAND, -0.22, 1818u);
+    // ragged: ends of straw sticking out of the heap
+    let fray = (strands(in_row, HAY_STRAND, 0.7, 1819u) + strands(in_row, HAY_STRAND, -0.8, 1820u)) * 0.5 * HAY_FRAY
+        * detail_seen(HAY_FRAY, footprint);
+    let pixel = max(footprint, 0.04);
+    let half_width = 0.5 * HAY_WIDTH + fray;
+    // which side of the row is away from the light
+    let away = -sign(view.light.y);
+    let shaded = 1.0 - smoothstep(half_width - 0.15, half_width + 0.15, abs(row.x - away * HAY_SHADE_REACH));
+    let cover = clamp(0.5 + (half_width - abs(row.x)) / pixel, 0.0, 1.0);
+    let straw = HAY_STRAW * (1.0
+        - clamp(2.0 * row.x * away / HAY_WIDTH, -1.0, 1.0) * HAY_SIDE_TONE
+        + strand * HAY_STRAND_TONE * 0.5 * detail_seen(HAY_STRAND.y * 2.0, footprint));
+    let near = mix(mix(stubble, stubble * HAY_SHADE, shaded), straw, cover);
+    // from so far that a windrow is not seen, the field's mean
+    let mean = mix(HAY_STUBBLE, HAY_STRAW, HAY_WIDTH / HAY_SPACING);
+    return mix(mean, near, detail_seen(0.6 * HAY_WIDTH, footprint));
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -335,6 +384,11 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         let flat_ground = mix(mossy, DOWNLAND_GROUND, max(detail_seen(DOWNLAND_PATCH, footprint), steep));
         let tint = downland_tint(fragment.world, downland_place(fragment.world), DOWNLAND_GROUND, footprint);
         mossy = mix(mossy, flat_ground * tint, turf);
+    }
+    // a cut hay meadow, over the drawing's fill and its wavy strokes; its darker lines stay
+    if (fragment.field.x > 0.0) {
+        let meadow = smoothstep(0.3, 0.7, fragment.field.x) * smoothstep(0.6, 0.7, colour.g);
+        mossy = mix(mossy, hay_ground(fragment.world, footprint), meadow);
     }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);

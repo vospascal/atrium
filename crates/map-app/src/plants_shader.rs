@@ -51,6 +51,7 @@ pub fn constants() -> String {
         plants::THINNED_OVER_POOLS
     );
     text.push_str(&plants::bed_constants());
+    text.push_str(&plants::hay_constants());
     let counts = [
         // how many tufts a block has room for, and the blocks along a chunk's side
         ("TUFTS_IN_A_BLOCK", plants::tufts_in_a_block()),
@@ -102,6 +103,7 @@ pub fn constants() -> String {
         ("PASTURE", plants::Form::Pasture),
         ("DOWNLAND", plants::Form::Downland),
         ("CLIFF_TURF", plants::Form::CliffTurf),
+        ("HAY", plants::Form::Hay),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }
@@ -121,12 +123,12 @@ mod tests {
         );
         assert!(text.contains("const BLOCKS_ACROSS: u32 = 8u;"), "{text}");
         assert!(
-            text.contains("const ROW_COLOURS: array<vec3<f32>, 15> = "),
+            text.contains("const ROW_COLOURS: array<vec3<f32>, 16> = "),
             "{text}"
         );
         assert!(text.contains("const TUFT_WIDTH: f32 = 0.035;"), "{text}");
         assert!(
-            text.contains("const ROW_FORMS: array<u32, 15> = "),
+            text.contains("const ROW_FORMS: array<u32, 16> = "),
             "{text}"
         );
         assert!(text.contains("const REED: u32 = 1u;"), "{text}");
