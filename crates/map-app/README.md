@@ -3873,8 +3873,9 @@ which the field (a sample a metre) cannot tell from 2 in 1.
 ## The storm (2026-12-24)
 
 In a strong wind the sea becomes a storm's; in a light one it is the sea it was. `src/storm.rs` decides how much,
-`src/storm.wgsl` draws it (a second text of the water shader, joined in front of `water.wgsl`), the taste values are
-`storm_*` and `streak_strength` in `water.look`.
+`src/storm.wgsl` draws it (a second text of the water shader, joined in front of `water.wgsl`) from two tiling
+pictures `src/storm_texture.rs` works out at the start, the taste values are `storm_*` and `streak_strength` in
+`water.look`.
 
 ### The figures, and where they come from
 
@@ -3885,7 +3886,7 @@ In a strong wind the sea becomes a storm's; in a light one it is the sea it was.
 | Beaufort 8 to 10 (17.2 to 28.4) | spindrift off the crests, well marked then dense streaks, the sea looks white | the same |
 | Share of the sea under whitecaps | 3.18e-3 (U − 3.70)³ per cent up to 10.2 m/s, 4.82e-4 (U + 1.98)³ above, to 23 m/s | Callaghan et al. 2008, as cited in [ACP 16, 13725](https://acp.copernicus.org/articles/16/13725/2016/acp-16-13725-2016.pdf); Monahan & O'Muircheartaigh 1980 has 3.84e-6 U^3.41 |
 | Spacing of foam streaks | 1 to 300 m; about 20 m on a shallow shelf, some ten times the depth | [Langmuir circulation](https://en.wikipedia.org/wiki/Langmuir_circulation), Marmorino et al. 2005; 22 m here |
-| Run-up on a flat beach | 0.043 √(H₀ L₀) | Stockdon et al. 2006, from memory: not checked against the paper |
+| Run-up on a flat beach | 0.043 √(H₀ L₀) where the Iribarren number is under 0.3 | Stockdon et al. 2006 as given by [Coastal Wiki](https://coastalwiki.org/wiki/Wave_run-up); the paper itself not read |
 | Surf zone on the Dutch coast | 300 to 600 m with two or three bars | TU Delft repository. The generator's bed is shallow enough that its whole shelf breaks |
 | Spray at a wall | a jet up to about three times the incoming wave's height | Jervis & Peregrine 1996; Peregrine 2003 |
 
@@ -3893,18 +3894,32 @@ A coast's sea, over a short fetch and shallow water, is shorter and more crossed
 and a wide spread of directions. The Beaufort wave heights are the open ocean's and are not used; heights are
 `waves.rs`'s.
 
-**By eye:** the four short waves' periods (2 to 5.6 s) and turns from the wind, the storm's look growing from 8 to
-14 m/s, the size, life and shape of a white horse, the length of a streak and its growth from 13.9 to 24.5 m/s, the
-breadth of a storm's foam, the band at a steep shore's foot, the spray's cloud.
+**By eye:** the waves' tile (80 m and longer with the wind, waves of about 7 to 30 m), the foam's tile and how it is
+drawn out down the wind, the storm's look growing from 8 to 14 m/s, the size, life and shape of a white horse, the
+wanderings of a streak and its growth from 13.9 to 24.5 m/s, the breadth of a storm's foam, the haze of a gale, the
+band at a steep shore's foot, the spray's cloud.
 
 ### Decisions that look wrong and are right
 
-- **The waves are a tone, not a height.** Four peaked trains in groups, lit mostly on their own slopes: the drawing's
-  one light would show only the waves that lie across it.
+- **The waves and the foam are pictures, not noise.** A first version added 5 to 7 ms a frame in small noises, a
+  milliseconds' worth in each part. A tiling picture read with a level of its own (`textureSampleLevel`: most reads are
+  inside an `if`) costs a small part of that and does not glitter far away.
+- **The foam's picture holds the order in which foam leaves**, spread evenly over 0 to 1, so an amount of 0.3 covers
+  0.3 of the sea: the measured shares hold, and one picture is breaker, surf, horse's tail and streak. Its walls are
+  three sizes of scattered cells with a quarter left out, pushed about by noise: one size of cell was a honeycomb.
+- **It is read twice as fine as the screen needs** (and fades to the plain amount only where half a metre is under a
+  pixel): at its true level the strands average into a flat grey.
+- **In a storm every lace is the storm's** (`foam_net`), the surf lines' and the shore's too; under 8 m/s it is the
+  breeze's as before.
+- **The waves are a tone, not a height**, two copies of the wave picture running over each other at their own speeds
+  and ways, lit mostly on their own slopes: the drawing's one light would show only the waves that lie across it, and
+  four straight trains drawn one by one made long bars.
 - **White horses are cells of two lattices, each staying in its cell**, so a pixel asks two cells. How often a cell
   throws one is worked out from the measured share of the sea (area times lifetime).
 - **The storm is a look (`looks.rs`, `LOOK_STORM`).** A chunk with water is drawn with it only while the wind is over
-  about 5 m/s, so a breeze pays nothing for the storm's code. It is the only look the wind asks for and no vertex.
+  about 5 m/s, so a breeze pays nothing for the storm's code. It is the only look the wind asks for and no vertex, and
+  every mix of looks has a version with it: with two of them the chunks of a marsh or a pasture by the water fell back
+  to the whole shader in a storm.
 - **Spray needs a step of a steep shore** (`steep_shore::spray_sites` reads `near_map`): deep water beside dry land
   alone put spray off a river's cut bank.
 - **Shelter is the shelter the shader already had**, with the fetch and the depth: creeks, harbours and ponds keep
@@ -3912,25 +3927,24 @@ breadth of a storm's foam, the band at a steep shore's foot, the spray's cloud.
 
 ### Measured and looked at
 
-At 2560x1720, the least of three runs of 60 frames, against the branch this started from:
+At 2560x1720, the least of eight alternating runs of 60 frames (other work on the machine swung single runs by
+10 ms), against `look-all` with the same scenes:
 
-| Scene | Before | After |
+| Scene | `look-all` | With the storm |
 |---|---|---|
-| `sea-faked-dutch-beach-4ms` | 6.4 ms | 6.5 ms |
-| `sea-bay-tiles-4ms` | 14.5 ms | 14.6 ms |
-| `storm-beach-faked` (20 m/s) | 8.3 ms | 15.5 ms |
-| `storm-slate-headland-tiles` | 11.0 ms | 16.5 ms |
-| `storm-estuary-tiles` | 12.5 ms | 18.6 ms |
+| `sea-faked-dutch-beach-4ms` | 6.5 ms | 6.5 ms |
+| `sea-bay-tiles-4ms` | 14.6 ms | 14.7 ms |
+| `storm-beach-faked` (20 m/s) | 8.6 ms | 10.1 ms |
+| `storm-slate-headland-tiles` | 11.2 ms | 12.9 ms |
+| `storm-estuary-tiles` | 12.8 ms | 14.4 ms |
 
-**A storm costs 5 to 7 ms a frame, far over the half millisecond aimed at.** With one part off at a time, the waves,
-horses, streaks, surf and run-up each cost about 1 ms. Value noise is at most half of the total (measured with the
-noise replaced by nothing), the foam's lace about 1 ms. A tiling noise texture in place of `pasture_noise`, and
-streaks and lace baked once, are what would bring it down.
+A storm costs 1.5 to 1.7 ms (aim 1.5); each part of the sea about 0.2 ms of it.
 
 ### Known gaps
 
-- The foam's lace looks like a honeycomb over a wide surf zone, and the streaks read as short dashes, like rain.
-- White horses at 10 m/s are small white lumps; 24 m/s looks much like 17.
+- The streaks are so faint that from most views they are hardly seen as bands.
+- The surf's rows of broken waves on a flat beach are less to be told apart than its foam.
+- 24 m/s differs from 17 by more foam, paler air and longer waves, not by the waves' height, which is drawn as a tone.
 - The run-up stops at high water: the sand above is the land's part of the shader.
 - Spray is small, and a cliff behind a dry or very shallow rock apron has none. It is not sorted against trees.
 - The storm's look follows the wind alone; a swell left from a storm raises the sea without it.
