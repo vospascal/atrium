@@ -375,7 +375,7 @@ const CARR_TUFT_TONE: f32 = 0.07;
 fn carr_ground(world: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
     let wet = smoothstep(CARR_WET_FROM, CARR_WET_FULL, share);
     let grass = mix(CARR_DAMP, CARR_SEDGE, wet) * (1.0
-        + (pasture_patches(world, CARR_TUFT, 2121u) - 0.5) * 2.0 * CARR_TUFT_TONE * detail_seen(CARR_TUFT, footprint)
+        + (pasture_noise(world / CARR_TUFT, 2121u) - 0.5) * 2.0 * CARR_TUFT_TONE * detail_seen(CARR_TUFT, footprint)
         + (pasture_noise(world / CARR_GRAIN, 2123u) - 0.5) * 2.0 * CARR_GRAIN_TONE * detail_seen(CARR_GRAIN, footprint));
     // the water's share of the floor, for where the hummocks are too small to see
     let mean = mix(grass, CARR_WATER, 0.52 * wet);
@@ -391,18 +391,13 @@ fn carr_ground(world: vec2<f32>, footprint: f32, share: f32) -> vec3<f32> {
         let bare = smoothstep(0.35, 0.65, pasture_noise(world / CARR_TUFT, 2127u));
         hummock = mix(mix(grass * 0.92, CARR_PEAT, bare), hummock, smoothstep(0.0, 0.05, level));
     }
-    // the water: deeper away from the hummocks, darker under the side of one towards the light (its image in the
-    // water and its shade), a sheen on patches of it
+    // the water: darker along a hummock's foot (its image in the water and its shade), deeper away from the
+    // hummocks, a sheen on patches of it
     var water = CARR_WATER;
     if (level < soft) {
         water = mix(water, CARR_WATER_DEEP, smoothstep(0.04, 0.22, -level));
         let patches = pasture_noise(world / CARR_SHEEN_SIZE, 2125u);
-        water = mix(water, CARR_SHEEN, smoothstep(0.5, 0.8, patches) * 0.75);
-        // (asked only near a hummock: it costs a second `carr_level`)
-        if (level > -0.14) {
-            let toward = view.light.xy / max(length(view.light.xy), 0.001);
-            water *= mix(1.0, 0.86, smoothstep(-0.02, 0.05, carr_level(world + toward * 0.45, share)));
-        }
+        water = mix(water, CARR_SHEEN, smoothstep(0.5, 0.8, patches) * 0.75) * mix(1.0, 0.87, smoothstep(-0.07, 0.0, level));
     }
     let near = mix(water, hummock, smoothstep(-soft, soft, level));
     return mix(mean, near, seen);

@@ -171,6 +171,19 @@ pub const GORSE_HEIGHT: f64 = 1.1;
 /// How tall a soft rush of a tussock in damp grassland stands, in metres: 30 to 150 cm, most near 0.8.
 pub const RUSH_HEIGHT: f64 = 0.8;
 
+/// The share of a block's places for tufts an alder carr's sedge uses: its tussocks' blades are few and broad, and
+/// a place asked for and left empty costs as much to draw. The shader leaves the rest empty (`Form::Sedge`).
+pub const SEDGE_SLOTS: f64 = 0.3;
+
+/// The share of a block's places for tufts that `growth` uses.
+fn slots_of(growth: Growth) -> f32 {
+    if ROWS[growth.row].3 == Form::Sedge {
+        SEDGE_SLOTS as f32
+    } else {
+        1.0
+    }
+}
+
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts, and a downland's, stand over its
 /// grazed grass, and damp grassland's rushes over its own.
 fn tallest_of(growth: Growth) -> f64 {
@@ -806,6 +819,8 @@ pub struct PlantField {
     texels: Vec<[u16; 4]>,
     /// The tallest plant of each block, row by row from the north-west; 0 where none grows.
     tallest: [f32; BLOCKS_ACROSS * BLOCKS_ACROSS],
+    /// The share of each block's places for tufts that what grows in it uses, the most of its samples'.
+    slots: [f32; BLOCKS_ACROSS * BLOCKS_ACROSS],
 }
 
 impl PlantField {
@@ -820,6 +835,7 @@ impl PlantField {
     ) -> Option<PlantField> {
         let mut texels = Vec::with_capacity(PlantField::ACROSS * PlantField::ACROSS);
         let mut tallest = [0.0_f32; BLOCKS_ACROSS * BLOCKS_ACROSS];
+        let mut slots = [0.0_f32; BLOCKS_ACROSS * BLOCKS_ACROSS];
         let cells = (PlantField::ACROSS - 1) / BLOCKS_ACROSS;
         for row in 0..PlantField::ACROSS {
             for column in 0..PlantField::ACROSS {
@@ -827,11 +843,14 @@ impl PlantField {
                 let growth = height.and_then(|_| grows(column, row));
                 let plants = growth.map_or(0.0, |growth| growth.height as f32);
                 let tallest_here = growth.map_or(0.0, |growth| tallest_of(growth) as f32);
+                let slots_here = growth.map_or(0.0, slots_of);
                 // a sample on the side of two blocks is a corner of cells of both
                 for block_row in blocks_of(row, cells) {
                     for block_column in blocks_of(column, cells) {
                         let block = &mut tallest[block_row * BLOCKS_ACROSS + block_column];
                         *block = block.max(tallest_here);
+                        let block = &mut slots[block_row * BLOCKS_ACROSS + block_column];
+                        *block = block.max(slots_here);
                     }
                 }
                 texels.push([
@@ -855,13 +874,22 @@ impl PlantField {
         tallest
             .iter()
             .any(|height| *height > 0.0)
-            .then_some(PlantField { texels, tallest })
+            .then_some(PlantField {
+                texels,
+                tallest,
+                slots,
+            })
     }
 
     /// The tallest plant of each block of the chunk, in metres, row by row from the north-west;
     /// 0 for a block nothing grows in.
     pub fn tallest(&self) -> &[f32; BLOCKS_ACROSS * BLOCKS_ACROSS] {
         &self.tallest
+    }
+
+    /// The share of each block's places for tufts that are used, row by row as `tallest`.
+    pub fn slots(&self) -> &[f32; BLOCKS_ACROSS * BLOCKS_ACROSS] {
+        &self.slots
     }
 
     /// The texels as bytes for a texture of `PlantField::ACROSS` squared, four half floats each.
@@ -1277,6 +1305,24 @@ mod tests {
             );
         }
         assert_eq!(asked(0.6, 1000.0, &steps), tufts_in_a_block());
+    }
+
+    #[test]
+    fn a_block_of_carr_alone_asks_for_the_share_of_the_places_its_sedge_uses_and_a_mixed_one_for_all(
+    ) {
+        // carr west of 16 m, pasture east of it: the first block is carr's (and the sample on its side, both)
+        let ground = Ground::from_fn(|_, _| 1.0);
+        let field = PlantField::of(&ground, |column, _| {
+            growth(if column < 24 {
+                TileKind::Carr
+            } else {
+                TileKind::Pasture
+            })
+        })
+        .unwrap();
+        assert_eq!(field.slots()[0], SEDGE_SLOTS as f32);
+        assert_eq!(field.slots()[1], 1.0);
+        assert_eq!(field.slots()[2], 1.0);
     }
 
     #[test]

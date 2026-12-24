@@ -946,7 +946,8 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
                     };
                     let scale = scale_of(square)?;
                     let tufts = plants::asked(f64::from(*tallest), scale, &frame.steps);
-                    let tufts = (f64::from(tufts) * frame.plants_share).ceil() as u32;
+                    let share = frame.plants_share * f64::from(field.slots()[block]);
+                    let tufts = (f64::from(tufts) * share).ceil() as u32;
                     (tufts > 0).then_some(plants::Block {
                         index: block as u32,
                         tufts,

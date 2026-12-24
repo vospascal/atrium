@@ -505,10 +505,9 @@ const SEDGE_TIP: vec3<f32> = vec3<f32>(0.76, 0.71, 0.42);
 const FERNS: f32 = 0.18;
 const FERN_HEIGHT: f32 = 0.8;
 const FERN_GREEN: vec3<f32> = vec3<f32>(0.40, 0.49, 0.21);
-const FERN_WIDTH: f32 = 2.6;
-// a tussock's blades stand on this share of its places, each this much wider than a tuft of grass
-const SEDGE_BLADES: f32 = 0.6;
-const SEDGE_WIDTH: f32 = 1.8;
+const FERN_WIDTH: f32 = 3.3;
+// a tussock's blade is this much wider than a tuft of grass
+const SEDGE_WIDTH: f32 = 2.9;
 
 fn plant_hash(value: u32) -> u32 {
     let state = value * 747796405u + 2891336453u;
@@ -840,6 +839,10 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     // Metal for the far tufts only (a heath's far shoots got a meadow's flowers, 2026-12-16), while ten were right
     let form = ROW_FORMS[row];
     let reed = form == REED;
+    // a carr's sedge uses only the first of its places (`plants::SEDGE_SLOTS`), which are spread evenly too
+    if (form == SEDGE && f32(number) >= SEDGE_SLOTS * kept * f32(TUFTS_IN_A_BLOCK)) {
+        return made;
+    }
     var tussock = vec4<f32>(0.0);
     if (form == RUSHY) {
         tussock = tussock_at(foot.xy);
@@ -1035,7 +1038,7 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         if (bush.size > 0.0) {
             stands = foot.xy - bush.out * bush.far * 0.5 * SEDGE_WIDEST * SEDGE_GATHER * bush.size;
         }
-        if (select(unit(second) >= SEDGE_GRASS_SHARE, unit(sixth) >= SEDGE_BLADES, bush.size > 0.0)) {
+        if (bush.size <= 0.0 && unit(second) >= SEDGE_GRASS_SHARE) {
             return made;
         }
         if (carr_level(stands, grown.z) < 0.04) {
