@@ -1,0 +1,10 @@
+shows:  Plain pasture seen near: tufts, drifts of flowers, short grass and worn ground
+scene:  tiles
+map:
+  pa pa pa pa
+   pa pa po pa
+  pa pa pa pa
+   pa pa pa pa
+camera: view=70,-60,18 tilt=60 turn=0
+wind:   4,225
+times:  0

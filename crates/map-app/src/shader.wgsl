@@ -191,6 +191,129 @@ fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), seen);
 }
 
+// A plain pasture (`Ground::pasture`, the `PASTURE` form of the plants), by eye from the ground of Pascal's
+// `docs/sketches/eendenkooi-swans-tile.png`. Its ground and what grows on it ask the same functions, so the worn ground
+// is where the grass is short and a drift's tint is under its flowers.
+// Broad light and dark, this many metres across, this much either way.
+const PASTURE_BROAD: f32 = 15.0;
+const PASTURE_BROAD_TONE: f32 = 0.07;
+// The whole pasture against the drawing's fill: the sketch's grass is a warmer, quieter olive (161, 157, 88 measured, of
+// the drawing's 180, 187, 98); not all the way, or a dike's drawn grass stands out of it.
+const PASTURE_TONE: vec3<f32> = vec3<f32>(0.94, 0.89, 0.90);
+// Lush ground, deeper green, where most of the tufts stand, and worn ground, trodden and grazed to a dry buff: patches
+// this many metres across, and what the pasture's colour is multiplied by there.
+const PASTURE_LUSH: f32 = 5.5;
+const PASTURE_LUSH_TINT: vec3<f32> = vec3<f32>(0.91, 0.96, 0.90);
+const PASTURE_WORN: f32 = 6.5;
+const PASTURE_WORN_TINT: vec3<f32> = vec3<f32>(1.07, 1.02, 1.05);
+// How much of the patches is left where the tufts (this many metres tall) are too small to see: in full, whole fields of them
+// were camouflage from 250 m up.
+const PASTURE_PATCHES_AFAR: f32 = 0.35;
+const PASTURE_TUFT_SEEN: f32 = 0.45;
+// The grain of the sward between the tufts.
+const PASTURE_GRAIN: f32 = 0.22;
+const PASTURE_GRAIN_TONE: f32 = 0.09;
+// Flowers stand in drifts, one at most in each cell of a lattice this many metres across, on this share of the cells;
+// how much of the ground takes the flowers' colour in the middle of one, from where the flowers themselves are too small to
+// see and where they are seen (a head stands for this many metres): one share for both made smudges under the flowers.
+const PASTURE_DRIFT_CELL: f32 = 8.0;
+const PASTURE_DRIFT_SHARE: f32 = 0.85;
+const PASTURE_DRIFT_BLUSH: f32 = 0.24;
+const PASTURE_DRIFT_BLUSH_NEAR: f32 = 0.13;
+const PASTURE_BLOOM: f32 = 0.2;
+
+// The other grasses (meadow, hay, damp ground, dike, orchard, a verge) against the drawing's light greens, by the sketches'
+// measured grass (meadow 150, 144, 70; damp ground 154, 160, 90; a dike 159, 158, 93): what a colour of the drawing is
+// multiplied by, all of it where the colour is a light green and 1 where it is anything else.
+const GRASS_TONE: vec3<f32> = vec3<f32>(0.90, 0.86, 0.87);
+
+fn grass_tone(drawn: vec3<f32>) -> vec3<f32> {
+    let green = smoothstep(-0.01, 0.02, drawn.g - drawn.r) * smoothstep(0.18, 0.28, drawn.g - drawn.b)
+        * smoothstep(0.42, 0.55, drawn.g);
+    return mix(vec3<f32>(1.0), GRASS_TONE, green);
+}
+
+fn pasture_noise(at: vec2<f32>, salt: u32) -> f32 {
+    let cell = vec2<i32>(floor(at));
+    let part = fract(at);
+    let blend = part * part * (3.0 - 2.0 * part);
+    let north = mix(moss_hash(cell, salt), moss_hash(cell + vec2<i32>(1, 0), salt), blend.x);
+    let south = mix(moss_hash(cell + vec2<i32>(0, 1), salt), moss_hash(cell + vec2<i32>(1, 1), salt), blend.x);
+    return mix(north, south, blend.y);
+}
+
+// Two octaves of it, the second turned across the first so neither shows its rows.
+fn pasture_patches(world: vec2<f32>, across: f32, salt: u32) -> f32 {
+    let turned = vec2<f32>(0.8 * world.x - 0.6 * world.y, 0.6 * world.x + 0.8 * world.y);
+    return 0.65 * pasture_noise(world / across, salt) + 0.35 * pasture_noise(turned / (0.37 * across) + 19.0, salt + 1u);
+}
+
+// What a place in a pasture is: how lush and how worn, 0 to 1, and its drift of flowers (`pasture_drift`). Worked out once
+// for a tuft and handed on: asked again for its colour it doubled what the plants cost.
+struct PasturePlace {
+    lush: f32,
+    worn: f32,
+    drift: vec2<f32>,
+}
+
+fn pasture_place(world: vec2<f32>) -> PasturePlace {
+    let lush = smoothstep(0.48, 0.68, pasture_patches(world, PASTURE_LUSH, 1701u));
+    // never worn where it is lush
+    let worn = smoothstep(0.64, 0.8, pasture_patches(world, PASTURE_WORN, 1711u)) * (1.0 - lush);
+    return PasturePlace(lush, worn, pasture_drift(world));
+}
+
+// The drift of flowers at `world`: in x how far in it, 0 to 1, in y which flower: 0 buttercup, 1 daisy, 2 cuckoo flower.
+// A drift stays within its cell (its middle in the cell's inner part), so one cell is looked at; the lattice is turned
+// off the map's axes.
+fn pasture_drift(world: vec2<f32>) -> vec2<f32> {
+    let at = vec2<f32>(0.88 * world.x - 0.47 * world.y, 0.47 * world.x + 0.88 * world.y) / PASTURE_DRIFT_CELL;
+    let cell = vec2<i32>(floor(at));
+    if (moss_hash(cell, 1721u) >= PASTURE_DRIFT_SHARE) {
+        return vec2<f32>(0.0);
+    }
+    let radius = mix(0.28, 0.49, moss_hash(cell, 1722u));
+    let middle = radius + (1.0 - 2.0 * radius) * vec2<f32>(moss_hash(cell, 1723u), moss_hash(cell, 1724u));
+    // longer one way than the other, with a ragged edge
+    let turn = 6.2831853 * moss_hash(cell, 1725u);
+    let out = fract(at) - middle;
+    let long_way = dot(out, vec2<f32>(cos(turn), sin(turn)));
+    let short_way = dot(out, vec2<f32>(-sin(turn), cos(turn))) * 1.7;
+    let ragged = 0.5 * pasture_noise(world / 0.9, 1726u);
+    let far = length(vec2<f32>(long_way, short_way)) / radius + ragged;
+    let pick = moss_hash(cell, 1727u);
+    return vec2<f32>(1.0 - smoothstep(0.35, 1.0, far), select(select(2.0, 1.0, pick < 0.62), 0.0, pick < 0.36));
+}
+
+fn pasture_flower(which: f32) -> vec3<f32> {
+    if (which < 0.5) {
+        return vec3<f32>(0.96, 0.80, 0.18);
+    } else if (which < 1.5) {
+        return vec3<f32>(0.97, 0.96, 0.90);
+    }
+    return vec3<f32>(0.68, 0.53, 0.66);
+}
+
+// What a pasture's colour, `own`, is multiplied by at `world`, which is `place`, where a pixel is `footprint` metres
+// across: about `PASTURE_TONE` on average.
+fn pasture_tint(world: vec2<f32>, place: PasturePlace, own: vec3<f32>, footprint: f32) -> vec3<f32> {
+    let broad = (pasture_patches(world, PASTURE_BROAD, 1731u) - 0.5) * 2.0;
+    var tint = PASTURE_TONE * (1.0 + broad * PASTURE_BROAD_TONE * detail_seen(PASTURE_BROAD, footprint));
+    let patches_seen = detail_seen(PASTURE_LUSH, footprint)
+        * mix(PASTURE_PATCHES_AFAR, 1.0, detail_seen(PASTURE_TUFT_SEEN, footprint));
+    if (patches_seen > 0.0) {
+        tint = tint * mix(vec3<f32>(1.0), PASTURE_LUSH_TINT, place.lush * patches_seen);
+        tint = tint * mix(vec3<f32>(1.0), PASTURE_WORN_TINT, place.worn * patches_seen);
+        let blush = pasture_flower(place.drift.y) / own;
+        tint = mix(tint, blush, place.drift.x * mix(PASTURE_DRIFT_BLUSH, PASTURE_DRIFT_BLUSH_NEAR, detail_seen(PASTURE_BLOOM, footprint)) * patches_seen);
+    }
+    let grain_seen = detail_seen(PASTURE_GRAIN, footprint);
+    if (grain_seen > 0.0) {
+        tint = tint * (1.0 + (pasture_noise(world / PASTURE_GRAIN, 1741u) - 0.5) * 2.0 * PASTURE_GRAIN_TONE * grain_seen);
+    }
+    return tint;
+}
+
 // A number from 0 to 1 belonging to a cell and a salt, for the bog's moss.
 fn moss_hash(cell: vec2<i32>, salt: u32) -> f32 {
     var value = bitcast<u32>(cell.x) * 1597334677u ^ bitcast<u32>(cell.y) * 3812015801u ^ salt * 2798796415u;

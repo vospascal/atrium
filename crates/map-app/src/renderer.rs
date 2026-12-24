@@ -25,6 +25,7 @@ use crate::terrain::{GroundMesh, WorldVertex};
 use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::trees_shader;
+use crate::tufts_gpu::TuftsGpu;
 use crate::water_field::WaterField;
 use crate::water_shader;
 use crate::wind::Wind;
@@ -69,8 +70,8 @@ struct WorldGpuVertex {
     /// Nothing but the ground has one: zero.
     rock: [u8; 4],
     /// What the shore is: in red how much of the ground is a strand (`Ground::strand`), in green how much of the
-    /// sea's bed is mud (`Ground::sea_mud`); blue and alpha are nothing, a vertex being a whole number of four
-    /// bytes long. Nothing but the ground has one: zero.
+    /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`), in
+    /// alpha whether it is a path of earth through grass (`Ground::earth_path`). Nothing but the ground has one: zero.
     shore: [u8; 4],
 }
 
@@ -309,6 +310,8 @@ pub struct Renderer {
     plants_pipeline_layout: wgpu::PipelineLayout,
     plants_layout: wgpu::BindGroupLayout,
     plants: HashMap<Piece, GpuPlants>,
+    /// The frame's tufts, made before they are drawn.
+    tufts: TuftsGpu,
     picture_layout: wgpu::BindGroupLayout,
     water_layout: wgpu::BindGroupLayout,
     /// A texel of nothing, which a chunk's water with no sea's current reads its current's parts from.
@@ -804,7 +807,9 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX
+                        | wgpu::ShaderStages::FRAGMENT
+                        | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -935,11 +940,11 @@ impl Renderer {
         );
         let world_flat_layout = layout("world flat", &[None, Some(&view_layout)]);
         let plants_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("plants"),
+            label: Some("plant field"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -949,7 +954,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -959,20 +964,21 @@ impl Renderer {
                 },
             ],
         });
-        let plants_pipeline_layout = layout(
-            "plants",
-            &[
-                Some(&picture_layout),
-                Some(&view_layout),
-                Some(&plants_layout),
-            ],
-        );
         let plants_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("plants shader"),
             source: wgpu::ShaderSource::Wgsl(
                 shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
             ),
         });
+        let tufts = TuftsGpu::new(device, &plants_shader, &view_layout, &plants_layout);
+        let plants_pipeline_layout = layout(
+            "plants",
+            &[
+                Some(&picture_layout),
+                Some(&view_layout),
+                Some(&tufts.draw_layout),
+            ],
+        );
         let plants_pipelines = PlantPipelines::build(
             device,
             &plants_shader,
@@ -1314,6 +1320,7 @@ impl Renderer {
             plants_pipeline_layout,
             plants_layout,
             plants: HashMap::new(),
+            tufts,
             picture_layout,
             water_layout,
             no_current,
@@ -1362,7 +1369,7 @@ impl Renderer {
         // built first and kept only if the device says nothing against them
         enum Rebuilt {
             Water(wgpu::RenderPipeline),
-            Plants(PlantPipelines),
+            Plants(PlantPipelines, wgpu::ComputePipeline),
             Trees(TreePipelines),
         }
         let rebuilt = match id {
@@ -1372,12 +1379,15 @@ impl Renderer {
                 &self.ground_water_layout,
                 self.target_format,
             )),
-            shaders::ShaderId::Plants => Rebuilt::Plants(PlantPipelines::build(
-                device,
-                &module,
-                &self.plants_pipeline_layout,
-                self.target_format,
-            )),
+            shaders::ShaderId::Plants => Rebuilt::Plants(
+                PlantPipelines::build(
+                    device,
+                    &module,
+                    &self.plants_pipeline_layout,
+                    self.target_format,
+                ),
+                self.tufts.rebuilt(device, &module),
+            ),
             shaders::ShaderId::Trees => Rebuilt::Trees(TreePipelines::build(
                 device,
                 &module,
@@ -1390,7 +1400,10 @@ impl Renderer {
         }
         match rebuilt {
             Rebuilt::Water(water) => self.ground_water_pipeline = water,
-            Rebuilt::Plants(pipelines) => self.plants_pipelines = pipelines,
+            Rebuilt::Plants(pipelines, make) => {
+                self.plants_pipelines = pipelines;
+                self.tufts.replace(make);
+            }
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
         }
         Ok(())
@@ -1504,8 +1517,8 @@ impl Renderer {
                 shore: [
                     (vertex.strand.clamp(0.0, 1.0) * 255.0).round() as u8,
                     (vertex.sea_mud.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    0,
-                    0,
+                    if vertex.pasture { 255 } else { 0 },
+                    if vertex.earth_path { 255 } else { 0 },
                 ],
             })
             .collect();
@@ -1746,7 +1759,7 @@ impl Renderer {
         let (shore, shore_texture) = match field.shore_bytes() {
             Some(bytes) => {
                 let (texture, view) =
-                    self.field_texture("water shore", wgpu::TextureFormat::R8Unorm, 1, bytes);
+                    self.field_texture("water shore", wgpu::TextureFormat::Rg8Unorm, 2, bytes);
                 (view, Some(texture))
             }
             None => (self.no_current.clone(), None),
@@ -1900,8 +1913,8 @@ impl Renderer {
         // the field's four half floats and the tide's two, a texel
         let field = (WaterField::ACROSS * WaterField::ACROSS * (8 + 8)) as u64;
         let current = (WaterField::ACROSS * WaterField::ACROSS * 8 * CURRENT_TEXTURES) as u64;
-        // how near a steep shore each texel is, a byte
-        let shore = (WaterField::ACROSS * WaterField::ACROSS) as u64;
+        // how near a steep shore each texel is and how fresh, a byte each
+        let shore = (WaterField::ACROSS * WaterField::ACROSS * 2) as u64;
         (
             self.waters
                 .values()
@@ -1970,6 +1983,7 @@ impl Renderer {
                 "the plants' fields",
                 self.plants.values().map(|plants| plants.bytes).sum(),
             ),
+            ("the frame's tufts", self.tufts.bytes()),
             ("the water's fields and pictures", water),
             ("the water's sharper pictures", water_detail),
             (
@@ -2294,6 +2308,39 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        // the frame's tufts are made first, for all the chunks at once
+        let growing: Vec<(usize, &wgpu::BindGroup, &[plants::Block])> = runs
+            .iter()
+            .filter_map(|run| match run {
+                Run::Plants { surface, draw } => match (surface, &draws[*draw]) {
+                    (Surface::Chunk(key) | Surface::Detail(key), Draw::Plants { blocks, .. }) => {
+                        let plants = self.plants.get(key)?;
+                        Some((*draw, &plants.bind_group, blocks.as_slice()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        let fields: Vec<_> = growing
+            .iter()
+            .map(|(_, group, blocks)| (*group, *blocks))
+            .collect();
+        let timestamps = if fields.is_empty() {
+            None
+        } else {
+            self.timer
+                .as_mut()
+                .and_then(|timer| timer.writes_compute("make tufts"))
+        };
+        let made = self.tufts.make(
+            &self.gpu,
+            &mut encoder,
+            timestamps,
+            &self.view_group,
+            &fields,
+        );
+        let made: HashMap<usize, _> = growing.iter().map(|(draw, ..)| *draw).zip(made).collect();
         // what is drawn into the frame itself: up to where the rest is drawn when the frame is finished
         let frame_end = runs
             .iter()
@@ -2501,17 +2548,16 @@ impl Renderer {
                     }
                     Run::SunShadows { .. } => {}
                     Run::Plants { surface, draw } => {
-                        let (key, image) = match *surface {
-                            Surface::Chunk(key) => (key, self.chunks.get(&key)),
-                            Surface::Detail(key) => (key, self.details.get(&key)),
+                        let image = match surface {
+                            Surface::Chunk(key) => self.chunks.get(key),
+                            Surface::Detail(key) => self.details.get(key),
                         };
-                        if let (Some(image), Some(plants), Draw::Plants { blocks, .. }) =
-                            (image, self.plants.get(&key), &draws[*draw])
+                        if let (Some(image), Some(tufts), Some(blocks)) =
+                            (image, self.tufts.draw_group(), made.get(draw))
                         {
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
-                            pass.set_bind_group(2, &plants.bind_group, &[]);
-                            let in_a_block = plants::tufts_in_a_block();
+                            pass.set_bind_group(2, tufts, &[]);
                             // the strips, then the triangles: one change of pipeline a chunk
                             for as_triangles in [false, true] {
                                 let mut chosen = false;
@@ -2519,8 +2565,8 @@ impl Renderer {
                                     .iter()
                                     .filter(|block| block.as_triangles == as_triangles)
                                 {
-                                    let first = block.index * in_a_block;
-                                    let last = first + block.tufts;
+                                    let first = block.first;
+                                    let last = first + block.count;
                                     if !chosen {
                                         pass.set_pipeline(if as_triangles {
                                             &self.plants_pipelines.triangles

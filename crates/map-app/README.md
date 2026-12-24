@@ -170,6 +170,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `shaders.rs` | **the list of shaders** (`LIST`): each one's files, the one place that joins them into the text the GPU gets, and the check that naga accepts it |
 | `water_shader.rs`, `water.wgsl` | the water's constants written from `waves.rs`, and the water's own WGSL |
 | `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures, the sheet and the profile of a frame (see "Shaders and the bench" and "What a frame costs") |
+| `tufts_gpu.rs` | the frame's tufts, made in a compute pass before they are drawn: the jobs (pure) and the buffers |
 | `pass_timer.rs` | the GPU's own time for each render pass of a frame, while profiling only (see "What a frame costs") |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
@@ -403,8 +404,9 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 - **Depth is reversed-Z in Depth32Float** (clear 0, compare Greater): z/w = near/depth, so the far paper
   keeps its precision. The near cut is the hardware's
   clip against w (`NEAR_METRES`, 0.5).
-- **The rim is a wall of soil, from the surface down to 0, and nothing where the surface is 0** (the sea has
-  no cut face). The wall's sides are what `rim::of` says: a tile's sides whose neighbour has no tile,
+- **The rim is a wall of soil, from the surface down to 1.5 m under the sea, round the sea too** (`walls::SLAB`, by eye;
+  2026-12-24, the seven of the ten sketches Pascal named that show a cut edge have it thick). It went down to 0, and flat land stands so
+  little over the sea that it was a thin dark line; the bench did not draw it at all, so nobody saw that there. The wall's sides are what `rim::of` says: a tile's sides whose neighbour has no tile,
   worked out from `spots::neighbours`, so the rule that makes a spot a spot makes a wall. One tile has 6, two
   tiles 10, and a hole in the map counts its sides too; all tested. The top follows `Terrain::height`
   at every point along a side where the surface bends (where the side crosses a whole metre east or
@@ -1625,6 +1627,17 @@ over a short reach**.
   bar 0.19 m deep across its mouth between 0.4 m on each side (a depth contour of the generator's bed, found by the
   walk with the depth shading on): it shows as a faint pale band and is a generator matter, not a colour step.
 
+**Fresh water has its own colour, told once a chunk and not in the shader** (2026-12-24, `fresh_shares` in
+`water_field.rs`): a pond, ditch, canal, stream or lake that no tide reaches is the sketch's grey slate, darker under its
+bank, with a faint skin of swells. Two simpler rules were wrong. "No tide here" in the shader drew a line where a canal
+without a tide meets an estuary's lake with one (the join test found it, no bench picture did). "Not the sea" turned a
+slufter's salt creeks nearly black. So it is the mean over 8 m round each metre, in the second channel of the steep
+shore's texture.
+
+**A fresh water's bank is a crisp edge with bare mud along it** (2026-12-24, `BANK_*` in `water.wgsl`), as the sketches draw
+it; the drawing's own edge is soft over two metres and was a dark blur. Where the edge is cut back, the mud covers all the
+drawing had there: its own pale water showed as blue flecks along the canals.
+
 ## Shaders and the bench (2026-12-10)
 
 A shader is built and judged on a small scene, not on the whole map: the whole-map round took 25 to 45
@@ -2591,7 +2604,7 @@ It is built as **the mechanism for what grows on a kind of ground**, with grass 
 heath, a marsh and a bog can follow as rows.
 
 - **A kind of ground is a row** (`plants::ROWS`): how tall what grows there stands and the share of its tufts
-  that are flowers. Pasture 10 cm and 1 %, a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
+  that are flowers. Pasture 10 cm (its flowers are the shader's, below), a flower meadow 40 cm and 8 %, a hay field 60 cm and 3 %, damp
   grassland 45 cm and 3 %, a dike 20 cm and 4 %. The heights are the real ones (a grazed pasture is kept at
   a hand's width, hay stands knee to thigh high before it is cut); the shares of flowers are by eye. A kind
   with no row grows nothing here.
@@ -2713,18 +2726,52 @@ heath, a marsh and a bog can follow as rows.
   (by eye).
 - **Bands of taller and shorter grass**: a slow noise about 9 m across cut into four flat levels with hard
   edges (`band_at`) sets a tuft's height, from 0.65 to 1.25 of its kind's, and its tone, shorter lighter and
-  yellower, taller deeper and bluer, as a field's patches are in the sketches. All numbers by eye.
+  yellower, taller deeper, as a field's patches are in the sketches. All numbers by eye.
 - **A patch leans one way**, a tuft a little its own way, and the wind lays all of it over: a share of its
   height that grows with the wind's speed up to half at 25 m/s, in gusts 14 m long that go with the wind at
   its speed. All of these are by eye and are constants of `plants.wgsl`.
+- **A tuft is worked out once a frame, in a compute pass** (2026-12-24, `make_tufts` in `plants.wgsl`, `tufts_gpu.rs`).
+  Everything about a tuft (its place, size, lean, colour, light) was worked out again at each of its strip's nine points.
+  Now 64 bytes a tuft are written to one buffer before the frame's first pass and the points only shape them. The pictures
+  are the same but for some 0.03 % of the pixels. At 2560x1720, before and after with the sketch's look in it: pond scene
+  10.2 to 4.7 ms, wide wheat 12.4 to 6.1, lake in pasture 7.9 to 4.6, meadow 3.5 to 2.3, reed marsh 3.6 to 2.8, heath 2.8
+  to 2.1. The pass itself is 0.3 ms for half a million tufts, 33 MB. A block the device's largest buffer has no room for is left
+  out (`jobs_of`). Not done: a tuft that is not seen still has its nine points run.
+- **A pasture is grazed: short grass, tufts, drifts of flowers and worn ground** (2026-12-24, `plants::Form::Pasture`;
+  Pascal: "tufts, flowers and worn patches", after the ground of `docs/sketches/eendenkooi-swans-tile.png`). At its true
+  10 cm the grass was specks on flat green from any height the map is looked at from. Making it taller would be wrong;
+  what stands up in a real pasture is what cattle leave: tufts to 45 cm, buttercups, daisies and cuckoo flowers.
+  - The patches (lush, worn, a drift and its flower) are functions of the world's metres in `shader.wgsl`
+    (`pasture_place`, `pasture_tint`) that the ground's shader and the plants' both ask, so the grass is thin where the
+    ground is worn and a drift's tint lies under its flowers. The mesh says where pasture is (`Ground::pasture`).
+  - A tuft works its place out once and hands it on (`PasturePlace`): asked again for its colour, the plants cost 11.3 ms.
+  - From where the tufts are too small to see, a third of the patches' strength is left: in full, whole fields were
+    camouflage from 250 m up. A drift's tint on the ground is weaker where its flowers are seen, or it is a smudge.
+  - A block's tallest plant is the tuft and not the field's 10 cm (`tallest_of`), or the tufts go out too near.
+  - Its colours are measured off the sketch, not picked: grass 161 157 88, path 184 161 121, still water 115 124 121. Ours
+    were greener and lighter by up to 40 of 255, which no tuft or flower made up for (`PASTURE_TONE`, `PATH_EARTH`,
+    `fresh_colour` in `water.look`).
+  - A blade of it (and of reed) goes evenly from a dark foot to a light tip (`EVEN_BLADE`): the hard tones of the other
+    grasses were dark blocks and blue specks in so short a grass. Blades differ by a fifth in lightness, which is what
+    makes it grass and not a green sheet.
+  - The drawing's lines between two pastures are not drawn where the tufts are seen; the land's own edge is.
+  - A path through grass is trodden earth with a ragged edge (`Ground::earth_path`): the picture is looked up a little off
+    its place, and its fill and line, the only things there redder than green, take the earth's colour.
+  - An orchard keeps the plain low grass. All numbers but the heights are by eye.
 - **A marsh grows reed** (2026-12-13), a row of its own form (`plants::Form::Reed`): stiff upright stems
-  that lean a third as much as grass but go with the wind as far, the year's green shoots about 1.5 m on
-  1 June, and one in eight last year's dead stems, 1.45 times taller, the drawing's marsh buff, under an
+  that lean a third as much as grass but go with the wind as far, the year's green shoots, some half way to straw since 2026-12-24 as the
+  pond sketch has them, about 1.5 m on 1 June, and one in eight last year's dead stems, 1.45 times taller, the drawing's marsh buff, under an
   old plume that nods over its own way. Each plume is its own shade between pale grey-buff and a darker
-  brown-purple, lit in the mound's three tones as its stem is and darker at its foot: one colour for all of
+  brown, lit in the mound's three tones as its stem is and darker at its foot: one colour for all of
   them made the bed's top look still (Pascal). From afar the drawing's buff marsh is what is left. The
   colours, the share and how far a plume nods are by eye; the heights are the usual ones of common reed.
   A marsh round a pond seen from beside it costs 5.5 ms a frame in the bench, the meadow 3.8.
+  - **It stands in sheaves** (2026-12-24, after ten of Pascal's sketches): broad shoots fanning out from one foot, a deep
+    green below and gold at the tip, one sheaf in each cell of a lattice 1.2 m across (`REED_*`). Single stems, evenly
+    spread, read as a grey haze round a pond. Colours and sizes by eye.
+- **The other grasses are toned to the sketches** (2026-12-24, `grass_tone` in `shader.wgsl`): the drawing's light greens,
+  and nothing else of it, times (0.90, 0.86, 0.87), on the ground and in the tufts alike, so a meadow, a dike and an orchard lie
+  beside a pasture as one land. Before, a meadow measured 185 191 99 against the sketch's 150 144 70, lime beside olive.
 - **Damp grassland has tussocks of soft rush** (2026-12-13, `plants::Form::Rushy`), the usual sign of wet
   ground in a Dutch pasture: one may stand in each cell of a lattice 3.5 m across (45 % of them do), up to
   1.1 m wide, and a tuft in one is rush, a deeper green than the grass (darker, it read as nearly black:

@@ -335,6 +335,10 @@ pub struct MeshVertex {
     pub strand: f32,
     /// How much of the sea's bed here is mud, 0 to 1 (`Ground::sea_mud`).
     pub sea_mud: f32,
+    /// Whether it is plain pasture (`Ground::pasture`).
+    pub pasture: bool,
+    /// Whether it is a path of earth through grass (`Ground::earth_path`).
+    pub earth_path: bool,
 }
 
 /// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
@@ -508,6 +512,8 @@ impl GroundMesh {
                     rock: heights.rock(column, row),
                     strand: heights.strand(column, row),
                     sea_mud: heights.sea_mud(column, row),
+                    pasture: heights.pasture(column, row),
+                    earth_path: heights.earth_path(column, row),
                 });
             }
         }

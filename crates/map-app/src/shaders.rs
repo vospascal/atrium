@@ -191,7 +191,7 @@ mod tests {
                     "ground_main",
                     "vertex_world",
                 ],
-                ShaderId::Plants => &["vertex_tuft", "tuft_main"],
+                ShaderId::Plants => &["make_tufts", "vertex_tuft", "vertex_far_tuft", "tuft_main"],
                 ShaderId::Trees => &[
                     "vertex_far_crown",
                     "far_crown_main",

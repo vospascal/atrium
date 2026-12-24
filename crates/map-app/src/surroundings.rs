@@ -34,7 +34,7 @@ const FALLS_WITHIN: f64 = 150.0;
 /// the joint and no hair of sky shows, and too little to be seen from eye height.
 const UNDER_THE_SURFACE: f64 = 0.05;
 
-/// A corner of the rim whose surface is under this, in metres, is the sea's (as the walls take it).
+/// A corner of the rim whose surface is under this, in metres, is the sea's.
 const SEA_UNDER: f64 = 0.01;
 
 /// The quads past the map's edge, for the outline `sides` over `terrain`.

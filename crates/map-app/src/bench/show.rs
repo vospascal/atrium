@@ -33,6 +33,8 @@ pub struct Show {
     screen: Screen,
     /// The chunks of the scenario now shown, to be taken away when another comes.
     shown: BTreeSet<Piece>,
+    /// The shown map's sides, where its slab shows (`Staged::rim`).
+    rim: Vec<crate::rim::Side>,
     size: (u32, u32),
     scale_factor: f64,
     /// The passes the person set (keys, `--dof`, `--ao`): they stay across scenarios, while a scenario that has passes of
@@ -62,6 +64,7 @@ impl Show {
             renderer,
             screen: Screen::new(f64::from(width), f64::from(height), scale_factor),
             shown: BTreeSet::new(),
+            rim: Vec::new(),
             size: (width, height),
             scale_factor,
             // a look is judged as the approved pictures are drawn, without a pass, until `F` or `O` is pressed
@@ -148,6 +151,7 @@ impl Show {
         });
         let chunks = staged.chunks.len();
         let pieces = staged.pieces.clone();
+        self.rim = std::mem::take(&mut staged.rim);
         staged.show(&mut self.screen, &mut self.renderer, &self.shown);
         self.shown = pieces;
         self.look_at_start(scenario);
@@ -295,7 +299,7 @@ impl Show {
 
     /// What to draw now.
     pub fn draws(&self) -> Vec<Draw> {
-        self.screen.draws(&[], &[], &[], None)
+        self.screen.draws(&[], &[], &self.rim, None)
     }
 
     /// The scenario at `seconds` as a picture of the size the show has.

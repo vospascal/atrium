@@ -1,5 +1,5 @@
 //! The map as a slab: along every rim side a wall of soil from the surface down
-//! to 0, and nothing where the surface is at 0 (the sea). The top of a wall
+//! to `SLAB` under the level of the sea, round the sea as well. The top of a wall
 //! follows the ground (`Terrain::height`) at every point along the side where the
 //! surface bends (a point at least every metre), so the wall meets the surface
 //! exactly. Pure: the triangles are a function of the rim
@@ -19,9 +19,13 @@ pub const SOIL: [u8; 3] = [0x91, 0x7a, 0x57];
 /// shows along the rim.
 const TOP_OVERLAP: f64 = 0.002;
 
-/// A wall under 1 cm is not drawn: the paper level, to within what a sample
-/// of the heights can say.
-const LEAST_HEIGHT: f64 = 0.01;
+/// How far the slab goes on down under the level of the sea, in metres: the thick edge of earth every sketch of a tile has
+/// (`docs/sketches/campsite-sheep-tile-wide.png`), by eye. Flat land stands a metre or so over the sea, and its wall alone
+/// was a thin dark line.
+const SLAB: f64 = 1.5;
+
+/// How much darker the soil is at the foot of the slab than under the grass.
+const FOOT_SHADE: f64 = 0.75;
 
 /// Where along a side (0 at its start, 1 at its end) the surface bends: where the
 /// side crosses a line of the grid of samples (east or north a whole metre) or the
@@ -53,10 +57,16 @@ pub fn bends(side: &Side) -> Vec<f64> {
     along
 }
 
+fn foot_colour() -> [u8; 4] {
+    let [red, green, blue] = SOIL.map(|channel| (f64::from(channel) * FOOT_SHADE).round() as u8);
+    [red, green, blue, 255]
+}
+
 /// The triangles of the walls along `sides`. A stretch of a side whose ends have no
 /// height (it is off the chunks that are loaded) is left out.
 pub fn triangles(sides: &[Side], terrain: &Terrain) -> Vec<WorldVertex> {
     let colour = [SOIL[0], SOIL[1], SOIL[2], 255];
+    let deep = foot_colour();
     let mut vertices = Vec::new();
     for side in sides {
         let along = bends(side);
@@ -77,19 +87,16 @@ pub fn triangles(sides: &[Side], terrain: &Terrain) -> Vec<WorldVertex> {
             let (Some(left), Some(right)) = (tops[part], tops[part + 1]) else {
                 continue;
             };
-            if left.max(right) < LEAST_HEIGHT {
-                continue;
-            }
             let (from, to) = (point(along[part]), point(along[part + 1]));
-            let corner = |at: (f64, f64), height: f64| WorldVertex {
+            let corner = |at: (f64, f64), height: f64, colour: [u8; 4]| WorldVertex {
                 position: [at.0 as f32, at.1 as f32, height as f32],
                 colour,
             };
             let (top_from, top_to) = (
-                corner(from, left.max(0.0) + TOP_OVERLAP),
-                corner(to, right.max(0.0) + TOP_OVERLAP),
+                corner(from, left.max(0.0) + TOP_OVERLAP, colour),
+                corner(to, right.max(0.0) + TOP_OVERLAP, colour),
             );
-            let (foot_from, foot_to) = (corner(from, 0.0), corner(to, 0.0));
+            let (foot_from, foot_to) = (corner(from, -SLAB, deep), corner(to, -SLAB, deep));
             vertices.extend([top_from, foot_from, foot_to, top_from, foot_to, top_to]);
         }
     }
@@ -118,10 +125,10 @@ mod tests {
         assert_eq!(SOIL, [0x91, 0x7a, 0x57]);
     }
 
-    /// A wall stands from the surface down to 0: its top at every metre along the side
-    /// is the lookup's height there, and its foot is 0.
+    /// A wall stands from the surface down to the slab's foot: its top at every metre along the side
+    /// is the lookup's height there.
     #[test]
-    fn a_wall_goes_from_the_surface_to_zero_with_its_top_on_the_ground() {
+    fn a_wall_goes_from_the_surface_to_the_slabs_foot_with_its_top_on_the_ground() {
         let terrain = started_terrain();
         let (_, (east, north, top)) = highest_piece();
         assert!(top > 3.0);
@@ -133,9 +140,6 @@ mod tests {
             "{}",
             vertices.len()
         );
-        assert!(vertices
-            .iter()
-            .all(|vertex| vertex.colour == [SOIL[0], SOIL[1], SOIL[2], 255]));
         let mut tops = 0;
         for vertex in &vertices {
             let (at_east, at_north, up) = (
@@ -147,7 +151,8 @@ mod tests {
                 (at_north - north).abs() < 1e-3,
                 "the wall stands on the side"
             );
-            if up == 0.0 {
+            if (up + SLAB).abs() < 1e-6 {
+                assert_eq!(vertex.colour, foot_colour());
                 continue;
             }
             let surface = terrain.height(at_east, at_north).unwrap();
@@ -223,7 +228,7 @@ mod tests {
     }
 
     #[test]
-    fn where_the_surface_is_at_zero_there_is_no_wall() {
+    fn round_the_sea_the_slab_goes_on() {
         let terrain = started_terrain();
         // the start map has the sea on its west side: find where the surface is 0 along a line
         let (east, north) = (-30.0, -200.0);
@@ -240,7 +245,9 @@ mod tests {
                 .map(|_| at)
         });
         let at = found.expect("the sea is at 0");
-        assert!(triangles(&[side_at(at, north, 6.0)], terrain).is_empty());
+        let vertices = triangles(&[side_at(at, north, 6.0)], terrain);
+        assert!(!vertices.is_empty());
+        assert!(vertices.iter().all(|vertex| vertex.position[2] < 0.01));
     }
 
     #[test]

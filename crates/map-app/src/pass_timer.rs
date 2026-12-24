@@ -99,6 +99,19 @@ impl PassTimer {
         })
     }
 
+    /// `writes` for a compute pass.
+    pub fn writes_compute(
+        &mut self,
+        label: &'static str,
+    ) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        self.writes(label)
+            .map(|writes| wgpu::ComputePassTimestampWrites {
+                query_set: writes.query_set,
+                beginning_of_pass_write_index: writes.beginning_of_pass_write_index,
+                end_of_pass_write_index: writes.end_of_pass_write_index,
+            })
+    }
+
     /// Records the copy of the frame's timestamps to where they are read, at the end of the frame. Live,
     /// only while no frame's are on their way: then this frame's go, and `submitted` sends them.
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {

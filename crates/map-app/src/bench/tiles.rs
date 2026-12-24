@@ -61,6 +61,7 @@ pub fn staged(map_text: &str, seed: u64) -> Result<Staged, String> {
         extent,
         pieces,
         chunks,
+        rim: crate::rim::of(&map),
         map_sea,
     })
 }

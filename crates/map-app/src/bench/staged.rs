@@ -17,6 +17,8 @@ pub struct Staged {
     pub extent: MetreRect,
     pub pieces: BTreeSet<Piece>,
     pub chunks: Vec<(Piece, Drawn)>,
+    /// The sides of tiles with no tile beside them, where the map's slab shows; none of a faked ground.
+    pub rim: Vec<crate::rim::Side>,
     /// What its sea is besides the wind's (`Screen::set_map_sea`).
     pub map_sea: crate::screen::MapSea,
 }

@@ -133,10 +133,10 @@ pub struct WaterField {
     /// `CurrentTides::angled` its angled parts, east and north of the first and then of the second:
     /// `CURRENT_TEXTURES` textures of four half floats. `None` where no texel has any, most chunks, which are drawn with a texel of nothing.
     currents: Option<CurrentTexels>,
-    /// How near a steep shore each texel is (`steep_shore::near_map`), a byte each, a texture of its own: the
-    /// shader looks for a steep shore only where one is near. `None` where none is, most chunks, which are drawn
-    /// with a texel of nothing (far).
-    shore: Option<Vec<u8>>,
+    /// How near a steep shore each texel is (`steep_shore::near_map`; the shader looks for a steep shore only where one
+    /// is near) and how fresh its water is (`fresh_shares`), a byte each, a texture of their own. `None` where no
+    /// texel has either, which is drawn with a texel of nothing (far, and salt).
+    shore: Option<Vec<[u8; 2]>>,
     wet: Option<MetreRect>,
 }
 
@@ -389,6 +389,17 @@ impl WaterField {
             outside.push(sample.off_the_map);
         }
         let shore = crate::steep_shore::near_map(&depths, &sea, &outside, Self::ACROSS);
+        let all_fresh = fresh_shares(&waters, side);
+        let shore: Vec<[u8; 2]> = (0..Self::ACROSS * Self::ACROSS)
+            .map(|index| {
+                let (row, column) = (index / Self::ACROSS + first, index % Self::ACROSS + first);
+                [
+                    shore.as_ref().map_or(0, |near| near[index]),
+                    (all_fresh[row * side + column] * 255.0).round() as u8,
+                ]
+            })
+            .collect();
+        let shore = shore.iter().any(|texel| *texel != [0, 0]).then_some(shore);
         let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
         let currents = currents
             .iter()
@@ -424,10 +435,12 @@ impl WaterField {
         })
     }
 
-    /// How near a steep shore each texel is, a byte each (`steep_shore::near_map`), for a texture of one channel
-    /// of the same size, or `None` where none is near.
+    /// How near a steep shore each texel is and how fresh its water, a byte each, for a texture of two channels of
+    /// the same size, or `None` where no texel has either.
     pub fn shore_bytes(&self) -> Option<&[u8]> {
-        self.shore.as_deref()
+        self.shore
+            .as_ref()
+            .map(|texels| bytemuck::cast_slice(texels))
     }
 
     /// The ground that has water in it that moves, or `None` if no sample has: the water
@@ -461,6 +474,70 @@ impl WaterField {
         self.texels[((row + margin) * Self::ACROSS as isize + column + margin) as usize]
             .map(f32_of_half)
     }
+}
+
+/// How far round a sample its water's freshness is the mean of, in samples (metres): the colour of fresh water goes over
+/// into salt or tidal water across twice this. Shorter, the mouth of a canal in an estuary's lake showed as a line. No
+/// longer than what `from_grid` reads past the margin, or two chunks would not agree at their side.
+const FRESH_REACH: usize = 8;
+const _: () = assert!(FRESH_REACH <= CARRIED_METRES + 1 + FILL_METRES + MOUTH_BLEND_METRES);
+
+/// How fresh one water is, 0 to 1: a creek's and a slufter's are the sea's, and a lake, a stream or a canal is as fresh as
+/// the tide does not reach it.
+fn freshness(water: &GridWater) -> f32 {
+    match water.kind {
+        WaterKind::Sea | WaterKind::Creek | WaterKind::Slufter => 0.0,
+        WaterKind::Lake
+        | WaterKind::Pond
+        | WaterKind::Stream
+        | WaterKind::Ditch
+        | WaterKind::Canal => (1.0 - water.tide).clamp(0.0, 1.0),
+    }
+}
+
+/// The mean freshness of the water within `FRESH_REACH` samples of each sample each way, dry ground not counted; 0 where
+/// there is no water. Summed along the rows and then the columns, so the reach costs nothing.
+fn fresh_shares(waters: &[Option<GridWater>], side: usize) -> Vec<f32> {
+    let windowed = |from: &[[f32; 2]], step: usize, line: usize| -> Vec<[f32; 2]> {
+        let mut to = vec![[0.0f32; 2]; from.len()];
+        for start in (0..side).map(|index| index * line) {
+            let at = |index: usize| from[start + index * step];
+            let mut sum = [0.0f32; 2];
+            for index in 0..FRESH_REACH.min(side) {
+                sum = [sum[0] + at(index)[0], sum[1] + at(index)[1]];
+            }
+            for index in 0..side {
+                if index + FRESH_REACH < side {
+                    let new = at(index + FRESH_REACH);
+                    sum = [sum[0] + new[0], sum[1] + new[1]];
+                }
+                if index > FRESH_REACH {
+                    let old = at(index - FRESH_REACH - 1);
+                    sum = [sum[0] - old[0], sum[1] - old[1]];
+                }
+                to[start + index * step] = sum;
+            }
+        }
+        to
+    };
+    let own: Vec<[f32; 2]> = waters
+        .iter()
+        .map(|water| {
+            water
+                .as_ref()
+                .map_or([0.0; 2], |water| [freshness(water), 1.0])
+        })
+        .collect();
+    windowed(&windowed(&own, 1, side), side, 1)
+        .into_iter()
+        .map(|[fresh, wet]| {
+            if wet > 0.5 {
+                (fresh / wet).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        })
+        .collect()
 }
 
 /// For each sample of a square of `side` by `side` bodies, the share of the sea among the sea
@@ -759,6 +836,43 @@ mod tests {
             current: NO_CURRENT,
             off_the_map: false,
         }
+    }
+
+    #[test]
+    fn fresh_water_goes_over_into_tidal_water_smoothly_and_a_salt_creek_is_never_fresh() {
+        let of = |kind: WaterKind, tide: f32| GridWater {
+            kind,
+            depth: 1.0,
+            flow: [0.0; 2],
+            tide,
+            fall_at_most: 0.0,
+            upstream: [NOTHING_UPSTREAM; 2],
+            current: NO_CURRENT,
+        };
+        // a canal without a tide that meets a lake with one, half way across
+        let side = 60;
+        let waters: Vec<_> = (0..side * side)
+            .map(|index| {
+                Some(if index % side < side / 2 {
+                    of(WaterKind::Canal, 0.0)
+                } else {
+                    of(WaterKind::Lake, 1.0)
+                })
+            })
+            .collect();
+        let fresh = fresh_shares(&waters, side);
+        let row = &fresh[30 * side..31 * side];
+        assert!(row[10] > 0.999 && row[50] < 0.001, "{row:?}");
+        for pair in row.windows(2) {
+            assert!((pair[0] - pair[1]).abs() < 0.07, "a line: {row:?}");
+        }
+        for kind in [WaterKind::Sea, WaterKind::Creek, WaterKind::Slufter] {
+            assert_eq!(freshness(&of(kind, 0.0)), 0.0);
+        }
+        // and the dry ground beside a pond does not thin it
+        let mut pond = vec![None; side * side];
+        pond[30 * side + 30] = Some(of(WaterKind::Pond, 0.0));
+        assert_eq!(fresh_shares(&pond, side)[30 * side + 30], 1.0);
     }
 
     #[test]

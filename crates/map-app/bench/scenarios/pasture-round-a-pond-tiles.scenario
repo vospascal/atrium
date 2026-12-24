@@ -1,0 +1,10 @@
+shows:  Plain pasture round a pond with a path: tufts, flowers in groups and worn patches (the duck decoy's sketch)
+scene:  tiles
+map:
+  pa pa pa pa
+   pa pa po pa
+  pa pa pa pa
+   pa pa pa pa
+camera: view=58,-40,80 tilt=50 turn=0
+wind:   4,225
+times:  0

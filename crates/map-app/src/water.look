@@ -28,6 +28,22 @@ foam_colour = 0.97 0.98 0.96
 # range: 0 to 1
 swash_colour = 0.80 0.86 0.80
 
+# The colour of water that is not the sea: a pond, a river, a ditch, a canal, a lake (Pascal's sketch of the duck decoy).
+# range: 0 to 1
+fresh_colour = 0.41 0.49 0.435
+
+# How much of that colour it takes, over the drawing's.
+# range: 0 to 1
+fresh_amount = 0.85
+
+# Its colour under the bank, where the reeds are mirrored in it.
+# range: 0 to 1
+fresh_bank_colour = 0.46 0.48 0.38
+
+# How much of that it takes at the bank, thinning out as the shallows do.
+# range: 0 to 1
+fresh_bank_amount = 0.6
+
 # ---- depth
 
 # How much the shallows pale towards the bank colour, from none to all of it.

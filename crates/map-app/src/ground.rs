@@ -54,6 +54,10 @@ pub struct Ground {
     /// How much of the sea's bed at each sample is mud and not sand, 0 to 1 (`Grounds::sea_mud`), which the water's
     /// shader paints where the tide uncovers it.
     sea_mud: Vec<f32>,
+    /// Whether each sample is plain pasture, whose worn and lush patches the shader paints (`pasture_tint`).
+    pasture: Vec<bool>,
+    /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
+    earth_path: Vec<bool>,
 }
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
@@ -114,6 +118,8 @@ impl Ground {
         let rock = vec![[0, 0, level, level]; samples.len()];
         let strand = vec![0.0; samples.len()];
         let sea_mud = vec![0.0; samples.len()];
+        let pasture = vec![false; samples.len()];
+        let earth_path = vec![false; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -128,6 +134,8 @@ impl Ground {
             rock,
             strand,
             sea_mud,
+            pasture,
+            earth_path,
         }
     }
 
@@ -415,6 +423,40 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// The ground with the samples where `pasture(column, row)` is true plain pasture (`Ground::pasture`).
+    pub fn with_pasture(mut self, pasture: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.pasture[row * Heights::ACROSS + column] = pasture(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is plain pasture.
+    pub fn pasture(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.pasture[row * Heights::ACROSS + column]
+    }
+
+    /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).
+    pub fn with_earth_path(mut self, earth_path: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.earth_path[row * Heights::ACROSS + column] = earth_path(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is a path of earth through grass.
+    pub fn earth_path(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.earth_path[row * Heights::ACROSS + column]
     }
 
     /// How much of the sample at (`column`, `row`) is a strand of shale, shingle and weed, 0 to 1.

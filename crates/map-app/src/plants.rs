@@ -114,6 +114,25 @@ pub fn salt_meadow(sea_lavender: f64) -> Growth {
 /// (Heukels' Flora). The shader tells it from marram, 0.8 m, by its height (`GREY_DUNE_BELOW`).
 pub const GREY_DUNE_HEIGHT: f64 = 0.25;
 
+/// How tall a pasture's tufts stand, in metres: the grass round old dung that cattle do not graze, and tufted
+/// hair-grass, 20 to 50 cm. The row's own height is the grazed sward between them.
+pub const PASTURE_TUFT_HEIGHT: f64 = 0.45;
+/// How tall a pasture's buttercups and cuckoo flowers stand, in metres (meadow buttercup 30 to 70 cm, cuckoo flower
+/// 15 to 40 cm, Heukels' Flora), and its daisies (5 to 15 cm).
+pub const PASTURE_FLOWER_HEIGHT: f64 = 0.32;
+pub const PASTURE_DAISY_HEIGHT: f64 = 0.13;
+/// And its cuckoo flowers, which stand close together as a low bush of lilac (0.3 to 0.5 m in Heukels' Flora).
+pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
+
+/// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
+fn tallest_of(growth: Growth) -> f64 {
+    if ROWS[growth.row].3 == Form::Pasture {
+        growth.height.max(PASTURE_TUFT_HEIGHT)
+    } else {
+        growth.height
+    }
+}
+
 /// How tall the stubble of a harvested field stands, in metres: a combine cuts wheat 10 to 20 cm over the ground
 /// (Pascal 2026-12-15: "harvested field, same tracks but crops cut off"). The shader tells it from standing wheat,
 /// 0.85 m, by its height (`STUBBLE_BELOW`).
@@ -122,7 +141,7 @@ pub const STUBBLE_HEIGHT: f64 = 0.15;
 /// The kinds of ground something grows on, each with how tall it is in metres, the share of its
 /// tufts that are flowers, and its form. A kind that is to grow something is a row here.
 const ROWS: [(TileKind, f64, f64, Form); 15] = [
-    (TileKind::Pasture, 0.10, 0.01, Form::Grass),
+    (TileKind::Pasture, 0.10, 0.01, Form::Pasture),
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
     (TileKind::Damp, 0.45, 0.03, Form::Rushy),
@@ -191,6 +210,10 @@ pub enum Form {
     /// short grey-green salt grass, and the tufts that are flowers sea lavender, standing taller with a spray of
     /// lilac at the top.
     SaltMeadow = 8,
+    /// A grazed pasture (Pascal 2026-12-24, the ground of `docs/sketches/eendenkooi-swans-tile.png`): short grass,
+    /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
+    /// hardly any grass.
+    Pasture = 9,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
@@ -369,7 +392,7 @@ fn stand_hash(cell: (i64, i64), salt: u64) -> f64 {
 /// How far round each of the generator's clumps of reeds along the water (`Pieces::reeds`) reed
 /// grows, in metres: a patch of the marsh's reed, over what the ground grows. By eye: the
 /// drawing's dot is 1.4 m across, and a clump of reed stems spreads wider than a dot.
-pub const REED_CLUMP_RADIUS: f64 = 1.2;
+pub const REED_CLUMP_RADIUS: f64 = 1.7;
 
 /// Which samples of a piece whose north-west corner is `corner` (metres east, metres north) are
 /// within `REED_CLUMP_RADIUS` of one of `clumps`: row by row from the north side, as a field's.
@@ -630,11 +653,12 @@ impl PlantField {
                 let height = ground.at(column, row);
                 let growth = height.and_then(|_| grows(column, row));
                 let plants = growth.map_or(0.0, |growth| growth.height as f32);
+                let tallest_here = growth.map_or(0.0, |growth| tallest_of(growth) as f32);
                 // a sample on the side of two blocks is a corner of cells of both
                 for block_row in blocks_of(row, cells) {
                     for block_column in blocks_of(column, cells) {
                         let block = &mut tallest[block_row * BLOCKS_ACROSS + block_column];
-                        *block = block.max(plants);
+                        *block = block.max(tallest_here);
                     }
                 }
                 texels.push([
@@ -963,12 +987,12 @@ mod tests {
         // a clump 10 m east and 20 m south of the corner, and one just west of the piece
         let reed = round_the_reeds(&[(138.0, -276.0), (127.5, -300.0)], corner);
         let at = |column: usize, row: usize| reed[row * across + column];
-        // within 1.2 m: the clump's sample and the four beside it, not the diagonals (1.41 m)
-        assert!(at(10, 20) && at(11, 20) && at(9, 20) && at(10, 19) && at(10, 21));
-        assert!(!at(11, 21) && !at(12, 20) && !at(10, 22));
-        // half a metre over the west side: the three nearest of the first column
-        assert!(at(0, 43) && at(0, 44) && at(0, 45) && !at(1, 44));
-        assert_eq!(reed.iter().filter(|reed| **reed).count(), 5 + 3);
+        // within 1.7 m: the clump's sample and the eight round it (the diagonals are 1.41 m off), not two metres off
+        assert!((9..=11).all(|column| (19..=21).all(|row| at(column, row))));
+        assert!(!at(12, 20) && !at(8, 20) && !at(10, 22) && !at(10, 18));
+        // half a metre over the west side: the three nearest of the first column and the nearest of the second
+        assert!(at(0, 43) && at(0, 44) && at(0, 45) && at(1, 44) && !at(1, 43));
+        assert_eq!(reed.iter().filter(|reed| **reed).count(), 9 + 4);
         assert!(round_the_reeds(&[(-50.0, 50.0)], corner)
             .iter()
             .all(|reed| !reed));
@@ -1077,6 +1101,21 @@ mod tests {
         assert!(!as_triangles(1.2, 19.9, &steps));
         // everything in full is never a triangle
         assert!(!as_triangles(0.1, 0.001, &Steps::ALL_IN_FULL));
+    }
+
+    /// The shader makes a pasture's tufts and flowers from its own numbers, over the field's grazed grass: a block that
+    /// told only the grass's height would ask for none from where they are still seen.
+    #[test]
+    fn a_pastures_block_is_as_tall_as_its_tufts_and_flowers_and_no_other_kinds_changes() {
+        let ground = Ground::from_fn(|_, _| 1.0);
+        let tallest = |kind| {
+            let field = PlantField::of(&ground, |_, _| growth(kind)).unwrap();
+            f64::from(field.tallest()[0])
+        };
+        assert!((tallest(TileKind::Pasture) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
+        const { assert!(PASTURE_FLOWER_HEIGHT <= PASTURE_TUFT_HEIGHT) };
+        let orchard = growth(TileKind::Orchard).unwrap().height;
+        assert!((tallest(TileKind::Orchard) - orchard).abs() < 1e-6);
     }
 
     #[test]

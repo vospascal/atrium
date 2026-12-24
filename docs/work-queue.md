@@ -975,6 +975,16 @@ Filled in as steps finish: what to look at, where, and what I was unsure about.
 All twelve steps are done. From here the standing rule holds again: nothing is committed unless
 Pascal says so in that message.
 
+## The pond scene of the sketches (from 2026-12-24)
+
+The target is `docs/sketches/eendenkooi-swans-tile.png` and, since the second round, nine more that Pascal named
+(`dutch-landscape-tiles`, both `campsite-sheep-tile`s, `dijk-en-wiel-map`, `uiterwaard-map`, `pond-map`, `field-kinds-v2`, both
+`dutch-3d-layouts`). Built: the pasture, the sketches' measured colours on all grass and fresh water, a trodden path,
+sheaves of reed, a muddy bank, the map's edge of earth (map-app README, "Grass and flowers", "One water across a join").
+Pascal approved the look and its bench pictures on 2026-12-24. Still in the sketches and not on
+the map: fences and gates, swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
+chose weeping ones for the lanes).
+
 ## Birds over the map (2026-12-17, the herring gull built)
 
 Pascal: rig the birds (`zeemeeuw`, `crow`, `stork-fly`, `buizerd` in `docs/sketches/`), "starting with zeemeeuw",

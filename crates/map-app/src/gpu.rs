@@ -21,6 +21,13 @@ impl Gpu {
             label: Some("atrium-map"),
             // for the pass timer (`pass_timer.rs`), where the adapter has it: a frame that is not timed writes none
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
+            // the frame's tufts are one buffer (`tufts_gpu.rs`), and a wide view has more of them than the 128 MB
+            // every device has
+            required_limits: wgpu::Limits {
+                max_storage_buffer_binding_size: adapter.limits().max_storage_buffer_binding_size,
+                max_buffer_size: adapter.limits().max_buffer_size,
+                ..wgpu::Limits::default()
+            },
             ..wgpu::DeviceDescriptor::default()
         }))
         .map_err(|why| format!("no graphics device: {why}"))?;

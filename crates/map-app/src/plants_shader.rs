@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use atrium_tiles::{Grounds, Piece};
+use atrium_tiles::{Grounds, Piece, TileKind};
 
 use crate::chunks::INNER_UV;
 use crate::plants;
@@ -12,6 +12,7 @@ use crate::plants;
 pub fn constants() -> String {
     let mut text = String::new();
     let [east, south] = plants::SPOT_MULTIPLIERS;
+    let pasture = plants::growth(TileKind::Pasture).expect("a pasture grows grass");
     let numbers = [
         // how wide a tuft is when all are drawn, and the sides of a chunk and of a block of it
         ("TUFT_WIDTH", plants::TUFT_WIDTH_METRES),
@@ -27,6 +28,12 @@ pub fn constants() -> String {
         // the two wheel tracks of a tramline
         ("TRAMLINE_TRACKS", plants::TRAMLINE_TRACKS),
         ("TRACK_WIDTH", plants::TRACK_WIDTH),
+        // a pasture's grazed grass, the tufts left in it and its flowers, tall and low
+        ("PASTURE_HEIGHT", pasture.height),
+        ("PASTURE_TUFT_HEIGHT", plants::PASTURE_TUFT_HEIGHT),
+        ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
+        ("PASTURE_DAISY_HEIGHT", plants::PASTURE_DAISY_HEIGHT),
+        ("PASTURE_LILAC_HEIGHT", plants::PASTURE_LILAC_HEIGHT),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
@@ -36,6 +43,8 @@ pub fn constants() -> String {
         // how many tufts a block has room for, and the blocks along a chunk's side
         ("TUFTS_IN_A_BLOCK", plants::tufts_in_a_block()),
         ("BLOCKS_ACROSS", plants::BLOCKS_ACROSS as u32),
+        // and the tufts one workgroup makes
+        ("TUFTS_IN_A_JOB", crate::tufts_gpu::TUFTS_IN_A_JOB),
         // the two numbers a tuft's place is made from (`plants::spot`)
         ("SPOT_EAST", east),
         ("SPOT_SOUTH", south),
@@ -78,6 +87,7 @@ pub fn constants() -> String {
         ("BOG", plants::Form::Bog),
         ("TULIP", plants::Form::Tulip),
         ("SALT_MEADOW", plants::Form::SaltMeadow),
+        ("PASTURE", plants::Form::Pasture),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }

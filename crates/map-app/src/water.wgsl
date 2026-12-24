@@ -34,7 +34,7 @@
 @group(2) @binding(8) var water_current_angles_2: texture_2d<f32>;
 @group(2) @binding(9) var water_current_angles_3: texture_2d<f32>;
 // how near a steep shore each metre of the field is (`steep_shore::near_map`): 1 on a step of one, 0 at SHORE_MAP_FAR
-// metres and beyond, and 0 in a chunk with none
+// metres and beyond, and 0 in a chunk with none; and in y how fresh its water is (`fresh_shares`)
 @group(2) @binding(10) var water_shore: texture_2d<f32>;
 
 // What the wind makes of the water, in the order `water_shader::world` writes it.
@@ -114,9 +114,11 @@ struct GroundFragment {
     // the ground's slope east and north, rise over run, and how much of it is a cliff's foot (`Ground::rock`)
     @location(13) cliff: vec3<f32>,
     // how much of it is a strand of shale, shingle and weed (`Ground::strand`), in x, and how much of the sea's bed
-    // here is mud (`Ground::sea_mud`), in y: one varying for the two, as the varyings are near the sixteen a stage
+    // here is mud (`Ground::sea_mud`), in y: one varying for them, as the varyings are near the sixteen a stage
     // may have
-    @location(14) shore: vec2<f32>,
+    // and in z how much of it is plain pasture (`Ground::pasture`)
+    // (in z whether it is a pasture, in w a path of earth through grass)
+    @location(14) shore: vec4<f32>,
 }
 
 // The colour the drawing has a meadow in (`TileKind::Meadow`'s), which ground grown over with grass the
@@ -130,6 +132,29 @@ const BANK_GROUND: vec3<f32> = vec3<f32>(PASTURE_RED / 255.0, PASTURE_GREEN / 25
 const FOOTING: vec3<f32> = vec3<f32>(FOOTING_RED / 255.0, FOOTING_GREEN / 255.0, FOOTING_BLUE / 255.0);
 // The bare soil of a tramline's wheel tracks (`plants::SOIL_COLOUR`).
 const SOIL: vec3<f32> = vec3<f32>(SOIL_RED / 255.0, SOIL_GREEN / 255.0, SOIL_BLUE / 255.0);
+// The skin of still water: swells of light this long and this far apart, in metres, how many go by in a second and how much
+// lighter or darker they are; by eye, from the sketch's pond.
+const SKIN_LONG: f32 = 1.3;
+const SKIN_ACROSS: f32 = 0.15;
+const SKIN_SPEED: f32 = 0.35;
+const SKIN_TONE: f32 = 0.15;
+// Only the top of a swell catches the light: thin light dashes on even water, as all the sketches draw it.
+const SKIN_FROM: f32 = 0.62;
+const SKIN_FULL: f32 = 0.95;
+// The bank of a fresh water: its edge is crisp, frayed by this much of the drawing's soft edge over so many metres, and outside
+// it a strip of bare mud shows in places (its colour, how much of it, and how long a bare or grown stretch is, in metres).
+const BANK_FRAY: f32 = 0.3;
+const BANK_FRAY_ACROSS: f32 = 0.8;
+const BANK_MUD: vec3<f32> = vec3<f32>(0.62, 0.55, 0.42);
+const BANK_MUD_MOST: f32 = 0.85;
+const BANK_MUD_STRETCH: f32 = 5.0;
+// The patches of water it is on, this many metres across.
+const SKIN_PATCH: f32 = 6.0;
+// The earth of a path through grass, the sketch's (184, 161, 121 measured), and how far its edge wanders, in metres, over how
+// many: grass grows into it.
+const PATH_EARTH: vec3<f32> = vec3<f32>(0.73, 0.64, 0.48);
+const PATH_FRAY: f32 = 0.3;
+const PATH_FRAY_ACROSS: f32 = 0.45;
 // How steeply down the view looks at a bulb field's bed, as the cosine of its angle from straight down, when the
 // leaves under the flowers are all that shows between them (below the first: 41 degrees and flatter) and when none
 // of them do (above the second: 14 degrees and steeper), and the green of the leaves in a bed's shade; by eye from
@@ -179,7 +204,18 @@ const LEAVES_GAP: f32 = 0.2;
 // but many times that across a triangle of the mesh whose corners lie on two sides of the turn between two
 // lines, from far one way to far the other, where the distance is not a distance and no track is drawn.
 fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, steepness: f32, ground_normal: vec3<f32>) -> vec3<f32> {
-    var mossy = colour;
+    // a pasture's patches, on its drawn ground and on a bulb field's bank of the same grass
+    var pasture = vec3<f32>(1.0);
+    if (fragment.shore.z > 0.0) {
+        pasture = mix(pasture, pasture_tint(fragment.world, pasture_place(fragment.world), BANK_GROUND, footprint), fragment.shore.z);
+    }
+    // the drawing's lines between two pastures go where its grass is seen: the sketches have a line round the land only
+    let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
+    let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
+    var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // a path through grass: the drawing's fill and its line are redder than green and grass is not
+    let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
+    mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
     if (fragment.moss > 0.0) {
         // on the moss, its folds lit from their own smooth slope in place of the mesh's facets
         let folds = moss_folds(fragment.world);
@@ -202,7 +238,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     if (fragment.shore.x > 0.0) {
         mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x);
     }
-    let grown = mix(mossy, GRASS_GROUND, fragment.grass * GRASS_GROUND_MOST);
+    let grown = mix(mossy, GRASS_GROUND * grass_tone(GRASS_GROUND), fragment.grass * GRASS_GROUND_MOST);
     let distance = (2.0 * fragment.tramline - 1.0) * TRAMLINE_TOLD;
     let off_the_track = abs(abs(distance) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH;
     let in_the_track = clamp(0.5 - off_the_track / max(footprint, 0.001), 0.0, 1.0)
@@ -219,7 +255,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     // The bank's grass ends at the tile's edge, where the drawing's stripes do. It is a pasture's colour, so it
     // meets a pasture in no line; a fade into the ground beside put its green under the ditch's water too.
     let on_the_bank = clamp(0.5 + (fragment.bulbs - 1.0 / 6.0) / level_a_pixel, 0.0, 1.0);
-    let banked = mix(tracked, BANK_GROUND, on_the_bank);
+    let banked = mix(tracked, BANK_GROUND * pasture, on_the_bank);
     // the headland: bare soil, its edge to the grass frayed
     let fray = (moss_noise(fragment.world / SOIL_FRAY_ACROSS, 933u).x - 0.5) * 2.0 * SOIL_FRAY * BULBS_A_METRE
         * detail_seen(SOIL_FRAY_ACROSS, footprint);
@@ -579,7 +615,7 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.tramline = vertex.colour.a;
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
-    fragment.shore = vertex.shore.xy;
+    fragment.shore = vertex.shore;
     return fragment;
 }
 
@@ -1580,7 +1616,19 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // a pool of a bog or of damp ground is the drawing's water with no field (no depth, no wetness): it is not shallow,
     // only unmeasured, and keeps the drawing's colour (a bog's peat water took the shallows' pale blue)
     let measured = smoothstep(0.0, 0.05, field.w);
-    colour = mix(colour, look_shallow_colour(), measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
+    // fresh water is darker and greyer than the sea, and darker still under its bank, where the reeds stand
+    // in it and are mirrored: not paler, as the sea is over its sand
+    // (`fresh_shares`: worked out over the metres round it, so the colour goes over across a mouth in no line)
+    let fresh = textureSampleLevel(water_shore, water_data_sampler, uv_data, 0.0).y;
+    colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
+    // and its skin is never quite still: long low swells of light across the wind
+    let on_the_skin = vec2<f32>(dot(point, vec2<f32>(-toward.y, toward.x)) / SKIN_LONG, dot(point, toward) / SKIN_ACROSS - SKIN_SPEED * time);
+    let skin = smoothstep(SKIN_FROM, SKIN_FULL, pasture_noise(on_the_skin, 1761u)) * pasture_noise(on_the_skin * 0.7, 1762u);
+    // in patches, still water between: the same over a whole lake it was brushed metal
+    let ruffled = smoothstep(0.35, 0.75, pasture_noise(point / SKIN_PATCH, 1763u));
+    colour = colour * (1.0 + fresh * SKIN_TONE * skin * ruffled * detail_seen(SKIN_ACROSS, footprint));
+    colour = mix(colour, look_fresh_bank_colour(), fresh * look_fresh_bank_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
+    colour = mix(colour, look_shallow_colour(), (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
@@ -2507,7 +2555,13 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
 // The ground with the water of its chunk painted over the picture.
 @fragment
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
-    let texel = textureSample(picture, picture_sampler, fragment.uv);
+    // a path's edge through grass is ragged: its picture is looked up a little off its place
+    var picture_uv = fragment.uv;
+    if (fragment.shore.w > 0.0) {
+        let off = vec2<f32>(pasture_noise(fragment.world / PATH_FRAY_ACROSS, 1751u), pasture_noise(fragment.world / PATH_FRAY_ACROSS, 1752u)) - 0.5;
+        picture_uv += off * 2.0 * PATH_FRAY * fragment.shore.w * INNER_SPAN / f32(DATA_CELLS);
+    }
+    let texel = textureSample(picture, picture_sampler, picture_uv);
     let cover = textureSample(water_cover, water_cover_sampler, fragment.uv);
     // how many metres a pixel is across, the larger way: the screen's derivatives are taken here, where
     // every pixel of a quad takes the same way
@@ -2548,6 +2602,18 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let fray = (moss_noise(fragment.world / POOL_FRAY_ACROSS, 861u).x - 0.5
         + 0.5 * (moss_noise(fragment.world / (0.4 * POOL_FRAY_ACROSS), 862u).x - 0.5)) * POOL_FRAY * fray_seen;
     let crisp = smoothstep(0.5 - edge, 0.5 + edge, cover.a + fray);
+    // a fresh water's edge the same way, with bare mud along it
+    let fresh = (1.0 - fragment.moss) * textureSampleLevel(water_shore, water_data_sampler, data_uv(fragment.uv), 0.0).y
+        * smoothstep(0.0, 0.12, cover.a);
+    let bank_edge = clamp(footprint / POOL_EDGE_SOFT, 0.04, 0.5);
+    let bank_fray = (pasture_noise(fragment.world / BANK_FRAY_ACROSS, 1771u) - 0.5) * BANK_FRAY * on_the_edge
+        * detail_seen(BANK_FRAY_ACROSS, footprint);
+    let bank_cover = smoothstep(0.5 - bank_edge, 0.5 + bank_edge, cover.a + bank_fray);
+    let bare = smoothstep(0.35, 0.65, pasture_noise(fragment.world / BANK_MUD_STRETCH, 1772u));
+    // (all of it where the drawing has its own pale water under the edge, or that shows as flecks along the bank)
+    let mud_strip = fresh * (1.0 - bank_cover) * max(smoothstep(0.15, 0.4, cover.a),
+        BANK_MUD_MOST * smoothstep(0.08, 0.35, cover.a + bank_fray) * mix(0.35, 1.0, bare));
+    colour = mix(colour, BANK_MUD * mix(1.0, soil_grain(fragment.world, footprint), 0.5), mud_strip);
     let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
     colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
     // water the drawing has and the field has none of, with the field's water beside it, is not a pool: it is ground the
@@ -2561,14 +2627,14 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
             land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a);
         }
     }
-    let water_cover = mix(cover.a, crisp, unmeasured) * (1.0 - land_strip);
+    let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip);
     colour = mix(colour, wet_sand(0.0), land_strip);
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore);
+        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore.xy);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);

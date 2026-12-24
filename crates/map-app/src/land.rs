@@ -236,6 +236,27 @@ impl Land {
                 |column, row| grounds.map_or(0.0, |grounds| grounds.strand(column, row)),
                 |column, row| grounds.map_or(0.0, |grounds| grounds.sea_mud(column, row)),
             )
+            // plain pasture, and a bulb field's bank, which is the same grass; a dike's grass is its own
+            .with_pasture(|column, row| {
+                let pasture = match grounds.and_then(|grounds| grounds.at(column, row)) {
+                    Some(TileKind::Pasture) => true,
+                    Some(TileKind::Bulbs) => bulbs(column, row) == Some(BulbGround::Bank),
+                    _ => false,
+                };
+                pasture
+                    && dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+                    && !on_a_dike(column, row)
+            })
+            // a path through grass is trodden earth; one through sand or a wood is the drawing's
+            .with_earth_path(|column, row| {
+                path[row * PlantField::ACROSS + column]
+                    && dry(column, row)
+                    && matches!(
+                        grounds.and_then(|grounds| grounds.at(column, row)),
+                        Some(TileKind::Pasture | TileKind::Meadow | TileKind::Hay)
+                    )
+            })
             // a bulb field, where it is not water or a path
             .with_bulbs(bulbs)
             .with_bare_sand(|column, row| {
