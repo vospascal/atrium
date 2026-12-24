@@ -27,14 +27,14 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
-## The rocky foot of the Cornish coast (2026-12-24, built, on branch `claude/cornwall-rocky-shore-f9fb60`)
+## The rocky foot of the Cornish coast (2026-12-24, built)
 
 Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
 (`Cliff::reefs`; tiles README and map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk
 and Dutch untouched. The three slate bench pictures differ on purpose and wait for Pascal. 1.0 to 1.3 ms a frame over
-the smooth wall (aim 0.5). **Open: Pascal picks the stone** (`slate_variant` 1, 2 or 3 in `water.look`; 1 is closest
-to the sketches); then the other
-two go, with the key, and slate's unused bands (`slate_bed`, `slate_bed_strength`, `rock::slate_bands`) with them. Missing against the sketches: wider white water, high stacks, a weed band, boulders under
+the smooth wall (aim 0.5). The stone is chosen (Pascal
+2026-12-24, the one closest to the sketches). Still to go: slate's unused bands (`slate_bed`, `slate_bed_strength`,
+`rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
 ## Queue

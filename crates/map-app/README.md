@@ -707,8 +707,6 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
     top): anything that runs on at one spacing does. Small blocks read as rubble.
   - **The facet's contrast and the turf's hang are held down by `a_face_of_rock_has_no_posts_or_planks_standing_in_it`**:
     on side walls seen nearly edge on, long turf tongues and strong facets stand as upright stripes.
-  - **Three of them to choose from**, `slate_variant` in `water.look` (1 closest to the sketches, 2 lighter and
-    calmer, 3 more cracks and contrast): settings of one stone, the two not chosen go with the look key.
 - **Lighter and lower than measured.** The black wet zone reaches about 1 m (`splash_height` 2 m, was 9) in
   `slate_splash_dark` 0.42 (measured 0.23): the measured black made the low rocks black blobs (Pascal: "try to keep
   with the theme, don't make it too dark"). `slate_lower` is lighter for the same reason.

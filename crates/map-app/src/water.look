@@ -489,10 +489,6 @@ chalk_shingle = 0.61 0.56 0.50
 # range: 0 to 1
 chalk_shingle_light = 0.89 0.84 0.73
 
-# TEMPORARY: which of the three stones slate is drawn with, to choose from: 1 closest to the sketches, 2 lighter and calmer, 3 more cracks and contrast.
-# range: 1 to 3
-slate_variant = 1
-
 # Slate where nothing stains it, high on its wall: pale grey to grey-buff with its crusts of grey and white lichen, the
 # median of the crags and boulders measured at Gurnard's Head, Pentire and the Crowns (#afa68d, #9c8a6c, #a79e95,
 # #a29082: #a59784, P section 7). Greyer and darker than that median, toward the sketches' warm grey (by eye).
