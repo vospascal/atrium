@@ -165,11 +165,10 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let read = textureSampleLevel(storm_foam, storm_tiles, uv, max(log2(footprint * FOAM_TEXELS / (8.0 * STREAKS_APART)), 3.0));
     let band = 1.0 - smoothstep(0.0, 0.2, abs(read.y - 0.5));
     let there = smoothstep(0.7 - 0.55 * amount, 1.0 - 0.4 * amount, read.z);
-    // thin foam: mostly holes and strands
-    let thin = foam_cover(frame, 0.55, footprint);
+    // thin foam, mostly holes and strands: in the bands, and in shreds over the veil's patches
     let veil = amount * amount * smoothstep(0.5, 0.95, 1.0 - read.z);
-    let shreds = foam_cover(frame * 1.0 + 9.0, 0.45 * veil, footprint);
-    return max(band * there * (0.15 + 0.5 * thin), shreds) * smoothstep(0.0, 0.35, amount);
+    let thin = foam_cover(frame, max(0.6 * band * there, 0.45 * veil), footprint);
+    return max(thin, 0.2 * band * there) * smoothstep(0.0, 0.35, amount);
 }
 
 // The foam the bores of a storm's surf leave between them: patches carried up the slope with the waves, two
@@ -217,13 +216,14 @@ fn storm_run_up(point: vec2<f32>, time: f32, raw_depth: f32, steepness: f32, hei
     let slow = storm_noise(point, 9.0, footprint);
     let age = fract(time / world.sea.y + 0.3 * slow.y);
     let up = smoothstep(0.0, 0.3, age) * (1.0 - smoothstep(0.3, 1.0, age));
-    let fine = storm_noise(point, 2.7, footprint);
     // the depth of the water at the front of the sheet, deepest when it has drawn back; ragged by metres
-    let front = run_up * (0.05 + 0.3 * (1.0 - up)) + steepness * (9.0 * (slow.x - 0.5) + 3.0 * (fine.x - 0.5));
+    let front = run_up * (0.05 + 0.3 * (1.0 - up)) + steepness * 10.0 * (slow.x - 0.5);
     if (raw_depth > front + steepness * 2.0) {
         return 0.0;
     }
-    let lip = (1.0 - smoothstep(0.0, steepness * 1.4, abs(raw_depth - front))) * smoothstep(0.3, 0.65, fine.y);
+    // the lip in pieces a few metres long
+    let pieces = storm_noise(point, 3.0, footprint).y;
+    let lip = (1.0 - smoothstep(0.0, steepness * 1.4, abs(raw_depth - front))) * smoothstep(0.3, 0.65, pieces);
     let inside = 1.0 - smoothstep(front - steepness * 3.0, front, raw_depth);
     let sheet = inside * foam_cover(down_wind(point), 0.2 + 0.4 * slow.y, footprint);
     return max(lip, sheet);
