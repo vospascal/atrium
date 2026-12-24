@@ -23,6 +23,7 @@ use crate::plants::{self, PlantField};
 use crate::scene::{Cast, Corner, Draw, Pictured, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
 use crate::shelter::{self, Shelter};
+use crate::steep_shore::SpraySite;
 use crate::terrain::{GroundMesh, WorldVertex};
 use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
@@ -213,6 +214,9 @@ struct GpuWater {
     /// where none is.
     shore: wgpu::TextureView,
     shore_texture: Option<wgpu::Texture>,
+    /// The places along its steep shores that throw spray (`WaterField::spray_sites`), and how many; none where
+    /// it has no such shore.
+    spray: Option<(wgpu::Buffer, u32)>,
     base: GpuCover,
     detail: Option<GpuCover>,
 }
@@ -603,6 +607,8 @@ struct GroundPipelines {
     dry: wgpu::RenderPipeline,
     /// The same with the water of the chunk painted over the picture.
     water: wgpu::RenderPipeline,
+    /// The spray a storm throws up along a chunk's steep shores (`storm.wgsl`).
+    spray: wgpu::RenderPipeline,
 }
 
 /// The layouts of the two.
@@ -648,9 +654,45 @@ impl GroundPipelines {
             GroundPipelines {
                 dry: pipeline("ground", &layouts.dry, "ground_main"),
                 water: pipeline("ground with water", &layouts.water, "ground_water_main"),
+                spray: spray_pipeline(&device, &shader, &layouts.water, target_format, looks),
             }
         })
     }
+}
+
+/// The pipeline of the spray: an instance a place (`steep_shore::SpraySite`), six corners each worked out in the
+/// vertex shader, see-through over what is behind it and hidden by what is nearer.
+fn spray_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+    looks: Looks,
+) -> wgpu::RenderPipeline {
+    let attributes = wgpu::vertex_attr_array![0 => Float32x4];
+    build_pipeline(
+        device,
+        shader,
+        target_format,
+        &Spec {
+            label: "spray",
+            layout,
+            vertex_entry: "spray_vertex",
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<SpraySite>() as u64,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &attributes,
+            })],
+            fragment_entry: "spray_main",
+            blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+            write_mask: wgpu::ColorWrites::COLOR,
+            depth: Depth::Overlay,
+            alpha_to_coverage: false,
+            cull_mode: None,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            looks,
+        },
+    )
 }
 
 /// The small plants' pipelines, with their own shader: replaced as a whole when the shader's text
@@ -893,10 +935,10 @@ impl Renderer {
                     },
                     count: None,
                 },
-                // the wind's numbers, which only the water's shader reads
+                // the wind's numbers, which only the water's shader reads, and its spray's corners
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -907,7 +949,7 @@ impl Renderer {
                 // and where the sea's waves get to under it, over the whole map
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -917,7 +959,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -1885,6 +1927,17 @@ impl Renderer {
             None => (self.no_current.clone(), None),
         };
         let base = self.cover(&view, &tide, &currents, &shore, cover);
+        let spray = (!field.spray_sites().is_empty()).then(|| {
+            let buffer = wgpu::util::DeviceExt::create_buffer_init(
+                &self.gpu.device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("spray sites"),
+                    contents: bytemuck::cast_slice(field.spray_sites()),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            );
+            (buffer, field.spray_sites().len() as u32)
+        });
         self.waters.insert(
             key,
             GpuWater {
@@ -1896,6 +1949,7 @@ impl Renderer {
                 current_textures,
                 shore,
                 shore_texture,
+                spray,
                 base,
                 detail: None,
             },
@@ -1962,6 +2016,43 @@ impl Renderer {
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         (texture, view)
+    }
+
+    /// Whether the wind is strong enough for a storm's spray (`storm::strength`).
+    fn storm_blows(&self) -> bool {
+        self.water_world_wind
+            .is_some_and(|(wind, _)| crate::storm::strength(wind.speed()) > 0.0)
+    }
+
+    /// The spray over every chunk of `runs` that has steep shores (`storm.wgsl`).
+    fn draw_spray(&self, pass: &mut wgpu::RenderPass<'_>, runs: &[Run]) {
+        let pipelines = self.ground_pipelines.best(looks::ALL);
+        for run in runs {
+            let Run::Mesh {
+                surface,
+                living: true,
+                ..
+            } = run
+            else {
+                continue;
+            };
+            let (key, image) = match *surface {
+                Surface::Chunk(key) => (key, self.chunks.get(&key)),
+                Surface::Detail(key) => (key, self.details.get(&key)),
+            };
+            let (Some(image), Some(water)) = (image, self.waters.get(&key)) else {
+                continue;
+            };
+            let Some((sites, count)) = &water.spray else {
+                continue;
+            };
+            pass.set_pipeline(&pipelines.spray);
+            pass.set_bind_group(0, &image.bind_group, &[]);
+            pass.set_bind_group(1, &self.view_group, &[]);
+            pass.set_bind_group(2, &water.base.bind_group, &[]);
+            pass.set_vertex_buffer(0, sites.slice(..));
+            pass.draw(0..6, 0..*count);
+        }
     }
 
     /// The picture of where water is painted, held together with a chunk's field, its tide and its sea's
@@ -2550,7 +2641,11 @@ impl Renderer {
                 }),
                 ..wgpu::RenderPassDescriptor::default()
             });
-            for run in &runs[part.clone()] {
+            // the spray of a storm is drawn over all the ground, so after the last of its meshes
+            let last_mesh = runs[part.clone()]
+                .iter()
+                .rposition(|run| matches!(run, Run::Mesh { living: true, .. }));
+            for (at, run) in runs[part.clone()].iter().enumerate() {
                 match run {
                     // drawn when the frame is finished, and the frame's own runs end before it
                     Run::Over | Run::Stretch { .. } => {}
@@ -2767,6 +2862,9 @@ impl Renderer {
                             pass.draw(vertices.clone(), 0..1);
                         }
                     }
+                }
+                if Some(at) == last_mesh && self.storm_blows() {
+                    self.draw_spray(&mut pass, &runs[part.clone()]);
                 }
             }
             drop(pass);

@@ -229,3 +229,77 @@ fn storm_foot(point: vec2<f32>, found: ShoreFound, time: f32, footprint: f32) ->
     let thick = smoothstep(0.34, 0.66, 0.55 * boil + 0.45 * burst + 0.2 * near);
     return found.share * smoothstep(0.1, 0.8, at_foot) * near * thick * (0.35 + 0.65 * lace);
 }
+
+// The spray a storm's waves throw up where they slam into a steep shore: a cloud of drops standing at each place
+// of `steep_shore::spray_sites`, as high as `SPRAY_HEIGHT` times the wave at the face's foot, going up as fast as
+// it falls again under gravity, and blown down the wind. It bursts as the crest of the open sea's plane wave
+// reaches the place, as the white water there does (`shore_white_water`), and not for every crest.
+struct SprayFragment {
+    @builtin(position) clip: vec4<f32>,
+    // across from -1 to 1, and up from 0 to 1 at the cloud's top
+    @location(0) uv: vec2<f32>,
+    @location(1) seed: f32,
+    @location(2) fade: f32,
+}
+
+@vertex
+fn spray_vertex(@location(0) site: vec4<f32>, @builtin(vertex_index) index: u32) -> SprayFragment {
+    var fragment: SprayFragment;
+    // nothing, unless a wave bursts here now
+    fragment.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    let line = site.xy;
+    var found: ShoreFound;
+    found.landward = vec2<f32>(cos(site.z), sin(site.z));
+    let toward = world.wind.yz;
+    let time = view.water.x;
+    let phase = wobbled(time / world.sea.y - dot(line, toward) / wavelength_at(TABLE_DEPTH), line);
+    let crest_number = i32(floor(phase));
+    let height_deep = world.sea.x * reached(line) * face_share(found) * crest_height(crest_number, line);
+    let toe = max(site.w, 0.01);
+    let at_toe = min(height_deep * shoaling_at(toe), BREAKER_INDEX * toe);
+    let own = hash4(vec2<i32>(floor(line)) + vec2<i32>(crest_number * 37, 0), 1850u);
+    // a wave smaller than this throws nothing that shows
+    let force = smoothstep(0.05, 0.6, at_toe) * world.storm.x;
+    if (force <= 0.0 || own.x > 0.75 * force) {
+        return fragment;
+    }
+    let top = (SPRAY_HEIGHT * at_toe + 2.0) * (0.6 + 0.8 * own.y);
+    let up_seconds = sqrt(2.0 * top / GRAVITY);
+    let age = fract(phase) * world.sea.y - own.z * 0.6;
+    let life = 3.0 * up_seconds;
+    if (age <= 0.0 || age >= life) {
+        return fragment;
+    }
+    // thrown up in the time it takes to fall from its top, and falling back slower as fine drops
+    let fallen = select((age - up_seconds) / (2.0 * up_seconds), (up_seconds - age) / up_seconds, age < up_seconds);
+    let height = top * max(1.0 - fallen * fallen, 0.05);
+    let wide = (1.8 + 1.6 * at_toe) * (0.6 + 0.8 * age / life) * (0.7 + 0.6 * own.w);
+    let corner = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    )[index];
+    let right = normalize(vec3<f32>(view.row_x.xy, 0.0));
+    // blown down the wind, and toward the land with it, more the longer it has hung
+    let blown = toward * age * min(0.12 * world.wind.x, 2.5);
+    let base = vec3<f32>(line + blown - found.landward * 0.6, 0.0);
+    let point = base + right * corner.x * wide + vec3<f32>(0.0, 0.0, corner.y * height);
+    fragment.clip = project(point);
+    fragment.uv = corner;
+    fragment.seed = own.y * 91.0 + age * 2.5;
+    fragment.fade = smoothstep(0.0, 0.15, age) * (1.0 - smoothstep(0.55 * life, life, age));
+    return fragment;
+}
+
+@fragment
+fn spray_main(fragment: SprayFragment) -> @location(0) vec4<f32> {
+    // narrow where it leaves the water and broad above, ragged, and in drops that thin towards the top
+    let uv = fragment.uv;
+    let spread = 0.3 + 0.7 * sqrt(max(uv.y, 0.0));
+    let billow = value_noise3(vec3<f32>(uv * vec2<f32>(3.0, 4.0), fragment.seed), 1851u);
+    let drops = value_noise3(vec3<f32>(uv * vec2<f32>(11.0, 16.0), fragment.seed * 1.7), 1852u);
+    let off = abs(uv.x) / spread + 0.7 * (billow - 0.5);
+    let body = (1.0 - smoothstep(0.35, 1.0, off)) * (1.0 - smoothstep(0.55, 1.0, uv.y + 0.6 * (billow - 0.5)));
+    let thick = smoothstep(0.2, 0.65, 0.6 * drops + 0.55 * billow + 0.25 * (1.0 - uv.y));
+    let alpha = saturate(body * thick * fragment.fade);
+    return vec4<f32>(look_foam_colour() * alpha, alpha);
+}

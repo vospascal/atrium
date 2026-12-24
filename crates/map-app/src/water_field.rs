@@ -138,6 +138,7 @@ pub struct WaterField {
     /// texel has either, which is drawn with a texel of nothing (far, and salt).
     shore: Option<Vec<[u8; 2]>>,
     wet: Option<MetreRect>,
+    spray: Vec<crate::steep_shore::SpraySite>,
 }
 
 /// How many textures of what the sea's current is made of beyond the flow a chunk's water has: one of the
@@ -400,6 +401,15 @@ impl WaterField {
             })
             .collect();
         let shore = shore.iter().any(|texel| *texel != [0, 0]).then_some(shore);
+        let spray = crate::steep_shore::spray_sites(
+            &depths,
+            &sea,
+            &outside,
+            Self::ACROSS,
+            MARGIN_METRES..MARGIN_METRES + Heights::ACROSS - 1,
+            MARGIN_METRES,
+            piece.corner(),
+        );
         let any = |texels: &[[u16; 4]]| texels.iter().flatten().any(|bits| bits & 0x7fff != 0);
         let currents = currents
             .iter()
@@ -410,8 +420,14 @@ impl WaterField {
             tides,
             currents,
             shore,
+            spray,
             wet,
         })
+    }
+
+    /// Where along its steep shores a storm throws spray up.
+    pub fn spray_sites(&self) -> &[crate::steep_shore::SpraySite] {
+        &self.spray
     }
 
     /// The texels as bytes for a texture of `WaterField::ACROSS` squared.

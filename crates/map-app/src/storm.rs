@@ -80,6 +80,10 @@ pub fn streaks(speed: f64) -> f64 {
 /// Coastal Engineering, "Empirical parameterization of setup, swash, and runup"), R2 = 0.043 sqrt(H0 L0).
 pub const RUN_UP_STOCKDON: f64 = 0.043;
 
+/// How high a wave slamming into a wall throws its spray, in wave heights at its foot: as much as three times
+/// (Jervis and Peregrine 1996, "Overtopping of waves at a wall").
+pub const SPRAY_HEIGHT_PER_WAVE: f64 = 3.0;
+
 pub fn cap_half_length(speed: f64) -> f64 {
     (CAP_HALF_PER_SPEED * speed).clamp(CAP_HALF_LEAST_METRES, CAP_HALF_MOST_METRES)
 }
@@ -137,6 +141,7 @@ pub fn constants() -> String {
         ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
         ("STREAKS_APART", STREAKS_APART_METRES),
         ("STOCKDON", RUN_UP_STOCKDON),
+        ("SPRAY_HEIGHT", SPRAY_HEIGHT_PER_WAVE),
         ("CAP_CELL", CAP_CELL_METRES),
         ("CAP_EVERY", CAP_EVERY_SECONDS),
         ("CAP_HALF_PER_SPEED", CAP_HALF_PER_SPEED),
