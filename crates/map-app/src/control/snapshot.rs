@@ -86,9 +86,13 @@ pub fn redraw_command(
     if scale_factor != 1.0 {
         command.push_str(&format!(" --scale {scale_factor}"));
     }
-    let WeatherState { cloud_cover, rain } = state.weather;
-    if cloud_cover > 0.0 || rain > 0.0 {
-        command.push_str(&format!(" --weather {cloud_cover},{rain}"));
+    let WeatherState {
+        cloud_cover,
+        rain,
+        wetness,
+    } = state.weather;
+    if cloud_cover > 0.0 || rain > 0.0 || wetness > 0.0 {
+        command.push_str(&format!(" --weather {cloud_cover},{rain},{wetness}"));
     }
     if !state.living_water {
         command.push_str(" --no-water");
@@ -211,6 +215,7 @@ mod tests {
         let state = WorldState {
             weather: WeatherState {
                 cloud_cover: 0.5,
+                wetness: 1.0,
                 rain: 2.0,
             },
             wind: WindState {

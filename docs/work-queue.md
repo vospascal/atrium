@@ -968,8 +968,16 @@ For Pascal to decide, nothing approved or blessed:
 ## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
-thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved (2026-12-24). Open: clouds cost 0.6
-to 0.9 ms against 0.5 aimed at; rain is carried and not drawn.
+thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
+(2026-12-24). Open: clouds cost 0.6 to 0.9 ms against 0.5 aimed at.
+
+## Rain (2026-12-24, on top of the clouds)
+
+Rain from drizzle to a downpour: streaks in the walk and a veil from above, rings on water, wet and darker land
+that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
+picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
+Open: the rain scenarios and the cloud pictures redrawn since wait for Pascal's approval; puddles, drips and
+snow are not drawn.
 
 ## Parked
 

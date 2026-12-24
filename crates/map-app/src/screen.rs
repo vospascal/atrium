@@ -377,6 +377,11 @@ impl Screen {
         self.weather = weather;
     }
 
+    /// `hours` go by: the land gets wet in rain and dries after it.
+    pub fn pass_weather_time(&mut self, hours: f64) {
+        self.weather = self.weather.after(hours);
+    }
+
     pub fn weather(&self) -> Weather {
         self.weather
     }
@@ -471,6 +476,7 @@ impl Screen {
 
     /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`).
     pub fn advance_day(&mut self, hours: f64) {
+        self.pass_weather_time(hours);
         let (hour, tide) = crate::daytime::advanced(self.hour, self.tide, hours);
         self.hour = Some(hour);
         self.tide = tide;
@@ -1752,7 +1758,9 @@ impl Screen {
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     let travelled = self.travel.metres(self.wind, f64::from(self.seconds)) as f32;
-                    let plan = plan.in_wind(self.wind.words(travelled), self.seconds);
+                    let plan = plan
+                        .in_wind(self.wind.words(travelled), self.seconds)
+                        .with_rain(self.weather.rain());
                     plan.with_ground_shadow(towards.and_then(|towards| {
                         self.ground_shadows
                             .under(towards, crate::tide::fall(self.tide) as f32)

@@ -27,21 +27,12 @@ fn cloud_hash(cell: vec2<i32>, salt: u32) -> f32 {
     return f32(value >> 8u) / 16777216.0;
 }
 
-fn cloud_noise(at: vec2<f32>, salt: u32) -> f32 {
-    let cell = vec2<i32>(floor(at));
-    let part = fract(at);
-    let blend = part * part * (3.0 - 2.0 * part);
-    let south = mix(cloud_hash(cell, salt), cloud_hash(cell + vec2<i32>(1, 0), salt), blend.x);
-    let north = mix(cloud_hash(cell + vec2<i32>(0, 1), salt), cloud_hash(cell + vec2<i32>(1, 1), salt), blend.x);
-    return mix(south, north, blend.y);
-}
-
-// How much cloud there is at `point` of the base: higher where there is more.
+// How much cloud there is at `point` of the base: higher where there is more. `cloud_map` (declared by each
+// shader this is part of) is the noise, made once (`clouds::noise_map`).
 fn cloud_field(point: vec2<f32>, drift: vec4<f32>) -> f32 {
-    let broad = cloud_noise((point - drift.xy) / CLOUD_BROAD, 3001u);
-    let fine = cloud_noise((point - drift.zw) / CLOUD_FINE, 3002u);
-    let fray = cloud_noise((point - drift.zw) / CLOUD_FRAY, 3003u);
-    return CLOUD_WEIGHTS.x * broad + CLOUD_WEIGHTS.y * fine + CLOUD_WEIGHTS.z * fray;
+    let broad = textureSampleLevel(cloud_map, cloud_sampler, (point - drift.xy) / CLOUD_BROAD_ACROSS, 0.0).x;
+    let detail = textureSampleLevel(cloud_map, cloud_sampler, (point - drift.zw) / CLOUD_DETAIL_ACROSS, 0.0).y;
+    return CLOUD_WEIGHTS.x * broad + CLOUD_WEIGHTS.y * detail;
 }
 
 // The share of the sun the point `world` loses to the clouds, 0 to 1: the cloud on the way to the sun at

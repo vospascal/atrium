@@ -174,6 +174,8 @@ pub enum Draw {
     },
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
     Passes(Box<PassPlan>),
+    /// The rain falling before the world (`rain.rs`): drawn last in it, hidden by what is nearer.
+    Rain,
     /// What follows (pictures and flat triangles in window pixels) is drawn over the finished
     /// frame: the passes over the frame do not blur or shade it, and it has the window's every pixel
     /// (`WorldScale`). The palette and the controls.
@@ -539,6 +541,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         }
         if !frame.path_preview.is_empty() {
             draws.push(Draw::Overlay(frame.path_preview.clone()));
+        }
+        if frame.weather.rain() > 0.0 {
+            draws.push(Draw::Rain);
         }
     }
     if let (Some(light), true) = (frame.light, frame.camera.is_some()) {
@@ -1202,6 +1207,7 @@ mod tests {
         Plants,
         Light,
         Weather,
+        Rain,
         Tint,
         Passes,
         WorldScale,
@@ -1225,6 +1231,7 @@ mod tests {
                 Draw::Plants { .. } => Thing::Plants,
                 Draw::Light(_) => Thing::Light,
                 Draw::Weather(..) => Thing::Weather,
+                Draw::Rain => Thing::Rain,
                 Draw::Tint(_) => Thing::Tint,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,

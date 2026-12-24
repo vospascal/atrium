@@ -1,0 +1,21 @@
+shows:  Moderate rain on a chalk cove: the turf, the shingle, the sand and the chalk's faces darker and richer with the wet, rings on the sea near the shore and the falling rain as a light veil
+scene:  tiles
+seed:   1
+map:
+  ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+   ch+ ch+ ch+ ch+ ch  ch+ ch+ ch+ ch+
+  ch+ ch+ ch+ se  se  se  ch+ ch+ ch+
+   ch+ ch+ se  se  se  se  ch+ ch+ ch+
+  se  ch+ se  se  se  se  se  ch+ se
+   se  ch+ ch+ se  se  se  ch+ se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+  se  se  se  se  se  se  se  se  se
+   se  se  se  se  se  se  se  se  se
+camera: view=125,-175,230 tilt=50 turn=0
+wind:   6,250
+weather: 0.8,4
+hour:   14
+times:  0

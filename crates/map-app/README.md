@@ -751,6 +751,14 @@ Gaps: the sketch's flowers show as speckle from the wide view, here a drift is a
 larger and more regular than the sketch's; the apples have no shape from the side; the sketch's ditches between the
 rows are the generator's, not this.
 
+### A short sward seen near (2026-12-25)
+
+A blade of a pasture or a salt meadow is one solid strip some 3.5 cm wide. Where it is no taller than four of its
+widths (grazed grass, 10 cm) it looked, from a walk, like a field of small cones; on the slufter's salt meadow by the
+lighthouse Pascal saw them. Such a blade is now marked when it is made (`CLUMP` in `plants.wgsl`), and where it is 4
+pixels wide or more its strip draws three fine blades from one foot with the same nine points. No approved picture
+changed. The far one-triangle form is as it was.
+
 ### Trees that stand (2026-12-10)
 
 The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.
@@ -3563,13 +3571,13 @@ bytes a metre of the held chunks' box.
 
 The weather is a cloud cover from 0 to 1 and a rain in millimetres an hour (`weather.rs`), beside the wind: set
 with `K` (`--weather 0.45,0` for the window and a picture, `cloud_cover` and `rain` for the `world` and `bench`
-tools, `weather:` in a scenario). **Rain is carried and drawn by nothing yet**: it is in `View.weather.y` for
-whatever draws it. A clear sky is the default and draws what was drawn before there was weather.
+tools, `weather:` in a scenario), with how wet the land is beside them ("Rain"). A clear sky is the default and
+draws what was drawn before there was weather.
 
-**The clouds** are three octaves of value noise in world metres at the cloud base (`clouds.rs`, and the same
-arithmetic in `cloud.wgsl`), over a threshold taken from the noise's own spread so that the share of the sky
+**The clouds** are three octaves of value noise in world metres at the cloud base (`clouds.rs`, made once into a picture of 1024 by 1024 that
+repeats, the broad part every 54 km and the fine every 11 km, and read by `cloud.wgsl`), over a threshold taken from the noise's own spread so that the share of the sky
 that is cloud is the cover asked for. They drift with the wind, the fine octaves a little across it, so a cloud
-changes shape as it goes. Nothing is stored: a change of wind or cover writes a few numbers.
+changes shape as it goes. A change of wind or cover writes a few numbers: the picture stays.
 
 - **The shadow** falls where the sun puts it: every surface follows the way to the sun up to the base and asks
   there (`under_the_clouds` in `shader.wgsl`; the passes over the frame for the ground's shadow mask). It takes
@@ -3592,15 +3600,84 @@ changes shape as it goes. Nothing is stored: a change of wind or cover writes a 
 kilometre), the drift at 1.5 times the wind at 10 m, the speed they change shape, the softness of a shadow's
 edge (about 40 m), the overcast's cool tint and how dark and how solid the clouds are seen.
 
-**Cost** (GPU time of a frame at 2560x1720, this Mac, `--picture --timings`, median of 5): with 0.45 cover
-0.6 ms more in a 900 m view and in a walk, 0.9 ms in a close view (7.4 to 8.3), over the 0.5 ms aimed at;
-most of it is the shaders of the ground and the plants asking per pixel. Stopping at the coarse noise where
-it decides was tried and gained nothing. A clear sky costs 0.1 ms more than before there was weather.
+**Cost.** Worked out at every pixel (three noises), the clouds cost 0.4 to 0.9 ms more than a clear sky at
+2560x1720; read from the picture they cost 0.1 to 0.3 ms of that back in a close view or a walk and 0.8 ms in a
+900 m view (this Mac, `--picture --timings`, the two builds run in turn, least of 7). Per vertex was not taken:
+the trees, plants, ground and water have each their own vertices, and a crown's or a far chunk's are too far
+apart for a shadow's edge.
 
 **Known gaps.** The drift is the wind times the clock, so changing the wind moves the clouds in one jump. A
 tile just painted is flat and unclouded until its chunk is redrawn. The walk's sky has no bench scenario
 (a scenario's camera cannot walk). The clouds seen are one flat layer: toward the horizon they are streaks, not
 heaps.
+
+## Rain (2026-12-24)
+
+Rain is the weather's second number, mm an hour, from drizzle to a downpour (100 at most). With none, nothing of
+it is drawn. It is seen falling, on the water and on the land.
+
+**The sky rain needs.** Under any rain the cover is at least `0.96 + 0.016 × mm/h` of the sky, all of it from
+2.5 mm/h (`Weather::sky_cover`): the person's cover is kept and comes back when the rain stops. By eye: rain
+and drizzle come from a closed or nearly closed layer of cloud (a shower out of a broken sky is not made).
+
+**Falling** (`rain.rs`, `rain.wgsl`): one quad a streak, no vertex data, drawn last in the world, so that what is
+nearer hides it. A streak is where a drop goes in one look of 30 ms, at the speed of the median drop of the rain,
+leaning with the wind. Walking there are two boxes of drops round the eye (4.5 and 18 m); from above a light veil
+of short strokes, anchored in the world in two levels of a lattice that cross-fade as the view grows. The number
+of streaks goes with the square root of the rain (all of them from 30 mm/h). No grid and no repeat: every drop's
+place is a hash of its number, the walking drops fall and drift a little each their own way, and the veil's
+strokes take a new place each time they start again.
+
+**Water** (`wet.wgsl`, `rain_on_water`): rings at real size on every water the living water paints, one in a cell
+of two turned lattices, running out to about 0.2 m in 0.9 s, their share of the cells growing with the rain.
+Where a pixel is too large for them (`detail_seen`) the water is a little greyer and lighter instead.
+
+**Light follows the rain** (`Weather::overcast_light`). Pascal found the first rain too dark: drizzle was as
+dark as a downpour (2026-12-25). Under an overcast sky with rain the share of the sun that reaches the ground
+goes from 0.6 (drizzle, 0.5 mm/h) to 0.28 (30 mm/h and more) by the logarithm of the rain, and how heavy the
+clouds look with it. Without rain it stays at the measured 0.25, so a drizzle is lighter than a dry overcast
+sky: that is wanted for a light map and the approved overcast picture. Measured on the mean brightness of the
+walk, the overcast light took 18 %, the wet ground a further 12 % and the haze nothing.
+
+**Wet land** (`wet_colour`, `under_the_weather`): ground, sand, rock, roofs and what grows grow darker, pale
+surfaces more (sand up to a quarter, soil and leaves about an eighth, growing things two thirds of that) and a
+little richer. No gloss, no reflection. `Weather::after` is the rule of how wet: the land holds a film of 0.4 mm,
+rain fills it (`1 - exp(-R t / 0.4)`) as far as that rain keeps it wet (0.3 of it in drizzle, all of it in a
+downpour), and after the rain it dries at 0.2 mm/h, in two hours. The window's land
+wets and dries with the day's clock while it runs, and with real time otherwise; a rain that is said sets no
+wetness, so the land gets wet by itself. A picture, a bench scenario and a headless world have the settled
+state (a third as dark in drizzle, wet through from 30 mm/h, dry without) unless the third number says otherwise, so a setting always gives
+the same picture.
+
+**Air**: in a walk the haze takes the rain's extinction on top of the clear day's and greys (`rain::haze`); from
+above there is no air between.
+
+| what | figure | source |
+|---|---|---|
+| Classes of rain, mm/h | light under 2.5, moderate to 7.6, heavy above, violent above 50; drizzle is drops under 0.5 mm | [rain rate classification](https://barani.squarespace.com/faq-articles/2020/1/19/rain-rate-intensity-classification), [AMS glossary](https://glossary.ametsoc.org/w/index.php?curid=4721) |
+| Drop sizes | N(D) = 8000 exp(-ΛD) m⁻³mm⁻¹, Λ = 4.1 R^-0.21 mm⁻¹ (Marshall and Palmer 1948); median by volume 3.67/Λ: 0.8 mm at 0.5 mm/h, 1.2 at 4, 1.8 at 30 | [Raindrop size distribution](https://en.wikipedia.org/wiki/Raindrop_size_distribution) |
+| Fall speed | 9.65 - 10.3 exp(-0.6 D) m/s (Atlas, Srivastava and Sekhon 1973, fitted to Gunn and Kinzer 1949): 3 m/s at 0.8 mm, 6 at 2 mm | [CloudMicrophysics.jl](https://clima.github.io/CloudMicrophysics.jl/dev/TerminalVelocity) |
+| Streaks | a drop's look depends on the exposure, not only on the drop; it is brief against any usual exposure | [Garg and Nayar](https://www.cs.columbia.edu/CAVE/publications/pdfs/Garg_TR04.pdf) |
+| How far one sees | V = 11.6 R^-0.63 km at a contrast of 0.055 (Atlas 1953), so an extinction of about 0.25 R^0.63 per km: at the haze's 2 %, 10 km at 2 mm/h, 3.7 at 10, 1.3 at 50 | [report](https://apps.dtic.mil/sti/pdfs/ADA132659.pdf) |
+| Rings | capillary-gravity ripples run at 0.23 m/s at least; the waves of a drop sit near the least group speed | [capillary waves](https://en.wikipedia.org/wiki/Capillary_wave), [drop rings](https://scilit.com/publications/9aeda38cf31915098e0010fb70841f5b) |
+| Darker when wet | sand's albedo 0.18 dry and 0.09 wet, black mould 0.14 and 0.08 (Ångström, as quoted); water fills the pores and more light is absorbed | [Darker when wet](https://www.wgtn.ac.nz/scps/staff/pdf/darkerwhenwet.pdf) |
+| Drying | evaporation is fast from a wet surface and slows; wind and sun speed it | [Rain or Shine](https://open.library.okstate.edu/rainorshine/chapter/10-3-evaporation-in-the-absence-of-a-water-table/) |
+
+**By eye**: the exposure, the streaks' width, number and faintness, the rings' cells and life, how much darker
+and richer the wet colours are (gentler than the measured half), the film of 0.4 mm, the drying rate, the
+light under each rain and the haze's grey.
+
+**Cost** (GPU time of a frame at 2560x1720, this Mac, `--picture --timings`, the two weathers run in turn, the
+least of 9 runs, after the merge with the wind and the storm, 2026-12-25): 30 mm/h against an overcast sky
+without rain costs 0.1 to 0.15 ms in a walk and in 900 m and 30 m views, and against a clear sky 0.2 to 0.35 ms.
+A clear sky costs 0.03 to 0.15 ms more than on the branch without the rain. With no rain nothing of the rain is
+drawn. The approved cloud pictures differ, because the clouds read from a picture are arranged otherwise (the
+size and softness are the same): they wait for a new approval.
+
+**Known gaps.** No puddles on land, no drips from leaves, no splashes on ground, rain does not fall through the
+surface of a roof or a crown any differently (a box of drops is round the eye whatever is over it). Drying takes
+no account of sun, wind or shade. The rain is the same everywhere: it does not come from the clouds one sees.
+Snow and hail are not drawn.
 
 ## The tide and ripples in sand (2026-12-13)
 

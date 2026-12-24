@@ -1007,10 +1007,13 @@ impl App {
         let now = self.now();
         self.screen.set_seconds(self.clock.seconds(now) as f32);
         // the day's clock moves the sun and the tide by the time since the last frame, while it runs
-        let hours = self.screen.day().hours_in(now - self.day_ticked);
+        let passed = now - self.day_ticked;
+        let hours = self.screen.day().hours_in(passed);
         self.day_ticked = now;
         if hours > 0.0 {
             self.screen.advance_day(hours);
+        } else {
+            self.screen.pass_weather_time(passed / 3600.0);
         }
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {

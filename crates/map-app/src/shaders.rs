@@ -11,6 +11,7 @@
 //! reader of files to tell them apart, so the text, the constants and the order they are in cannot
 //! drift between the two.
 
+use crate::rain;
 use std::path::Path;
 
 use crate::{plants_shader, trees_shader, water_shader};
@@ -21,6 +22,7 @@ pub enum ShaderId {
     Water,
     Plants,
     Trees,
+    Rain,
 }
 
 /// A WGSL file: its name, and its text as the program was built with it.
@@ -37,6 +39,8 @@ pub struct Shader {
     pub shared: File,
     /// The clouds' WGSL, in every shader.
     pub clouds: File,
+    /// What rain does to surfaces, in every shader.
+    pub wet: File,
     pub constants: fn() -> String,
     pub own: &'static [File],
 }
@@ -59,6 +63,12 @@ const CLOUDS: File = File {
     compiled_in: include_str!("cloud.wgsl"),
 };
 
+/// What rain does to the land and the water.
+const WET: File = File {
+    name: "wet.wgsl",
+    compiled_in: include_str!("wet.wgsl"),
+};
+
 /// Every shader of the app. **A new shader is one WGSL file, one entry here, a variant of
 /// `ShaderId` and the pipeline that uses it in the renderer** (README, "Shaders and the bench").
 pub const LIST: &[Shader] = &[
@@ -67,6 +77,7 @@ pub const LIST: &[Shader] = &[
         name: "water",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: water_shader::constants,
         own: &[
             File {
@@ -84,6 +95,7 @@ pub const LIST: &[Shader] = &[
         name: "plants",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: plants_shader::constants,
         own: &[File {
             name: "plants.wgsl",
@@ -95,10 +107,23 @@ pub const LIST: &[Shader] = &[
         name: "trees",
         shared: SHARED,
         clouds: CLOUDS,
+        wet: WET,
         constants: trees_shader::constants,
         own: &[File {
             name: "trees.wgsl",
             compiled_in: include_str!("trees.wgsl"),
+        }],
+    },
+    Shader {
+        id: ShaderId::Rain,
+        name: "rain",
+        shared: SHARED,
+        clouds: CLOUDS,
+        wet: WET,
+        constants: rain::constants,
+        own: &[File {
+            name: "rain.wgsl",
+            compiled_in: include_str!("rain.wgsl"),
         }],
     },
 ];
@@ -143,6 +168,10 @@ impl Shader {
                 text: read(&self.clouds)?,
             },
             Part {
+                name: self.wet.name.into(),
+                text: read(&self.wet)?,
+            },
+            Part {
                 name: "constants written from Rust".into(),
                 text: (self.constants)(),
             },
@@ -158,7 +187,7 @@ impl Shader {
 
     /// The files the shader is made of, in the order of its parts.
     pub fn files(&self) -> impl Iterator<Item = &File> {
-        [&self.shared, &WIND, &self.clouds]
+        [&self.shared, &WIND, &self.clouds, &self.wet]
             .into_iter()
             .chain(self.own)
     }
@@ -245,6 +274,7 @@ mod tests {
                     "vertex_parts",
                     "parts_main",
                 ],
+                ShaderId::Rain => &["rain_streak", "rain_colour"],
             };
             for name in wanted {
                 assert!(

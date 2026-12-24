@@ -20,6 +20,7 @@
 use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
+use crate::renderer::CloudMap;
 use crate::trees::TreeInstance;
 
 /// The textures that depend on the target's size.
@@ -44,6 +45,8 @@ pub struct PassGpu {
     occlusion_layout: wgpu::BindGroupLayout,
     occlusion_blur_layout: wgpu::BindGroupLayout,
     compose_layout: wgpu::BindGroupLayout,
+    cloud_map: wgpu::TextureView,
+    cloud_sampler: wgpu::Sampler,
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -121,7 +124,7 @@ fn texture_entry(binding: u32, depth_samples: bool) -> wgpu::BindGroupLayoutEntr
 }
 
 impl PassGpu {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> PassGpu {
+    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, clouds: &CloudMap) -> PassGpu {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("passes"),
             source: wgpu::ShaderSource::Wgsl(passes::shader_text().into()),
@@ -149,6 +152,23 @@ impl PassGpu {
                 texture_entry(3, false),
                 texture_entry(4, false),
                 texture_entry(5, false),
+                // the clouds' noise (`cloud.wgsl`), read between its texels
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 8,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         );
         let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
@@ -334,6 +354,8 @@ impl PassGpu {
             occlusion_layout,
             occlusion_blur_layout,
             compose_layout,
+            cloud_map: clouds.view.clone(),
+            cloud_sampler: clouds.sampler.clone(),
             blur_layout,
             textures: None,
             look_written: None,
@@ -645,16 +667,7 @@ impl PassGpu {
                 timer.as_deref_mut(),
                 "pass compose",
                 &self.compose_pipeline,
-                &self.group(
-                    device,
-                    &self.compose_layout,
-                    &[
-                        (1, &textures.scene_view),
-                        (3, &textures.view_depth),
-                        (4, &textures.occlusion),
-                        (5, &textures.shadow_mask),
-                    ],
-                ),
+                &self.compose_group(device, textures),
                 into,
             );
             colour = &textures.shaded_view;
@@ -673,6 +686,35 @@ impl PassGpu {
                 target,
             );
         }
+    }
+
+    /// The compose pass's: the frame's textures and the clouds' noise.
+    fn compose_group(&self, device: &wgpu::Device, textures: &Textures) -> wgpu::BindGroup {
+        fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+            wgpu::BindGroupEntry {
+                binding,
+                resource: wgpu::BindingResource::TextureView(view),
+            }
+        }
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pass compose"),
+            layout: &self.compose_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                view(1, &textures.scene_view),
+                view(3, &textures.view_depth),
+                view(4, &textures.occlusion),
+                view(5, &textures.shadow_mask),
+                view(7, &self.cloud_map),
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                },
+            ],
+        })
     }
 
     /// The uniform and the textures a pass reads, at their bindings.

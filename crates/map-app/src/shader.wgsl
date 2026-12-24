@@ -65,7 +65,8 @@ struct View {
     // for what the wind moves on land: its speed in m/s, the way it goes, east and north, and how far its air has
     // gone in metres (`wind::Travel`); nothing while the world stands still (the clock is `water.x`)
     wind: vec4<f32>,
-    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour
+    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour, in z 1 for a walk
+    // and in w how wet the land is, 0 to 1
     weather: vec4<f32>,
     // the clouds (`cloud.wgsl`)
     clouds: Clouds,
@@ -84,6 +85,9 @@ struct View {
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(0) var<uniform> view: View;
+// the clouds' noise (`cloud.wgsl`)
+@group(1) @binding(7) var cloud_map: texture_2d<f32>;
+@group(1) @binding(8) var cloud_sampler: sampler;
 
 @vertex
 fn vertex_screen(vertex: ScreenVertex) -> Fragment {
@@ -300,7 +304,7 @@ fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
 // The walls of the rim and the land and sea past it.
 @fragment
 fn solid_main(fragment: Fragment) -> @location(0) vec4<f32> {
-    return vec4<f32>(under_the_clouds(fragment.colour.rgb, fragment.clip), fragment.colour.a);
+    return vec4<f32>(under_the_weather(fragment.colour.rgb, fragment.clip), fragment.colour.a);
 }
 
 // A shadow the drawing's own light draws under a tree, over the ground: there is none where a cloud
@@ -329,7 +333,7 @@ fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
     let seen = select(fragment.colour.a + (grain - 0.5) * 0.25, 1.0, fragment.colour.a >= 1.0);
     let lit = mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g);
-    return vec4<f32>(under_the_clouds(lit, fragment.clip), seen);
+    return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
 }
 
 // A plain pasture (`Ground::pasture`, the `PASTURE` form of the plants), by eye from the ground of Pascal's

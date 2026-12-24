@@ -24,6 +24,7 @@ use crate::debug_view::DebugView;
 use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
+use crate::rain;
 use crate::sun::{self, Light};
 
 /// Depth of field up to this tilt from straight above is nothing.
@@ -199,6 +200,16 @@ impl PassPlan {
             || self.haze
             || self.lamps
             || self.clouds
+    }
+
+    /// The plan with `rain` mm an hour in the walk's haze (`rain::haze`); as it was where there is none.
+    pub fn with_rain(mut self, rain: f64) -> PassPlan {
+        if self.haze && rain > 0.0 {
+            let [red, green, blue, visibility] = self.uniform.haze;
+            let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
+            self.uniform.haze = [colour[0], colour[1], colour[2], visibility as f32];
+        }
+        self
     }
 
     /// The plan with the trees' shadows swaying as the trees do.

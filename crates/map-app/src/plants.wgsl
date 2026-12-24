@@ -738,6 +738,14 @@ const IS_FLOWER: u32 = 512u;
 const IS_TULIP: u32 = 1024u;
 const IS_PASTURE: u32 = 2048u;
 const MOSS_SHOOT: u32 = 4096u;
+// A blade of a short sward (a pasture's, a salt meadow's) is one solid strip some 3.5 cm wide, which where it is no
+// taller than this many of its widths is seen near as a squat cone. Such a blade is marked, and where it is seen this
+// many pixels wide or more its strip draws three fine blades from one foot instead (`CLUMP_FOOT` of a width half
+// across the foot). In the bits a tulip's leaf uses, which a sward has not. By eye.
+const CLUMP: u32 = 65536u;
+const CLUMP_SQUAT: f32 = 4.0;
+const CLUMP_PIXELS: f32 = 4.0;
+const CLUMP_FOOT: f32 = 0.55;
 // a meadow's head (`UMBEL` and so on) in the three bits from here
 const MEADOW_HEAD: u32 = 13u;
 
@@ -1643,7 +1651,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         // (a cliff's flowers are drawn as a pasture's are: a head from afar, heather's spike)
         | select(0u, IS_PASTURE, pasture || cliff)
         | (meadow << MEADOW_HEAD)
-        | (u32(leaf_up * 65535.0) << 16u);
+        | (u32(leaf_up * 65535.0) << 16u)
+        | select(0u, CLUMP, !far && !flower && (salt_meadow || pasture) && height < CLUMP_SQUAT * width);
     made.size = vec2<f32>(height, width);
     made.lean = lean;
     made.uv = pack2x16unorm(vec2<f32>(PICTURE_MIN) + PICTURE_SPAN * metres / CHUNK_SIDE);
@@ -1878,6 +1887,15 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
         }
     }
 
+    if (!tulip && (flags & CLUMP) != 0u && width > CLUMP_PIXELS * footprint) {
+        // a tip, the foot's two sides, then the other two tips, each with the same two
+        let sides = array<f32, 9>(-1.6, -CLUMP_FOOT, CLUMP_FOOT, 0.3, -CLUMP_FOOT, CLUMP_FOOT, 1.7, 1.7, 1.7);
+        let heights = array<f32, 9>(0.85, 0.0, 0.0, 1.15, 0.0, 0.0, 0.7, 0.7, 0.7);
+        along = heights[point];
+        side = sides[point];
+        across = width;
+    }
+
     // it turns its width to the camera, as a tuft, which is round, does
     let right = normalize(vec3<f32>(view.row_x.xy, 0.0) + vec3<f32>(0.00001, 0.0, 0.0));
     var place = foot
@@ -1930,7 +1948,7 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
 @fragment
 fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
     let colour = tuft_colour(fragment);
-    return vec4<f32>(under_the_clouds(colour.rgb, fragment.clip), colour.a);
+    return vec4<f32>(leaves_under_the_weather(colour.rgb, fragment.clip), colour.a);
 }
 
 fn tuft_colour(fragment: TuftFragment) -> vec4<f32> {

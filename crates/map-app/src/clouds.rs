@@ -27,18 +27,23 @@ pub const WIND_ALOFT: f64 = 1.5;
 const EVOLVE_METRES_PER_SECOND: f64 = 1.2;
 
 /// The sizes of the noise's cells in metres: the broad one makes clouds about half a kilometre to a
-/// kilometre across and about as far apart, the fine one their lumpy shape, the fray their ragged edges.
+/// kilometre across and about as far apart, the fine one their lumpy shape, the fray (a third of the fine)
+/// their ragged edges.
 const BROAD_METRES: f64 = 850.0;
 const FINE_METRES: f64 = 330.0;
-const FRAY_METRES: f64 = 100.0;
 /// How much of the field each of the three is. They sum to 1.
 const WEIGHTS: [f64; 3] = [0.60, 0.29, 0.11];
+/// The noise is made once, into a picture that repeats (`noise_map`): the broad part in its first channel,
+/// this many cells across, and the fine part with the fray in its second, that many fine cells across, so
+/// that the clouds come again every 54 km and their lumps every 11 km. A shader reads two texels where it
+/// would have worked out three noises.
+const BROAD_CELLS: u32 = 64;
+const FINE_CELLS: u32 = 32;
+/// The picture's side in texels: 16 to a broad cell and more than 10 to a fray cell.
+pub const MAP_SIDE: u32 = 1024;
 /// Half the width of a shadow's edge, in the field's units: about 40 m, the ragged edge of a cumulus. By eye.
 pub const SOFTNESS: f64 = 0.025;
 
-/// The share of a clear sky's light that reaches the ground under an overcast one (Kasten and Czeplak 1980,
-/// 1 - 0.75 (N/8)^3.4 at 8 oktas).
-const OVERCAST_LIGHT: f64 = 0.25;
 /// From this cover on the sun is lost all over, and by `OVERCAST_FULL` the light is that of an overcast sky.
 const OVERCAST_FROM: f64 = 0.75;
 const OVERCAST_FULL: f64 = 0.98;
@@ -74,38 +79,90 @@ fn hash(cell: [i32; 2], salt: u32) -> f32 {
     (value >> 8) as f32 / 16777216.0
 }
 
-/// Smooth value noise from 0 to 1 at `at`, in cells (`cloud_noise`).
-fn noise(at: [f32; 2], salt: u32) -> f32 {
+/// Smooth value noise from 0 to 1 at `at`, in cells, repeating every `cells` of them.
+fn noise(at: [f32; 2], salt: u32, cells: u32) -> f32 {
     let cell = [at[0].floor() as i32, at[1].floor() as i32];
     let part = [at[0] - at[0].floor(), at[1] - at[1].floor()];
     let blend = part.map(|part| part * part * (3.0 - 2.0 * part));
     let mix = |from: f32, to: f32, share: f32| from + (to - from) * share;
-    let south = mix(
-        hash(cell, salt),
-        hash([cell[0] + 1, cell[1]], salt),
-        blend[0],
-    );
-    let north = mix(
-        hash([cell[0], cell[1] + 1], salt),
-        hash([cell[0] + 1, cell[1] + 1], salt),
-        blend[0],
-    );
+    let corner = |east: i32, north: i32| {
+        let wrapped = [cell[0] + east, cell[1] + north].map(|part| part.rem_euclid(cells as i32));
+        hash(wrapped, salt)
+    };
+    let south = mix(corner(0, 0), corner(1, 0), blend[0]);
+    let north = mix(corner(0, 1), corner(1, 1), blend[0]);
     mix(south, north, blend[1])
+}
+
+/// The clouds' noise as a picture of `MAP_SIDE` texels a side, two bytes a texel, row by row: the broad part,
+/// and the fine part with the fray. What the shaders and `field` read.
+pub fn noise_map() -> &'static [u8] {
+    static MAP: LazyLock<Vec<u8>> = LazyLock::new(|| {
+        let [_, fine_weight, fray_weight] = WEIGHTS.map(|weight| weight as f32);
+        let byte = |value: f32| (value * 255.0).round() as u8;
+        let mut map = Vec::with_capacity((2 * MAP_SIDE * MAP_SIDE) as usize);
+        for row in 0..MAP_SIDE {
+            for column in 0..MAP_SIDE {
+                let at = |cells: u32| {
+                    [column, row].map(|texel| (texel as f32 + 0.5) * cells as f32 / MAP_SIDE as f32)
+                };
+                let broad = noise(at(BROAD_CELLS), 3001, BROAD_CELLS);
+                let fine = noise(at(FINE_CELLS), 3002, FINE_CELLS);
+                let fray = noise(at(3 * FINE_CELLS), 3003, 3 * FINE_CELLS);
+                map.push(byte(broad));
+                map.push(byte(
+                    (fine_weight * fine + fray_weight * fray) / (fine_weight + fray_weight),
+                ));
+            }
+        }
+        map
+    });
+    &MAP
+}
+
+/// A channel of `noise_map` at `at`, in pictures across, read as the shader's sampler reads it: the four
+/// texels round the point, the picture repeating.
+fn read(channel: usize, at: [f32; 2]) -> f32 {
+    let map = noise_map();
+    let side = MAP_SIDE as i32;
+    let texel = at.map(|part| part * MAP_SIDE as f32 - 0.5);
+    let first = texel.map(|part| part.floor());
+    let part = [texel[0] - first[0], texel[1] - first[1]];
+    let value = |east: i32, north: i32| {
+        let column = (first[0] as i32 + east).rem_euclid(side);
+        let row = (first[1] as i32 + north).rem_euclid(side);
+        f32::from(map[2 * (row * side + column) as usize + channel]) / 255.0
+    };
+    let mix = |from: f32, to: f32, share: f32| from + (to - from) * share;
+    mix(
+        mix(value(0, 0), value(1, 0), part[0]),
+        mix(value(0, 1), value(1, 1), part[0]),
+        part[1],
+    )
 }
 
 /// The field at a point of the cloud base, in metres east and north, drifted by `drift`
 /// (`cloud_field`): higher where there is more cloud.
 pub fn field(point: [f64; 2], drift: [f32; 4]) -> f32 {
     let [east, north] = point.map(|part| part as f32);
-    let (broad, fine, fray) = (BROAD_METRES as f32, FINE_METRES as f32, FRAY_METRES as f32);
-    let a = noise(
-        [(east - drift[0]) / broad, (north - drift[1]) / broad],
-        3001,
+    let broad_across = (BROAD_METRES * f64::from(BROAD_CELLS)) as f32;
+    let fine_across = (FINE_METRES * f64::from(FINE_CELLS)) as f32;
+    let broad = read(
+        0,
+        [
+            (east - drift[0]) / broad_across,
+            (north - drift[1]) / broad_across,
+        ],
     );
-    let b = noise([(east - drift[2]) / fine, (north - drift[3]) / fine], 3002);
-    let c = noise([(east - drift[2]) / fray, (north - drift[3]) / fray], 3003);
+    let detail = read(
+        1,
+        [
+            (east - drift[2]) / fine_across,
+            (north - drift[3]) / fine_across,
+        ],
+    );
     let [wa, wb, wc] = WEIGHTS.map(|weight| weight as f32);
-    wa * a + wb * b + wc * c
+    wa * broad + (wb + wc) * detail
 }
 
 /// The field's values over a wide area, sorted: what the threshold for a cover is read from.
@@ -155,8 +212,11 @@ pub fn drift(wind: Wind, seconds: f64) -> [f32; 4] {
 /// The constants `cloud.wgsl` reads, as WGSL.
 pub fn constants() -> String {
     let [a, b, c] = WEIGHTS;
+    let broad = BROAD_METRES * f64::from(BROAD_CELLS);
+    let detail = FINE_METRES * f64::from(FINE_CELLS);
+    let rest = b + c;
     format!(
-        "// the clouds' noise (`clouds.rs`): its cells in metres and the share of each, and the lowest sine of the sun's height the way to the cloud is followed at\nconst CLOUD_BROAD: f32 = {BROAD_METRES:?};\nconst CLOUD_FINE: f32 = {FINE_METRES:?};\nconst CLOUD_FRAY: f32 = {FRAY_METRES:?};\nconst CLOUD_WEIGHTS: vec3<f32> = vec3<f32>({a:?}, {b:?}, {c:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\n"
+        "// the clouds' noise (`clouds.rs`): how many metres each channel of its picture is across and the share of each, and the lowest sine of the sun's height the way to the cloud is followed at\nconst CLOUD_BROAD_ACROSS: f32 = {broad:?};\nconst CLOUD_DETAIL_ACROSS: f32 = {detail:?};\nconst CLOUD_WEIGHTS: vec2<f32> = vec2<f32>({a:?}, {rest:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\n"
     )
 }
 
@@ -192,13 +252,13 @@ impl CloudWords {
         light: Option<&Light>,
         drawn: [f32; 3],
     ) -> CloudWords {
-        let cover = weather.cover();
+        let cover = weather.sky_cover();
         if cover == 0.0 {
             return CloudWords::default();
         }
         let flat = overcast(cover) as f32;
         let tint = light.map_or([1.0; 3], |light| light.tint);
-        let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat;
+        let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat * weather.cloud_heaviness() as f32;
         // what is seen of the clouds, at any hour
         let seen = CloudWords {
             field: [threshold(cover), SOFTNESS as f32, BASE_METRES as f32, 0.0],
@@ -218,7 +278,7 @@ impl CloudWords {
             Some(light) => light.shade.unwrap_or([1.0; 3]),
             None => sun::shade_shown(f64::from(drawn[2]).asin()).map(|share| share as f32),
         };
-        let grey = sun::shown_of_share(OVERCAST_LIGHT) as f32;
+        let grey = sun::shown_of_share(weather.overcast_light()) as f32;
         let shade = [0, 1, 2].map(|colour| {
             thing_shade[colour]
                 + (grey * OVERCAST_COLOUR[colour] as f32 - thing_shade[colour]) * flat
