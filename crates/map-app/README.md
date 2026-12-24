@@ -142,7 +142,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
-  not asked. The title says the wind while the water lives.
+  not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
+  scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds").
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -1870,7 +1871,8 @@ herring-gull at=east,north up=metres radius=metres` (`birds::Bird::parse`): that
 of that radius over the place at that height, drifts with the scenario's `wind`, flies on and comes again; the
 `times` say where in its flight it is, and it first comes into sight at time 0.
 
-`times` are the clock's seconds; every one gets an approved picture. `hour` (optional) lights the scene by
+`times` are the clock's seconds; every one gets an approved picture. `weather` (optional) is the cloud cover and
+rain, as `weather: 0.45`; without it the sky is clear. `hour` (optional) lights the scene by
 the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
@@ -3464,6 +3466,49 @@ of the sun), so a sharp brow still has a step of the share there, as a surface t
 the ground's profile along the sun's way, not its whole facing, so a slope across the sun's way takes its shadow by
 its fall along the way alone; the ripples' own light in sand is not taken off in a dune's shadow; the texture is 8
 bytes a metre of the held chunks' box.
+
+## Weather and clouds (2026-12-24)
+
+The weather is a cloud cover from 0 to 1 and a rain in millimetres an hour (`weather.rs`), beside the wind: set
+with `K` (`--weather 0.45,0` for the window and a picture, `cloud_cover` and `rain` for the `world` and `bench`
+tools, `weather:` in a scenario). **Rain is carried and drawn by nothing yet**: it is in `View.weather.y` for
+whatever draws it. A clear sky is the default and draws what was drawn before there was weather.
+
+**The clouds** are three octaves of value noise in world metres at the cloud base (`clouds.rs`, and the same
+arithmetic in `cloud.wgsl`), over a threshold taken from the noise's own spread so that the share of the sky
+that is cloud is the cover asked for. They drift with the wind, the fine octaves a little across it, so a cloud
+changes shape as it goes. Nothing is stored: a change of wind or cover writes a few numbers.
+
+- **The shadow** falls where the sun puts it: every surface follows the way to the sun up to the base and asks
+  there (`under_the_clouds` in `shader.wgsl`; the passes over the frame for the ground's shadow mask). It takes
+  the direct sun and leaves the sky's light, so a cloud's shadow has the colour of a tree's. None at night.
+- **From 6 oktas the sky closes**: by 0.98 cover the separate shadows are gone, the sun's light is taken all
+  over and the walls' and slopes' shading flattens.
+- **The clouds are seen** in the sky of a walk, and from an eye above their base, thin (0.22), over the land
+  and the paper (the compose pass; `cloud_in_the_sky` and `cloud_over_the_land` in `frame.look`). Between, a
+  map view at 30 to 900 m, nothing of them is drawn: what is looked at is never behind a cloud.
+
+| what | figure | source |
+|---|---|---|
+| Cloud cover in oktas | scattered 3 to 4, broken 5 to 7, overcast 8 | [Met Office](https://weather.metoffice.gov.uk/guides/observations/how-we-measure-cloud), [Okta](https://en.wikipedia.org/wiki/Okta) |
+| Fair-weather cumulus | base near the height air must rise to condense; size and spacing follow the boundary layer's eddies | [Öktem and Romps 2021](https://www.romps.berkeley.edu/papers/pubdata/2020/climatology/20climatology.pdf); one case at Cabauw, base about 1300 m, cover 0.3 to 0.7 ([arXiv 2208.05247](https://arxiv.org/pdf/2208.05247)) |
+| Light under an overcast sky | 1 − 0.75 (N/8)^3.4 of a clear sky's, so a quarter at 8 oktas | Kasten and Czeplak 1980, as quoted by [White Rose 110263](https://eprints.whiterose.ac.uk/110263/1/clearsky_uk_R2_clean.pdf) |
+| Light in a cumulus' shadow | about 30 % less in one measured case, up to about 75 % with only the sky's light | [arXiv 2307.06980](https://arxiv.org/pdf/2307.06980) |
+| Drift of low cumulus | with the wind at cloud base or somewhat slower; the wind at 10 m is slowed by the ground | [measurement](https://scilit.com/publications/1b287b184b82fb133a910a2a3077785c), [ECMWF](https://confluence.ecmwf.int/x/VuVcEw) |
+
+**By eye**: the base at 900 m (within the usual 600 to 1500 m), the noise's sizes (clouds about half to one
+kilometre), the drift at 1.5 times the wind at 10 m, the speed they change shape, the softness of a shadow's
+edge (about 40 m), the overcast's cool tint and how dark and how solid the clouds are seen.
+
+**Cost** (GPU time of a frame at 2560x1720, this Mac, `--picture --timings`, median of 5): with 0.45 cover
+0.6 ms more in a 900 m view and in a walk, 0.9 ms in a close view (7.4 to 8.3), over the 0.5 ms aimed at;
+most of it is the shaders of the ground and the plants asking per pixel. Stopping at the coarse noise where
+it decides was tried and gained nothing. A clear sky costs 0.1 ms more than before there was weather.
+
+**Known gaps.** The drift is the wind times the clock, so changing the wind moves the clouds in one jump. A
+tile just painted is flat and unclouded until its chunk is redrawn. The walk's sky has no bench scenario
+(a scenario's camera cannot walk). The clouds seen are one flat layer: toward the horizon they are streaks, not
+heaps.
 
 ## The tide and ripples in sand (2026-12-13)
 
