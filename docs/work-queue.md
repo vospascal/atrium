@@ -949,8 +949,7 @@ For Pascal to decide, nothing approved or blessed:
 ## Weather and clouds (2026-12-24, built on `claude/weather-clouds-a08eb7`)
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
-thinly from above (`crates/map-app/README.md`, "Weather and clouds"). Open: the three cloud scenarios wait for
-Pascal's approval (until then `every_scenario_is_drawn_as_its_approved_picture` fails on them); clouds cost 0.6
+thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved (2026-12-24). Open: clouds cost 0.6
 to 0.9 ms against 0.5 aimed at; rain is carried and not drawn.
 
 ## Parked
