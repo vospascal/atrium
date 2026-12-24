@@ -275,9 +275,10 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // before): the start map's marsh by the sea is salt meadow, in a pasture's fill with twelve shapes of sea
     // lavender and with neither the marsh's pattern nor its fill, 1,303 of its 1,366 clumps of reed stand, the depth
     // tint and the contours differ, the walking path's line and casing are 536 bytes longer each, and a dozen trees
-    // moved.
+    // moved. And once more when the bulb beds and their soil took the colours of the sketch "Bollenland"
+    // (`kinds/bulbs.rs`; it was 0x5d57_a69e_5f6b_0f67): the fills of the beds and their headland, no byte more or less.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x5d57_a69e_5f6b_0f67);
+    assert_eq!(hash_of_texts(&pieces), 0x4109_bc98_550c_f3d2);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;

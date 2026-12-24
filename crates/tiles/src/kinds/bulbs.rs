@@ -8,19 +8,18 @@ use super::definition::{Class, KindRules, Land, Role};
 
 /// How wide a bed of bulbs is, in metres.
 pub(super) const BED_WIDTH: f64 = 4.0;
-/// The beds' colours, in the order they lie across a field, again and again: pink, yellow, purple and red, deep as a
-/// field in flower is (Pascal 2026-12-17, of pictures of fields in bands of red, yellow and purple: "deeper color").
+/// The beds' colours, in the order they lie across a field, again and again: dusty pink, pale yellow, a dusty lilac
+/// and warm red. Pink, yellow and red are measured from the flower heads of the sketch "Bollenland"
+/// (`docs/sketches/dutch-landscape-tiles.png`); the sketch has no lilac, so it is as soft as the pink.
 pub(super) const BED_COLOURS: [[u8; 3]; 4] = [
-    [0xe2, 0x63, 0x9f],
-    [0xef, 0xc2, 0x1c],
-    [0x8f, 0x52, 0xad],
-    [0xcf, 0x3a, 0x2e],
+    [0xd4, 0x93, 0x97],
+    [0xed, 0xd2, 0x93],
+    [0xa8, 0x87, 0xa8],
+    [0xc4, 0x66, 0x50],
 ];
 /// The bare soil of a field's headland and of the paths between its beds: the brown of the sandy soil bulbs are
-/// grown on, damp in the shade of the beds and paler where the sun dries it; one tone between, by eye from Pascal's
-/// photographs of Dutch fields (2026-12-17: "there is mostly normaly dirt in between them there on brown soil").
-/// Grass was tried first, from pictures of a game's fields.
-pub(super) const SOIL: [u8; 3] = [0x8c, 0x6b, 0x4d];
+/// grown on, one tone, measured from the sketch "Bollenland" (its strip of ploughed soil renders #9e866f).
+pub(super) const SOIL: [u8; 3] = [0xa1, 0x89, 0x72];
 
 pub(super) const RULES: KindRules = KindRules {
     name: "bulbs",

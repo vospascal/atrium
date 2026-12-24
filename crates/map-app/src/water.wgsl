@@ -161,7 +161,21 @@ const PATH_FRAY_ACROSS: f32 = 0.45;
 // Pascal's pictures of beds of tulips (2026-12-17), dark green under the flowers.
 const LEAVES_SEEN_BELOW: f32 = 0.75;
 const LEAVES_HIDDEN_ABOVE: f32 = 0.97;
-const TULIP_LEAVES: vec3<f32> = vec3<f32>(0.29, 0.43, 0.26);
+const TULIP_LEAVES: vec3<f32> = vec3<f32>(0.34, 0.36, 0.23);
+// The narrow green line between two beds, and the leaves seen among a bed's flower heads from above: the olive of
+// the sketch "Bollenland" (measured #7e7c51 and darker).
+const BED_LINE: vec3<f32> = vec3<f32>(0.46, 0.47, 0.29);
+// The share of a bed seen from above that is leaves and not flower heads, and how large a clump of heads and a gap
+// between two are, in metres (by eye from the sketch: a band there is a third darker than its heads).
+// The line's own grain: leaves lying over it, this large in metres, this much lighter and darker.
+const BED_LINE_BLADES: f32 = 0.09;
+const BED_LINE_GRAIN: f32 = 0.2;
+const BED_LEAVES_SHOW: f32 = 0.28;
+const BED_HEADS_ACROSS: f32 = 0.3;
+// A headland's soil lies in furrows along the beds, this far apart in metres: a narrow groove this much darker
+// (by eye from the sketch).
+const FURROW_APART: f32 = 0.5;
+const FURROW_TONE: f32 = 0.12;
 // The bare soil of the paths between a bulb field's beds (`plants::BED_SOIL_COLOUR`).
 const BED_SOIL: vec3<f32> = vec3<f32>(BED_SOIL_RED / 255.0, BED_SOIL_GREEN / 255.0, BED_SOIL_BLUE / 255.0);
 // The soil's grain: damp and dry patches this many metres across, lighter or darker by this share, and clods this
@@ -245,6 +259,10 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         * min(1.0, TRACK_WIDTH / max(footprint, 0.001))
         * select(0.0, 1.0, steepness < 3.0);
     let tracked = mix(grown, SOIL, in_the_track);
+    // ground with no bulb field at or round it: nothing below would change it, and its noises are not free
+    if (fragment.bulbs <= 0.0) {
+        return mix(tracked, FOOTING, fragment.footing);
+    }
     // a bulb field (Pascal 2026-12-18, his sketch: the beds, a strip of bare soil, the grass of the bank, the
     // ditch). The tiles say where its bank, its headland and its planted beds are and which way the beds lie
     // (`Ground::bulbs`, `Ground::bed_direction`); each part's edge is a pixel soft. On the bank grass, over the
@@ -260,19 +278,27 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let fray = (moss_noise(fragment.world / SOIL_FRAY_ACROSS, 933u).x - 0.5) * 2.0 * SOIL_FRAY * BULBS_A_METRE
         * detail_seen(SOIL_FRAY_ACROSS, footprint);
     let on_the_soil = clamp(0.5 + (fragment.bulbs + fray - 0.5 + SOIL_UNDER_GRASS * BULBS_A_METRE) / level_a_pixel, 0.0, 1.0);
-    let soil = BED_SOIL * soil_grain(fragment.world, footprint);
+    let lie = bed_lie(fragment.bed_direction, BED_DIRECTIONS);
+    // (a groove a quarter of the way wide, about a mean of a quarter of its darkening, so from far the soil keeps
+    // its tone)
+    let groove = smoothstep(0.5, 1.0, sin(dot(fragment.world, lie) * 6.2831853 / FURROW_APART));
+    let furrow = (0.2 - groove) * FURROW_TONE * detail_seen(FURROW_APART, footprint);
+    let soil = BED_SOIL * (soil_grain(fragment.world, footprint) + furrow);
     let headland = mix(banked, soil, on_the_soil);
     // the beds: each has its colour as far as a bed is seen, and from further the field is the mean of them.
     // In a bed, where the gaps between its tulips are seen (`LEAVES_GAP`) and the view looks between their
     // stems, the green of their leaves; seen from above a bed is its flowers, which stand edge on to that view
-    // and are not drawn, so there it is their colour. Along each edge between two beds a path of bare soil, as
-    // far as a path is seen, with the shadow of the bed on the sun's side on it: a bed is a block as tall as its
-    // tulips, and its top's shadow falls that height over the sun's height away from its edge
+    // and are not drawn, so there it is their colour, broken by the leaves seen between the heads. Along each edge
+    // between two beds a narrow green line, as far as it is seen, with the shadow of the bed on the sun's side on
+    // it: a bed is a block as tall as its tulips, and its top's shadow falls that height over the sun's height away
+    // from its edge
     let planted = clamp(0.5 + (fragment.bulbs - 5.0 / 6.0) / level_a_pixel, 0.0, 1.0);
-    let lie = bed_lie(fragment.bed_direction, BED_DIRECTIONS);
     let beds = bed_across(fragment.world, lie, BED_WIDTH);
     let from_an_edge = (beds - round(beds)) * BED_WIDTH;
-    let flowers = mix(BED_MEAN, BED_COLOURS[bed_number(beds, BED_COUNT)], detail_seen(BED_WIDTH, footprint));
+    let heads = mix(BED_MEAN, BED_COLOURS[bed_number(beds, BED_COUNT)], detail_seen(BED_WIDTH, footprint));
+    let gap = smoothstep(0.44, 0.56, moss_noise(fragment.world / BED_HEADS_ACROSS, 934u).x);
+    let flowers = mix(heads, BED_LINE, mix(BED_LEAVES_SHOW, gap * 2.0 * BED_LEAVES_SHOW,
+        detail_seen(BED_HEADS_ACROSS, footprint)));
     let down = abs(normalize(view.position.xyz - vec3<f32>(fragment.world, fragment.elevation)).z);
     let between_the_stems = (1.0 - smoothstep(LEAVES_SEEN_BELOW, LEAVES_HIDDEN_ABOVE, down))
         * detail_seen(LEAVES_GAP, footprint);
@@ -283,7 +309,11 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
         * detail_seen(BED_PATH, footprint);
     let shadow_reach = TULIPS_HEIGHT * dot(view.light.xy, lie) / max(view.light.z, 0.05);
     let in_the_shadow = clamp(0.5 + (abs(from_an_edge + shadow_reach) - 0.5 * BED_PATH) / max(footprint, 0.02), 0.0, 1.0);
-    let path = soil * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
+    var grain = 0.0;
+    if (on_a_path > 0.0) {
+        grain = (moss_noise(fragment.world / BED_LINE_BLADES, 935u).x - 0.5) * detail_seen(BED_LINE_BLADES, footprint);
+    }
+    let path = BED_LINE * (1.0 + 2.0 * grain * BED_LINE_GRAIN) * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
     let with_paths = mix(headland, mix(bed, path, on_a_path), planted);
     return mix(with_paths, FOOTING, fragment.footing);
 }
