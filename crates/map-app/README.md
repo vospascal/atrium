@@ -2898,8 +2898,13 @@ heath, a marsh and a bog can follow as rows.
     ring of wet moss outside it.
   - **The camera may come to 160 pixels a metre** (`camera::MOST_PIXELS_PER_METRE`, was 48; "I think we need to get
     a bit closer"), about 9 m across the screen: every scenario closer than 30 m across is now drawn as asked.
-  - **Numbers:** all by eye but the sizes Pascal gave. **Scenarios:** `bog-moss-very-close-tiles` (new),
-    `birches-on-a-bog-close-tiles`.
+  - **Colours are the "Hoogveen" sketch's** (2026-12-24, `moss_*`): sienna and olive about 0.85 as light as its
+    meadow, so from whole-map height the bog sits beside grass instead of glowing orange. A bog has its own small
+    patches (`BOG_PATCH_*`) and frayed mat (`bog_mat`): the wood floor's, shared before, showed rectangles near.
+    A pool is painted in the sketch's warm brown (`bog_pool_colour`), known by the drawing's peat water, and is
+    never taken for a strip of beach beside a pond.
+  - **Numbers:** all by eye but the sizes Pascal gave and the sketch's colours. **Scenarios:**
+    `bog-moss-very-close-tiles`, `birches-on-a-bog-close-tiles`, `bog-with-pools-by-heath-wide-tiles`.
 - **Reed grows along the water where the generator puts its clumps of reeds** (`Pieces::reeds`, 2026-12-13):
   every sample within `plants::REED_CLUMP_RADIUS`, 1.2 m by eye, of a clump grows the marsh's reed over what
   its ground grows (`plants::round_the_reeds`, pure). So a ditch, a canal and a pond have reed in clumps

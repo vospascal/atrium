@@ -1,0 +1,14 @@
+shows:  A raised bog from whole-map height beside heath and pasture: its pools, and how quietly it sits by its neighbours (the Hoogveen sketch)
+scene:  tiles
+map:
+  pa pa pa he he he pa pa
+   pa bo bo bo he he pa pa
+  pa bo bo bo bo he he pa
+   bo bo po bo bo bo he pa
+  pa bo bo bo bo po bo pa
+   pa bo bo bo bo bo pa pa
+  pa pa bo bo bo pa pa pa
+camera: view=105,-60,300 tilt=45 turn=0
+wind:   4,225
+times:  0
+sketch: docs/sketches/dutch-nature-tiles-set-2.png crop=0.33,0.05,0.67,0.98
