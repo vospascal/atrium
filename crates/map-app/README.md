@@ -2610,14 +2610,18 @@ heath, a marsh and a bog can follow as rows.
   with no row grows nothing here.
 - **A bulb field is tulips in flower, in beds** (`Form::Tulip`, 2026-12-17; Pascal: "Tulip Fields are next"): 54 cm,
   clumps of a few flowers, each a stem with a broad leaf from its foot and an egg-shaped flower in its bed's colour.
-  The beds' width and colours are the tiles' (`TileKind::beds`), as the drawing draws them, with a path
-  of bare brown soil a metre wide along each edge between two (`plants::BED_PATH`, the tiles' `Beds::soil`). What it took: one tulip on every tuft's
+  The beds' width and colours are the tiles' (`TileKind::beds`), as the drawing draws them, with a narrow
+  line along each edge between two (`plants::BED_PATH`). What it took: one tulip on every tuft's
   place over the whole field was "packed to tight", single plants on soil were "just stalks with a flower", and
   what reads as his pictures of fields is close clumps with big leaves, dark green under them, deep colours, a
-  shadow on the path. The paths were grass first, from a game's picture,
-  and are soil from his photographs of Dutch fields ("mostly normaly dirt in between them there on brown soil"),
-  with a grain of patches and clods in two tones (`soil_grain` in `water.wgsl`; one flat brown "would need some
-  noise texture").
+  shadow on the path.
+- **The bulb field's colours are the sketch "Bollenland"'s** (2026-12-24, `docs/sketches/dutch-landscape-tiles.png`,
+  measured): dusty pink, pale yellow and warm red heads (the lilac, which the sketch has not, as soft), olive
+  leaves, and seen from above a bed is its heads broken by leaves (`BED_LEAVES_SHOW`, clumps of `BED_HEADS_ACROSS`),
+  a third darker than the heads as the sketch's bands are. **The lines between beds are green, 0.7 m, as the
+  sketch has them; they were a metre of bare soil, asked from photographs** ("mostly normaly dirt in between them
+  there on brown soil"): `BED_LINE` in `water.wgsl` is the one place to turn back. The headland keeps the soil, paler,
+  with furrows along the beds (`FURROW_APART`).
 - **A bulb field is a farmed field: beds along its ditch, bare soil round them, grass on the bank** (2026-12-18;
   Pascal, of tulips standing in a ditch's reed, up a dike's slope, in slivers of a bed and in stripes that ran one
   way over every field: "a 2 meter dirt perimeter or something fading in to grass in to reeds not tulips in the

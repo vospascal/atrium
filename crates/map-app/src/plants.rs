@@ -245,7 +245,7 @@ pub const SOIL_COLOUR: [u8; 3] = [0xd9, 0xc9, 0xa0];
 /// A bulb field's tulips stand in beds (the tiles' `Beds`, the stripes of the drawing) with a path of bare soil this many
 /// metres wide along each edge between two of them, half on either side (by eye from Pascal's pictures of fields in
 /// bands of colour with paths between, 2026-12-17: "they are like groups right not just stalks with a flower").
-pub const BED_PATH: f64 = 1.0;
+pub const BED_PATH: f64 = 0.7;
 
 /// The constants of a bulb field's beds as WGSL, for the shader of the plants and of the ground, which both ask
 /// `bed_across` (`shader.wgsl`) where a point is in the beds: a bed's width, how many ways across a field's beds

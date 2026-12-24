@@ -289,7 +289,7 @@ const TULIP_STEM_UNTIL: f32 = 0.8;
 const TULIP_WIDEST: f32 = 0.9;
 const TULIP_LEAF_OUT: f32 = 0.5;
 const TULIP_LEAF_UP: f32 = 0.62;
-const TULIP_GREEN: vec3<f32> = vec3<f32>(0.38, 0.56, 0.34);
+const TULIP_GREEN: vec3<f32> = vec3<f32>(0.52, 0.55, 0.33);
 const TULIP_SHADE: f32 = 0.12;
 // between the drifts: wavy hair-grass this tall in metres, in this olive, on this share of the tufts' places,
 // and none where a smooth noise this many metres across is above this (bare sand, the drawing's own colour)
