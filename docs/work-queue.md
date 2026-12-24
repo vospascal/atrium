@@ -29,7 +29,7 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
 ## Queue
 
-**Irish and English beaches (2026-12-24, research only, waits for Pascal's yes).** Figures, feature lists and an order
+**Irish and English beaches (2026-12-24, research only; Pascal chose Irish first: Portrush, then Ballybunion).** Figures, feature lists and an order
 for Portrush, Ballybunion, Northumberland, Norfolk, red Devon and Chesil: `docs/irish-and-english-beach-figures.md`.
 Nothing is built; the shared new pieces would be a cliff behind a sand beach, arches and stacks, and a tide per coast.
 

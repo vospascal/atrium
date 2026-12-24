@@ -1,7 +1,8 @@
 # Irish and English beaches: a brief to choose from
 
 Gathered 2026-12-24, after Pascal asked for more rocky beaches: Cornwall first, then Portrush (Whiterocks), Ballybunion
-and some typical English beaches. Nothing here is built, and nothing is to be built until Pascal confirms the list.
+and some typical English beaches. Nothing here is built. Pascal chose the Irish
+beaches first (2026-12-24): Portrush, then Ballybunion.
 
 Marks, as in `docs/cornwall-coast-figures.md`: **M** a measured figure, **T** a typical value, range or description,
 **P** seen or sampled on a photograph (ours, rough), **L** a lower-grade source (tourism, forum, walk page). "Not found"
@@ -37,8 +38,8 @@ read them as a start for the eye, not as figures.
 | 5 | Red Devon (Ladram Bay) | chalk or slate cliff, stacks | red rock, a pebble beach, tide 3.3 m |
 | 6 | Chesil Beach | sea and marsh only | a shingle ridge as a kind of its own, a lagoon behind it |
 
-The order is a judgement from what the code already has, not a measurement. If the Irish ones matter most: build 2, then
-3, and 1 costs little whenever it is wanted.
+The order is a judgement from what the code already has, not a measurement. Chosen: 2, then 3; 1 costs little whenever
+it is wanted.
 
 ---
 
