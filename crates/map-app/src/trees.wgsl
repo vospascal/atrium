@@ -47,7 +47,7 @@ fn vertex_trunk(vertex: TreePoint, tree: TreeInstance) -> TreeFragment {
 
 @fragment
 fn tree_flat_main(fragment: TreeFragment) -> @location(0) vec4<f32> {
-    return fragment.colour;
+    return vec4<f32>(under_the_clouds(fragment.colour.rgb, fragment.clip), fragment.colour.a);
 }
 
 // A crown's colour as its leaves are drawn, near and far (`trees_shader::LEAF_GRADE`).
@@ -168,7 +168,7 @@ fn far_crown_main(crown: FarCrown) -> FarCrownOut {
     }
     colour = colour * crown_height_tone(offset.z / crown.axes.y);
     var result: FarCrownOut;
-    result.colour = vec4<f32>(mix(crown.outline.rgb, colour, in_crown), edge);
+    result.colour = vec4<f32>(under_the_clouds(mix(crown.outline.rgb, colour, in_crown), crown.clip), edge);
     // the line lies behind the crown's front, at its middle
     result.depth = depth_of(crown.middle + select(offset - crown.toward * front, offset, fall < 1.0));
     return result;
@@ -1018,6 +1018,11 @@ fn leaf_tone(colour: vec3<f32>, normal: vec3<f32>, on_rim: bool, own: bool) -> v
 
 @fragment
 fn parts_main(fragment: PartFragment) -> @location(0) vec4<f32> {
+    let colour = part_colour(fragment);
+    return vec4<f32>(under_the_clouds(colour.rgb, fragment.clip), colour.a);
+}
+
+fn part_colour(fragment: PartFragment) -> vec4<f32> {
     let base = fragment.colour.rgb;
     let part = fragment.part.x;
     // every branch's derivative is taken here, before any branch on the part

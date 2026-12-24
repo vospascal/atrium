@@ -67,6 +67,8 @@ struct View {
     wind: vec4<f32>,
     // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour
     weather: vec4<f32>,
+    // the clouds (`cloud.wgsl`)
+    clouds: Clouds,
     // for the small plants (`plants::words`): the pixels to the metre at a depth of one metre, a
     // tuft's width over the least it is drawn at, and the least height in pixels
     plants: vec4<f32>,
@@ -150,6 +152,18 @@ fn bed_number(across: f32, count: i32) -> i32 {
     return ((bed % count) + count) % count;
 }
 
+// What the colour of a surface is under the clouds, `clip` its pixel (`@builtin(position)`). Every surface of
+// the world asks this once, of the colour it has in the sun.
+fn under_the_clouds(colour: vec3<f32>, clip: vec4<f32>) -> vec3<f32> {
+    if (view.clouds.field.w == 0.0) {
+        return colour;
+    }
+    // the point the pixel shows: the depth buffer's value is the near distance over its depth
+    let way = clip.x * view.clouds.ray_x.xyz + clip.y * view.clouds.ray_y.xyz + view.clouds.ray_base.xyz;
+    let world = view.position.xyz + way * (view.position.w / clip.z);
+    return colour * cloud_shade(world, view.clouds);
+}
+
 // A point of the world as clip coordinates, as the header says.
 fn project(world: vec3<f32>) -> vec4<f32> {
     let offset = world - view.position.xyz;
@@ -180,6 +194,24 @@ fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return fragment.colour;
 }
 
+// The walls of the rim and the land and sea past it.
+@fragment
+fn solid_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    return vec4<f32>(under_the_clouds(fragment.colour.rgb, fragment.clip), fragment.colour.a);
+}
+
+// A shadow the drawing's own light draws under a tree, over the ground: there is none where a cloud
+// stops the sun (the colour holds its own opacity, so all four fade).
+@fragment
+fn drawn_shadow_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    var shadow = fragment.colour;
+    if (view.clouds.field.w != 0.0) {
+        let way = fragment.clip.x * view.clouds.ray_x.xyz + fragment.clip.y * view.clouds.ray_y.xyz + view.clouds.ray_base.xyz;
+        shadow *= 1.0 - cloud_lost(view.position.xyz + way * (view.position.w / fragment.clip.z), view.clouds);
+    }
+    return shadow;
+}
+
 // A model painted with its picture (the landmarks, `landmarks/`, and the birds, `birds/`): the colour says
 // how it is lit, in red the share of the picture's colour it keeps and in green how much it is mixed with
 // white, and its alpha how much of the model is seen. A model seen in part (a bird as it comes into sight and
@@ -193,7 +225,8 @@ fn modelled_main(fragment: Fragment) -> @location(0) vec4<f32> {
     let painted = textureSample(picture, picture_sampler, fragment.uv).rgb;
     let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
     let seen = select(fragment.colour.a + (grain - 0.5) * 0.25, 1.0, fragment.colour.a >= 1.0);
-    return vec4<f32>(mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g), seen);
+    let lit = mix(painted * fragment.colour.r, vec3<f32>(1.0), fragment.colour.g);
+    return vec4<f32>(under_the_clouds(lit, fragment.clip), seen);
 }
 
 // A plain pasture (`Ground::pasture`, the `PASTURE` form of the plants), by eye from the ground of Pascal's

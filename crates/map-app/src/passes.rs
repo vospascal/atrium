@@ -19,6 +19,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 
 use crate::camera::PassView;
+use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
 use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
@@ -156,6 +157,8 @@ pub struct PassUniform {
     /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
     /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
     pub sky: [f32; 4],
+    /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
+    pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
     pub lamps: LampsTold,
 }
@@ -185,6 +188,12 @@ impl PassPlan {
     /// Whether the passes are on for any reason (a debug view of them counts).
     pub fn any(&self) -> bool {
         self.depth_of_field || self.occlusion || self.shadows || self.haze || self.lamps
+    }
+
+    /// The plan under the clouds.
+    pub fn with_clouds(mut self, clouds: CloudWords) -> PassPlan {
+        self.uniform.clouds = clouds;
+        self
     }
 
     /// The plan with the ground's shadow of the sun it casts shadows by, if there is such a sun and the field has
@@ -305,6 +314,7 @@ pub fn plan(
         } else {
             [1.0, 1.0, 1.0, 0.0]
         },
+        clouds: CloudWords::default(),
         lamps,
     };
     Some(PassPlan {
@@ -364,6 +374,8 @@ pub fn shader_text() -> String {
         ground_shadow::DRY,
     ));
     text.push_str(&look::FRAME.wgsl());
+    text.push_str(&clouds::constants());
+    text.push_str(include_str!("cloud.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
 }

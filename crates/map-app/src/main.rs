@@ -15,6 +15,7 @@ mod carr;
 mod chunks;
 mod clarity;
 mod clock;
+mod clouds;
 mod command_line;
 mod control;
 mod day_panel;

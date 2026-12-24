@@ -51,6 +51,8 @@ struct Params {
     // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
     // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
     // way; how bright its white is (candela) and the root mean square slope of the sea's waves
+    // the clouds (`cloud.wgsl`)
+    clouds: Clouds,
     lamps: array<vec4<f32>, LAMP_VECS>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
@@ -343,7 +345,8 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     }
     var colour = base.rgb * (1.0 - frame_ao_strength() * (1.0 - term));
     if (params.sun.w > 0.5) {
-        let shadowed = textureLoad(shadow_mask, at, 0).x;
+        // no sun is stopped by a tree where a cloud has stopped it already
+        let shadowed = textureLoad(shadow_mask, at, 0).x * (1.0 - cloud_lost(world_at(at, z), params.clouds));
         colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
     }
     if (z < FAR_FROM) {

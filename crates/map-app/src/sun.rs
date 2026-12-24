@@ -143,6 +143,18 @@ pub fn sky_share(elevation: f64) -> f64 {
     in_shade(elevation)[1]
 }
 
+/// What the picture shows of a share of light on level ground, against the clear noon's: the power and the
+/// share of the real fall that a shadow is shown by (`SHADE_SHOWN`).
+pub fn shown_of_share(share: f64) -> f64 {
+    1.0 - SHADE_SHOWN * (1.0 - encoded(share))
+}
+
+/// What a colour in the shadow of a thing is multiplied by at an elevation of the sun, for red, green and
+/// blue (`Light::shade`).
+pub fn shade_shown(elevation: f64) -> [f64; 3] {
+    in_shade(elevation).map(shown_of_share)
+}
+
 /// The direct beam's light on level ground, and the sky's, for red, green and blue (`on_the_ground`).
 fn beam_and_sky(elevation: f64) -> ([f64; 3], [f64; 3]) {
     if elevation <= 0.0 {
@@ -257,7 +269,7 @@ impl Light {
             .min(1.0)
             .powf(ADAPTED)
             .max(NIGHT + (DUSK - NIGHT) * day);
-        let shade = in_shade(sun.elevation).map(|share| 1.0 - SHADE_SHOWN * (1.0 - encoded(share)));
+        let shade = shade_shown(sun.elevation);
         let seen = shade.iter().any(|share| 1.0 - share >= SHADE_SEEN_FROM);
         Light {
             towards: (sun.elevation > 0.0).then(|| sun.direction().map(|part| part as f32)),

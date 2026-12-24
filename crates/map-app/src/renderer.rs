@@ -9,6 +9,7 @@ use crate::model::ModelledVertex;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
 use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
@@ -106,6 +107,8 @@ struct ViewUniform {
     wind: [f32; 4],
     /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour; nothing when clear.
     weather: [f32; 4],
+    /// The clouds (`clouds.rs`).
+    clouds: CloudWords,
     /// For the small plants: `plants::words`.
     plants: [f32; 4],
     /// The colour of the direct light, which what is lit is mixed with, and in w whether anything
@@ -306,6 +309,8 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     overlay_pipeline: wgpu::RenderPipeline,
+    /// The trees' shadows of the drawing's own light, which a cloud's shadow takes the place of.
+    drawn_shadow_pipeline: wgpu::RenderPipeline,
     /// See-through triangles drawn only where something stands before them (`Draw::Through`).
     through_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
@@ -1181,7 +1186,7 @@ impl Renderer {
             &world_flat_layout,
             "vertex_world",
             &[Some(world_vertices.clone())],
-            "flat_main",
+            "solid_main",
             None,
             wgpu::ColorWrites::COLOR,
             Depth::Solid,
@@ -1194,6 +1199,18 @@ impl Renderer {
             "vertex_world",
             &[Some(world_vertices.clone())],
             "flat_main",
+            premultiplied,
+            wgpu::ColorWrites::ALL,
+            Depth::Overlay,
+            false,
+            None,
+        );
+        let drawn_shadow_pipeline = pipeline(
+            "drawn tree shadows",
+            &world_flat_layout,
+            "vertex_world",
+            &[Some(world_vertices.clone())],
+            "drawn_shadow_main",
             premultiplied,
             wgpu::ColorWrites::ALL,
             Depth::Overlay,
@@ -1376,6 +1393,7 @@ impl Renderer {
             ground_layouts,
             solid_pipeline,
             overlay_pipeline,
+            drawn_shadow_pipeline,
             through_pipeline,
             modelled_pipeline,
             modelled: Vec::new(),
@@ -2621,7 +2639,7 @@ impl Renderer {
                     Run::Shadows { .. } if plan.is_some_and(|plan| plan.shadows) => {}
                     Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
-                            pass.set_pipeline(&self.overlay_pipeline);
+                            pass.set_pipeline(&self.drawn_shadow_pipeline);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, stand.shadows.slice(..));
                             pass.draw(0..stand.shadow_vertices.min(*vertices), 0..1);
@@ -2918,6 +2936,7 @@ impl Renderer {
                         detail: steps.detail_words(),
                         wind: [0.0; 4],
                         weather: [0.0; 4],
+                        clouds: CloudWords::default(),
                         plants: plants::words(camera.pixels_per_metre_at(1.0), steps),
                         sun: [1.0; 4],
                         ground: [
@@ -2980,9 +2999,28 @@ impl Renderer {
                         vertices: first..first + 6,
                     });
                 }
-                Draw::Weather(weather) => {
+                Draw::Weather(weather, words) => {
                     if let Some(view) = &mut view {
                         view.weather = [weather.cover() as f32, weather.rain() as f32, 0.0, 0.0];
+                        let [ray_x, ray_y, ray_base] = clouds::pixel_rays(
+                            [view.row_x, view.row_y, view.row_depth],
+                            f64::from(width),
+                            f64::from(height),
+                        );
+                        view.clouds = CloudWords {
+                            ray_x,
+                            ray_y,
+                            ray_base,
+                            ..*words
+                        };
+                        // under an overcast sky the light is even: no lit side, no lit tips and no shadow
+                        // of a bed or a rock of its own
+                        let flat = clouds::overcast(weather.cover()) as f32;
+                        view.light[3] += (2.0 - view.light[3]) * flat;
+                        view.sun[3] *= 1.0 - flat;
+                        for colour in &mut view.ground[1..] {
+                            *colour += (1.0 - *colour) * flat;
+                        }
                     }
                 }
                 Draw::Water {

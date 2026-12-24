@@ -35,6 +35,8 @@ pub struct Shader {
     pub id: ShaderId,
     pub name: &'static str,
     pub shared: File,
+    /// The clouds' WGSL, in every shader.
+    pub clouds: File,
     pub constants: fn() -> String,
     pub own: File,
 }
@@ -45,6 +47,12 @@ const SHARED: File = File {
     compiled_in: include_str!("shader.wgsl"),
 };
 
+/// The clouds every surface is shaded by.
+const CLOUDS: File = File {
+    name: "cloud.wgsl",
+    compiled_in: include_str!("cloud.wgsl"),
+};
+
 /// Every shader of the app. **A new shader is one WGSL file, one entry here, a variant of
 /// `ShaderId` and the pipeline that uses it in the renderer** (README, "Shaders and the bench").
 pub const LIST: &[Shader] = &[
@@ -52,6 +60,7 @@ pub const LIST: &[Shader] = &[
         id: ShaderId::Water,
         name: "water",
         shared: SHARED,
+        clouds: CLOUDS,
         constants: water_shader::constants,
         own: File {
             name: "water.wgsl",
@@ -62,6 +71,7 @@ pub const LIST: &[Shader] = &[
         id: ShaderId::Plants,
         name: "plants",
         shared: SHARED,
+        clouds: CLOUDS,
         constants: plants_shader::constants,
         own: File {
             name: "plants.wgsl",
@@ -72,6 +82,7 @@ pub const LIST: &[Shader] = &[
         id: ShaderId::Trees,
         name: "trees",
         shared: SHARED,
+        clouds: CLOUDS,
         constants: trees_shader::constants,
         own: File {
             name: "trees.wgsl",
@@ -106,6 +117,14 @@ impl Shader {
             Part {
                 name: self.shared.name.into(),
                 text: read(&self.shared)?,
+            },
+            Part {
+                name: "the clouds' constants written from Rust".into(),
+                text: crate::clouds::constants(),
+            },
+            Part {
+                name: self.clouds.name.into(),
+                text: read(&self.clouds)?,
             },
             Part {
                 name: "constants written from Rust".into(),

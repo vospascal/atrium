@@ -13,6 +13,7 @@ use std::sync::Arc;
 use crate::by_size::Steps;
 use crate::camera::{Camera, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::chunks;
+use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
 use crate::geometry::{MetreRect, PixelRect};
@@ -1630,6 +1631,15 @@ impl Screen {
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
         };
+        let light = self.hour.map(Light::at);
+        let [east, north, up] = crate::trees::light_direction();
+        let clouds = CloudWords::of(
+            self.weather,
+            self.wind,
+            f64::from(self.seconds),
+            light.as_ref(),
+            [east, north, up],
+        );
         scene::draw_list(&scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
@@ -1692,8 +1702,9 @@ impl Screen {
             } else {
                 Vec::new()
             },
-            light: self.hour.map(Light::at),
+            light,
             weather: self.weather,
+            clouds,
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,
@@ -1715,7 +1726,6 @@ impl Screen {
                     [view.position[0], view.position[1]],
                     crate::waves::sea_slope(self.wind.speed()),
                 );
-                let light = self.hour.map(Light::at);
                 passes::plan(
                     self.passes,
                     self.debug,
@@ -1727,6 +1737,7 @@ impl Screen {
                     lamps,
                 )
                 .map(|plan| {
+                    let plan = plan.with_clouds(clouds);
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     plan.with_ground_shadow(towards.and_then(|towards| {
                         self.ground_shadows

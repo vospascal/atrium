@@ -1,0 +1,372 @@
+//! The clouds over the map: where they are, how they drift and what their shadow does to the light. A
+//! field of noise in world metres at the clouds' base, drifting with the wind, over a threshold that
+//! leaves as much of the sky cloud as the weather says (`weather.rs`). The shader is `cloud.wgsl`, the
+//! same arithmetic; nothing is stored in a texture, so a change of wind or cover writes a few numbers.
+//!
+//! **Physics and the eye.** Sizes, heights and the light under an overcast sky are from the figures in the
+//! README ("Weather and clouds"); what is by eye is marked so.
+
+use std::sync::LazyLock;
+
+use bytemuck::{Pod, Zeroable};
+
+use crate::sun::{self, Light};
+use crate::weather::Weather;
+use crate::wind::Wind;
+
+/// The height of the clouds' base over the map's water level, in metres: a fair-weather cumulus' base in
+/// a Dutch summer is 600 to 1500 m.
+pub const BASE_METRES: f64 = 900.0;
+
+/// The clouds drift faster than the wind at 10 m that the map says, by this much: the ground's friction
+/// slows the wind under them. By eye.
+pub const WIND_ALOFT: f64 = 1.5;
+
+/// The fine part of the field drifts past the broad one at this speed across the wind, in m/s, so a cloud
+/// changes its shape as it goes, over a few minutes. By eye.
+const EVOLVE_METRES_PER_SECOND: f64 = 1.2;
+
+/// The sizes of the noise's cells in metres: the broad one makes clouds about half a kilometre to a
+/// kilometre across and about as far apart, the fine one their lumpy shape, the fray their ragged edges.
+const BROAD_METRES: f64 = 850.0;
+const FINE_METRES: f64 = 330.0;
+const FRAY_METRES: f64 = 100.0;
+/// How much of the field each of the three is. They sum to 1.
+const WEIGHTS: [f64; 3] = [0.60, 0.29, 0.11];
+/// Half the width of a shadow's edge, in the field's units: about 40 m, the ragged edge of a cumulus. By eye.
+pub const SOFTNESS: f64 = 0.025;
+
+/// The share of a clear sky's light that reaches the ground under an overcast one (Kasten and Czeplak 1980,
+/// 1 - 0.75 (N/8)^3.4 at 8 oktas).
+const OVERCAST_LIGHT: f64 = 0.25;
+/// From this cover on the sun is lost all over, and by `OVERCAST_FULL` the light is that of an overcast sky.
+const OVERCAST_FROM: f64 = 0.75;
+const OVERCAST_FULL: f64 = 0.98;
+/// The colour of an overcast sky's light against a clear one's: a little cool. By eye.
+const OVERCAST_COLOUR: [f64; 3] = [0.98, 1.0, 1.03];
+
+/// How overcast the sky is, 0 to 1: the share of the sun's direct light lost all over, where the clouds
+/// no longer stand apart. 0 up to a broken sky.
+pub fn overcast(cover: f64) -> f64 {
+    let along = ((cover - OVERCAST_FROM) / (OVERCAST_FULL - OVERCAST_FROM)).clamp(0.0, 1.0);
+    along * along * (3.0 - 2.0 * along)
+}
+
+/// A number from 0 to 1 belonging to a cell and a salt (`cloud_hash` in `cloud.wgsl`).
+fn hash(cell: [i32; 2], salt: u32) -> f32 {
+    let mut value = (cell[0] as u32).wrapping_mul(1597334677)
+        ^ (cell[1] as u32).wrapping_mul(3812015801)
+        ^ salt.wrapping_mul(2798796415);
+    value = (value ^ (value >> 16)).wrapping_mul(2246822519);
+    value = (value ^ (value >> 13)).wrapping_mul(3266489917);
+    value ^= value >> 16;
+    (value >> 8) as f32 / 16777216.0
+}
+
+/// Smooth value noise from 0 to 1 at `at`, in cells (`cloud_noise`).
+fn noise(at: [f32; 2], salt: u32) -> f32 {
+    let cell = [at[0].floor() as i32, at[1].floor() as i32];
+    let part = [at[0] - at[0].floor(), at[1] - at[1].floor()];
+    let blend = part.map(|part| part * part * (3.0 - 2.0 * part));
+    let mix = |from: f32, to: f32, share: f32| from + (to - from) * share;
+    let south = mix(
+        hash(cell, salt),
+        hash([cell[0] + 1, cell[1]], salt),
+        blend[0],
+    );
+    let north = mix(
+        hash([cell[0], cell[1] + 1], salt),
+        hash([cell[0] + 1, cell[1] + 1], salt),
+        blend[0],
+    );
+    mix(south, north, blend[1])
+}
+
+/// The field at a point of the cloud base, in metres east and north, drifted by `drift`
+/// (`cloud_field`): higher where there is more cloud.
+pub fn field(point: [f64; 2], drift: [f32; 4]) -> f32 {
+    let [east, north] = point.map(|part| part as f32);
+    let (broad, fine, fray) = (BROAD_METRES as f32, FINE_METRES as f32, FRAY_METRES as f32);
+    let a = noise(
+        [(east - drift[0]) / broad, (north - drift[1]) / broad],
+        3001,
+    );
+    let b = noise([(east - drift[2]) / fine, (north - drift[3]) / fine], 3002);
+    let c = noise([(east - drift[2]) / fray, (north - drift[3]) / fray], 3003);
+    let [wa, wb, wc] = WEIGHTS.map(|weight| weight as f32);
+    wa * a + wb * b + wc * c
+}
+
+/// The field's values over a wide area, sorted: what the threshold for a cover is read from.
+static VALUES: LazyLock<Vec<f32>> = LazyLock::new(|| {
+    // 90 000 points 137 m apart, well off the noise's own lattices
+    let mut values: Vec<f32> = (0..300)
+        .flat_map(|row| {
+            (0..300).map(move |column| {
+                field(
+                    [f64::from(column) * 137.3, f64::from(row) * 141.9],
+                    [0.0; 4],
+                )
+            })
+        })
+        .collect();
+    values.sort_by(f32::total_cmp);
+    values
+});
+
+/// What the field must be over to be cloud, so that `cover` of the sky is: a cover of 1 is under every
+/// value, and of 0 over every one, each by the softness of the edge.
+pub fn threshold(cover: f64) -> f32 {
+    let soft = SOFTNESS as f32;
+    if cover >= 1.0 {
+        return -soft - 1.0e-3;
+    }
+    if cover <= 0.0 {
+        return 1.0 + soft;
+    }
+    let values = &*VALUES;
+    values[((1.0 - cover) * (values.len() - 1) as f64).round() as usize]
+}
+
+/// How far the broad and fine parts of the field have drifted after `seconds` under `wind`.
+pub fn drift(wind: Wind, seconds: f64) -> [f32; 4] {
+    let [east, north] = wind.towards();
+    let speed = wind.speed() * WIND_ALOFT;
+    let broad = [east * speed * seconds, north * speed * seconds];
+    // across the wind, so the shapes change even as they go
+    let fine = [
+        broad[0] - north * EVOLVE_METRES_PER_SECOND * seconds,
+        broad[1] + east * EVOLVE_METRES_PER_SECOND * seconds,
+    ];
+    [broad[0], broad[1], fine[0], fine[1]].map(|part| part as f32)
+}
+
+/// The constants `cloud.wgsl` reads, as WGSL.
+pub fn constants() -> String {
+    let [a, b, c] = WEIGHTS;
+    format!(
+        "// the clouds' noise (`clouds.rs`): its cells in metres and the share of each, and the lowest sine of the sun's height the way to the cloud is followed at\nconst CLOUD_BROAD: f32 = {BROAD_METRES:?};\nconst CLOUD_FINE: f32 = {FINE_METRES:?};\nconst CLOUD_FRAY: f32 = {FRAY_METRES:?};\nconst CLOUD_WEIGHTS: vec3<f32> = vec3<f32>({a:?}, {b:?}, {c:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\n"
+    )
+}
+
+/// What the shaders are given of the clouds (`Clouds` in `cloud.wgsl`), all nothing under a clear sky.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Pod, Zeroable)]
+pub struct CloudWords {
+    /// From a pixel of the world's picture to the point it shows: the way from the camera is
+    /// `(x * ray_x + y * ray_y + ray_base) * depth` (`Camera::view_rows` turned round, `pixel_rays`).
+    pub ray_x: [f32; 4],
+    pub ray_y: [f32; 4],
+    pub ray_base: [f32; 4],
+    /// The threshold, the softness, the base's height, and 1 when a shadow is to be seen.
+    pub field: [f32; 4],
+    /// `drift`.
+    pub drift: [f32; 4],
+    /// Towards the sun.
+    pub sun: [f32; 4],
+    /// What a colour in the shadow of a cloud is multiplied by.
+    pub shade: [f32; 4],
+}
+
+impl CloudWords {
+    /// The clouds of `weather` after `seconds` under `wind`, in `light` (the drawing's own light, whose
+    /// sun stands `drawn` towards, when `None`). No shadow with the sun down.
+    pub fn of(
+        weather: Weather,
+        wind: Wind,
+        seconds: f64,
+        light: Option<&Light>,
+        drawn: [f32; 3],
+    ) -> CloudWords {
+        let cover = weather.cover();
+        let towards = match light {
+            Some(light) => light.towards,
+            None => Some(drawn),
+        };
+        let Some(towards) = towards.filter(|_| cover > 0.0) else {
+            return CloudWords::default();
+        };
+        // the shadow a thing of the map takes now; the drawing's own light stands as high as its sun
+        let thing_shade = match light {
+            Some(light) => light.shade.unwrap_or([1.0; 3]),
+            None => sun::shade_shown(f64::from(drawn[2]).asin()).map(|share| share as f32),
+        };
+        let grey = sun::shown_of_share(OVERCAST_LIGHT) as f32;
+        let flat = overcast(cover) as f32;
+        let shade = [0, 1, 2].map(|colour| {
+            thing_shade[colour]
+                + (grey * OVERCAST_COLOUR[colour] as f32 - thing_shade[colour]) * flat
+        });
+        if shade == [1.0; 3] {
+            return CloudWords::default();
+        }
+        CloudWords {
+            field: [threshold(cover), SOFTNESS as f32, BASE_METRES as f32, 1.0],
+            drift: drift(wind, seconds),
+            sun: [towards[0], towards[1], towards[2], 0.0],
+            shade: [shade[0], shade[1], shade[2], 0.0],
+            ..CloudWords::default()
+        }
+    }
+
+    /// The share of the sun a point of the world (east, north, up) loses to the clouds, 0 to 1: the shader's
+    /// arithmetic (`cloud_lost` in `cloud.wgsl`), which the tests check.
+    #[cfg(test)]
+    pub fn lost(&self, world: [f64; 3]) -> f32 {
+        let [threshold, soft, base, on] = self.field;
+        if on == 0.0 {
+            return 0.0;
+        }
+        let [east, north, up, _] = self.sun.map(f64::from);
+        let way = (f64::from(base) - world[2]).max(0.0) / up.max(LOWEST_SUN);
+        let value = field([world[0] + east * way, world[1] + north * way], self.drift);
+        let along = ((value - (threshold - soft)) / (2.0 * soft)).clamp(0.0, 1.0);
+        along * along * (3.0 - 2.0 * along)
+    }
+}
+
+/// Under this sine of the sun's height the way to the cloud is not followed further (`cloud.wgsl`).
+pub const LOWEST_SUN: f64 = 0.15;
+
+/// The rays of `CloudWords` for a camera's `rows` (position, x, y, depth) and a picture `width` by
+/// `height` pixels: `off = depth * (column * ray_x + row * ray_y + ray_base)` for the pixel's centre.
+pub fn pixel_rays(rows: [[f32; 4]; 3], width: f64, height: f64) -> [[f32; 4]; 3] {
+    let [x, y, depth] = rows.map(|row| [f64::from(row[0]), f64::from(row[1]), f64::from(row[2])]);
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let determinant: f64 = x.iter().zip(cross(y, depth)).map(|(a, b)| a * b).sum();
+    // for the offset `o` with x.o = w * ndc.x, y.o = w * ndc.y and depth.o = w
+    let inverse = [cross(y, depth), cross(depth, x), cross(x, y)]
+        .map(|column| column.map(|part| part / determinant));
+    let narrow = |vector: [f64; 3]| [vector[0] as f32, vector[1] as f32, vector[2] as f32, 0.0];
+    let ray_x = inverse[0].map(|part| part * 2.0 / width);
+    let ray_y = inverse[1].map(|part| -part * 2.0 / height);
+    let ray_base = [0, 1, 2].map(|at| inverse[2][at] - inverse[0][at] + inverse[1][at]);
+    [narrow(ray_x), narrow(ray_y), narrow(ray_base)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clouds_cover_as_much_of_the_sky_as_the_weather_says() {
+        // over another area than the threshold was read from, and as it has drifted
+        for cover in [0.125, 0.25, 0.5, 0.75] {
+            let weather = Weather::new(cover, 0.0).unwrap();
+            let words = CloudWords::of(weather, Wind::default(), 500.0, None, [0.0, 0.0, 1.0]);
+            let mut lost = 0.0;
+            let mut count = 0.0;
+            for row in 0..200 {
+                for column in 0..200 {
+                    let point = [
+                        f64::from(column) * 211.0 - 9000.0,
+                        f64::from(row) * 197.0 + 4000.0,
+                        BASE_METRES,
+                    ];
+                    lost += f64::from(words.lost(point));
+                    count += 1.0;
+                }
+            }
+            assert!(
+                (lost / count - cover).abs() < 0.03,
+                "{cover}: {}",
+                lost / count
+            );
+        }
+    }
+
+    #[test]
+    fn a_clear_sky_and_the_night_cast_nothing_and_an_overcast_one_is_even() {
+        let none = CloudWords::of(
+            Weather::default(),
+            Wind::default(),
+            0.0,
+            None,
+            [0.0, 0.0, 1.0],
+        );
+        assert_eq!(none, CloudWords::default());
+        let full = Weather::new(1.0, 0.0).unwrap();
+        let night = Light::at(0.0);
+        assert_eq!(
+            CloudWords::of(full, Wind::default(), 0.0, Some(&night), [0.0; 3]),
+            CloudWords::default()
+        );
+        let words = CloudWords::of(full, Wind::default(), 0.0, Some(&Light::at(12.0)), [0.0; 3]);
+        for step in 0..2000 {
+            let point = [f64::from(step) * 61.0, f64::from(step % 17) * 83.0, 3.0];
+            assert_eq!(words.lost(point), 1.0);
+        }
+        // even, and a little cooler than grey
+        assert!(words.shade[2] > words.shade[0] && words.shade[0] > 0.7);
+    }
+
+    #[test]
+    fn a_shadow_falls_along_the_sun_from_the_base() {
+        let towards = [0.6, 0.0, 0.8];
+        let weather = Weather::new(0.4, 0.0).unwrap();
+        let words = CloudWords::of(weather, Wind::default(), 0.0, None, towards);
+        // a point on the ground is shaded as the cloud base above it is along the sun
+        for step in 0..100 {
+            let ground = [f64::from(step) * 40.0, 300.0, 0.0];
+            let way = BASE_METRES / f64::from(towards[2]);
+            let above = [ground[0] + way * f64::from(towards[0]), 300.0, BASE_METRES];
+            assert!((words.lost(ground) - words.lost(above)).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn the_clouds_drift_with_the_wind_and_change_as_they_go() {
+        let wind = Wind::new(6.0, 270.0).unwrap();
+        let later = drift(wind, 100.0);
+        assert!((later[0] - 900.0).abs() < 1.0 && later[1].abs() < 1.0);
+        assert!(
+            (later[3] - 120.0).abs() < 1.0,
+            "the fine part goes across: {later:?}"
+        );
+        let weather = Weather::new(0.5, 0.0).unwrap();
+        let (before, after) = (
+            CloudWords::of(weather, wind, 0.0, None, [0.0, 0.0, 1.0]),
+            CloudWords::of(weather, wind, 100.0, None, [0.0, 0.0, 1.0]),
+        );
+        let carried: f32 = (0..200)
+            .map(|step| {
+                let at = [f64::from(step) * 53.0, 100.0, BASE_METRES];
+                (before.lost(at) - after.lost([at[0] + 900.0, at[1], at[2]])).abs()
+            })
+            .sum::<f32>()
+            / 200.0;
+        assert!(
+            (0.0..0.35).contains(&carried),
+            "a cloud is mostly itself 100 s on: {carried}"
+        );
+    }
+
+    #[test]
+    fn the_rays_of_a_pixel_lead_to_the_point_it_shows() {
+        // a camera looking down north at 45 degrees from 100 m
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let rows = [
+            [1.5, 0.0, 0.0, 0.0],
+            [0.0, 2.0 * half, 2.0 * half, 0.0],
+            [0.0, half, -half, 0.0],
+        ];
+        let (width, height) = (800.0, 600.0);
+        let [x, y, base] = pixel_rays(rows, width, height);
+        for point in [[5.0_f32, 40.0, -60.0], [-20.0, 90.0, -100.0]] {
+            let dot = |row: [f32; 4]| row[0] * point[0] + row[1] * point[1] + row[2] * point[2];
+            let depth = dot(rows[2]);
+            let column = (dot(rows[0]) / depth + 1.0) / 2.0 * width as f32;
+            let row = (1.0 - dot(rows[1]) / depth) / 2.0 * height as f32;
+            for at in 0..3 {
+                let back = depth * (column * x[at] + row * y[at] + base[at]);
+                assert!((back - point[at]).abs() < 1e-3, "{back} {}", point[at]);
+            }
+        }
+    }
+}
