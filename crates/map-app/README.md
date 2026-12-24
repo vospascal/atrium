@@ -631,9 +631,8 @@ contours on it. What is its own, from the photographs (`docs/coast-look-referenc
 
 - **Three colours by height.** Black at the water, the rock's own dark with the black lichen *Verrucaria* (#2e2c29 to
   #3a3939 in sun, P), then the orange lichen over it in patches of 1.5 m over 45 per cent of the band, the dark rock
-  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 9 m (`splash_height`: the whole zone
-  stands tens of metres up very exposed cliffs, F, and every slate shore is the exposed one; how high each band is is
-  not published, so three quarters of the wall, by eye). Over it the rock's own dark brown-grey (`slate_lower`) going
+  between (#6f5b3d to #7a633e, P: from above, orange flecks on dark rock), up to 2 m (`splash_height`, by eye; "The
+  rock at the foot" says why it is not the 9 m it was). Over it the rock's own dark brown-grey (`slate_lower`) going
   over to the pale grey-buff of the crags with their crusts of lichen (`slate_face`, the median of four measured,
   #a59784) by 25 m: the 12 m wall is brown-grey at its top, the Rumps' #6f5f52 half way; the pale grey is the slope's
   crags, which the generator does not make bare.
@@ -654,7 +653,7 @@ the whole frame): `slate-bluff-tiles` 3.2 to 3.3 ms before, 3.6 after; `slate-he
 `chalk-cliff-tiles` 3.5 to 3.7 and 3.6 to 3.7. A slate wall costs what a chalk face does; chalk does not pay for the
 lichen's patches.
 
-Not built: zawns, stacks and reefs; the orange lichen keyed to ledge tops rather than to height.
+Not built: zawns and high stacks; the orange lichen keyed to ledge tops rather than to height.
 
 **The wall's toe is the wall** (2026-12-20). Where the sea meets the wall the edge was teeth as high as the wall: a
 triangle of the mesh is one rock, its first corner's, and the sea's samples beside a wall with no foot had none, so
