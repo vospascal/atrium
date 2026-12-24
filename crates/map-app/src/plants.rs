@@ -126,10 +126,11 @@ pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
 
 /// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
 fn tallest_of(growth: Growth) -> f64 {
-    if ROWS[growth.row].3 == Form::Pasture {
-        growth.height.max(PASTURE_TUFT_HEIGHT)
-    } else {
-        growth.height
+    match ROWS[growth.row].3 {
+        Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
+        // a dike's tufts and blades are a pasture's, longer on its slope (`DIKE_LONGER` in `plants.wgsl`)
+        Form::Dike => growth.height.max(1.45 * PASTURE_TUFT_HEIGHT),
+        _ => growth.height,
     }
 }
 
@@ -145,7 +146,7 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     (TileKind::Meadow, 0.40, 0.08, Form::Grass),
     (TileKind::Hay, 0.60, 0.03, Form::Grass),
     (TileKind::Damp, 0.45, 0.03, Form::Rushy),
-    (TileKind::Dike, 0.20, 0.04, Form::Grass),
+    (TileKind::Dike, 0.20, 0.015, Form::Dike),
     (TileKind::Marsh, 1.5, 0.12, Form::Reed),
     (TileKind::Heath, 0.4, 0.0, Form::Heather),
     (TileKind::Sand, 0.8, 0.0, Form::Marram),
@@ -172,6 +173,9 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
 pub enum Form {
     /// A tuft of grass, leaning as its patch does; its flowers are heads of meadow flowers.
     Grass = 0,
+    /// A dike's grass: a pasture's, tufts, patches and flowers, and on its slope deeper green, longer and lying
+    /// down it (`dike_tone` in `shader.wgsl`, which the ground's shader asks too).
+    Dike = 10,
     /// Reed: stiff upright stems, green; its flowers are last year's taller buff stems with a
     /// plume at the top, the colour of the drawing's marsh.
     Reed = 1,
@@ -1114,6 +1118,8 @@ mod tests {
         };
         assert!((tallest(TileKind::Pasture) - PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         const { assert!(PASTURE_FLOWER_HEIGHT <= PASTURE_TUFT_HEIGHT) };
+        // a dike's are a pasture's, longer on its slope
+        assert!((tallest(TileKind::Dike) - 1.45 * PASTURE_TUFT_HEIGHT).abs() < 1e-6);
         let orchard = growth(TileKind::Orchard).unwrap().height;
         assert!((tallest(TileKind::Orchard) - orchard).abs() < 1e-6);
     }
