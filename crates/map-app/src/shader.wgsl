@@ -85,6 +85,9 @@ struct View {
 @group(0) @binding(0) var picture: texture_2d<f32>;
 @group(0) @binding(1) var picture_sampler: sampler;
 @group(1) @binding(0) var<uniform> view: View;
+// the clouds' noise (`cloud.wgsl`)
+@group(1) @binding(4) var cloud_map: texture_2d<f32>;
+@group(1) @binding(5) var cloud_sampler: sampler;
 
 @vertex
 fn vertex_screen(vertex: ScreenVertex) -> Fragment {

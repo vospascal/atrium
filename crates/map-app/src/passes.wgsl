@@ -64,6 +64,9 @@ struct Params {
 @group(0) @binding(4) var occlusion_map: texture_2d<f32>;
 @group(0) @binding(5) var shadow_mask: texture_2d<f32>;
 @group(0) @binding(6) var ground_field: texture_2d<u32>;
+// the clouds' noise (`cloud.wgsl`)
+@group(0) @binding(7) var cloud_map: texture_2d<f32>;
+@group(0) @binding(8) var cloud_sampler: sampler;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached

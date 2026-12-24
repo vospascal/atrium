@@ -313,6 +313,7 @@ pub struct Renderer {
     /// Opaque and see-through triangles in the world.
     solid_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
+    cloud_map: CloudMap,
     overlay_pipeline: wgpu::RenderPipeline,
     /// The trees' shadows of the drawing's own light, which a cloud's shadow takes the place of.
     drawn_shadow_pipeline: wgpu::RenderPipeline,
@@ -513,6 +514,52 @@ fn build_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+/// The clouds' noise on the GPU (`clouds::noise_map`), and how it is read: between texels, repeating.
+pub struct CloudMap {
+    pub view: wgpu::TextureView,
+    pub sampler: wgpu::Sampler,
+}
+
+fn upload_cloud_map(device: &wgpu::Device, queue: &wgpu::Queue) -> CloudMap {
+    let size = wgpu::Extent3d {
+        width: clouds::MAP_SIDE,
+        height: clouds::MAP_SIDE,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("the clouds' noise"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rg8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    queue.write_texture(
+        texture.as_image_copy(),
+        clouds::noise_map(),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(2 * clouds::MAP_SIDE),
+            rows_per_image: Some(clouds::MAP_SIDE),
+        },
+        size,
+    );
+    CloudMap {
+        view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
+        sampler: device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("the clouds' noise"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..wgpu::SamplerDescriptor::default()
+        }),
+    }
 }
 
 /// The rain's streaks: see-through, hidden by what is nearer, over everything else.
@@ -959,6 +1006,23 @@ impl Renderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                // the clouds' noise, which a crown far off asks in its vertex shader
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let water_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1374,6 +1438,7 @@ impl Renderer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
+        let cloud_map = upload_cloud_map(device, &gpu.queue);
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view"),
             layout: &view_layout,
@@ -1395,6 +1460,14 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&field_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&cloud_map.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Sampler(&cloud_map.sampler),
                 },
             ],
         });
@@ -1434,6 +1507,7 @@ impl Renderer {
             ground_layouts,
             solid_pipeline,
             rain_pipeline,
+            cloud_map,
             overlay_pipeline,
             drawn_shadow_pipeline,
             through_pipeline,
@@ -2473,9 +2547,9 @@ impl Renderer {
             _ => None,
         });
         if let Some(plan) = plan {
-            let passes = self
-                .passes
-                .get_or_insert_with(|| PassGpu::new(&self.gpu.device, self.target_format));
+            let passes = self.passes.get_or_insert_with(|| {
+                PassGpu::new(&self.gpu.device, self.target_format, &self.cloud_map)
+            });
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
             if let Some(field) = &plan.ground_shadow {
