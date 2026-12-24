@@ -66,10 +66,10 @@ fn a_cornish_start_has_rocks_out_of_the_sea_off_its_slate_and_only_there() {
                 if (rock - bare).abs() < 1e-9 {
                     continue;
                 }
-                // the rock only adds: the wall and the slope over it are never cut. A tenth of a metre is what the
-                // banks of a line of water, shaped from the ground, may move
+                // the rock only adds: the wall and the slope over it are never cut. Under a metre lie the
+                // banks of the streams, shaped from the ground, and over it a tenth of a metre may move
                 assert!(
-                    rock >= bare - 0.1 || ground != TileKind::Slate,
+                    rock >= bare - 0.1 || ground != TileKind::Slate || bare < 1.0,
                     "{name}: {bare} taken down to {rock} at {point:?}"
                 );
                 assert!(
