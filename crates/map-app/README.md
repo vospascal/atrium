@@ -3532,13 +3532,21 @@ strokes take a new place each time they start again.
 of two turned lattices, running out to about 0.2 m in 0.9 s, their share of the cells growing with the rain.
 Where a pixel is too large for them (`detail_seen`) the water is a little greyer and lighter instead.
 
+**Light follows the rain** (`Weather::overcast_light`). Pascal found the first rain too dark: drizzle was as
+dark as a downpour (2026-12-25). Under an overcast sky with rain the share of the sun that reaches the ground
+goes from 0.6 (drizzle, 0.5 mm/h) to 0.28 (30 mm/h and more) by the logarithm of the rain, and how heavy the
+clouds look with it. Without rain it stays at the measured 0.25, so a drizzle is lighter than a dry overcast
+sky: that is wanted for a light map and the approved overcast picture. Measured on the mean brightness of the
+walk, the overcast light took 18 %, the wet ground a further 12 % and the haze nothing.
+
 **Wet land** (`wet_colour`, `under_the_weather`): ground, sand, rock, roofs and what grows grow darker, pale
 surfaces more (sand up to a quarter, soil and leaves about an eighth, growing things two thirds of that) and a
 little richer. No gloss, no reflection. `Weather::after` is the rule of how wet: the land holds a film of 0.4 mm,
-rain fills it (`1 - exp(-R t / 0.4)`), and after the rain it dries at 0.2 mm/h, in two hours. The window's land
+rain fills it (`1 - exp(-R t / 0.4)`) as far as that rain keeps it wet (0.3 of it in drizzle, all of it in a
+downpour), and after the rain it dries at 0.2 mm/h, in two hours. The window's land
 wets and dries with the day's clock while it runs, and with real time otherwise; a rain that is said sets no
 wetness, so the land gets wet by itself. A picture, a bench scenario and a headless world have the settled
-state (wet through under rain, dry without) unless the third number says otherwise, so a setting always gives
+state (a third as dark in drizzle, wet through from 30 mm/h, dry without) unless the third number says otherwise, so a setting always gives
 the same picture.
 
 **Air**: in a walk the haze takes the rain's extinction on top of the clear day's and greys (`rain::haze`); from
@@ -3556,8 +3564,8 @@ above there is no air between.
 | Drying | evaporation is fast from a wet surface and slows; wind and sun speed it | [Rain or Shine](https://open.library.okstate.edu/rainorshine/chapter/10-3-evaporation-in-the-absence-of-a-water-table/) |
 
 **By eye**: the exposure, the streaks' width, number and faintness, the rings' cells and life, how much darker
-and richer the wet colours are (gentler than the measured half), the film of 0.4 mm, the drying rate and the
-haze's grey.
+and richer the wet colours are (gentler than the measured half), the film of 0.4 mm, the drying rate, the
+light under each rain and the haze's grey.
 
 **Cost** (GPU time of a frame at 2560x1720, this Mac, `--picture --timings`, the two weathers run in turn, the
 least of 9 to 11 runs): 30 mm/h against an overcast sky without rain costs 0.1 ms or less in a walk over water and

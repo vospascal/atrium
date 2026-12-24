@@ -44,9 +44,6 @@ pub const MAP_SIDE: u32 = 1024;
 /// Half the width of a shadow's edge, in the field's units: about 40 m, the ragged edge of a cumulus. By eye.
 pub const SOFTNESS: f64 = 0.025;
 
-/// The share of a clear sky's light that reaches the ground under an overcast one (Kasten and Czeplak 1980,
-/// 1 - 0.75 (N/8)^3.4 at 8 oktas).
-const OVERCAST_LIGHT: f64 = 0.25;
 /// From this cover on the sun is lost all over, and by `OVERCAST_FULL` the light is that of an overcast sky.
 const OVERCAST_FROM: f64 = 0.75;
 const OVERCAST_FULL: f64 = 0.98;
@@ -261,7 +258,7 @@ impl CloudWords {
         }
         let flat = overcast(cover) as f32;
         let tint = light.map_or([1.0; 3], |light| light.tint);
-        let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat;
+        let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat * weather.cloud_heaviness() as f32;
         // what is seen of the clouds, at any hour
         let seen = CloudWords {
             field: [threshold(cover), SOFTNESS as f32, BASE_METRES as f32, 0.0],
@@ -281,7 +278,7 @@ impl CloudWords {
             Some(light) => light.shade.unwrap_or([1.0; 3]),
             None => sun::shade_shown(f64::from(drawn[2]).asin()).map(|share| share as f32),
         };
-        let grey = sun::shown_of_share(OVERCAST_LIGHT) as f32;
+        let grey = sun::shown_of_share(weather.overcast_light()) as f32;
         let shade = [0, 1, 2].map(|colour| {
             thing_shade[colour]
                 + (grey * OVERCAST_COLOUR[colour] as f32 - thing_shade[colour]) * flat
