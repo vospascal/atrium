@@ -18,14 +18,85 @@ pub fn strength(speed: f64) -> f64 {
     along * along * (3.0 - 2.0 * along)
 }
 
-/// What the shader is told of the storm (`WaterWorld::storm`): x the strength.
+/// Below this share of white the shader draws no white horses: a few in ten thousand, which the curve passes
+/// at 5.6 m/s, the bottom of Beaufort force 4, so a light breeze's picture is as it was.
+pub const WHITECAPS_SEEN_FROM: f64 = 0.0002;
+
+/// The share of the sea's surface that is white with breaking waves under a wind of `speed` m/s at 10 m:
+/// Callaghan et al. (2008, GRL, "Relationship between oceanic whitecap coverage and wind speed and wind
+/// history"), measured in the north east Atlantic up to 23 m/s, as two cubes of the wind (in per cent there;
+/// here a share). The two meet near 10.2 m/s, and above 23.09 m/s, where nothing was measured, the share
+/// stays. None under 3.7 m/s. Monahan and O'Muircheartaigh's (1980) power law 3.84e-6 U^3.41 gives about as
+/// much at 8 m/s (0.5 per cent) and far more in a gale (10 per cent at 20 m/s): it is from laboratory and
+/// older field data carried beyond them.
+pub fn whitecap_share(speed: f64) -> f64 {
+    let speed = speed.min(23.09);
+    if speed <= 3.70 {
+        return 0.0;
+    }
+    let percent = if speed <= 10.2 {
+        3.18e-3 * (speed - 3.70).powi(3)
+    } else {
+        4.82e-4 * (speed + 1.98).powi(3)
+    };
+    percent / 100.0
+}
+
+/// The lattice a white horse is born on, in metres across a cell, and how often its cell may throw another,
+/// in seconds; there are `CAP_LAYERS` such lattices over each other. By eye: a cell holds the largest horse
+/// and the way its front goes while it breaks.
+pub const CAP_CELL_METRES: f64 = 17.0;
+pub const CAP_EVERY_SECONDS: f64 = 9.0;
+pub const CAP_LAYERS: f64 = 2.0;
+/// A white horse's half length along its crest is this share of the wind's speed in seconds, within the
+/// bounds: by eye, a crest that breaks is a few metres long in a breeze and ten in a gale.
+pub const CAP_HALF_PER_SPEED: f64 = 0.24;
+pub const CAP_HALF_LEAST_METRES: f64 = 1.4;
+pub const CAP_HALF_MOST_METRES: f64 = 4.8;
+/// Its half width down the wind, as a share of the half length, and how far its front runs while it breaks,
+/// in metres and seconds. By eye.
+pub const CAP_FLATNESS: f64 = 0.35;
+pub const CAP_RUN_METRES: f64 = 4.5;
+pub const CAP_BREAKING_SECONDS: f64 = 1.1;
+/// What of the patch of foam a horse leaves is white and not water between its lace, on the average: by eye,
+/// and checked on a picture (README, "The storm").
+pub const CAP_LACE_FILL: f64 = 0.55;
+
+pub fn cap_half_length(speed: f64) -> f64 {
+    (CAP_HALF_PER_SPEED * speed).clamp(CAP_HALF_LEAST_METRES, CAP_HALF_MOST_METRES)
+}
+
+/// The white of one horse over its whole life, in square metres times seconds: the breaking front, then the
+/// patch left, which fades as `waves::FOAM_LIFETIME_SECONDS`.
+fn cap_area_seconds(speed: f64) -> f64 {
+    let half = cap_half_length(speed);
+    let across = half * CAP_FLATNESS;
+    let front = std::f64::consts::PI * half * across * CAP_BREAKING_SECONDS;
+    let patch = std::f64::consts::PI * half * (across + 0.5 * CAP_RUN_METRES) * CAP_LACE_FILL;
+    front + patch * crate::waves::FOAM_LIFETIME_SECONDS
+}
+
+/// The chance that a cell of one lattice throws a horse in one of its periods, so that the horses together
+/// cover `whitecap_share` of the sea on the average.
+pub fn cap_chance(speed: f64) -> f64 {
+    let wanted = whitecap_share(speed) * CAP_CELL_METRES * CAP_CELL_METRES * CAP_EVERY_SECONDS;
+    (wanted / (CAP_LAYERS * cap_area_seconds(speed))).min(1.0)
+}
+
+/// What the shader is told of the storm (`WaterWorld::storm`): x the strength, y the whitecap share, z
+/// nothing, w a cell's chance of a horse.
 pub fn words(speed: f64) -> [f32; 4] {
-    [strength(speed) as f32, 0.0, 0.0, 0.0]
+    [
+        strength(speed) as f32,
+        whitecap_share(speed) as f32,
+        0.0,
+        cap_chance(speed) as f32,
+    ]
 }
 
 /// The short waves of the storm's sea: their periods in seconds. By eye, the wind sea's shorter waves beside
 /// its peak; the lengths follow from the depth in the shader.
-pub const SHORT_PERIODS_SECONDS: [f64; 4] = [3.1, 4.0, 5.2, 6.4];
+pub const SHORT_PERIODS_SECONDS: [f64; 4] = [2.0, 3.0, 4.2, 5.6];
 
 /// The ways those waves go, in radians off the wind: inside the spread of a wind sea
 /// (`waves::directional_spread_radians`, 0.45), so that their crests cross and are short.
@@ -44,6 +115,20 @@ pub fn constants() -> String {
     };
     array("STORM_SECONDS", SHORT_PERIODS_SECONDS);
     array("STORM_TURNS", SHORT_TURNS_RADIANS);
+    let numbers = [
+        ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
+        ("CAP_CELL", CAP_CELL_METRES),
+        ("CAP_EVERY", CAP_EVERY_SECONDS),
+        ("CAP_HALF_PER_SPEED", CAP_HALF_PER_SPEED),
+        ("CAP_HALF_LEAST", CAP_HALF_LEAST_METRES),
+        ("CAP_HALF_MOST", CAP_HALF_MOST_METRES),
+        ("CAP_FLATNESS", CAP_FLATNESS),
+        ("CAP_RUN", CAP_RUN_METRES),
+        ("CAP_BREAKING", CAP_BREAKING_SECONDS),
+    ];
+    for (name, value) in numbers {
+        let _ = writeln!(text, "const {name}: f32 = {};", float(value));
+    }
     text
 }
 
@@ -60,6 +145,36 @@ mod tests {
             assert_eq!(strength(speed), 1.0, "{speed}");
         }
         assert!(strength(10.0) > 0.0 && strength(10.0) < strength(12.0));
+    }
+
+    #[test]
+    fn white_horses_follow_the_measured_share_from_force_four_on() {
+        // force 3 and below: nothing to see
+        assert!(whitecap_share(4.0) < 0.000_01);
+        // force 4: a quarter of a per cent at 8 m/s; a gale: five
+        assert!((whitecap_share(8.0) - 0.0025).abs() < 0.0002);
+        assert!((whitecap_share(20.0) - 0.0512).abs() < 0.001);
+        // no step where the two curves meet, and never less in more wind
+        assert!((whitecap_share(10.2) - whitecap_share(10.201)).abs() < 0.0002);
+        let shares: Vec<f64> = (0..=60)
+            .map(|i| whitecap_share(f64::from(i) * 0.5))
+            .collect();
+        assert!(shares.windows(2).all(|pair| pair[1] >= pair[0]));
+    }
+
+    #[test]
+    fn a_cell_never_has_to_throw_more_than_a_horse_a_period() {
+        for i in 0..=30 {
+            assert!(cap_chance(f64::from(i)) < 1.0, "{i}");
+        }
+    }
+
+    #[test]
+    fn the_largest_horse_and_its_run_fit_in_a_cell() {
+        const {
+            assert!(2.0 * CAP_HALF_MOST_METRES * 1.4 < CAP_CELL_METRES);
+            assert!(CAP_RUN_METRES < 0.5 * CAP_CELL_METRES);
+        }
     }
 
     #[test]

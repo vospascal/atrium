@@ -2201,7 +2201,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
-    colour = colour * (1.0 + salt_water * (1.0 - 0.6 * world.storm.x) * sea_chop(point, toward, time, footprint));
+    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * world.storm.x) * sea_chop(point, toward, time, footprint));
     // a storm's sea is duller and greyer: the bubbles and spindrift in it
     if (world.storm.x > 0.0) {
         let exposed = world.storm.x * salt_water * reached(point);
@@ -2220,7 +2220,13 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, shallows, (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
+    // how far the water goes towards the wind before a bank, for the ripples and the white horses
+    var fetch = 0.0;
+    if (world.wind.x > ONSET) {
+        fetch = clamp(fetch_upwind(uv_data, -toward) - FIELD_MARGIN, 0.0, RIPPLE_REACH);
+    }
     var foam = 0.0;
+    var horses = 0.0;
     // the white water at a steep shore, over the water and up the face the tide has uncovered
     var shore_foam = 0.0;
     if (swell_share > 0.01) {
@@ -2242,6 +2248,15 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             }
         }
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
+        // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
+        // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
+        if (world.storm.y > WHITECAPS_SEEN_FROM) {
+            let shelter = reached(point);
+            let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
+            if (open > 0.0) {
+                horses = swell_share * open * white_horses(point, time, footprint);
+            }
+        }
     }
 
     // how much of a river it is: marks along the current, from none at a still water to all of them
@@ -2251,7 +2266,6 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // ripples from the wind over the fetch this water has upwind; below the wind that raises
     // them the water is glassy and nothing is looked up
     if (world.wind.x > ONSET) {
-        let fetch = clamp(fetch_upwind(uv_data, -toward) - FIELD_MARGIN, 0.0, RIPPLE_REACH);
         let ripples = ripples_at(fetch);
         let wave_length = ripples.y;
         if (ripples.w > 0.002) {
@@ -2289,7 +2303,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
-    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(foam) * running_out);
+    colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(max(foam, horses)) * running_out);
     // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
     // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
     // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
