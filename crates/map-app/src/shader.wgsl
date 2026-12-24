@@ -222,6 +222,59 @@ const PASTURE_DRIFT_BLUSH: f32 = 0.24;
 const PASTURE_DRIFT_BLUSH_NEAR: f32 = 0.13;
 const PASTURE_BLOOM: f32 = 0.2;
 
+// Chalk downland (the `DOWNLAND` form of the plants), by eye from the grass of the chalk sketches
+// (`docs/sketches/dover-langdon-bay-wide.png` and the others): a warm olive, (162, 150, 92) measured, mottled darker and
+// deeper where it is rank, buff where it is dry and thin, with mats of thyme and a few drifts of white. Its patches, how
+// many metres across, and what the drawing's khaki is multiplied by there.
+const DOWNLAND_TONE: vec3<f32> = vec3<f32>(0.95, 0.95, 0.98);
+const DOWNLAND_PATCH: f32 = 5.0;
+const DOWNLAND_MAT: f32 = 2.6;
+const DOWNLAND_RANK_TINT: vec3<f32> = vec3<f32>(0.87, 0.94, 0.88);
+const DOWNLAND_DRY_TINT: vec3<f32> = vec3<f32>(1.10, 1.06, 1.10);
+// How much of the ground takes a drift's colour in its middle: thyme is a mat on the ground, seen from far.
+const DOWNLAND_THYME_BLUSH: f32 = 0.5;
+// The share of the grazed sward's blades drawn between its tufts.
+const DOWNLAND_SWARD_SHARE: f32 = 0.25;
+// The tufts' colour against the khaki, a little greener and darker than the sward.
+const DOWNLAND_TUFT_TINT: vec3<f32> = vec3<f32>(0.93, 0.97, 0.86);
+
+// Three noises and no more: the ground asks this at every pixel of a down, and each costs about a third of a
+// millisecond of a 2560x1720 frame. The first two say how rank or dry (two octaves, turned, or the patches are squares),
+// the third where a mat of thyme lies (high) or white flowers stand (low), bent by the first so its lattice does not
+// show.
+fn downland_place(world: vec2<f32>) -> PasturePlace {
+    let patches = pasture_patches(world, DOWNLAND_PATCH, 1801u);
+    let turned = vec2<f32>(0.6 * world.x + 0.8 * world.y, 0.6 * world.y - 0.8 * world.x);
+    let flowers = pasture_noise(turned / DOWNLAND_MAT + 3.0 * patches, 1803u);
+    let rank = smoothstep(0.52, 0.72, patches);
+    let dry = 1.0 - smoothstep(0.28, 0.48, patches);
+    let thyme = smoothstep(0.7, 0.86, flowers);
+    let white = 1.0 - smoothstep(0.1, 0.22, flowers);
+    return PasturePlace(rank, dry, vec2<f32>(thyme + white, select(2.0, 1.0, white > 0.0)));
+}
+
+// What the drawing's khaki, `own`, is multiplied by at `world`, which is `place`, where a pixel is `footprint` metres
+// across.
+fn downland_tint(world: vec2<f32>, place: PasturePlace, own: vec3<f32>, footprint: f32) -> vec3<f32> {
+    var tint = DOWNLAND_TONE;
+    // gentler where the tufts are too small to see, or whole downs are camouflage from high up
+    let patches_seen = detail_seen(DOWNLAND_PATCH, footprint)
+        * mix(PASTURE_PATCHES_AFAR, 1.0, detail_seen(PASTURE_TUFT_SEEN, footprint));
+    if (patches_seen > 0.0) {
+        tint = tint * mix(vec3<f32>(1.0), DOWNLAND_RANK_TINT, place.lush * patches_seen);
+        tint = tint * mix(vec3<f32>(1.0), DOWNLAND_DRY_TINT, place.worn * patches_seen);
+        let blush = pasture_flower(place.drift.y) / own;
+        // white flowers stand apart, so their drift takes far less of the ground than a mat of thyme
+        let mat = select(1.0, 0.35, place.drift.y > 0.5 && place.drift.y < 1.5);
+        tint = mix(tint, blush, mat * place.drift.x * mix(DOWNLAND_THYME_BLUSH, PASTURE_DRIFT_BLUSH, detail_seen(PASTURE_BLOOM, footprint)) * patches_seen);
+    }
+    let grain_seen = detail_seen(PASTURE_GRAIN, footprint);
+    if (grain_seen > 0.0) {
+        tint = tint * (1.0 + (pasture_noise(world / PASTURE_GRAIN, 1851u) - 0.5) * 2.0 * PASTURE_GRAIN_TONE * grain_seen);
+    }
+    return tint;
+}
+
 // The other grasses (meadow, hay, damp ground, dike, orchard, a verge) against the drawing's light greens, by the sketches'
 // measured grass (meadow 150, 144, 70; damp ground 154, 160, 90; a dike 159, 158, 93): what a colour of the drawing is
 // multiplied by, all of it where the colour is a light green and 1 where it is anything else.

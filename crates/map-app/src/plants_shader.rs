@@ -13,6 +13,7 @@ pub fn constants() -> String {
     let mut text = String::new();
     let [east, south] = plants::SPOT_MULTIPLIERS;
     let pasture = plants::growth(TileKind::Pasture).expect("a pasture grows grass");
+    let downland = plants::growth(TileKind::Chalk).expect("chalk grows grass");
     let numbers = [
         // how wide a tuft is when all are drawn, and the sides of a chunk and of a block of it
         ("TUFT_WIDTH", plants::TUFT_WIDTH_METRES),
@@ -34,6 +35,11 @@ pub fn constants() -> String {
         ("PASTURE_FLOWER_HEIGHT", plants::PASTURE_FLOWER_HEIGHT),
         ("PASTURE_DAISY_HEIGHT", plants::PASTURE_DAISY_HEIGHT),
         ("PASTURE_LILAC_HEIGHT", plants::PASTURE_LILAC_HEIGHT),
+        // chalk downland's sward, its rank tufts and its flowers
+        ("DOWNLAND_HEIGHT", downland.height),
+        ("DOWNLAND_TUFT_HEIGHT", plants::DOWNLAND_TUFT_HEIGHT),
+        ("DOWNLAND_THYME_HEIGHT", plants::DOWNLAND_THYME_HEIGHT),
+        ("DOWNLAND_FLOWER_HEIGHT", plants::DOWNLAND_FLOWER_HEIGHT),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {value:?};");
@@ -88,6 +94,7 @@ pub fn constants() -> String {
         ("TULIP", plants::Form::Tulip),
         ("SALT_MEADOW", plants::Form::SaltMeadow),
         ("PASTURE", plants::Form::Pasture),
+        ("DOWNLAND", plants::Form::Downland),
     ] {
         let _ = writeln!(text, "const {name}: u32 = {}u;", form as u32);
     }

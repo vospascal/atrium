@@ -126,6 +126,8 @@ struct GroundFragment {
 // through, as a dune's grass is thinner than a meadow's (by eye).
 const GRASS_GROUND: vec3<f32> = vec3<f32>(MEADOW_RED / 255.0, MEADOW_GREEN / 255.0, MEADOW_BLUE / 255.0);
 const GRASS_GROUND_MOST: f32 = 0.8;
+// The drawing's colour of chalk's ground (`#a8a15c`), which its turf is toned from (`downland_tint`).
+const DOWNLAND_GROUND: vec3<f32> = vec3<f32>(0.659, 0.631, 0.361);
 // The ground of a bulb field's bank: a pasture's, the drawing's colour of the grass a bulb field lies among most often.
 const BANK_GROUND: vec3<f32> = vec3<f32>(PASTURE_RED / 255.0, PASTURE_GREEN / 255.0, PASTURE_BLUE / 255.0);
 // The concrete footing round a lighthouse's foot (`landmarks::FOOTING_COLOUR`).
@@ -213,6 +215,18 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // chalk downland: the drawing's khaki, its tile lines and contours, give way to the sward's patches. A path's cream
+    // and a height's white box are far bluer than grass and stay.
+    // (not on the face far steeper than a tongue of turf holds: the edge of the bare is soft over a slope or so)
+    if ((i32(fragment.rock) & 3) == CHALK_ROCK && length(fragment.cliff.xy) < ROCKS[CHALK_ROCK - 1].brow.x + CHALK_HANG + 2.0) {
+        // (and over the brow's tongues, where the drawing has its bare cream already)
+        // on the brow's slope nothing of the drawing is left, however far
+        let steep = smoothstep(0.7, 0.85, length(fragment.cliff.xy));
+        let turf = max(1.0 - smoothstep(0.45, 0.55, colour.b), steep);
+        let flat_ground = mix(mossy, DOWNLAND_GROUND, max(detail_seen(DOWNLAND_PATCH, footprint), steep));
+        let tint = downland_tint(fragment.world, downland_place(fragment.world), DOWNLAND_GROUND, footprint);
+        mossy = mix(mossy, flat_ground * tint, turf);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
@@ -2217,6 +2231,20 @@ fn rock_soil_until(beds: RockBeds, face_height: f32) -> f32 {
     return mix(beds.brow.x, beds.brow.y, share);
 }
 
+// How much steeper than the rock's bare slope the turf of chalk still holds at its brow, from 0 to `CHALK_HANG`, in
+// tongues this many metres across: the chalk sketches' turf hangs over the edge in clumps and the soil shows between
+// them (by eye). Where a tongue is too small to see, none, and on a low scar (the ledges' risers of 5 to 8 m) hardly any,
+// or it ate the riser whole.
+const CHALK_HANG: f32 = 1.1;
+const CHALK_HANG_ACROSS: f32 = 2.2;
+const CHALK_HANG_FROM: f32 = 8.0;
+
+fn chalk_overhang(world: vec2<f32>, face_height: f32, footprint: f32) -> f32 {
+    let tongue = smoothstep(0.4, 0.7, pasture_patches(world, CHALK_HANG_ACROSS, 1861u));
+    let high = smoothstep(CHALK_HANG_FROM, 2.0 * CHALK_HANG_FROM, face_height);
+    return tongue * high * CHALK_HANG * detail_seen(CHALK_HANG_ACROSS, footprint);
+}
+
 // The ground of a rock: `colour` (the drawing's, with what grows) where it is turf, the shingle on its cliff's foot,
 // and the face where it is bare: its rock greyer low down and stained under the brow, its bands if it has any, its
 // joints and panels, the splash zone's algae at its foot and the soil that caps it at the brow, lit by the sun.
@@ -2235,7 +2263,11 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     let footprint = max(length(across), length(down));
     let gradient = fragment.cliff.xy;
     let slope = length(gradient);
-    let bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
+    var bare = rock_bare(slope, beds.brow.x, fragment.world, slope_pixel, footprint);
+    // (under the bare slope there is no rock to hang over, and most of a down is)
+    if (rock == CHALK_ROCK && slope > beds.brow.x - 0.2) {
+        bare = rock_bare(slope, beds.brow.x + chalk_overhang(fragment.world, face_height, footprint), fragment.world, slope_pixel, footprint);
+    }
     var ground = colour;
     if (fragment.cliff.z > 0.0) {
         ground = mix(colour, rock_shingle(fragment.world, palette, footprint), fragment.cliff.z * (1.0 - bare));

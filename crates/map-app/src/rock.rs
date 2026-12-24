@@ -312,6 +312,9 @@ pub fn constants() -> String {
         ));
     }
     let _ = writeln!(text, "const ROCK_COUNT: i32 = {};", rocks.len());
+    // the rock whose turf is downland (`water.wgsl`, `grown_and_built`)
+    let chalk = rock_of(TileKind::Chalk).expect("chalk is a rock").0;
+    let _ = writeln!(text, "const CHALK_ROCK: i32 = {chalk};");
     let _ = writeln!(
         text,
         "const ROCK_FACE_UNIT: f32 = {};",

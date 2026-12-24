@@ -124,12 +124,21 @@ pub const PASTURE_DAISY_HEIGHT: f64 = 0.13;
 /// And its cuckoo flowers, which stand close together as a low bush of lilac (0.3 to 0.5 m in Heukels' Flora).
 pub const PASTURE_LILAC_HEIGHT: f64 = 0.36;
 
-/// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts stand over its grazed grass.
+/// How tall the rank tufts of chalk downland stand, in metres: tussocks of fescue and tor-grass the sheep leave, at the
+/// low end of their 20 to 60 cm (Natural England, lowland calcareous grassland); taller, and every chunk of a down was
+/// asked for plants from far off, which doubled the tufts' cost. And how tall its thyme's mats in flower (5 to 10 cm), and its
+/// white flowers (ox-eye daisy and wild carrot, 20 to 60 cm, grazed low here), by eye within those.
+pub const DOWNLAND_TUFT_HEIGHT: f64 = 0.25;
+pub const DOWNLAND_THYME_HEIGHT: f64 = 0.11;
+pub const DOWNLAND_FLOWER_HEIGHT: f64 = 0.22;
+
+/// How tall the tallest plant of `growth` stands, in metres: a pasture's tufts, and a downland's, stand over its
+/// grazed grass.
 fn tallest_of(growth: Growth) -> f64 {
-    if ROWS[growth.row].3 == Form::Pasture {
-        growth.height.max(PASTURE_TUFT_HEIGHT)
-    } else {
-        growth.height
+    match ROWS[growth.row].3 {
+        Form::Pasture => growth.height.max(PASTURE_TUFT_HEIGHT),
+        Form::Downland => growth.height,
+        _ => growth.height,
     }
 }
 
@@ -158,9 +167,10 @@ const ROWS: [(TileKind, f64, f64, Form); 15] = [
     // a slufter's salt meadow (`salt_meadow`), which `growth` does not give for a marsh
     (TileKind::Marsh, 0.10, 0.0, Form::SaltMeadow),
     // chalk downland's turf, grazed short by sheep and rabbits: 2 to 10 cm, with thyme, bird's-foot trefoil and
-    // harebell in it (Natural England, lowland calcareous grassland); the share of flowers by eye. None grows
+    // harebell in it (Natural England, lowland calcareous grassland), and the rank tufts left in it
+    // (`DOWNLAND_TUFT_HEIGHT`); the share of flowers by eye. None grows
     // where the chalk is too steep for turf (`TileKind::bare_from`, in `land.rs`).
-    (TileKind::Chalk, 0.06, 0.04, Form::Grass),
+    (TileKind::Chalk, 0.08, 0.04, Form::Downland),
     // slate's cliff-top turf, for now the same low turf as chalk's: the maritime grassland of a cliff top is short
     // and grazed (H7's mat is 2 to 3 cm, `docs/cornwall-coast-figures.md` section 10); its thrift, sea campion,
     // heather and gorse are a later round's. None grows where the slate is too steep for turf (`bare_from`).
@@ -214,6 +224,10 @@ pub enum Form {
     /// the taller tufts cattle leave standing (`PASTURE_TUFT_HEIGHT`), flowers in drifts, and worn patches with
     /// hardly any grass.
     Pasture = 9,
+    /// Chalk downland (`docs/sketches/dover-langdon-bay-wide.png` and the other chalk sketches): a short warm olive
+    /// sward, rank tufts standing in it (`DOWNLAND_TUFT_HEIGHT`), mats of thyme and drifts of white flowers. The
+    /// shader draws it by the pasture's way (`downland_place`, `downland_tint`).
+    Downland = 10,
 }
 
 /// The colour of what grows in each row: the kind's own in the drawing, so a field of tufts is
