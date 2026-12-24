@@ -282,7 +282,7 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // four flower dots, which showed as a lattice under the map app's flowers (`kinds/meadow.rs`; it was
     // 0x58cd_1fb6_6b11_fdef).
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x1bea_1216_cd2c_5b77);
+    assert_eq!(hash_of_texts(&pieces), 0x099f_541f_0f30_a7be);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;

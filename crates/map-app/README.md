@@ -2984,7 +2984,9 @@ heath, a marsh and a bog can follow as rows.
   - **The sand is painted whole** where the mesh says sand, as the sketches have it: warm (their 214 190 149 and
     220 197 145), shaded by the ground's own slope, with faint wavy streaks across the wind. The drawing's contour
     lines, heights, hexes and dots are not on it. Toning the drawing's colour instead left all of those showing.
-    Water and the pale rim along the sea are left as drawn. A tree's drawn shadow on sand goes with the drawing.
+    Water and the pale rim along the sea are left as drawn, and so is a bridge's deck, told by its colour within
+    2 m of the drawing's water: the samples under a bridge are the sand's, and it was painted as sand. A tree's shadow
+    is its own mesh over the ground (`trees.rs`) and stays.
   - **The path over sand is told by how far off it a sample is** (`plants::from_the_path`, `Ground::earth_path`), not
     yes or no: a yes or no a metre apart was a staircase.
   - **Close by the grass is blades, not paint.** Short tufts (`SWARD_*`) grow where the grey dune grass, the creeping

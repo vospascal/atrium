@@ -3314,7 +3314,26 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     }
     // (the sea's pale rim is only looked for where the drawing is that pale and there is water near)
     let pale = fragment.bare_sand.y > 0.0 && colour.r > 0.915 && water_beside(data_uv(fragment.uv)) > 0.05;
-    colour = dry_sand(colour, fragment, footprint, pale);
+    // a bridge's deck is the drawing's and stays, told by its colour (`BRIDGE_FILL`): redder than any sand or path, and
+    // lighter than a thick contour, whose line is as red; over water and as far past it as a deck lies on the bank
+    var deck = 0.0;
+    if (fragment.bare_sand.y > 0.0) {
+        deck = smoothstep(1.13, 1.17, colour.r / max(colour.g, 0.01)) * smoothstep(0.55, 0.59, colour.r);
+        if (deck > 0.0) {
+            // (the drawing's water, and not the field's, which reaches metres over the bank)
+            let past = 2.0 * INNER_SPAN / f32(DATA_CELLS);
+            let east = vec2<f32>(past, 0.0);
+            let south = vec2<f32>(0.0, past);
+            let wet = max(
+                max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + east, 0.0).a,
+                    textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - east, 0.0).a),
+                max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + south, 0.0).a,
+                    textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - south, 0.0).a),
+            );
+            deck *= smoothstep(0.1, 0.4, wet);
+        }
+    }
+    colour = mix(dry_sand(colour, fragment, footprint, pale), colour, deck);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
