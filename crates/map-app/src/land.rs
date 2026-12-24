@@ -347,7 +347,16 @@ impl Land {
                             })
                         })
                 },
-            );
+            )
+            // a salt marsh's meadow, whose clumps and mud the shader paints under the tufts; a slufter's sand by its
+            // mouth is bare and a path trodden
+            .with_salt_marsh(|column, row| {
+                grounds
+                    .and_then(|grounds| grounds.salt_marsh(column, row))
+                    .is_some_and(|floor| floor.sand() < SLUFTER_SAND_FROM)
+                    && dry(column, row)
+                    && !path[row * PlantField::ACROSS + column]
+            });
         let plants = PlantField::of(&heights, |column, row| {
             if water.is_some_and(|water| water.kind(column, row).is_some()) {
                 return None;

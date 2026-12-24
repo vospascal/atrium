@@ -1114,7 +1114,7 @@ mod tests {
                 look: Some(
                     serde_json::json!({
                         "mark_strength": 0.0, "gust_strength": 0.0, "foam_strength": 0.0,
-                        "near_tone": 0.0, "far_tone": 0.0, "swash_mix": 0.0,
+                        "near_tone": 0.0, "far_tone": 0.0, "sea_chop_tone": 0.0, "swash_mix": 0.0,
                         "shallow_amount": 0.0, "deep_darken": 0.0,
                     })
                     .as_object()

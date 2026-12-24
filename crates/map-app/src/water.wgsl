@@ -198,6 +198,21 @@ const SOIL_UNDER_GRASS: f32 = 0.9;
 // How wide the gaps between a bed's clumps of tulips are, through which the leaves under them are seen, in metres.
 const LEAVES_GAP: f32 = 0.2;
 
+// The ground of a salt marsh under its tufts, `drawn` the drawing's colour there: clumps of salt grass `salt_patch_size`
+// across with patches of bare mud between (`salt_mud_share` of it), a clump's edge frayed; where the drawing has a
+// drift of sea lavender (bluer than its green) the clumps are flecked lilac. From too far to see a patch, the mean.
+fn salt_floor(drawn: vec3<f32>, world: vec2<f32>, footprint: f32) -> vec3<f32> {
+    let size = look_salt_patch_size();
+    let noise = 0.7 * pasture_noise(world / size, 1791u) + 0.3 * pasture_noise(world / (0.3 * size) + 7.0, 1792u);
+    let share = look_salt_mud_share();
+    let mud = mix(share, 1.0 - smoothstep(share - 0.04, share + 0.04, noise), detail_seen(0.5 * size, footprint));
+    let lavender = smoothstep(-0.12, 0.05, drawn.b - drawn.g);
+    let fleck = mix(0.5, smoothstep(0.35, 0.65, pasture_noise(world / 1.3, 1793u)), detail_seen(1.3, footprint));
+    let mottle = 1.0 + 0.16 * (pasture_noise(world / 2.1, 1794u) - 0.5) * detail_seen(2.1, footprint);
+    let clump = mix(look_salt_grass_colour(), look_salt_lavender_colour(), lavender * fleck) * mottle;
+    return mix(clump, look_salt_mud_colour(), mud);
+}
+
 // The drawn ground with what the drawing does not have on it: grass, a footing, a bulb field's leaves and paths, the wheel
 // tracks of a crop's tramlines, their edge softened over a pixel (`footprint`, metres) and fading to their mean where a track is
 // narrower than one. `steepness` is how fast the distance to a tramline changes per metre of ground: about 1,
@@ -213,6 +228,11 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let plain = fragment.shore.z * detail_seen(PASTURE_TUFT_SEEN, footprint);
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
+    // a salt marsh's floor (`Ground::with_salt_marsh`): its grass in clumps, bare mud between, the drifts of sea
+    // lavender the drawing has as a soft lilac in the clumps
+    if (fragment.rock == 0.0 && fragment.cliff.z > 0.0) {
+        mossy = mix(mossy, salt_floor(colour, fragment.world, footprint), fragment.cliff.z);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
@@ -979,10 +999,6 @@ fn fetch_upwind(uv_data: vec2<f32>, upwind: vec2<f32>) -> f32 {
 // a lattice of 2.2 m).
 const LACE_HOLE: f32 = 0.64;
 
-// How large a hole in the wash of the last wave on the beach is, in metres. By eye, and the foam's at
-// its usual lattice: the two went over into grey at the same pixel before this was a rule.
-const SWASH_HOLE: f32 = 1.4;
-
 // A lace: value noise at `place`, from 0 to 1, whose light and dark places are `metres` across. Where
 // they are too small on the screen to see it is its average, a half, and the noise is not made
 // (`detail_seen`).
@@ -994,17 +1010,71 @@ fn laced(place: vec3<f32>, salt: u32, metres: f32, footprint: f32) -> f32 {
     return mix(0.5, value_noise3(place, salt), seen);
 }
 
-// The foam behind a crest (it reaches no further back than a share of the wavelength, the way a bore's
-// foam sits on the front of the wave and not all the way to the next crest): `phase` is where in its cycle the wave is here (a whole number at the
-// crest), the foam thins away behind the crest as the wave goes on, over the distance it goes in the
-// foam's lifetime, and is a lace and not a smear.
+// The net of holes foam breaks up into: 1 on the walls between cells `foam_lace_size` across, 0 in the middle of a
+// cell (Worley: the second nearest point less the nearest, over the four cells round the place). Where the cells are
+// too small on the screen to see, its average.
+const LACE_MEAN: f32 = 0.4;
+
+fn foam_net(place: vec2<f32>, salt: u32, footprint: f32) -> f32 {
+    let size = look_foam_lace_size();
+    let seen = detail_seen(size, footprint);
+    if (seen <= 0.0) {
+        return LACE_MEAN;
+    }
+    // drawn a little out of true, or the cells are a honeycomb (two waves, far cheaper than a noise)
+    let across_cells = place / size;
+    let at = across_cells + 0.28 * sin(across_cells.yx * 2.3 + vec2<f32>(0.0, 1.7)) + 0.17 * sin(across_cells.yx * 5.1 + 4.0);
+    let first = vec2<i32>(floor(at - 0.5));
+    var nearest = 9.0;
+    var second = 9.0;
+    var thick = 0.0;
+    for (var across = 0; across < 2; across = across + 1) {
+        for (var up = 0; up < 2; up = up + 1) {
+            let cell = first + vec2<i32>(across, up);
+            let random = hash4(cell, salt);
+            let far = distance(at, vec2<f32>(cell) + 0.15 + 0.7 * random.xy);
+            second = min(second, max(nearest, far));
+            if (far < nearest) {
+                nearest = far;
+                thick = random.z;
+            }
+        }
+    }
+    // and its walls broken: round one cell thick, round another nearly gone
+    return mix(LACE_MEAN, (1.0 - smoothstep(0.05, 0.45, second - nearest)) * (0.3 + 1.2 * thick), seen);
+}
+
+// The foam of a breaking wave: `phase` is where in its cycle the wave is here (a whole number at the crest). A white
+// front, ragged, `foam_full_by` of a wavelength thick, and behind it the foam it leaves, a lace that thins and is gone
+// by `foam_gone_by`. Each wave is stronger in some places and nearly gone in others (`foam_break_size`), so the lines
+// of surf are broken and not every one is as white as the next. Which waves break where is the surf's and not this.
+const SURF_FRAY: f32 = 1.6;
+const SURF_FRAY_ACROSS: f32 = 2.4;
+
 fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) -> f32 {
-    let behind = fract(phase) * wave_length;
-    let trail = max(wave_length / world.sea.y * FOAM_LIFETIME, 0.05);
-    let thinning = exp(-behind / trail) * (1.0 - smoothstep(look_foam_full_by() * wave_length, look_foam_gone_by() * wave_length, behind));
-    let crest_number = bitcast<u32>(i32(floor(phase)));
-    let lace = laced(vec3<f32>(point, behind * 1.3 / 1.1) / look_foam_lace_size(), crest_number, LACE_HOLE * look_foam_lace_size(), footprint);
-    return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), thinning + (lace - 0.5) * look_foam_lace_amount()) * thinning;
+    // the front's raggedness moves where the line is drawn by a metre or so, never when the wave breaks
+    let waves = point / SURF_FRAY_ACROSS;
+    let ragged = 0.3 * sin(2.1 * waves.x + 1.7 * sin(1.3 * waves.y)) + 0.2 * sin(3.7 * waves.y + 2.9 * sin(1.9 * waves.x));
+    let fray = ragged * SURF_FRAY * detail_seen(SURF_FRAY_ACROSS, footprint);
+    let frayed = phase + fray / wave_length;
+    let behind = fract(frayed) * wave_length;
+    let reach = look_foam_gone_by() * wave_length;
+    let crest_number = bitcast<u32>(i32(floor(frayed)));
+    let ahead = wave_length - behind;
+    if (behind > reach && ahead > footprint) {
+        return 0.0;
+    }
+    let along = point / look_foam_break_size() + vec2<f32>(f32(crest_number % 61u) * 7.3, 0.0);
+    let strength = mix(look_foam_broken_share(), 1.0, smoothstep(0.3, 0.62, pasture_noise(along, 1784u)));
+    let body = max(look_foam_full_by() * wave_length * strength, 0.5 * footprint);
+    let net = foam_net(point + vec2<f32>(f32(crest_number % 53u) * 3.1, 0.0), 1785u, footprint);
+    // its back edge torn as the lace is, and holes in it: lacy, not a band of paint
+    let torn = behind + (LACE_MEAN - net) * 0.9 * body;
+    let front = (1.0 - smoothstep(0.45 * body, 1.35 * body, torn)) * mix(1.0, 0.72 + 0.6 * net, smoothstep(0.15 * body, 0.6 * body, behind));
+    let left = 0.75 * net * exp(-2.0 * behind / reach) * (1.0 - smoothstep(0.5 * reach, reach, behind));
+    // the front's leading edge is softened over a pixel: the wave ahead is clear water
+    let leading = 1.0 - smoothstep(0.0, max(footprint, 0.001), ahead);
+    return max(saturate(max(front, left * look_foam_lace_amount())) * select(1.0, 0.0, behind > reach), leading) * strength;
 }
 
 // A number from 0 to 1 that belongs to a wave of the sea, as the wave's height relative to the
@@ -1158,9 +1228,13 @@ fn swell(
         foam = max(foam, near * broken * crest_foam(point, phase, wave_length, footprint));
         // the last metres, where the last wave runs up the beach, as high as the wave is
         let swash = (1.0 - smoothstep(0.03, 0.22, raw_depth)) * smoothstep(0.03, 0.2, height);
-        let behind = fract(phase) * wave_length;
-        let wash = laced(vec3<f32>(point / 1.8, behind / 1.4), bitcast<u32>(i32(floor(phase))) + 17u, SWASH_HOLE, footprint);
-        foam = max(foam, near * swash * smoothstep(0.35, 0.6, wash + 0.2 * swash) * 0.85);
+        // a thin lip where the water ends on the sand, ragged, and the lace of the waves before behind it
+        if (swash > 0.0) {
+            let fray = (pasture_noise(point / SURF_FRAY_ACROSS, 1786u + bitcast<u32>(i32(floor(phase))) % 7u) - 0.5) * 0.06;
+            let lip = 1.0 - smoothstep(0.02, 0.05, raw_depth + fray);
+            let wash = foam_net(point, 1787u + bitcast<u32>(i32(floor(phase))) % 5u, footprint);
+            foam = max(foam, near * swash * max(0.9 * lip, 0.55 * wash));
+        }
     }
     return vec2<f32>(tone, foam);
 }
@@ -1234,6 +1308,10 @@ fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32)
     }
     // the lace is not drawn out along the current: turned to follow it, a lace laid in world metres swings far
     // where the current's way changes by a little, and is torn into hairs
+    let streaks = smoothstep(0.45, 0.8, pasture_noise(point / look_foam_break_size(), 1795u));
+    if (streaks <= 0.0) {
+        return 0.0;
+    }
     var lace = 0.0;
     // each copy is carried for a quarter of the foam's life: carried longer, where the current changes over a few
     // metres (a mui's sides) the lace is sheared into hairs
@@ -1243,9 +1321,11 @@ fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32)
         let age = fract(cycle) * carried_for;
         let weight = 1.0 - abs(2.0 * fract(cycle) - 1.0);
         let carried = point - flow * age;
-        lace = lace + weight * laced(vec3<f32>(carried / look_foam_lace_size(), 0.0), bitcast<u32>(i32(floor(cycle))) * 2u + u32(copy) + 31u, LACE_HOLE * look_foam_lace_size(), footprint);
+        // the ridges of a noise for strands, not the surf's net: a thin plume is not worth the net's cost
+        let noise = laced(vec3<f32>(carried / look_foam_lace_size(), 0.0), bitcast<u32>(i32(floor(cycle))) * 2u + u32(copy) + 31u, LACE_HOLE * look_foam_lace_size(), footprint);
+        lace = lace + weight * (1.0 - abs(2.0 * noise - 1.0));
     }
-    return smoothstep(look_foam_edge_low(), look_foam_edge_low() + look_foam_edge_softness(), amount + (lace - 0.5) * look_foam_lace_amount()) * amount;
+    return smoothstep(0.75, 1.0, lace) * smoothstep(0.15, 0.7, amount) * streaks * 0.3;
 }
 
 // ---- the white water at a steep shore (`steep_shore.rs`, which has the physics, its sources and its tests)
@@ -1559,6 +1639,26 @@ fn water_beside(uv_data: vec2<f32>) -> f32 {
     return wettest;
 }
 
+// The small waves on the sea as light and dark streaks along their crests, running with the wind: two noises drawn out
+// across it, `sea_chop_size` metres from streak to streak. A tone, as a share of the colour, from about -1 to 1 times
+// `sea_chop_tone`.
+const CHOP_DRAWN_OUT: f32 = 4.0;
+const CHOP_SPEED: f32 = 1.2;
+
+fn sea_chop(point: vec2<f32>, toward: vec2<f32>, time: f32, footprint: f32) -> f32 {
+    let size = look_sea_chop_size();
+    let seen = detail_seen(size, footprint);
+    if (seen <= 0.0) {
+        return 0.0;
+    }
+    let way = dot(point, toward) - CHOP_SPEED * time;
+    let along = dot(point, vec2<f32>(-toward.y, toward.x));
+    // bent by two slow waves, so the streaks are not rulers
+    let bend = size * (0.45 * sin(along / (3.1 * size)) + 0.25 * sin(along / (1.3 * size) + 2.0));
+    let chop = pasture_noise(vec2<f32>(along / (CHOP_DRAWN_OUT * size), (way + bend) / size), 1789u);
+    return look_sea_chop_tone() * (smoothstep(0.55, 0.8, chop) - 0.7 * (1.0 - smoothstep(0.2, 0.45, chop))) * seen;
+}
+
 // The water: `water` is its colour from the picture, with the generator's tint.
 // Returns the colour, and in w how much of the bed here the tide has uncovered (which is drawn whole,
 // whatever the drawing's water cover says there). `sand_floor` is how much of the ground under it is bare sand, and
@@ -1620,6 +1720,12 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     // in it and are mirrored: not paler, as the sea is over its sand
     // (`fresh_shares`: worked out over the metres round it, so the colour goes over across a mouth in no line)
     let fresh = textureSampleLevel(water_shore, water_data_sampler, uv_data, 0.0).y;
+    // the sea is a muted grey-green over the drawing's blue, and everything that is not fresh water with it
+    // (a marsh's creek no tide reaches and no sea is near is left as the drawing has it)
+    let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
+    let salt_water = (1.0 - fresh) * measured * salty;
+    colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
+    colour = colour * (1.0 + salt_water * sea_chop(point, toward, time, footprint));
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
     // and its skin is never quite still: long low swells of light across the wind
     let on_the_skin = vec2<f32>(dot(point, vec2<f32>(-toward.y, toward.x)) / SKIN_LONG, dot(point, toward) / SKIN_ACROSS - SKIN_SPEED * time);
@@ -1628,7 +1734,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let ruffled = smoothstep(0.35, 0.75, pasture_noise(point / SKIN_PATCH, 1763u));
     colour = colour * (1.0 + fresh * SKIN_TONE * skin * ruffled * detail_seen(SKIN_ACROSS, footprint));
     colour = mix(colour, look_fresh_bank_colour(), fresh * look_fresh_bank_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
-    colour = mix(colour, look_shallow_colour(), (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
+    let shallows = mix(look_still_shallow_colour(), look_shallow_colour(), salty);
+    colour = mix(colour, shallows, (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     colour = colour * (1.0 - look_deep_darken() * smoothstep(look_deep_from(), SEA_FLOOR, depth));
 
     var foam = 0.0;
@@ -2342,12 +2449,13 @@ fn strand(point: vec2<f32>, footprint: f32) -> vec3<f32> {
     return mix(stony, look_strand_weed_colour(), weed);
 }
 
-// Sand as the drawing colours it, wet: its light, not its numbers, taken down, most at the water and less
-// as high over it as the sand has drained (`wet_sand_light`, `damp_sand_light`, `damp_sand_height`).
+// The sand the water has just left (`wet_sand_colour`, a greyer tan than dry), and higher over it, as it drains,
+// the drawing's sand with its light taken down (`damp_sand_light`, `damp_sand_height`).
 fn wet_sand(above_water: f32) -> vec3<f32> {
     let drained = smoothstep(0.0, look_damp_sand_height(), above_water);
-    let light = mix(look_wet_sand_light(), look_damp_sand_light(), drained);
-    return pow(pow(SAND_COLOUR, vec3<f32>(2.2)) * light, vec3<f32>(1.0 / 2.2));
+    let damp = pow(pow(SAND_COLOUR, vec3<f32>(2.2)) * look_damp_sand_light(), vec3<f32>(1.0 / 2.2));
+    // drained sand keeps some of the wet one's grey
+    return mix(look_wet_sand_colour(), mix(look_wet_sand_colour(), damp, 0.6), drained);
 }
 
 // A colour from an angle: red at east, going through green-yellow at north and cyan at west to violet at south.

@@ -442,6 +442,21 @@ impl Ground {
             && self.pasture[row * Heights::ACROSS + column]
     }
 
+    /// The ground with the samples where `salt(column, row)` is true a salt marsh's floor, for the clumps and mud
+    /// the shader paints there. It is told in the place of a cliff's foot, which only ground of a rock has, so it
+    /// takes no vertex attribute of its own: after `with_rock`.
+    pub fn with_salt_marsh(mut self, salt: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                let index = row * Heights::ACROSS + column;
+                if self.rock[index][0] == 0 && salt(column, row) {
+                    self.rock[index][1] = u8::MAX;
+                }
+            }
+        }
+        self
+    }
+
     /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).
     pub fn with_earth_path(mut self, earth_path: impl Fn(usize, usize) -> bool) -> Ground {
         for row in 0..Heights::ACROSS {
