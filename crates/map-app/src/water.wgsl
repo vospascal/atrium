@@ -87,8 +87,9 @@ struct GroundFragment {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) world: vec2<f32>,
-    // how much of the ground here is bare dry sand, from the mesh (`Ground::bare_sand`)
-    @location(2) bare_sand: f32,
+    // how much of the ground here is bare dry sand (x, `Ground::bare_sand`) and how much is dry sand, bare or
+    // grown on (y, `Ground::sand`), from the mesh
+    @location(2) bare_sand: vec2<f32>,
     // how much of it is grown over with grass the drawing does not have (`Ground::grass`)
     @location(3) grass: f32,
     // how much of it is a landmark's concrete footing (`Ground::footing`)
@@ -214,7 +215,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let toned = colour * mix(grass_tone(colour), vec3<f32>(1.0), fragment.shore.z);
     var mossy = mix(toned, BANK_GROUND, plain) * pasture;
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
-    let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
+    let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g) * (1.0 - fragment.bare_sand.y);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
     if (fragment.moss > 0.0) {
         // on the moss, its folds lit from their own smooth slope in place of the mesh's facets
@@ -238,7 +239,8 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     if (fragment.shore.x > 0.0) {
         mossy = mix(mossy, strand(fragment.world, footprint), fragment.shore.x);
     }
-    let grown = mix(mossy, GRASS_GROUND * grass_tone(GRASS_GROUND), fragment.grass * GRASS_GROUND_MOST);
+    // (on dry sand `dry_sand` has painted the grass, ragged)
+    let grown = mix(mossy, GRASS_GROUND * grass_tone(GRASS_GROUND), fragment.grass * (1.0 - fragment.bare_sand.y) * GRASS_GROUND_MOST);
     let distance = (2.0 * fragment.tramline - 1.0) * TRAMLINE_TOLD;
     let off_the_track = abs(abs(distance) - 0.5 * TRAMLINE_TRACKS) - 0.5 * TRACK_WIDTH;
     let in_the_track = clamp(0.5 - off_the_track / max(footprint, 0.001), 0.0, 1.0)
@@ -607,9 +609,10 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.stones = min(clamp(2.0 * vertex.kind.x, 0.0, 1.0), 1.0 - fragment.floor);
     fragment.bulbs = vertex.kind.y;
     fragment.bed_direction = round(vertex.kind.z * 255.0) * 256.0 + round(vertex.kind.w * 255.0);
-    // red is 1 for bare sand and a half for a bog's sphagnum (`renderer.rs`, `set_ground`)
-    fragment.bare_sand = clamp(2.0 * vertex.colour.r - 1.0, 0.0, 1.0);
-    fragment.moss = min(clamp(2.0 * vertex.colour.r, 0.0, 1.0), 1.0 - fragment.bare_sand);
+    // red is 1 for bare sand, three quarters for sand grown on and a half for a bog's sphagnum
+    // (`renderer.rs`, `set_ground`)
+    fragment.bare_sand = vec2<f32>(select(0.0, 1.0, vertex.colour.r > 0.9), select(0.0, 1.0, vertex.colour.r > 0.6));
+    fragment.moss = select(0.0, 1.0, vertex.colour.r > 0.4 && vertex.colour.r < 0.6);
     fragment.grass = vertex.colour.g;
     fragment.footing = vertex.colour.b;
     fragment.tramline = vertex.colour.a;
@@ -2514,16 +2517,90 @@ fn debug_colour(view_index: u32, drawing: vec3<f32>, uv: vec2<f32>, point: vec2<
     return colour;
 }
 
-// The ripples the wind makes in bare dry sand, over the picture's colour: their crests across the wind
-// (`view.wind`, the way it goes), the gentle side facing it. With the living water off the wind is not
-// given and the ground is the drawing's.
-fn dry_sand(colour: vec3<f32>, point: vec2<f32>, bare_sand: f32, footprint: f32) -> vec3<f32> {
-    let wind = view.wind.yz;
-    if (bare_sand <= 0.0 || dot(wind, wind) < 0.25) {
-        return colour;
+// Dry sand, after the sketches of a dune and a drift sand, painted whole over the drawing (its contour lines,
+// their heights, the hexes and its dots are not on it): warm sand, shaded by the ground's own slope; broad faint
+// wavy streaks across the wind, as blown sand lies sorted; a soft olive cast where grass grows on it (`cover`, the
+// same shares the plants are given), and where that grass is too small to see, flecks of it that stand in for the
+// blades; and the path trodden over it. Numbers by eye, the colours measured off the sketches.
+const DUNE_SAND: vec3<f32> = vec3<f32>(0.865, 0.778, 0.59);
+const DUNE_PATH: vec3<f32> = vec3<f32>(0.885, 0.825, 0.675);
+const DUNE_UNDER: vec3<f32> = vec3<f32>(0.66, 0.62, 0.42);
+const DUNE_GRASS: vec3<f32> = vec3<f32>(0.62, 0.61, 0.39);
+// How much lighter and darker a slope is for how much more or less of the light falls on it.
+const DUNE_SHADE: f32 = 0.3;
+// The cast under the grass is this strong at most, and patchy this many metres across.
+const DUNE_CAST: f32 = 0.45;
+const DUNE_PATCH_ACROSS: f32 = 3.0;
+// The short grass's height (`SWARD_HEIGHT` of the plants): as far as that is seen the blades are the grass, and
+// from there the flecks, this many metres across.
+const DUNE_BLADES: f32 = 0.24;
+const DUNE_FLECK_ACROSS: f32 = 0.45;
+// The streaks: this far apart along the wind and this long across it, in metres, and how much lighter and darker.
+const DUNE_STREAK_APART: f32 = 2.4;
+const DUNE_STREAK_LONG: f32 = 11.0;
+const DUNE_STREAK_TONE: f32 = 0.034;
+
+fn dune_sand(point: vec2<f32>, gradient: vec2<f32>, grown: f32, trodden: f32, footprint: f32) -> vec3<f32> {
+    let light = view.light.xyz;
+    let facing = normalize(vec3<f32>(-gradient, 1.0));
+    let shade = clamp(1.0 + DUNE_SHADE * (dot(facing, light) / max(light.z, 0.3) - 1.0), 0.84, 1.08);
+    var wind = view.wind.yz;
+    wind = select(vec2<f32>(0.707), normalize(wind), dot(wind, wind) > 0.01);
+    let along = vec2<f32>(dot(point, wind) / DUNE_STREAK_APART, dot(point, vec2<f32>(-wind.y, wind.x)) / DUNE_STREAK_LONG);
+    let bend = 1.3 * sin(point.x / 4.3 + 1.6 * sin(point.y / 6.1)) + 0.7 * sin(point.y / 2.9 - point.x / 7.7);
+    let streak = pasture_noise(along + vec2<f32>(bend * 0.6, 0.0), 2012u) - 0.5;
+    var colour = DUNE_SAND * shade * (1.0 + 2.0 * streak * DUNE_STREAK_TONE * detail_seen(DUNE_STREAK_APART, footprint));
+    if (grown > 0.0) {
+        // one noise for both: its edge ragged and its cast patchy, where that is seen
+        let patchy = mix(0.5, pasture_noise(point / DUNE_PATCH_ACROSS, 2013u), detail_seen(DUNE_PATCH_ACROSS, footprint));
+        let cover = clamp(grown * (0.3 + 1.4 * patchy), 0.0, 1.0);
+        colour = mix(colour, DUNE_UNDER * shade, DUNE_CAST * cover);
+        let far = 1.0 - detail_seen(DUNE_BLADES, footprint);
+        if (far > 0.0) {
+            let fleck = 0.55 * patchy + 0.45 * pasture_noise(point / DUNE_FLECK_ACROSS, 2014u);
+            let here = smoothstep(0.7 - 0.45 * cover, 0.9 - 0.45 * cover, fleck);
+            let amount = mix(0.45 * cover, here, detail_seen(DUNE_FLECK_ACROSS, footprint));
+            colour = mix(colour, DUNE_GRASS * shade, 0.65 * amount * far);
+        }
     }
-    let shade = ripple_light(point, normalize(wind), DRY_RIPPLE_LENGTH, DRY_RIPPLE_HEIGHT, DRY_RIPPLE_STOSS, bare_sand * ripple_patch(point, 63u), 61u, footprint);
-    return colour * shade;
+    if (trodden > 0.0) {
+        // worn pale in its middle, a shade darker along its edges
+        let on = smoothstep(0.38, 0.62, trodden + 0.16 * (pasture_noise(point / 0.6, 2015u) - 0.5));
+        let rim = 1.0 - 0.1 * smoothstep(0.1, 0.4, trodden) * (1.0 - on);
+        colour = mix(colour * rim, DUNE_PATH * shade, on);
+    }
+    return colour;
+}
+
+// The drawing's colour, or dry sand painted over it (`dune_sand`) where the mesh says sand, with the ripples the
+// wind makes in it where it is bare: their crests across the wind (`view.wind`, the way it goes), the gentle side
+// facing it; with the living water off the wind is not given and there are none. Left as drawn: water, and near the
+// sea (`by_water`) the pale rim along its shore.
+fn dry_sand(drawn: vec3<f32>, fragment: GroundFragment, footprint: f32, by_water: bool) -> vec3<f32> {
+    let point = fragment.world;
+    // the edge to other ground is soft and frayed
+    var share = fragment.bare_sand.y;
+    if (share > 0.0 && share < 1.0) {
+        let ragged = (pasture_noise(point / 0.8, 2011u) - 0.5) * 0.5 * detail_seen(0.8, footprint);
+        share = smoothstep(0.25, 0.75, share + ragged);
+    }
+    share *= smoothstep(-0.06, -0.02, drawn.r - drawn.b);
+    if (share <= 0.0) {
+        return drawn;
+    }
+    if (by_water) {
+        let rim = smoothstep(0.915, 0.93, drawn.r) * smoothstep(0.08, 0.11, drawn.r - drawn.b)
+            * (1.0 - smoothstep(0.17, 0.2, drawn.r - drawn.b));
+        share *= 1.0 - rim;
+    }
+    var colour = dune_sand(point, fragment.cliff.xy, fragment.grass, fragment.shore.w, footprint);
+    let wind = view.wind.yz;
+    let bare = fragment.bare_sand.x * (1.0 - fragment.shore.w);
+    if (bare > 0.0 && dot(wind, wind) >= 0.25) {
+        let amount = bare * ripple_patch(point, 63u);
+        colour = colour * ripple_light(point, normalize(wind), DRY_RIPPLE_LENGTH, DRY_RIPPLE_HEIGHT, DRY_RIPPLE_STOSS, amount, 61u, footprint);
+    }
+    return mix(drawn, colour, share);
 }
 
 // The ground of a chunk with no water: the picture is transparent outside the map's outline, and what is
@@ -2546,7 +2623,7 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (u32(view.water.y + 0.5) == DEBUG_ROCK) {
         return vec4<f32>(rock_debug(texel.rgb / texel.a, fragment, across, down, slope_pixel), texel.a);
     }
-    var colour = dry_sand(texel.rgb / texel.a, fragment.world, fragment.bare_sand, footprint);
+    var colour = dry_sand(texel.rgb / texel.a, fragment, footprint, false);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
     return vec4<f32>(colour, texel.a);
@@ -2583,7 +2660,9 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (view_index != 0u) {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
-    colour = dry_sand(colour, fragment.world, fragment.bare_sand, footprint);
+    // (the sea's pale rim is only looked for where the drawing is that pale and there is water near)
+    let pale = fragment.bare_sand.y > 0.0 && colour.r > 0.915 && water_beside(data_uv(fragment.uv)) > 0.05;
+    colour = dry_sand(colour, fragment, footprint, pale);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
     // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
@@ -2634,7 +2713,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     let in_the_water = 1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level);
     if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
-        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand, fragment.shore.xy);
+        let living = living_water(fragment.world, fragment.uv, cover.rgb / max(cover.a, 0.004), footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
         colour = mix(colour, living.rgb, max(water_cover, living.a) * in_the_water);

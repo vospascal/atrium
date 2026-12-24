@@ -17,6 +17,7 @@ pub struct Ground {
     samples: Vec<f32>,
     /// Whether each sample is bare dry sand, in the same order.
     bare_sand: Vec<bool>,
+    sand: Vec<bool>,
     /// Whether each sample is a raised bog's carpet of sphagnum.
     moss: Vec<bool>,
     /// Whether each sample is a wood's floor, which the shader paints with the bog's moss texture in the floor's
@@ -57,7 +58,7 @@ pub struct Ground {
     /// Whether each sample is plain pasture, whose worn and lush patches the shader paints (`pasture_tint`).
     pasture: Vec<bool>,
     /// Whether each sample is a path trodden through grass, whose earth and ragged edge the shader paints.
-    earth_path: Vec<bool>,
+    earth_path: Vec<f32>,
 }
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
@@ -106,6 +107,7 @@ impl Ground {
             }
         }
         let bare_sand = vec![false; samples.len()];
+        let sand = vec![false; samples.len()];
         let moss = vec![false; samples.len()];
         let floor = vec![false; samples.len()];
         let stones = vec![0.0; samples.len()];
@@ -119,10 +121,11 @@ impl Ground {
         let strand = vec![0.0; samples.len()];
         let sea_mud = vec![0.0; samples.len()];
         let pasture = vec![false; samples.len()];
-        let earth_path = vec![false; samples.len()];
+        let earth_path = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
+            sand,
             moss,
             floor,
             stones,
@@ -317,6 +320,16 @@ impl Ground {
         self
     }
 
+    /// The ground with the samples where `sand(column, row)` is true as dry sand, grown on or bare.
+    pub fn with_sand(mut self, sand: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.sand[row * Heights::ACROSS + column] = sand(column, row);
+            }
+        }
+        self
+    }
+
     /// Marks sphagnum samples for the shader and raises the same ground mesh into shallow, irregular folds, by
     /// `inland(column, row)` of them (0 at the bog's edge to 1 inside it), so the mat meets the ground round it level.
     /// The folds' formula is `moss_folds` in `water.wgsl` too, which lights them from its own smooth slope.
@@ -442,8 +455,8 @@ impl Ground {
             && self.pasture[row * Heights::ACROSS + column]
     }
 
-    /// The ground with the samples where `earth_path(column, row)` is true a path of earth (`Ground::earth_path`).
-    pub fn with_earth_path(mut self, earth_path: impl Fn(usize, usize) -> bool) -> Ground {
+    /// The ground with `earth_path(column, row)` of each sample a path of earth (`Ground::earth_path`).
+    pub fn with_earth_path(mut self, earth_path: impl Fn(usize, usize) -> f32) -> Ground {
         for row in 0..Heights::ACROSS {
             for column in 0..Heights::ACROSS {
                 self.earth_path[row * Heights::ACROSS + column] = earth_path(column, row);
@@ -453,10 +466,12 @@ impl Ground {
     }
 
     /// Whether the sample at (`column`, `row`) is a path of earth through grass.
-    pub fn earth_path(&self, column: usize, row: usize) -> bool {
-        column < Heights::ACROSS
-            && row < Heights::ACROSS
-            && self.earth_path[row * Heights::ACROSS + column]
+    pub fn earth_path(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.earth_path[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
     }
 
     /// How much of the sample at (`column`, `row`) is a strand of shale, shingle and weed, 0 to 1.
@@ -593,6 +608,13 @@ impl Ground {
         column < Heights::ACROSS
             && row < Heights::ACROSS
             && self.bare_sand[row * Heights::ACROSS + column]
+    }
+
+    /// Whether the sample at (`column`, `row`) is dry sand (`with_sand`).
+    pub fn sand(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.sand[row * Heights::ACROSS + column]
     }
 
     /// The height at the sample `column` from the west side and `row` from the north side, in

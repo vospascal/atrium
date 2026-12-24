@@ -456,8 +456,21 @@ pub const PATH_EDGE_WIDTH: f64 = 0.35;
 /// drawn ground, as short grass (Pascal 2026-12-13, the ruts' look). A tuft takes its kind from the
 /// nearest sample of the field, so the bare strip's edge is the samples' metre steps.
 pub fn on_the_path(stretches: &[Stretch], corner: (f64, f64)) -> Vec<bool> {
+    from_the_path(stretches, corner)
+        .iter()
+        .map(|off| *off <= 0.0)
+        .collect()
+}
+
+/// How far past a path's edge each sample is taken to be on it for `from_the_path`, in metres.
+pub const PATH_REACH_PAST: f64 = 1.0;
+
+/// How far off the paths' bare earth (`on_the_path`) each sample of a piece is, in metres, under 0 on it:
+/// the nearest of the `stretches` within `PATH_REACH_PAST` of its edge, and more than that where none is.
+/// Row by row from the north side, as a field's.
+pub fn from_the_path(stretches: &[Stretch], corner: (f64, f64)) -> Vec<f32> {
     let across = PlantField::ACROSS;
-    let mut bare = vec![false; across * across];
+    let mut off = vec![f32::MAX; across * across];
     let (west, north) = corner;
     for stretch in stretches {
         let (from, to) = (stretch.from, stretch.to);
@@ -467,10 +480,11 @@ pub fn on_the_path(stretches: &[Stretch], corner: (f64, f64)) -> Vec<bool> {
         };
         // in the field's columns and rows
         let (from, to) = ((from.0 - west, north - from.1), (to.0 - west, north - to.1));
+        let past = reach + PATH_REACH_PAST;
         let (along_column, along_row) = (to.0 - from.0, to.1 - from.1);
         let length_squared = (along_column * along_column + along_row * along_row).max(1e-12);
-        let first = |a: f64, b: f64| (a.min(b) - reach).ceil().max(0.0) as usize;
-        let last = |a: f64, b: f64| ((a.max(b) + reach).floor().max(-1.0) + 1.0) as usize;
+        let first = |a: f64, b: f64| (a.min(b) - past).ceil().max(0.0) as usize;
+        let last = |a: f64, b: f64| ((a.max(b) + past).floor().max(-1.0) + 1.0) as usize;
         for row in first(from.1, to.1)..last(from.1, to.1).min(across) {
             for column in first(from.0, to.0)..last(from.0, to.0).min(across) {
                 let (column_off, row_off) = (column as f64 - from.0, row as f64 - from.1);
@@ -480,13 +494,12 @@ pub fn on_the_path(stretches: &[Stretch], corner: (f64, f64)) -> Vec<bool> {
                     column_off - share * along_column,
                     row_off - share * along_row,
                 );
-                if across_column * across_column + across_row * across_row <= reach * reach {
-                    bare[row * across + column] = true;
-                }
+                let here = &mut off[row * across + column];
+                *here = here.min((across_column.hypot(across_row) - reach) as f32);
             }
         }
     }
-    bare
+    off
 }
 
 /// The form of each row, for the shader.

@@ -201,7 +201,8 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
     })
     .with_bare_sand(|column, row| {
         source.sandy(corner_east + column as f64, corner_north - row as f64)
-    });
+    })
+    .with_sand(|column, row| source.sandy(corner_east + column as f64, corner_north - row as f64));
     Drawn {
         levels: chunk_picture.with_levels(detail::mip_levels(AT_ONCE)),
         water: cover,

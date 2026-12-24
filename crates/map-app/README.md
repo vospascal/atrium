@@ -2814,7 +2814,7 @@ heath, a marsh and a bog can follow as rows.
   some dead straw blades among the green, and now and then a pale seed spike on a stiff stem over the leaves.
   - **Drifts:** the generator's, on sand at least 2 m over high water (tiles README, "Heather and marram are one
     list of drifts"); the field carries how far in one a sample is in the sand's row. The sand between the
-    tussocks is bare, and under marram the sand is not wind-rippled (`land.rs`, `MARRAM_HOLDS`).
+    tussocks has only the short grass of the sand, and under marram the sand is not wind-rippled (`land.rs`, `MARRAM_HOLDS`).
   - **Tussocks:** in a drift one stands in 95 % of the cells of a lattice 1.6 m across, up to 1.6 m wide
     (`bush_at`, as heather's bushes). A tussock is far denser than grass: the tufts' places out to 1.8 times
     its reach are drawn in to it (`TUFT_GATHER`), on the ground as it slopes there, so it has about three
@@ -2834,6 +2834,21 @@ heath, a marsh and a bog can follow as rows.
     patch shows: grass that short is under the size a tuft is drawn at, as a pasture's is.
   - **Scenarios:** also `dunes-from-the-sea-inland-wide-tiles`, the whole strip from the sea inland. Plants 1.4 ms
     of a 3.0 ms frame there.
+- **Dry sand, toward the sketches' sea dune and drift sand** (2026-12-24; `dune_sand` in `water.wgsl`, `dunes.rs`):
+  - **The sand is painted whole** where the mesh says sand, as the sketches have it: warm (their 214 190 149 and
+    220 197 145), shaded by the ground's own slope, with faint wavy streaks across the wind. The drawing's contour
+    lines, heights, hexes and dots are not on it. Toning the drawing's colour instead left all of those showing.
+    Water and the pale rim along the sea are left as drawn. A tree's drawn shadow on sand goes with the drawing.
+  - **The path over sand is told by how far off it a sample is** (`plants::from_the_path`, `Ground::earth_path`), not
+    yes or no: a yes or no a metre apart was a staircase.
+  - **Close by the grass is blades, not paint.** Short tufts (`SWARD_*`) grow where the grey dune grass, the creeping
+    grass and the gaps of a marram drift are; under them the sand has only a soft olive cast. Painted flecks of one
+    colour with hard edges read as camouflage; they stand in only from where the blades are too small to see. A tuft
+    of the sand fades to its own colour far off, not to the drawing's under it.
+  - Marram gathers where the sand stands over the ground 8 m round it and thins into the hollows; a sharp crest has
+    some where no drift lies. Grass creeps 10 m out over sand from pasture, meadow, hay, damp ground, dike and heath.
+  - Scenario: `drift-sand-inland-tiles`. All numbers by eye but the sketches' colours.
+  - Not done: the sketches' dune relief is steeper than the generator's, and their fence is not placed.
 - **A crop grows ripe wheat, with a margin of wild flowers and the farmer's tramlines** (`Form::Wheat`,
   2026-12-15, Pascal: "wheat in rows, with poppies at the edges", then his photographs of ripe wheat, of veldzomen
   and of a field seen from above, a drawing of how its tracks lie, and Fendt's pages on guidance lines).
