@@ -1,5 +1,5 @@
 //! How the sea looks in a strong wind, as numbers: how far it has gone from a breeze's sea to a storm's. The
-//! shader is `storm.wgsl`; the sea's height and period stay `waves.rs`.
+//! shader is `storm.wgsl`, the pictures it reads are `storm_texture.rs`; the sea's height and period stay `waves.rs`.
 
 use std::fmt::Write;
 
@@ -52,15 +52,15 @@ pub const CAP_LAYERS: f64 = 2.0;
 /// bounds: by eye, a crest that breaks is a few metres long in a breeze and ten in a gale.
 pub const CAP_HALF_PER_SPEED: f64 = 0.24;
 pub const CAP_HALF_LEAST_METRES: f64 = 1.4;
-pub const CAP_HALF_MOST_METRES: f64 = 4.8;
-/// Its half width down the wind, as a share of the half length, and how far its front runs while it breaks,
-/// in metres and seconds. By eye.
-pub const CAP_FLATNESS: f64 = 0.35;
-pub const CAP_RUN_METRES: f64 = 4.5;
+pub const CAP_HALF_MOST_METRES: f64 = 5.0;
+/// A breaking crest's width down the wind as a share of its half length, how far it runs while it breaks in
+/// metres and for how many seconds, and how long the foam it leaves behind it is, in half lengths. By eye.
+pub const CAP_FLATNESS: f64 = 0.22;
+pub const CAP_RUN_METRES: f64 = 4.0;
 pub const CAP_BREAKING_SECONDS: f64 = 1.1;
-/// What of the patch of foam a horse leaves is white and not water between its lace, on the average: by eye,
-/// and checked on a picture (README, "The storm").
-pub const CAP_LACE_FILL: f64 = 0.55;
+pub const CAP_TAIL_PER_HALF: f64 = 2.2;
+/// What of the box round that tail is white and not water, on the average: by eye.
+pub const CAP_TAIL_FILL: f64 = 0.3;
 
 /// Foam is first blown in streaks along the wind in Beaufort force 7 (13.9 m/s), the streaks are well marked
 /// in force 8 and dense in 9 (the WMO's descriptions); by force 10 (24.5 m/s) they are as dense as here.
@@ -88,14 +88,13 @@ pub fn cap_half_length(speed: f64) -> f64 {
     (CAP_HALF_PER_SPEED * speed).clamp(CAP_HALF_LEAST_METRES, CAP_HALF_MOST_METRES)
 }
 
-/// The white of one horse over its whole life, in square metres times seconds: the breaking front, then the
-/// patch left, which fades as `waves::FOAM_LIFETIME_SECONDS`.
+/// The white of one horse over its whole life, in square metres times seconds: the breaking crest, then the
+/// tail left, which fades as `waves::FOAM_LIFETIME_SECONDS`.
 fn cap_area_seconds(speed: f64) -> f64 {
     let half = cap_half_length(speed);
-    let across = half * CAP_FLATNESS;
-    let front = std::f64::consts::PI * half * across * CAP_BREAKING_SECONDS;
-    let patch = std::f64::consts::PI * half * (across + 0.5 * CAP_RUN_METRES) * CAP_LACE_FILL;
-    front + patch * crate::waves::FOAM_LIFETIME_SECONDS
+    let crest = 2.0 * half * half * CAP_FLATNESS * CAP_BREAKING_SECONDS;
+    let tail = 2.0 * half * half * CAP_TAIL_PER_HALF * CAP_TAIL_FILL;
+    crest + tail * crate::waves::FOAM_LIFETIME_SECONDS
 }
 
 /// The chance that a cell of one lattice throws a horse in one of its periods, so that the horses together
@@ -121,30 +120,24 @@ pub fn words(speed: f64) -> [f32; 4] {
     ]
 }
 
-/// The short waves of the storm's sea: their periods in seconds. By eye, the wind sea's shorter waves beside
-/// its peak; the lengths follow from the depth in the shader.
-pub const SHORT_PERIODS_SECONDS: [f64; 4] = [2.0, 3.0, 4.2, 5.6];
-
-/// The ways those waves go, in radians off the wind: inside the spread of a wind sea
-/// (`waves::directional_spread_radians`, 0.45), so that their crests cross and are short.
-pub const SHORT_TURNS_RADIANS: [f64; 4] = [-0.52, -0.17, 0.21, 0.46];
+/// The waves' picture (`storm_texture::waves`) is this many metres on the sea at 10 m/s and longer by this much
+/// for each m/s more, so its waves are about 7 to 30 m: by eye, the wind sea's shorter waves beside its peak.
+pub const WAVES_TILE_METRES: f64 = 80.0;
+pub const WAVES_TILE_METRES_PER_SPEED: f64 = 2.5;
+/// The foam's picture (`storm_texture::foam`) is this many metres on the sea across the wind, and drawn out this
+/// much down it. By eye: holes from half a metre to four.
+pub const FOAM_TILE_METRES: f64 = 20.0;
+pub const FOAM_STRETCH: f64 = 1.8;
+/// How long a streak's wanderings are, in metres. By eye.
+pub const STREAK_LONG_METRES: f64 = 75.0;
 
 /// The constants `storm.wgsl` reads.
 pub fn constants() -> String {
     let mut text = String::new();
-    let mut array = |name: &str, values: [f64; 4]| {
-        let list: Vec<String> = values.iter().map(|value| float(*value)).collect();
-        let _ = writeln!(
-            text,
-            "const {name}: array<f32, 4> = array<f32, 4>({});",
-            list.join(", ")
-        );
-    };
-    array("STORM_SECONDS", SHORT_PERIODS_SECONDS);
-    array("STORM_TURNS", SHORT_TURNS_RADIANS);
     let numbers = [
         ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
         ("STREAKS_APART", STREAKS_APART_METRES),
+        ("FOAM_STREAK_LONG", STREAK_LONG_METRES),
         ("STOCKDON", RUN_UP_STOCKDON),
         ("SPRAY_HEIGHT", SPRAY_HEIGHT_PER_WAVE),
         ("CAP_CELL", CAP_CELL_METRES),
@@ -155,6 +148,13 @@ pub fn constants() -> String {
         ("CAP_FLATNESS", CAP_FLATNESS),
         ("CAP_RUN", CAP_RUN_METRES),
         ("CAP_BREAKING", CAP_BREAKING_SECONDS),
+        ("CAP_TAIL", CAP_TAIL_PER_HALF),
+        ("WAVES_METRES", WAVES_TILE_METRES),
+        ("WAVES_METRES_PER_SPEED", WAVES_TILE_METRES_PER_SPEED),
+        ("WAVES_TEXELS", crate::storm_texture::WAVES_ACROSS as f64),
+        ("FOAM_METRES", FOAM_TILE_METRES),
+        ("FOAM_STRETCH", FOAM_STRETCH),
+        ("FOAM_TEXELS", crate::storm_texture::FOAM_ACROSS as f64),
     ];
     for (name, value) in numbers {
         let _ = writeln!(text, "const {name}: f32 = {};", float(value));
@@ -210,7 +210,9 @@ mod tests {
     #[test]
     fn the_largest_horse_and_its_run_fit_in_a_cell() {
         const {
-            assert!(2.0 * CAP_HALF_MOST_METRES * 1.4 < CAP_CELL_METRES);
+            assert!(
+                (CAP_TAIL_PER_HALF * CAP_HALF_MOST_METRES + CAP_RUN_METRES) * 1.1 < CAP_CELL_METRES
+            );
             assert!(CAP_RUN_METRES < 0.5 * CAP_CELL_METRES);
         }
     }
@@ -219,13 +221,5 @@ mod tests {
     fn a_breeze_needs_none_of_the_storms_shader() {
         assert!(!is_rough(4.0) && !is_rough(5.0));
         assert!(is_rough(6.0) && is_rough(20.0));
-    }
-
-    #[test]
-    fn the_short_waves_go_inside_the_spread_of_a_wind_sea_or_near_it() {
-        let spread = crate::waves::directional_spread_radians();
-        for turn in SHORT_TURNS_RADIANS {
-            assert!(turn.abs() < 1.25 * spread, "{turn}");
-        }
     }
 }

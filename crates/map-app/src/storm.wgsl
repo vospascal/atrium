@@ -1,5 +1,10 @@
 // The sea of a strong wind (`storm.rs`): what is laid over the breeze's sea of `water.wgsl` as `storm_strength()`
-// goes from nothing to whole. All of it is in world metres.
+// goes from nothing to whole. All of it is in world metres. The waves' and the foam's shapes are read from two
+// tiling pictures worked out at the start (`storm_texture.rs`): a read is far cheaper than the noise it replaces.
+
+@group(1) @binding(4) var storm_foam: texture_2d<f32>;
+@group(1) @binding(5) var storm_waves: texture_2d<f32>;
+@group(1) @binding(6) var storm_tiles: sampler;
 
 // How much of a storm the sea is, 0 to 1: nothing in a shader built without the storm's look, so that the
 // GPU's compiler leaves out all that asks it.
@@ -10,78 +15,100 @@ fn storm_strength() -> f32 {
     return 0.0;
 }
 
-// Four short waves crossing from inside the wind's spread, peaked at their crests, as a tone: lighter on the
-// crests and on the sides turned to the drawing's north-western light, darker in the troughs. Their interference
-// makes crests a wavelength or so long, in groups. Where a wave is too small on the screen it is not there.
-fn storm_sea(point: vec2<f32>, time: f32, depth: f32, footprint: f32) -> f32 {
+// A place as metres down the wind and across it.
+fn down_wind(point: vec2<f32>) -> vec2<f32> {
     let toward = world.wind.yz;
-    let water = max(depth, 0.3);
-    let slow = point / 37.0;
-    // bent by a slow noise, or four straight trains repeat as a grid
-    let bent = point + 7.0 * (vec2<f32>(pasture_noise(slow, 1801u), pasture_noise(slow + vec2<f32>(11.3, 4.7), 1802u)) - 0.5);
-    var sum = 0.0;
-    var slope = vec2<f32>(0.0);
-    for (var wave = 0; wave < 4; wave = wave + 1) {
-        let period = STORM_SECONDS[wave];
-        let deep = GRAVITY * period * period / TAU;
-        let wave_length = deep * sqrt(tanh(TAU * water / deep));
-        let seen = detail_seen(0.5 * wave_length, footprint);
-        if (seen <= 0.0) {
-            continue;
-        }
-        let way = turned(toward, STORM_TURNS[wave]);
-        let phase = TAU * (dot(bent, way) / wave_length - time / period) + 2.4 * f32(wave);
-        let crest = 0.5 + 0.5 * cos(phase);
-        // high in some places and nearly flat in others, a group a few waves across that goes on with the waves
-        let group = bent - way * (0.5 * wave_length / period) * time;
-        let high = seen * 2.0 * smoothstep(0.2, 0.8, pasture_noise(group / (1.3 * wave_length), 1806u + u32(wave)));
-        // peaked at the crest and flat in the trough (the mean of its fourth power is 35/128)
-        sum = sum + high * (crest * crest * crest * crest - 0.2734);
-        slope = slope - way * (high * 2.0 * crest * crest * crest * sin(phase));
-    }
-    // mostly the light on the slopes, which makes a lit side and a shaded one of each wave: their lee faces dark
-    // and their backs light, a little turned to the drawing's light from the north west. With that light alone the
-    // waves that happen to lie across it would be all that is seen
-    let lit = dot(slope, vec2<f32>(-0.28, 0.28) - 0.7 * toward);
-    return look_storm_sea_tone() * (0.3 * sum - 0.55 * lit);
+    return vec2<f32>(dot(point, toward), dot(point, vec2<f32>(-toward.y, toward.x)));
 }
 
-// How far a crest is pushed out of its line in a storm, in cycles: two noises, one a few wavelengths across and
-// one within a crest, carried along with the waves.
-fn storm_bend(point: vec2<f32>, time: f32) -> f32 {
+// The foam's picture at `uv`, one tile of it `metres` wide on the sea. (Always with a level of its own: most reads
+// are inside an `if`, where the GPU cannot work one out.)
+fn foam_read(uv: vec2<f32>, metres: f32, footprint: f32) -> vec4<f32> {
+    let level = log2(max(footprint * FOAM_TEXELS / metres, 1.0));
+    return textureSampleLevel(storm_foam, storm_tiles, uv, level);
+}
+
+// Two smooth noises (x, y) with lumps about `size` metres across, spread evenly over 0 to 1.
+fn storm_noise(place: vec2<f32>, size: f32, footprint: f32) -> vec2<f32> {
+    let metres = 8.0 * size;
+    return foam_read(place / metres, metres, footprint).yz;
+}
+
+// Whether there is foam at `place` (`down_wind`) where `amount` of the surface has it, 0 to 1. A full amount is
+// nearly all white; less opens holes of many sizes, then leaves strands and at last shreds, drawn out down the
+// wind. Where the lace is too fine for the screen it is the amount itself.
+fn foam_cover(place: vec2<f32>, amount: f32, footprint: f32) -> f32 {
+    let uv = vec2<f32>(place.x / FOAM_STRETCH, place.y) / FOAM_METRES;
+    // (a copy twice as fine as the screen needs, or the strands average away into a flat grey)
+    let order = foam_read(uv, FOAM_METRES, 0.5 * footprint).x;
+    let soft = 0.06;
+    let spread = amount * (1.0 + 2.0 * soft) - soft;
+    // thick and white where foam has most time left, thin and faint where it is about to open
+    let covered = smoothstep(order - soft, order + soft, spread) * (0.6 + 0.4 * saturate(4.0 * (spread - order)));
+    return mix(0.75 * saturate(amount), covered, detail_seen(FOAM_METRES / 20.0, footprint));
+}
+
+// The storm's short waves as a tone: lighter on the crests and on the sides turned to the drawing's
+// north-western light, darker in the troughs. Two copies of the waves' picture run over each other at their own
+// speeds and ways, so that crests are short, come in groups and never stand in rows. The waves are longer the
+// harder it blows.
+fn storm_sea(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
+    let metres = WAVES_METRES + WAVES_METRES_PER_SPEED * max(world.wind.x - 10.0, 0.0);
+    let frame = down_wind(point);
+    var height = 0.0;
+    var slope = vec2<f32>(0.0);
+    for (var copy = 0; copy < 2; copy = copy + 1) {
+        let turn = select(-0.19, 0.42, copy == 1);
+        let size = metres * select(1.0, 0.57, copy == 1);
+        let speed = select(5.4, 3.9, copy == 1);
+        let uv = (turned(frame, turn) - vec2<f32>(speed * time, 0.0)) / size + vec2<f32>(0.37, 0.61) * f32(copy);
+        let level = log2(max(footprint * WAVES_TEXELS / size, 1.0));
+        let read = textureSampleLevel(storm_waves, storm_tiles, uv, level).xyz * 2.0 - 1.0;
+        let share = select(1.0, 0.75, copy == 1);
+        height = height + share * read.z;
+        slope = slope + share * turned(read.xy, -turn);
+    }
+    let toward = world.wind.yz;
+    let east_north = toward * slope.x + vec2<f32>(-toward.y, toward.x) * slope.y;
+    // mostly the light on the slopes: their lee faces dark and their backs light, a little turned to the
+    // drawing's light from the north west
+    let lit = dot(east_north, vec2<f32>(-0.28, 0.28) - 0.7 * toward);
+    return look_storm_sea_tone() * (0.9 * height - 1.1 * lit);
+}
+
+// How far a crest is pushed out of its line in a storm, in cycles, carried along with the waves.
+fn storm_bend(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let carried = point - world.wind.yz * time * 3.0;
     // gentle enough that the phase still only goes one way, or a crest's foam tears into loops
-    return storm_strength() * (0.3 * (pasture_noise(carried / 27.0, 1803u) - 0.5)
-        + 0.05 * (pasture_noise(carried / 8.0, 1804u) - 0.5));
+    return storm_strength() * 0.34 * (storm_noise(carried, 22.0, footprint).x - 0.5);
 }
 
 // How much of a breaking crest is there in a storm: a crest breaks in pieces about a dozen metres long (by eye,
 // shorter than the coherence of the peak's crest), others for each crest.
-fn storm_broken(point: vec2<f32>, crest_number: i32) -> f32 {
+fn storm_broken(point: vec2<f32>, crest_number: i32, footprint: f32) -> f32 {
     if (storm_strength() <= 0.0) {
         return 1.0;
     }
-    let apart = vec2<f32>(f32(crest_number % 61) * 5.3, f32(crest_number % 47) * 3.1);
-    return mix(1.0, smoothstep(0.34, 0.6, pasture_noise(point / 12.0 + apart, 1805u)), storm_strength());
+    let apart = vec2<f32>(f32(crest_number % 61) * 5.3, f32(crest_number % 47) * 3.1) * 12.0;
+    return mix(1.0, smoothstep(0.3, 0.65, storm_noise(point + apart, 12.0, footprint).y), storm_strength());
 }
 
-// The white horses: crests that break, spread and fade within seconds, each leaving a patch that drifts. How
-// much of the sea they cover is `world.storm.y` (measured, `storm::whitecap_share`), and `world.storm.w` is
-// how often a cell of their lattices throws one so that it does. A horse stays within its cell, so a pixel
-// asks one cell of each of the two lattices. Returns how white the point is.
+// The white horses: a short bright crest across the wind that runs on for a second, and behind it the foam it
+// leaves, narrowing and thinning into shreds. How much of the sea they cover is `world.storm.y` (measured,
+// `storm::whitecap_share`), and `world.storm.w` is how often a cell of their lattices throws one so that it
+// does. A horse stays within its cell, so a pixel asks one cell of each of the two lattices. Returns how white
+// the point is.
 fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
-    let toward = world.wind.yz;
-    let across_way = vec2<f32>(-toward.y, toward.x);
     let half = clamp(CAP_HALF_PER_SPEED * world.wind.x, CAP_HALF_LEAST, CAP_HALF_MOST);
     let seen = detail_seen(half, footprint);
     if (seen <= 0.0) {
         return world.storm.y;
     }
     // the patches drift with the surface's current
-    let carried = point - toward * world.wind.w * time;
+    let frame = down_wind(point) - vec2<f32>(world.wind.w * time, 0.0);
     var white = 0.0;
     for (var layer = 0; layer < 2; layer = layer + 1) {
-        let lattice = carried / CAP_CELL + vec2<f32>(0.47, 0.21) * f32(layer);
+        let lattice = frame / CAP_CELL + vec2<f32>(0.47, 0.21) * f32(layer);
         let cell = vec2<i32>(floor(lattice));
         let salt = 1810u + u32(layer);
         let own = hash4(cell, salt);
@@ -91,83 +118,63 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
             continue;
         }
         let age = fract(clock) * CAP_EVERY;
-        let cell_half = half * (0.7 + 0.6 * turn.w);
-        let margin = min(cell_half * 1.3 / CAP_CELL, 0.45);
-        let middle = margin + turn.yz * (1.0 - 2.0 * margin);
+        let long = half * (0.6 + 0.8 * turn.w);
+        let tail = CAP_TAIL * long;
+        let reach = min(max(long * 1.2, 0.55 * (tail + CAP_RUN)) / CAP_CELL, 0.47);
+        let middle = reach + turn.yz * (1.0 - 2.0 * reach);
         let offset = (lattice - floor(lattice) - middle) * CAP_CELL;
-        let run = CAP_RUN * min(age / CAP_BREAKING, 1.0);
-        let along = dot(offset, toward);
-        // the crest is bent back at its ends
-        let across = dot(offset, across_way);
-        // ragged at two sizes, drawn out down the wind
-        let drawn = vec2<f32>(dot(carried, toward) * 0.35, dot(carried, across_way));
-        let ragged = 1.1 * (pasture_noise(drawn / 1.6, 1814u) - 0.5) + 0.7 * (pasture_noise(point / 0.9, 1816u) - 0.5);
-        let flat = cell_half * CAP_FLATNESS;
-        // breaking: a sharp front running down the wind
-        let breaking = 1.0 - smoothstep(0.8 * CAP_BREAKING, 1.4 * CAP_BREAKING, age);
-        var here = 0.0;
-        if (breaking > 0.0) {
-            let front = vec2<f32>((along - run + 0.5 * CAP_RUN + 0.25 * across * across / cell_half) / flat, across / cell_half);
-            here = breaking * smoothstep(0.0, 0.2, age) * (1.0 - smoothstep(0.65, 1.15, length(front) + ragged));
+        if (abs(offset.y) > 1.3 * long || abs(offset.x) > 0.6 * (tail + CAP_RUN)) {
+            continue;
         }
-        // the patch it leaves, stretched over the way it ran, thinning into lace
-        // narrower towards its tail, which is where the crest first broke
-        let back = saturate((run - 0.5 * CAP_RUN - along) / (flat + run));
-        let left = vec2<f32>((along - 0.5 * run + 0.5 * CAP_RUN) / (flat + 0.5 * run), across / (cell_half * (1.0 - 0.55 * back)));
-        let body = (1.0 - smoothstep(0.45, 1.25, length(left) + ragged)) * (1.0 - 0.45 * back);
-        if (body > 0.0) {
-            let fading = exp(-max(age - CAP_BREAKING, 0.0) / FOAM_LIFETIME);
-            // a lace drawn out into threads down the wind
-            let lace = foam_net(drawn, 1815u, footprint);
-            let torn = saturate(1.3 * lace + 1.4 * (fading - 0.55) + 0.9 * (pasture_noise(drawn / 0.9, 1817u) - 0.3));
-            here = max(here, body * fading * torn * smoothstep(0.1, 0.6, age));
+        let ragged = storm_noise(frame + 17.0 * f32(layer), 1.6, footprint) - 0.5;
+        // the crest runs down the wind while it breaks; its ends lag behind, and it leans a little
+        let front = 0.5 * (tail - CAP_RUN) + CAP_RUN * min(age / CAP_BREAKING, 1.0);
+        let lean = (turn.y - 0.5) * 0.5;
+        let behind = front - offset.x - 0.35 * offset.y * offset.y / long + lean * offset.y + 1.2 * ragged.x;
+        let across = abs(offset.y) / long + 0.5 * ragged.y;
+        let ends = 1.0 - smoothstep(0.55, 1.05, across);
+        // breaking: a bright narrow crest
+        let thick = CAP_FLATNESS * long;
+        let crest = ends * (1.0 - smoothstep(0.4 * thick, thick, abs(behind - 0.3 * thick)))
+            * smoothstep(0.0, 0.25, age) * (1.0 - smoothstep(0.8 * CAP_BREAKING, 1.8 * CAP_BREAKING, age));
+        var here = crest;
+        // and the tail it leaves, from where it first broke to where it is now
+        let back = behind / tail;
+        if (back > 0.0 && back < 1.0) {
+            let fading = exp(-max(age - CAP_BREAKING, 0.0) / FOAM_LIFETIME) * smoothstep(0.1, 0.6, age);
+            let narrow = 1.0 - smoothstep(0.3, 1.05, across + 0.6 * back);
+            let amount = fading * narrow * (1.0 - back) * 1.15;
+            if (amount > 0.02) {
+                here = max(here, 0.85 * foam_cover(frame, min(amount, 0.95), footprint));
+            }
         }
         white = max(white, here);
     }
     return mix(world.storm.y, white, seen);
 }
 
-// The foam blown in streaks along the wind (`storm::streaks`): broad ones `STREAKS_APART` apart and fainter
-// ones between, each wandering, broken along its length and drawn out into threads, moving with the water's
-// drift. Returns how white the point is.
+// The foam blown down the wind (`storm::streaks`): long faint wavy bands of thin foam that join and part, broken
+// along their length, and in a gale a thin veil of shreds over wide patches between them. Returns how white the
+// point is.
 fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let amount = world.storm.z;
-    let toward = world.wind.yz;
-    let along = dot(point, toward) - world.wind.w * time;
-    let across = dot(point, vec2<f32>(-toward.y, toward.x));
-    var white = 0.0;
-    for (var rank = 0; rank < 2; rank = rank + 1) {
-        let apart = STREAKS_APART * select(1.0, 0.37, rank == 1);
-        let salt = 1820u + u32(rank) * 3u;
-        // wandering: the same bend for neighbouring streaks, or they would cross
-        let bent = across + 0.4 * apart * (pasture_noise(vec2<f32>(along / 37.0, across / (3.0 * apart)), salt) - 0.5) * 2.0
-            + 3.0 * (pasture_noise(vec2<f32>(along / 9.0, across / apart), salt + 2u) - 0.5);
-        let lane = floor(bent / apart);
-        let own = hash4(vec2<i32>(i32(lane), rank), salt + 1u);
-        // wide in one place and pinched in the next
-        let half = (1.0 + 2.2 * own.y) * (0.45 + 1.1 * pasture_noise(vec2<f32>(along / 7.0, lane * 2.3), salt + 2u)) * select(1.0, 0.55, rank == 1);
-        let off = abs(bent - (lane + 0.3 + 0.4 * own.x) * apart);
-        let pixel = max(footprint, 0.001);
-        let covered = saturate((half - off) / pixel + 0.5) * saturate(2.0 * half / pixel);
-        if (covered <= 0.0) {
-            continue;
-        }
-        // broken along the streak, the more the less wind there is
-        let run = pasture_noise(vec2<f32>(along / 24.0 + own.z * 31.0, lane * 1.7), salt + 2u);
-        let there = smoothstep(0.72 - 0.42 * amount, 0.92 - 0.3 * amount, run);
-        // threads and holes, drawn out along the wind
-        let threads = smoothstep(0.3, 0.7, pasture_noise(vec2<f32>(along / 2.6, bent / 0.7), 1825u))
-            * smoothstep(0.2, 0.55, pasture_noise(vec2<f32>(along, bent) / 1.7, 1826u));
-        let soft = 1.0 - smoothstep(0.2, 1.0, off / half);
-        let torn = mix(0.35, threads, detail_seen(1.0, footprint));
-        white = max(white, covered * there * torn * soft * select(1.0, 0.65, rank == 1));
-    }
-    return white * smoothstep(0.0, 0.35, amount);
+    let frame = down_wind(point) - vec2<f32>(world.wind.w * time, 0.0);
+    // the lines where a noise drawn out down the wind is one half: they wander and join
+    let uv = vec2<f32>(frame.x / (8.0 * FOAM_STREAK_LONG), frame.y / (8.0 * STREAKS_APART));
+    // (a smaller copy of the picture than the screen needs, or the lines are jagged)
+    let read = textureSampleLevel(storm_foam, storm_tiles, uv, max(log2(footprint * FOAM_TEXELS / (8.0 * STREAKS_APART)), 3.0));
+    let band = 1.0 - smoothstep(0.0, 0.2, abs(read.y - 0.5));
+    let there = smoothstep(0.7 - 0.55 * amount, 1.0 - 0.4 * amount, read.z);
+    // thin foam: mostly holes and strands
+    let thin = foam_cover(frame, 0.55, footprint);
+    let veil = amount * amount * smoothstep(0.5, 0.95, 1.0 - read.z);
+    let shreds = foam_cover(frame * 1.0 + 9.0, 0.45 * veil, footprint);
+    return max(band * there * (0.15 + 0.5 * thin), shreds) * smoothstep(0.0, 0.35, amount);
 }
 
 // The foam the bores of a storm's surf leave between them: patches carried up the slope with the waves, two
-// copies half their time apart and faded into each other, torn into lace. More the more of the waves break at
-// this depth and the shallower it is. `slope` is the depth's (its way is out to sea).
+// copies half their time apart and faded into each other. Dense and white where the water is shallowest and a
+// wave has just gone over, opening into lace farther out. `slope` is the depth's (its way is out to sea).
 fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_deep: f32, footprint: f32) -> f32 {
     let broken = breaking_over(height_deep * shoaling_at(depth), depth);
     if (broken <= 0.05 || dot(slope, slope) <= 0.0) {
@@ -175,24 +182,25 @@ fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_
     }
     let shoreward = -normalize(slope);
     let speed = sqrt(GRAVITY * max(depth, 0.3));
-    var patches = 0.0;
+    var patches = vec2<f32>(0.0);
     for (var copy = 0; copy < 2; copy = copy + 1) {
         let cycle = time / world.sea.y + 0.5 * f32(copy);
         let age = fract(cycle) * world.sea.y;
         let weight = 1.0 - abs(2.0 * fract(cycle) - 1.0);
         // it rides with the bore a little and then stays behind, so it is carried at a part of the wave's speed
         let carried = point - shoreward * 0.3 * speed * age;
-        let lane = f32(i32(floor(cycle)) % 31) * 7.1 + 13.0 * f32(copy);
-        patches = patches + weight * pasture_noise(carried / 11.0 + lane, 1830u);
+        let lane = f32(i32(floor(cycle)) % 31) * 71.0 + 130.0 * f32(copy);
+        patches = patches + weight * storm_noise(carried + lane, 11.0, footprint);
     }
-    let lace = foam_net(point - shoreward * 0.8 * time, 1831u, footprint);
     // more of the surface the nearer the shore
     let inshore = 1.0 - smoothstep(0.3, 2.2, depth);
-    let there = smoothstep(0.62 - 0.22 * inshore, 0.8 - 0.2 * inshore, patches);
-    // churned solid here and a thin lace there
-    let churn = pasture_noise((point - shoreward * 1.5 * time) / 4.3, 1840u);
-    let body = mix(lace, 1.0, smoothstep(0.55, 0.85, churn) * inshore);
-    return broken * there * (0.15 + 0.85 * body) * (0.35 + 0.45 * churn + 0.2 * inshore);
+    let there = smoothstep(0.62 - 0.22 * inshore, 0.95 - 0.2 * inshore, patches.x);
+    let amount = broken * there * (0.35 + 0.4 * patches.y + 0.45 * inshore * inshore);
+    if (amount <= 0.02) {
+        return 0.0;
+    }
+    let lace = foam_cover(down_wind(point - shoreward * 0.8 * time), min(amount, 0.97), footprint);
+    return lace * (0.55 + 0.45 * saturate(amount));
 }
 
 // The sheet of water the last bore throws up the beach and draws back, over the shallows as far as the run-up
@@ -202,41 +210,43 @@ fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_
 fn storm_run_up(point: vec2<f32>, time: f32, raw_depth: f32, steepness: f32, height_deep: f32, footprint: f32) -> f32 {
     let deep_length = GRAVITY * world.sea.y * world.sea.y / TAU;
     let run_up = STOCKDON * sqrt(height_deep * deep_length);
-    let ragged = pasture_noise(point / 17.0, 1832u);
-    let age = fract(time / world.sea.y + 0.3 * ragged);
+    // (the deepest the front can lie, so that the open sea reads nothing)
+    if (raw_depth > 0.35 * run_up + steepness * 8.0) {
+        return 0.0;
+    }
+    let slow = storm_noise(point, 9.0, footprint);
+    let age = fract(time / world.sea.y + 0.3 * slow.y);
     let up = smoothstep(0.0, 0.3, age) * (1.0 - smoothstep(0.3, 1.0, age));
+    let fine = storm_noise(point, 2.7, footprint);
     // the depth of the water at the front of the sheet, deepest when it has drawn back; ragged by metres
-    let front = run_up * (0.05 + 0.3 * (1.0 - up))
-        + steepness * (9.0 * (pasture_noise(point / 9.0, 1833u) - 0.5) + 3.0 * (pasture_noise(point / 2.7, 1838u) - 0.5));
+    let front = run_up * (0.05 + 0.3 * (1.0 - up)) + steepness * (9.0 * (slow.x - 0.5) + 3.0 * (fine.x - 0.5));
     if (raw_depth > front + steepness * 2.0) {
         return 0.0;
     }
-    let lace = foam_net(point, 1834u, footprint);
-    let pieces = smoothstep(0.3, 0.65, pasture_noise(point / 5.0, 1839u));
-    let lip = (1.0 - smoothstep(0.0, steepness * 1.4, abs(raw_depth - front))) * pieces;
-    let patchy = pasture_noise(point / 8.0 - vec2<f32>(age * 0.6), 1839u);
-    let sheet = (1.0 - smoothstep(front - steepness * 3.0, front, raw_depth)) * (0.15 + 0.5 * lace) * (0.4 + 1.2 * patchy);
+    let lip = (1.0 - smoothstep(0.0, steepness * 1.4, abs(raw_depth - front))) * smoothstep(0.3, 0.65, fine.y);
+    let inside = 1.0 - smoothstep(front - steepness * 3.0, front, raw_depth);
+    let sheet = inside * foam_cover(down_wind(point), 0.2 + 0.4 * slow.y, footprint);
     return max(lip, sheet);
 }
 
 // The white water seething at the foot of a steep shore in a storm: a band several times the wave's height at
-// the foot wide, boiling in patches that come and go.
+// the foot wide, boiling in patches that come and go, dense against the rock and trailing off into shreds.
 fn storm_foot(point: vec2<f32>, found: ShoreFound, time: f32, footprint: f32) -> f32 {
     if (found.share <= 0.0 || found.across < 0.0) {
         return 0.0;
     }
     let height_deep = world.sea.x * reached(point) * face_share(found);
     let at_foot = min(height_deep * shoaling_at(max(found.toe, 0.3)), BREAKER_INDEX * max(found.toe, 0.3));
-    let wide = 2.0 + 4.0 * at_foot;
-    let near = 1.0 - smoothstep(0.4 * wide, wide, found.across);
+    let wide = 2.0 + 5.0 * at_foot;
+    let near = 1.0 - smoothstep(0.0, wide, found.across);
     if (near <= 0.0) {
         return 0.0;
     }
-    let boil = value_noise3(vec3<f32>(point / 3.2, time * 0.8), 1835u);
-    let burst = value_noise3(vec3<f32>(point / 9.0, time / world.sea.y), 1836u);
-    let lace = foam_net(point - world.wind.yz * 0.7 * time, 1837u, footprint);
-    let thick = smoothstep(0.34, 0.66, 0.55 * boil + 0.45 * burst + 0.2 * near);
-    return found.share * smoothstep(0.1, 0.8, at_foot) * near * thick * (0.35 + 0.65 * lace);
+    let carried = point - world.wind.yz * 0.7 * time;
+    let boil = storm_noise(carried + vec2<f32>(0.0, 1.9 * time), 2.6, footprint).x;
+    let burst = storm_noise(point + 37.0 * floor(time / world.sea.y), 8.0, footprint).y;
+    let amount = saturate(near * (0.2 + 0.9 * boil * burst + 0.45 * near * near));
+    return found.share * smoothstep(0.1, 0.8, at_foot) * foam_cover(down_wind(carried), amount, footprint);
 }
 
 // The spray a storm's waves throw up where they slam into a steep shore: a cloud of drops standing at each place

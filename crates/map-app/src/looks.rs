@@ -126,16 +126,14 @@ pub fn of_ground(vertices: &[MeshVertex]) -> Looks {
     })
 }
 
-/// The versions of the ground's shader besides the whole one: two for water in a rough wind, and the eight that together leave the least in for the
+/// The versions of the ground's shader besides the whole one: each of these also with the sea of a rough wind, for a chunk with water. They are the eight that together leave the least in for the
 /// chunks of nine start maps (the three coasts, three seeds, 40 by 34 tiles), which have 2.7 looks each on average and
 /// are drawn with 5.8 of the 19. A chunk that fits none is drawn with the whole shader.
-pub fn ground_mixes() -> [Looks; 10] {
+pub fn ground_mixes() -> Vec<Looks> {
     use GroundLook::*;
-    [
+    let calm = [
         // a chunk with no look of its own: plain water, or plain grass
         &[][..],
-        &[Storm],
-        &[Storm, Slate, Heath, Floor, Sand],
         &[SaltMarsh, Chalk],
         &[Slate, Heath, Floor, Sand],
         &[Crop, Pasture, SaltMarsh, Hay, Meadow, Floor],
@@ -150,7 +148,8 @@ pub fn ground_mixes() -> [Looks; 10] {
             Crop, Pasture, Damp, SaltMarsh, Hay, Dike, Meadow, Heath, Floor, Bulbs, Sand, Path,
         ],
     ]
-    .map(|looks| looks.iter().fold(0, |mix, look| mix | 1 << *look as u32))
+    .map(|looks| looks.iter().fold(0, |mix, look| mix | 1 << *look as u32));
+    calm.iter().flat_map(|mix| [*mix, mix | STORM]).collect()
 }
 
 /// The versions of the tufts' shader besides the whole one, found the same way: 2.9 forms a chunk, drawn with 6.1 of
@@ -220,7 +219,7 @@ mod tests {
         for mixes in [&ground_mixes()[..], &tuft_mixes()[..]] {
             for (place, mix) in mixes.iter().enumerate() {
                 assert!(!mixes[..place].contains(mix));
-                assert!(mix.count_ones() <= 12);
+                assert!(mix.count_ones() <= 13);
             }
         }
     }

@@ -890,6 +890,64 @@ const TUFT_VERTICES: u32 = 9;
 /// The vertices of a far tuft: one triangle (`vertex_far_tuft` in `plants.wgsl`).
 const TRIANGLE_VERTICES: u32 = 3;
 
+/// A layout entry of one of the view's tiling pictures, which the water's shader reads in a storm.
+fn storm_picture(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+/// A tiling picture and its smaller copies on the GPU.
+fn tiled_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    tile: &crate::storm_texture::Tile,
+) -> wgpu::TextureView {
+    let extent = |side: u32| wgpu::Extent3d {
+        width: side,
+        height: side,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: extent(tile.across as u32),
+        mip_level_count: tile.levels.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    for (level, texels) in tile.levels.iter().enumerate() {
+        let side = (tile.across >> level) as u32;
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            texels,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4 * side),
+                rows_per_image: Some(side),
+            },
+            extent(side),
+        );
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 impl Renderer {
     pub fn new(gpu: Gpu, target_format: wgpu::TextureFormat) -> Renderer {
         let device = &gpu.device;
@@ -960,6 +1018,15 @@ impl Renderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // the storm sea's two pictures (`storm_texture.rs`) and what reads them
+                storm_picture(4),
+                storm_picture(5),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -1358,6 +1425,27 @@ impl Renderer {
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
+        let foam_view = tiled_texture(
+            &gpu.device,
+            &gpu.queue,
+            "storm foam",
+            &crate::storm_texture::foam(),
+        );
+        let waves_view = tiled_texture(
+            &gpu.device,
+            &gpu.queue,
+            "storm waves",
+            &crate::storm_texture::waves(),
+        );
+        let tiling_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("tiling"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let view_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("view"),
             layout: &view_layout,
@@ -1379,6 +1467,18 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::Sampler(&field_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(&foam_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&waves_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&tiling_sampler),
                 },
             ],
         });

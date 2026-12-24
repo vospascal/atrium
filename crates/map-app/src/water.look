@@ -626,3 +626,7 @@ storm_sea_tone = 0.22
 # How white the streaks of blown foam are beside the white of a breaking crest.
 # range: 0 to 1
 streak_strength = 0.75
+
+# How far a gale's sea pales under the spray hanging over it, at the most (from 14 m/s on, whole at 24).
+# range: 0 to 0.6
+storm_haze = 0.3
