@@ -325,5 +325,6 @@ pub fn constants() -> String {
     text.push_str(&tree_species::wgsl());
     // the shared file's hay meadow asks for them
     text.push_str(&crate::plants::hay_constants());
+    text.push_str(&crate::plants::orchard_constants());
     text
 }

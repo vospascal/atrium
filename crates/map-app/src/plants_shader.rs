@@ -52,10 +52,18 @@ pub fn constants() -> String {
     );
     text.push_str(&plants::bed_constants());
     text.push_str(&plants::hay_constants());
+    text.push_str(&plants::orchard_constants());
     let counts = [
         // how many tufts a block has room for, and the blocks along a chunk's side
         ("TUFTS_IN_A_BLOCK", plants::tufts_in_a_block()),
         ("BLOCKS_ACROSS", plants::BLOCKS_ACROSS as u32),
+        // the row of the orchard's grass, which is a pasture's with its own tones and flowers
+        (
+            "ORCHARD_ROW",
+            plants::growth(TileKind::Orchard)
+                .expect("an orchard grows grass")
+                .row as u32,
+        ),
         // and the tufts one workgroup makes
         ("TUFTS_IN_A_JOB", crate::tufts_gpu::TUFTS_IN_A_JOB),
         // the two numbers a tuft's place is made from (`plants::spot`)

@@ -684,6 +684,29 @@ median about 124, 116, 100 with crevices about 75 and faces about 170):
 - Left: the drawing's contour lines and their labels cross the turf (the sketches have none), the sea's foam rings
   and the creek's mud are the water's, the sketches' rounded knolls are the generator's heights.
 
+### The orchard's ground (2026-12-24)
+
+"Polderboomgaard" of `docs/sketches/dutch-3d-layouts-dijk-and-heath.png`: a pasture's sward in a cooler olive
+(`orchard_ground` in `shader.wgsl`; the sketch's grass measured 150, 152, 90), many small white and yellow flowers,
+little lilac, no worn patches, the ground worn and darker under the trees and fallen apples there. It is built on the
+pasture (`Form::Pasture`, `orchard_place`, `pasture_tint`), painted over the drawing's fill and lines, and a path
+through it is earth.
+
+- **The trunks are known to the ground, not guessed.** `plants::trunk_closeness` takes the apple trees of the piece
+  and the eight round it (a tree past the side counts, or a seam shows) and marks each metre: the mesh carries it in
+  the alpha of the vertex's `field` (0 is no orchard), the plants in their field's share of flowers. So the worn ground
+  and the apples lie under the trees that stand, whatever the generator does with them.
+- **Apples are 7 cm and stay 7 cm**: discs on the ground, red and a few yellow, seen near only (`detail_seen`), never
+  drawn larger from further. They lie flat, so tufts stand in front of them.
+- **Cost** at 2560x1720, best of 30 rounds: 0.4 ms in `orchard-rows-close-tiles`, 0.6 ms in
+  `crowns-wood-and-orchard-close-tiles`, nearly all of it the ground's fragment shader (the noise of the patches and
+  drifts). 0.1 ms over what was asked; taking the pasture's 15 m broad tone out of the orchard would give it back and
+  needs `pasture_tint` split.
+
+Gaps: the sketch's flowers show as speckle from the wide view, here a drift is a faint blush from there; the tufts are
+larger and more regular than the sketch's; the apples have no shape from the side; the sketch's ditches between the
+rows are the generator's, not this.
+
 ### Trees that stand (2026-12-10)
 
 The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app stands them on the ground.

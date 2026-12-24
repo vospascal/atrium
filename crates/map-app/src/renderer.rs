@@ -73,9 +73,9 @@ struct WorldGpuVertex {
     /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`), in
     /// alpha whether it is a path of earth through grass (`Ground::earth_path`). Nothing but the ground has one: zero.
     shore: [u8; 4],
-    /// What a field or a wild ground is: in red whether it is a cut hay meadow (`Ground::hay`), in green how much of it is
-    /// an alder carr's (`Ground::carr`), in blue how far into a reed marsh (`Ground::reed_marsh`) and in alpha an orchard's. Nothing but
-    /// the ground has one: zero.
+    /// What a field or a wild ground is: in red whether it is a cut hay meadow (`Ground::hay`), in green how much of it
+    /// is an alder carr's (`Ground::carr`), in blue how far into a reed marsh (`Ground::reed_marsh`) and in alpha what it
+    /// is of an orchard (`Ground::orchard`). Nothing but the ground has one: zero.
     field: [u8; 4],
 }
 
@@ -1529,7 +1529,7 @@ impl Renderer {
                     if vertex.hay { 255 } else { 0 },
                     (vertex.carr * 255.0).round() as u8,
                     (vertex.reed_marsh.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    0,
+                    (vertex.orchard.clamp(0.0, 1.0) * 255.0).round() as u8,
                 ],
             })
             .collect();

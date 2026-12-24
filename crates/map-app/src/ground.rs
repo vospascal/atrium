@@ -65,7 +65,14 @@ pub struct Ground {
     /// How far into a reed marsh each sample is, whose whole ground the shader paints (`marsh_ground`): 0 for other
     /// ground, and from there to 1 the share of the ground round it that is marsh or water.
     reed_marsh: Vec<f32>,
+    /// Each sample of an orchard's ground, which the shader paints (`orchard_ground`): 0 for any other ground,
+    /// else `ORCHARD_LEAST` and up with how close the nearest apple tree's trunk is (`plants::trunk_closeness`).
+    orchard: Vec<f32>,
 }
+
+/// The least of `Ground::orchard` an orchard's sample has, a long way from every trunk: the shader takes what
+/// is between it and 0 as the orchard's soft edge.
+pub const ORCHARD_LEAST: f32 = 0.25;
 
 /// What a sample of a bulb field's ground is (Pascal 2026-12-18, his sketch of a bulb field: the beds, a strip
 /// of bare soil, the grass of the bank, the ditch).
@@ -130,6 +137,7 @@ impl Ground {
         let reed_marsh = vec![0.0; samples.len()];
         let hay = vec![false; samples.len()];
         let carr = vec![0.0; samples.len()];
+        let orchard = vec![0.0; samples.len()];
         Ground {
             samples,
             bare_sand,
@@ -149,6 +157,7 @@ impl Ground {
             reed_marsh,
             hay,
             carr,
+            orchard,
         }
     }
 
@@ -521,6 +530,29 @@ impl Ground {
     pub fn carr(&self, column: usize, row: usize) -> f32 {
         if column < Heights::ACROSS && row < Heights::ACROSS {
             self.carr[row * Heights::ACROSS + column]
+        } else {
+            0.0
+        }
+    }
+
+    /// The ground with the samples where `orchard(column, row)` is how close a trunk is an orchard's
+    /// (`Ground::orchard`), and `None` other ground.
+    pub fn with_orchard(mut self, orchard: impl Fn(usize, usize) -> Option<f32>) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.orchard[row * Heights::ACROSS + column] = orchard(column, row)
+                    .map_or(0.0, |closeness| {
+                        ORCHARD_LEAST + (1.0 - ORCHARD_LEAST) * closeness.clamp(0.0, 1.0)
+                    });
+            }
+        }
+        self
+    }
+
+    /// What the sample at (`column`, `row`) is of an orchard (`Ground::orchard`).
+    pub fn orchard(&self, column: usize, row: usize) -> f32 {
+        if column < Heights::ACROSS && row < Heights::ACROSS {
+            self.orchard[row * Heights::ACROSS + column]
         } else {
             0.0
         }

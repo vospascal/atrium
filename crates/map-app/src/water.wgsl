@@ -451,6 +451,12 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
             * (1.0 - smoothstep(-0.01, 0.045, colour.r - colour.g));
         mossy = mix(mossy, carr_ground(fragment.world, footprint, fragment.field.y), carr);
     }
+    // an orchard's floor, painted whole over the drawing's fill and its lines
+    if (fragment.field.w > 0.0) {
+        let orchard = min(fragment.field.w / ORCHARD_LEAST, 1.0);
+        let closeness = clamp((fragment.field.w / orchard - ORCHARD_LEAST) / (1.0 - ORCHARD_LEAST), 0.0, 1.0);
+        mossy = mix(mossy, orchard_ground(fragment.world, orchard_away(closeness), footprint), orchard);
+    }
     // a path through grass: the drawing's fill and its line are redder than green and grass is not
     let trodden = fragment.shore.w * smoothstep(-0.01, 0.045, colour.r - colour.g);
     mossy = mix(mossy, PATH_EARTH * mix(1.0, soil_grain(fragment.world, footprint), 0.4), trodden);
