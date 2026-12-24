@@ -1464,12 +1464,11 @@ mouth). 9 bench pictures and two fingerprint tests of the tiles
 Not built: switchbacks, a path cut level into a slope and steps (the app drapes the path over the ground), a cost for
 walking across a side slope.
 
-## Wind over the land (2026-12-24, built, on its own branch, not approved)
+## Wind over the land (2026-12-24, built, approved)
 
 The crops, grass, small plants and trees move in the map's wind: one gust field (`wind.wgsl`: fronts carried by the
 distance the air has gone), waves over wheat with a paler side that shows from far, crowns swaying with their limbs
-after each other, and the sun's shadows with the crowns (map-app README, "The wind over the land"). Has `look-all`
-with the clouds merged in. At the default 4 m/s the movement is small, but plants are a pixel or two elsewhere, so
-approved bench pictures differ from theirs, and the three windy scenarios have none. Not done: the shade drawn
+after each other, and the sun's shadows with the crowns (map-app README, "The wind over the land").
+Not done: the shade drawn
 under a tree stands still. Cost at 2560x1720 (release, best of five) against `look-all` without the wind: at most
 +0.3 ms a frame (wheat close by); the other views are within the measuring noise.
