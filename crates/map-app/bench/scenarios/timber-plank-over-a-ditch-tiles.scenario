@@ -1,0 +1,14 @@
+shows:  A plank bridge on piles over a ditch, no handrail, and the closed gate into the field beyond
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   di di di di di
+  pa pa pa pa pa
+   pa pa pa pa pa
+  path off
+  way footpath 75,-2 73,-25 76,-50 74,-80
+camera: view=73,-25,16 tilt=50 turn=20
+wind:   4,225
+hour:   14
+times:  0

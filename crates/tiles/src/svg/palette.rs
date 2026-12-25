@@ -23,8 +23,6 @@ pub(crate) const PATH_FILL: &str = "#d9c9a0";
 pub(super) const PATH_EDGE: &str = "#9a8a6a";
 pub(super) const TREE_FILL: &str = "#5f7a3a";
 pub(super) const TREE_EDGE: &str = "#3f5526";
-pub(super) const GATE_FILL: &str = "#7a5a3a";
-pub(super) const BRIDGE_FILL: &str = "#a08660";
 pub(super) const DIKE_BODY: &str = "#8f9a4c";
 pub(super) const DIKE_CREST: &str = "#c3c670";
 /// How wide the crest of a dike is drawn, in metres.
@@ -41,9 +39,6 @@ pub(super) const DRIFT_FILLS: [(Plant, &str); 3] = [
 ];
 pub(super) const DRIFT_OPACITY: f64 = 0.35;
 pub(super) const DRIFT_INNER: f64 = 0.7;
-/// How far across a bridge is, in metres, and how much longer than the water it is.
-pub(super) const BRIDGE_ACROSS: f64 = 2.2;
-pub(super) const BRIDGE_OVERHANG: f64 = 2.5;
 /// The contours on land, thin and brown, and those below the water, thin and pale.
 pub(super) const CONTOUR_LAND: &str = "#7a5a3a";
 pub(super) const CONTOUR_WATER: &str = "#e4f0ef";

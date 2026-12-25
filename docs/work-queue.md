@@ -1054,8 +1054,14 @@ The target is `docs/sketches/eendenkooi-swans-tile.png` and, since the second ro
 `dutch-3d-layouts`). Built: the pasture, the sketches' measured colours on all grass and fresh water, a trodden path,
 sheaves of reed, a muddy bank, the map's edge of earth (map-app README, "Grass and flowers", "One water across a join").
 Pascal approved the look and its bench pictures on 2026-12-24. Still in the sketches and not on
-the map: fences and gates, swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
+the map: swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
 chose weeping ones for the lanes).
+
+## Timber props (2026-12-25, built on `claude/timber-props-75d340`, waits for review)
+
+Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
+map-app README, "Timber"). To do: approve the changed bench pictures and the new `timber-*` ones; open: shadows
+for the timber, walking on a bridge's deck, the woven reed screen, props recomputed for the whole map on a paint.
 
 ## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 

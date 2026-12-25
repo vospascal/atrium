@@ -6,7 +6,8 @@
 use std::sync::Arc;
 
 use atrium_tiles::{
-    Grounds, Growth, Heights, Landmark, Piece, Pieces, Plant, StandingTree, TileKind, WaterKind,
+    Grounds, Growth, Heights, Landmark, Piece, Pieces, Plant, Prop, StandingTree, TileKind,
+    WaterKind,
 };
 
 use crate::carr;
@@ -22,6 +23,8 @@ pub struct Land {
     pub trees: Arc<[StandingTree]>,
     /// What stands on it drawn from a model of its own (`landmarks`).
     pub landmarks: Arc<[Landmark]>,
+    /// The fences, gates, stiles and bridges on it (`props`).
+    pub props: Arc<[Prop]>,
     /// What the shader of the living water reads of its water, if it has any.
     pub water: Option<Arc<WaterField>>,
     /// Where what grows on it (`plants.rs`), if anything does.
@@ -789,6 +792,7 @@ impl Land {
             heights: Arc::new(heights),
             trees: pieces.trees(piece).into(),
             landmarks: pieces.landmarks(piece).into(),
+            props: pieces.props(piece).into(),
             water: WaterField::of(pieces, piece).map(Arc::new),
             plants: plants.map(Arc::new),
         })

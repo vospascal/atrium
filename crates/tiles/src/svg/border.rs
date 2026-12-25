@@ -46,7 +46,8 @@ pub(super) fn border_drawing(border: Border) -> Option<BorderDrawing> {
         }))
     };
     match border {
-        Border::Fence => style("#7a5a3a", 0.5, Some("1.5 1"), false),
+        // the fence's timber is stood by a consumer (`Pieces::props`)
+        Border::Fence => Some(BorderDrawing::LineOnly),
         Border::Hedge => style("#4f6a2c", 2.2, None, true),
         Border::Verge => style("#cfd58a", 2.5, None, false),
         Border::Scrub => style("#6f8a45", 1.6, Some("0.1 1.4"), true),

@@ -1,4 +1,4 @@
-//! `map`: what the map is, what it holds, where its waters meet and where its landmarks stand.
+//! `map`: what the map is, what it holds, where its waters meet and where its landmarks and timber stand.
 
 use std::collections::BTreeMap;
 
@@ -86,6 +86,12 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
             })
             .collect();
         answer["landmarks"] = json!(landmarks);
+        let pieces = pieces.pieces();
+        answer["timber"] = crate::control::timber::listed(
+            pieces
+                .fingerprints()
+                .flat_map(|(piece, _)| pieces.props(piece)),
+        );
     }
     Ok(answer)
 }

@@ -83,6 +83,8 @@ pub struct WorldState {
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// Whether the timber is drawn: fences, gates, stiles and bridges (`props`).
+    pub timber: bool,
     /// Whether birds come into the window while the map is seen from afar (`birds/sky.rs`).
     pub birds: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
@@ -134,6 +136,7 @@ pub struct StateChange {
     pub sizes: Option<Steps>,
     pub plants: Option<bool>,
     pub trees: Option<bool>,
+    pub timber: Option<bool>,
     pub birds: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,

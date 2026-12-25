@@ -839,6 +839,7 @@ mod tests {
             })),
             trees: Arc::from([]),
             landmarks: Arc::from([]),
+            props: Arc::from([]),
             water: None,
             plants: None,
         }

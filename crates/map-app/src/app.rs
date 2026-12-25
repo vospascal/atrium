@@ -372,6 +372,15 @@ impl ApplicationHandler<Event> for App {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
                     }
+                    // `J`: the joinery, the fences, gates, stiles and bridges, on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("j") {
+                        if let Ok(on) = keys::toggle_timber(self) {
+                            println!(
+                                "fences, gates and bridges: {}",
+                                if on { "on" } else { "off" }
+                            );
+                        }
+                    }
                     // `N`: one of the things that can come to life comes now, in the middle of the view
                     if !command && !event.repeat && character.eq_ignore_ascii_case("n") {
                         let turn = self.spawned;

@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::model::ModelledVertex;
+use crate::props::PropsGpu;
 
 use bytemuck::{Pod, Zeroable};
 
@@ -258,6 +259,12 @@ enum Run {
     },
     /// The streaks of the rain, the instances of each of its two layers.
     Rain([Range<u32>; 2]),
+    /// A chunk's timber props, from their instances (`PropsGpu`).
+    Props {
+        piece: Piece,
+        footprint: f64,
+        gone: f64,
+    },
     /// A kind of landmark or of bird, with its model's picture, from its own buffer (`Renderer::modelled`).
     Modelled {
         kind: Pictured,
@@ -318,6 +325,8 @@ pub struct Renderer {
     /// See-through triangles drawn only where something stands before them (`Draw::Through`).
     through_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
+    props_pipeline: wgpu::RenderPipeline,
+    props: PropsGpu,
     /// Each kind of landmark's and of bird's triangles as the draw list has them, and the buffer they are in
     /// with how many vertices: written when the list's are other ones (for the landmarks when a chunk came or
     /// went; for the birds every frame, into the buffer they have while they are as many).
@@ -583,6 +592,34 @@ fn build_rain_pipeline(
             write_mask: wgpu::ColorWrites::COLOR,
             depth: Depth::Overlay,
             alpha_to_coverage: false,
+            cull_mode: None,
+            topology: wgpu::PrimitiveTopology::TriangleList,
+            looks: looks::ALL,
+        },
+    )
+}
+
+/// The timber props: solid, their thin parts fading by alpha to coverage as a model seen in part does.
+fn build_props_pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    target_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    build_pipeline(
+        device,
+        shader,
+        target_format,
+        &Spec {
+            label: "timber props",
+            layout,
+            vertex_entry: "vertex_prop",
+            buffers: &crate::props::vertex_layouts(),
+            fragment_entry: "modelled_main",
+            blend: None,
+            write_mask: wgpu::ColorWrites::COLOR,
+            depth: Depth::Solid,
+            alpha_to_coverage: true,
             cull_mode: None,
             topology: wgpu::PrimitiveTopology::TriangleList,
             looks: looks::ALL,
@@ -1625,6 +1662,22 @@ impl Renderer {
                 (stride, buffer, indices.len() as u32)
             })
             .collect();
+        let props_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("props shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Props.shader().compiled_in()).into(),
+            ),
+        });
+        let props_pipeline =
+            build_props_pipeline(device, &props_shader, &ground_layout, target_format);
+        // its smallest pictures would mix one strip of the atlas with the next
+        let atlas = upload_picture(
+            &gpu,
+            &picture_layout,
+            &sampler,
+            &crate::props::atlas().with_levels(5),
+        );
+        let props = PropsGpu::new(&gpu.device, atlas.bind_group);
         let model_pictures = Pictured::all()
             .map(|kind| {
                 upload_picture(
@@ -1651,6 +1704,8 @@ impl Renderer {
             drawn_shadow_pipeline,
             through_pipeline,
             modelled_pipeline,
+            props_pipeline,
+            props,
             modelled: Vec::new(),
             model_pictures,
             tree_pipelines,
@@ -1714,6 +1769,7 @@ impl Renderer {
             Plants(LookPipelines<PlantPipelines>),
             Trees(TreePipelines),
             Rain(wgpu::RenderPipeline),
+            Props(wgpu::RenderPipeline),
         }
         let rebuilt = match id {
             shaders::ShaderId::Water => Rebuilt::Water(GroundPipelines::by_looks(
@@ -1741,6 +1797,12 @@ impl Renderer {
                 &self.tree_pipeline_layout,
                 self.target_format,
             )),
+            shaders::ShaderId::Props => Rebuilt::Props(build_props_pipeline(
+                device,
+                &module,
+                &self.ground_layouts.dry,
+                self.target_format,
+            )),
         };
         if let Some(why) = pollster::block_on(scope.pop()) {
             return Err(why.to_string());
@@ -1750,6 +1812,7 @@ impl Renderer {
             Rebuilt::Plants(pipelines) => self.plants_pipelines.replace(pipelines),
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
             Rebuilt::Rain(pipeline) => self.rain_pipeline = pipeline,
+            Rebuilt::Props(pipeline) => self.props_pipeline = pipeline,
         }
         Ok(())
     }
@@ -2441,6 +2504,7 @@ impl Renderer {
                     .map(|picture| picture.bytes)
                     .sum(),
             ),
+            ("the timber props", self.props.held()),
             (
                 "the plants' fields",
                 self.plants.values().map(|plants| plants.bytes).sum(),
@@ -2530,6 +2594,7 @@ impl Renderer {
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
         self.keep_modelled(draws);
+        self.props.keep(&self.gpu.device, draws);
         if self.by_looks {
             self.take_versions(draws);
         }
@@ -3089,6 +3154,15 @@ impl Renderer {
                             }
                         }
                     }
+                    Run::Props {
+                        piece,
+                        footprint,
+                        gone,
+                    } => {
+                        pass.set_pipeline(&self.props_pipeline);
+                        pass.set_bind_group(1, &self.view_group, &[]);
+                        self.props.draw(&mut pass, *piece, *footprint, *gone);
+                    }
                     Run::Modelled { kind } => {
                         if let Some((_, _, buffer, count)) =
                             self.modelled.iter().find(|(held, ..)| held == kind)
@@ -3539,6 +3613,16 @@ impl Renderer {
                     });
                 }
                 Draw::Modelled(kind, _) => runs.push(Run::Modelled { kind: *kind }),
+                Draw::Props {
+                    piece,
+                    footprint,
+                    gone,
+                    ..
+                } => runs.push(Run::Props {
+                    piece: *piece,
+                    footprint: *footprint,
+                    gone: *gone,
+                }),
             }
         }
         Listed {

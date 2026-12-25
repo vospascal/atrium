@@ -10,15 +10,16 @@ use std::collections::BTreeSet;
 
 use crate::hex::Hex;
 use crate::kinds::{rules, Role, TileKind};
-use crate::layout::{Chain, CrossingKind, Line, REED_HEIGHT};
+use crate::layout::{Chain, Line, REED_HEIGHT};
 use crate::meet::Border;
 use crate::point::Point;
+use crate::prop::PropKind;
 
 use super::border::{border_drawing, stroke_attributes, tapered, BorderDrawing, BorderStyle};
 use super::drawing::Drawing;
 use super::format::number;
 use super::palette::*;
-use super::sheet::{Circle, Group, Paint, Part, PathShape, Placed, Shape};
+use super::sheet::{Circle, Group, Paint, Part, PathShape, Shape};
 use super::view::View;
 
 /// How much of a layer of water is drawn.
@@ -691,24 +692,123 @@ pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {
     Group::clipped(shapes)
 }
 
+/// How far along `line` the point of it nearest `to` is, and how far off `to` is.
+fn nearest_along(line: &[Point], to: Point) -> (f64, f64) {
+    let (mut far, mut nearest) = (0.0, (0.0, f64::INFINITY));
+    for pair in line.windows(2) {
+        let way = pair[1] - pair[0];
+        let length = way.length();
+        let share = if length > 0.0 {
+            (((to - pair[0]).x * way.x + (to - pair[0]).y * way.y) / (length * length))
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let off = to.distance(pair[0] + way * share);
+        if off < nearest.1 {
+            nearest = (far + length * share, off);
+        }
+        far += length;
+    }
+    nearest
+}
+
+/// The stretches of a path's line that are on no bridge: a bridge's model is the path there (`Pieces::props`),
+/// and the water under it stays water. What lies between a bridge's two ends along the line is on it, however
+/// the line bends over the water, and so is what lies close along the deck.
+fn off_bridges(line: &[Point], bridges: &[(Point, Point)]) -> Vec<Vec<Point>> {
+    // how near a bridge's middle line a path's point is on it: a track's ruts run a metre off it
+    const BESIDE: f64 = 1.8;
+    // how far in from a bridge's ends the path still runs, so that it meets the deck
+    const ONTO: f64 = 0.3;
+    const STEP: f64 = 0.25;
+    let spans: Vec<(f64, f64)> = bridges
+        .iter()
+        .filter_map(|(from, to)| {
+            let [first, second] = [*from, *to].map(|end| nearest_along(line, end));
+            let (low, high) = (first.0.min(second.0), first.0.max(second.0));
+            // a line that comes by both ends a long way apart goes round, not over
+            (first.1 < BESIDE && second.1 < BESIDE && high - low < 1.5 * from.distance(*to) + 2.0)
+                .then_some((low + ONTO, high - ONTO))
+        })
+        .collect();
+    let on_bridge = |point: Point, far: f64| {
+        spans
+            .iter()
+            .any(|(low, high)| (*low..=*high).contains(&far))
+            || bridges.iter().any(|(from, to)| {
+                let along = *to - *from;
+                let length = along.length();
+                let on = ((point.x - from.x) * along.x + (point.y - from.y) * along.y) / length;
+                (ONTO..=length - ONTO).contains(&on)
+                    && point.distance_to_segment(*from, *to) < BESIDE
+            })
+    };
+    let near = |from: Point, to: Point, far: f64| {
+        let next = far + from.distance(to);
+        spans.iter().any(|(low, high)| next >= *low && far <= *high)
+            || bridges.iter().any(|(start, end)| {
+                let middle = (*start + *end) * 0.5;
+                middle.distance_to_segment(from, to) < start.distance(*end) / 2.0 + BESIDE
+            })
+    };
+    let mut stretches: Vec<Vec<Point>> = Vec::new();
+    let mut open: Vec<Point> = Vec::new();
+    let mut far = 0.0;
+    for (index, point) in line.iter().enumerate() {
+        if index > 0 {
+            let before = line[index - 1];
+            let length = before.distance(*point);
+            if near(before, *point, far) {
+                let steps = (length / STEP).ceil().max(1.0) as usize;
+                for step in 1..steps {
+                    let share = step as f64 / steps as f64;
+                    let between = before + (*point - before) * share;
+                    if on_bridge(between, far + length * share) {
+                        stretches.push(std::mem::take(&mut open));
+                    } else {
+                        open.push(between);
+                    }
+                }
+            }
+            far += length;
+        }
+        if on_bridge(*point, far) {
+            stretches.push(std::mem::take(&mut open));
+        } else {
+            open.push(*point);
+        }
+    }
+    stretches.push(open);
+    stretches.retain(|stretch| stretch.len() > 1);
+    stretches
+}
+
 /// Every path, the generated one and the drawn ways, each as wide as it is: the edges of all of them
 /// first and the fills over them, so that where two paths meet the edge of neither shows across
 /// the other.
 pub(super) fn path(drawing: &Drawing) -> Option<Group> {
     // a footpath is bare earth across its width; a track is its two ruts, the ground between them and
     // along them its field's, with a thinner edge than a path's
+    let bridges: Vec<(Point, Point)> = drawing
+        .layout
+        .props()
+        .iter()
+        .filter(|prop| matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge))
+        .map(|prop| {
+            let [from, to] = [prop.from(), prop.to()].map(|(east, north)| Point::new(east, north));
+            (from, to)
+        })
+        .collect();
     let mut lines: Vec<(f64, f64, Vec<Point>)> = Vec::new();
     for path in &drawing.layout.paths {
-        match (path.kind.ruts(), path.ruts()) {
-            (Some(ruts), Some(lines_of_ruts)) => {
-                for rut in lines_of_ruts {
-                    let points = drawing.line_on_ground(&rut, false, 0.0);
-                    lines.push((ruts.width, ruts.edge, points));
-                }
-            }
-            _ => {
-                let points = drawing.line_on_ground(&path.line, false, 0.0);
-                lines.push((path.width(), OUTLINE_WIDTH, points));
+        let (width, edge, ways) = match (path.kind.ruts(), path.ruts()) {
+            (Some(ruts), Some(lines_of_ruts)) => (ruts.width, ruts.edge, lines_of_ruts.to_vec()),
+            _ => (path.width(), OUTLINE_WIDTH, vec![path.line.clone()]),
+        };
+        for way in ways {
+            for dry in off_bridges(&way, &bridges) {
+                lines.push((width, edge, drawing.line_on_ground(&dry, false, 0.0)));
             }
         }
     }
@@ -723,34 +823,4 @@ pub(super) fn path(drawing: &Drawing) -> Option<Group> {
         round_stroke(PATH_FILL, *width, Part::line(points.clone(), false))
     });
     Group::clipped(edges.chain(fills).collect())
-}
-
-/// Gates and bridges: a bar along the path, turned to its direction and
-/// flattened with the ground.
-pub(super) fn crossings(drawing: &Drawing) -> Option<Group> {
-    let mut shapes = Vec::new();
-    for crossing in drawing.layout.paths.iter().flat_map(|path| &path.crossings) {
-        let (long, short, fill) = match crossing.kind {
-            CrossingKind::Gate => (0.6, 3.0, GATE_FILL),
-            CrossingKind::Bridge { width } => (width + BRIDGE_OVERHANG, BRIDGE_ACROSS, BRIDGE_FILL),
-        };
-        let Point { x, y } = crossing.direction;
-        let at = drawing.on_ground(crossing.point);
-        let mut transform = vec![format!("translate({} {})", number(at.x), number(at.y))];
-        transform.extend(drawing.view.flattening());
-        transform.push(format!("rotate({})", number(y.atan2(x).to_degrees())));
-        shapes.push(Placed::shape(
-            at,
-            long.hypot(short) / 2.0,
-            format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{fill}\" transform=\"{}\"/>\n",
-                number(-long / 2.0),
-                number(-short / 2.0),
-                number(long),
-                number(short),
-                transform.join(" ")
-            ),
-        ));
-    }
-    Group::bare(shapes)
 }

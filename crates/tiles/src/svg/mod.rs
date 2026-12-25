@@ -21,7 +21,7 @@
 //! contours on land, their half-way lines and ticks, dikes, lanes, water lines, open water (so it covers the
 //! ends of the lines that run under it), its tint, the contours below the
 //! water, the faint hex grid, the rim, borders, pools and the tint of the
-//! ponds, the chevrons of the flow, reeds, the path, trees, gates and bridges, and the legend.
+//! ponds, the chevrons of the flow, reeds, the path, trees, and the legend.
 //!
 //! A dark line is drawn only where something is: along the map's rim and along
 //! a border that has something standing on it. Where one ground fades into
@@ -94,7 +94,7 @@ pub(crate) use tree::colours as tree_colours;
 impl Layout {
     /// The layout as an SVG document seen from `view`: regions, their shading,
     /// contours, dikes, lanes, water lines, open water, a faint hex grid,
-    /// borders, pools, reeds, the path, trees, gates and bridges, and a legend.
+    /// borders, pools, reeds, the path, trees, and a legend.
     /// The tilted view also has the cut face of the map along its southern
     /// rim, and plants that stand.
     ///

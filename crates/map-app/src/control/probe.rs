@@ -6,6 +6,7 @@ use atrium_tiles::{Heights, Lift, Piece, Place, TileMap, WaterKind};
 use serde::Serialize;
 
 use crate::control::survey::Survey;
+use crate::control::timber::{prop_at, PropProbe};
 
 /// The name of a water kind, as the tools say it.
 pub fn water_kind_name(kind: WaterKind) -> &'static str {
@@ -86,6 +87,9 @@ pub struct Probe {
     /// The height of the ground over the water level, in metres, as the app draws it.
     pub ground_height: Option<f64>,
     pub water: Option<WaterProbe>,
+    /// The fence, post, gate, stile or bridge at the point, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prop: Option<PropProbe>,
     /// The chunk (a piece of 128 m) the point is in.
     pub chunk: PieceAt,
 }
@@ -119,6 +123,7 @@ pub fn probe(map: &TileMap, survey: &Survey, east: f64, north: f64) -> Probe {
         tile,
         ground_height: survey.ground_height(east, north),
         water: water_at(survey, piece, east, north),
+        prop: prop_at(survey.pieces(), east, north),
         chunk: PieceAt {
             column: piece.column(),
             row: piece.row(),
