@@ -10,7 +10,7 @@ use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
-use crate::weather::{forecast, Pins, Quantity, LAST_DAY};
+use crate::weather::{forecast, Pins, Quantity, LAST_DAY, MOST_TOLD_SECONDS};
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -22,6 +22,8 @@ pub(super) struct Arguments {
     weather_day: Option<u32>,
     /// How many hours of the weather to come to answer with.
     forecast: Option<u32>,
+    /// How many seconds of a thunderstorm's lightning to come to answer with.
+    lightning: Option<f64>,
     time: Option<f64>,
     paused: Option<bool>,
     rate: Option<f64>,
@@ -194,6 +196,14 @@ fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateCha
             "forecast is from 1 to {MOST_FORECAST_HOURS} hours, not {hours}"
         ));
     }
+    if let Some(seconds) = arguments
+        .lightning
+        .filter(|seconds| !(1.0..=MOST_TOLD_SECONDS).contains(seconds))
+    {
+        return Err(format!(
+            "lightning is from 1 to {MOST_TOLD_SECONDS} seconds, not {seconds}"
+        ));
+    }
     Ok(StateChange {
         pins,
         release: arguments
@@ -252,6 +262,13 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         let weather = &state.weather;
         answer["forecast"] = json!(forecast(weather.moment(), hours, weather.pins()));
     }
+    if let Some(span) = arguments.lightning {
+        let camera = world
+            .camera()
+            .ok_or_else(|| "the map is not laid out yet".to_string())?;
+        let listener = [camera.east, camera.north];
+        answer["lightning"] = json!(state.weather.lightning(state.time.value, span, listener));
+    }
     if state.debug != DebugView::Off {
         answer["legend"] = json!(state.debug.legend());
     }
@@ -279,6 +296,8 @@ mod tests {
             json!({"dew": "wet"}),
             json!({"weather_day": 1000000}),
             json!({"forecast": 0}),
+            json!({"lightning": 0}),
+            json!({"thunder": 2}),
         ] {
             assert!(asked(wrong.clone(), Steps::USUAL).is_err(), "{wrong}");
         }

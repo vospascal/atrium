@@ -40,6 +40,24 @@ pub fn step_weather(world: &mut dyn World, back: bool) -> Result<Weather, String
     Ok(*world.state().weather.now())
 }
 
+/// `Z`: a thunderstorm is held over the map, or the one that is held is let go. Returns the weather now.
+pub fn toggle_thunderstorm(world: &mut dyn World) -> Result<Weather, String> {
+    let held = world.state().weather.pins().get(Quantity::Thunder);
+    let change = if held.is_some_and(|held| held > 0.0) {
+        StateChange {
+            release: vec![Quantity::Thunder, Quantity::StormFront, Quantity::StormFrom],
+            ..StateChange::default()
+        }
+    } else {
+        StateChange {
+            pins: Pins::default().with(Quantity::Thunder, 1.0)?,
+            ..StateChange::default()
+        }
+    };
+    world.change_state(&change)?;
+    Ok(*world.state().weather.now())
+}
+
 /// `X`: everything that is held of the weather is let go, and it follows the day again. Returns the weather now.
 pub fn release_weather(world: &mut dyn World) -> Result<Weather, String> {
     world.change_state(&StateChange {

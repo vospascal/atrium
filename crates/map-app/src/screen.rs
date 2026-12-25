@@ -510,6 +510,7 @@ impl Screen {
     /// The weather is `running` from here on. The day's hour is its hour from then on, whichever moves.
     pub fn set_running_weather(&mut self, running: Running) {
         self.weather = running;
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -517,6 +518,7 @@ impl Screen {
     /// Holds values of the weather at what `pins` says (`Running::pin`).
     pub fn pin_weather(&mut self, pins: &Pins, keeps_ground: bool) {
         self.weather.pin(pins, keeps_ground);
+        self.weather.strikes_until(f64::from(self.seconds));
         if !keeps_ground {
             self.wet_ground.unsettle();
         }
@@ -526,6 +528,7 @@ impl Screen {
     /// Lets values of the weather go (`Running::release`).
     pub fn release_weather(&mut self, quantities: &[Quantity], keeps_ground: bool) {
         self.weather.release(quantities, keeps_ground);
+        self.weather.strikes_until(f64::from(self.seconds));
         if !keeps_ground {
             self.wet_ground.unsettle();
         }
@@ -540,6 +543,7 @@ impl Screen {
             day,
             ..moment
         });
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -665,6 +669,7 @@ impl Screen {
             hour: hour.unwrap_or(crate::daytime::FROM_DRAWN),
             ..self.weather.moment()
         });
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -706,6 +711,7 @@ impl Screen {
     /// The living water's time is now `seconds`.
     pub fn set_seconds(&mut self, seconds: f32) {
         self.seconds = seconds;
+        self.weather.strikes_until(f64::from(seconds));
     }
 
     /// These birds fly over the map from now on.

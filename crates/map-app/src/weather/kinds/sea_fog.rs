@@ -60,5 +60,6 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
             ],
             hour,
         ),
+        ..Air::STORMLESS
     }
 }

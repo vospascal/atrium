@@ -3,6 +3,7 @@
 use std::fmt;
 
 use super::chance::eased;
+use super::thunderstorm::Thunderstorm;
 use super::wetting::{heaviness, settled};
 use super::{damp, sight, Pins, Quantity};
 use crate::wind::Wind;
@@ -30,6 +31,8 @@ const OVERCAST_POWER: f64 = 3.4;
 /// but for the downpour.
 const DRIZZLE_LIGHT: f64 = 0.6;
 const DOWNPOUR_LIGHT: f64 = 0.28;
+/// A moderate rain, in mm an hour.
+const MODERATE_RAIN: f64 = 4.0;
 
 /// The share of a clear sky's light that comes through a `cover` of cloud (Kasten and Czeplak).
 pub(super) fn sun_through(cover: f64) -> f64 {
@@ -146,6 +149,13 @@ impl Weather {
         self.value(Quantity::ShadeDew)
     }
 
+    /// The rain the light of an overcast sky is told by, in mm an hour: a thunderstorm darkens only what it is over, by
+    /// itself (`CloudWords`), so of its rain no more than a moderate one's counts.
+    fn rain_of_the_sky(&self) -> f64 {
+        let storm = Thunderstorm::of(self).map_or(0.0, |storm| storm.rain());
+        self.rain() - (storm - MODERATE_RAIN).max(0.0).min(self.rain())
+    }
+
     /// How much of what rain does to the sky it does already, 0 to 1.
     fn rain_tells(&self) -> f64 {
         eased(0.0, RAIN_TELLS_FROM, self.rain())
@@ -161,14 +171,15 @@ impl Weather {
     /// The share of a clear sky's light that reaches the ground where the sky is overcast: the measured mean
     /// without rain, and under rain the lighter the less it rains.
     pub fn overcast_light(&self) -> f64 {
-        let raining = DRIZZLE_LIGHT + (DOWNPOUR_LIGHT - DRIZZLE_LIGHT) * heaviness(self.rain());
+        let raining =
+            DRIZZLE_LIGHT + (DOWNPOUR_LIGHT - DRIZZLE_LIGHT) * heaviness(self.rain_of_the_sky());
         OVERCAST_LIGHT + (raining - OVERCAST_LIGHT) * self.rain_tells()
     }
 
     /// How heavy the clouds of an overcast sky look, 0 to 1: full without rain (the look that sky has) and
     /// in a downpour, less the lighter the rain.
     pub fn cloud_heaviness(&self) -> f64 {
-        1.0 + (settled(self.rain()) - 1.0) * self.rain_tells()
+        1.0 + (settled(self.rain_of_the_sky()) - 1.0) * self.rain_tells()
     }
 
     /// What must be held besides its wind, its sky and its wetness for a still to be this weather (`Pins::still`): the
@@ -237,6 +248,9 @@ impl fmt::Display for Weather {
         }
         if self.rain() > 0.0 {
             write!(formatter, ", rain {:.1} mm/h", self.rain())?;
+        }
+        if self.value(Quantity::Thunder) >= 0.01 {
+            write!(formatter, ", {}", super::forecast::storm(self))?;
         }
         if (self.wetness() - settled(self.rain())).abs() >= 0.005 {
             write!(formatter, ", ground {:.0} % wet", 100.0 * self.wetness())?;

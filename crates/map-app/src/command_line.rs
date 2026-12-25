@@ -10,7 +10,7 @@ use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
 use crate::requests::{coast_named, pair, MapSource, Paint, PictureRequest, ViewRequest};
-use crate::weather::{Moment, Pins};
+use crate::weather::{weather_at as worked_out_at, Moment, Pins, Weather, MOST_TOLD_SECONDS};
 use crate::wind::Wind;
 
 const USAGE: &str = "\
@@ -65,13 +65,17 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                scattered, broken, overcast (shift goes back).
   --pin        any value of the weather held, <name>=<value>[,...], as temperature=9,humidity=1: wind_speed,
                wind_from, gustiness, cloud_cover, cloud_base, cloud_heaped, rain, showery, temperature, humidity,
-               visibility, fog_depth, dew, wetness. In the window what is not held by --wind, --weather or
+               visibility, fog_depth, dew, wetness, and thunder (0 to 1: a thunderstorm with its own cloud, rain
+               and lightning, over the map unless storm_front says how many metres off). In the window what is not held by --wind, --weather or
                --pin follows the map's own weather, which goes on with the day's clock; X lets go of all of it
   --weather-at the weather worked out for a time, <seed>,<day from 0>,<hour>, as 7,3,14.5, lit by the sun of that
                hour. Without it a picture has a clear dry day and the window begins on the first day of its
                map's seed, a calm and fair one
   --forecast   print the weather of so many days (1 to 60) an hour a line, for --seed from its first day or from
                --weather-at on, with what is held; no window
+  --lightning  print a thunderstorm's flashes of so many seconds (1 to 3600) from --time on, each with where it is
+               and when its thunder comes to the middle of --view or to --walk; with --pin thunder=1 or
+               --weather-at, no window
   --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
                <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
                world, map, paint, undo, spawn) driven from outside while the window is open; see `atrium-map mcp`
@@ -239,6 +243,14 @@ pub enum Command {
     },
     /// `--forecast`: the weather's hours from a time on, as text.
     Forecast { from: Moment, days: u32, pins: Pins },
+    /// `--lightning`: a thunderstorm's flashes of `span` seconds of the world's time after `seconds`, as text.
+    Lightning {
+        seed: u64,
+        weather: Weather,
+        seconds: f64,
+        span: f64,
+        listener: Option<[f64; 2]>,
+    },
     /// The shader bench (`bench/`).
     Bench(crate::bench::command::Command),
 }
@@ -279,6 +291,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut weather_at = None;
     let mut pins = Pins::default();
     let mut forecast_days = None;
+    let mut lightning_span = None;
     let mut debug = DebugView::Off;
     let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
@@ -524,6 +537,19 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         .ok_or_else(|| {
                             format!(
                                 "--forecast wants a number of days from 1 to {MOST_FORECAST_DAYS}, not `{text}`"
+                            )
+                        })?,
+                );
+            }
+            "--lightning" => {
+                let text = value("--lightning")?;
+                lightning_span = Some(
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|span| (1.0..=MOST_TOLD_SECONDS).contains(span))
+                        .ok_or_else(|| {
+                            format!(
+                                "--lightning wants seconds from 1 to {MOST_TOLD_SECONDS}, not `{text}`"
                             )
                         })?,
                 );
@@ -788,6 +814,18 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             None => Ok(Command::Forecast { from, days, pins }),
         };
     }
+    if let Some(span) = lightning_span {
+        if output.is_some() {
+            return Err(format!("--lightning is text, not a picture\n\n{USAGE}"));
+        }
+        return Ok(Command::Lightning {
+            seed: weather_at.map_or(source.seed, |moment| moment.seed),
+            weather: weather_at.map_or_else(|| pins.still(), |moment| worked_out_at(moment, &pins)),
+            seconds,
+            span,
+            listener: view.map(|view: ViewRequest| [view.east, view.north]),
+        });
+    }
     match output {
         Some(output) => Ok(Command::Picture {
             source,
@@ -896,6 +934,7 @@ fn way(text: &str) -> Result<Way, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::weather::Quantity;
     use atrium_tiles::TileKind;
 
     fn parse_words(words: &[&str]) -> Result<Command, String> {
@@ -1134,6 +1173,23 @@ mod tests {
         };
         assert_eq!((from.seed, from.day, from.hour, days), (9, 0, 0.0, 3));
         assert!(parse_words(&["--forecast", "0"]).is_err());
+        let words = [
+            "--lightning",
+            "60",
+            "--pin",
+            "thunder=1",
+            "--walk",
+            "430,-330",
+        ];
+        let Ok(Command::Lightning {
+            weather, listener, ..
+        }) = parse_words(&words)
+        else {
+            panic!("a storm's lightning");
+        };
+        assert_eq!(weather.value(Quantity::Thunder), 1.0);
+        assert_eq!(listener, Some([430.0, -330.0]));
+        assert!(parse_words(&["--lightning", "0"]).is_err());
     }
 
     #[test]

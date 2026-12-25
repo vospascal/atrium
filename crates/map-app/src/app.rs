@@ -506,6 +506,12 @@ impl ApplicationHandler<Event> for App {
                             println!("{weather}");
                         }
                     }
+                    // `Z`: a thunderstorm over the map, or it is let go (with command it is undo)
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("z") {
+                        if let Ok(weather) = keys::toggle_thunderstorm(self) {
+                            println!("{weather}");
+                        }
+                    }
                     // `X`: the weather follows the day again, whatever was held of it
                     if !command && !event.repeat && character.eq_ignore_ascii_case("x") {
                         if let Ok(weather) = keys::release_weather(self) {

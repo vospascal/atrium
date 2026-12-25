@@ -166,6 +166,19 @@ fn main() -> ExitCode {
             print!("{}", weather::forecast(from, 24 * days, &pins));
             Ok(())
         }
+        Ok(Command::Lightning {
+            seed,
+            weather,
+            seconds,
+            span,
+            listener,
+        }) => {
+            print!(
+                "{}",
+                weather::lightning_to_come(seed, &weather, seconds, span, listener)
+            );
+            Ok(())
+        }
         Ok(Command::Remote(remote)) => control::command::run(remote),
         Ok(Command::Picture {
             source,

@@ -3,10 +3,12 @@
 
 mod calm_high;
 mod depression;
+mod hot_and_humid;
 mod sea_fog;
 mod showery;
 
 use super::chance::{eased, Chance};
+use super::thunderstorm::{self, Passing};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -18,6 +20,8 @@ pub(super) enum Kind {
     Showery,
     /// Warm damp air drifting in over the cold sea.
     SeaFog,
+    /// Hot damp air from the south, with a thunderstorm late in the day.
+    HotAndHumid,
 }
 
 impl Kind {
@@ -28,6 +32,7 @@ impl Kind {
             Kind::Depression => "a depression passes",
             Kind::Showery => "a showery westerly",
             Kind::SeaFog => "fog off the sea",
+            Kind::HotAndHumid => "hot and humid",
         }
     }
 }
@@ -60,9 +65,33 @@ pub(super) struct Air {
     /// 0 fog that forms over the land, 1 a bank off the sea; and how far in from the coast its front stands, m.
     pub sea_fog: f64,
     pub fog_front: f64,
+    /// How heavy a thunderstorm there is, 0 none to 1; how far the edge of its rain has still to go to the map, m,
+    /// less than 0 when it is over it or past; and the compass bearing it comes from (`thunderstorm.rs`).
+    pub thunder: f64,
+    pub storm_front: f64,
+    pub storm_from: f64,
 }
 
 impl Air {
+    /// Still air of nothing, with no thunderstorm: what a kind of day that has none leaves unsaid.
+    const STORMLESS: Air = Air {
+        speed: 0.0,
+        from: [0.0; 2],
+        gustiness: 1.0,
+        cover: 0.0,
+        base: 0.0,
+        heaped: 0.0,
+        rain: 0.0,
+        showery: 0.0,
+        temperature: 0.0,
+        dew_point: 0.0,
+        sea_fog: 0.0,
+        fog_front: 0.0,
+        thunder: 0.0,
+        storm_front: thunderstorm::FAR,
+        storm_from: 225.0,
+    };
+
     /// The way from this air to `other`, `share` of it.
     pub fn towards(self, other: Air, share: f64) -> Air {
         let mix = |from: f64, to: f64| from + (to - from) * share;
@@ -79,6 +108,9 @@ impl Air {
             dew_point: mix(self.dew_point, other.dew_point),
             sea_fog: mix(self.sea_fog, other.sea_fog),
             fog_front: mix(self.fog_front, other.fog_front),
+            thunder: mix(self.thunder, other.thunder),
+            storm_front: mix(self.storm_front, other.storm_front),
+            storm_from: mix(self.storm_from, other.storm_from),
         }
     }
 }
@@ -87,11 +119,25 @@ impl Day {
     /// The air at an hour of the day, from a few hours before its midnight to a few after the next: there it
     /// is mixed with its neighbour's.
     pub fn air(&self, hour: f64) -> Air {
-        match self.kind {
+        let air = match self.kind {
             Kind::CalmHigh => calm_high::air(self, hour),
             Kind::Depression => depression::air(self, hour),
             Kind::Showery => showery::air(self, hour),
             Kind::SeaFog => sea_fog::air(self, hour),
+            Kind::HotAndHumid => hot_and_humid::air(self, hour),
+        };
+        match self.storm() {
+            Some(storm) => storm.over(air, hour),
+            None => air,
+        }
+    }
+
+    /// The thunderstorm that crosses the map on this day, if one does: at a cold front, or late on a hot, damp day.
+    pub fn storm(&self) -> Option<Passing> {
+        match self.kind {
+            Kind::Depression => depression::storm(self),
+            Kind::HotAndHumid => hot_and_humid::storm(self),
+            Kind::CalmHigh | Kind::Showery | Kind::SeaFog => None,
         }
     }
 }

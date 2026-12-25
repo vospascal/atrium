@@ -15,6 +15,7 @@ mod fog;
 mod forecast;
 mod ground_water;
 mod kinds;
+mod lightning;
 mod over_time;
 mod pins;
 mod quantity;
@@ -24,6 +25,7 @@ mod sequence;
 mod shower;
 mod sight;
 mod state;
+mod thunderstorm;
 mod wetting;
 mod words;
 
@@ -32,6 +34,7 @@ mod tests;
 
 pub use forecast::forecast;
 pub use ground_water::{dries, GroundWater, UNDER_WET};
+pub use lightning::{lightning_to_come, Flash, MOST_TOLD_SECONDS};
 pub use over_time::{weather_at, Moment, LAST_DAY};
 pub use pins::Pins;
 pub use quantity::Quantity;

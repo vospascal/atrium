@@ -1,6 +1,8 @@
 //! The weather of a world as time goes on: its moment, what a hand holds, and the ground a changed rain found.
 
-use super::{weather_at, wetting, Moment, Pins, Quantity, Weather};
+use super::lightning::{self, Struck};
+use super::thunderstorm::Thunderstorm;
+use super::{weather_at, wetting, Flash, Moment, Pins, Quantity, Weather};
 use crate::clouds;
 use crate::wet_ground::{History, Stretch};
 
@@ -25,6 +27,8 @@ pub struct Running {
     /// the weather would have made it.
     ground: Option<f64>,
     now: Weather,
+    /// The lightning there has been (`strikes_until`).
+    struck: Struck,
 }
 
 impl Running {
@@ -35,6 +39,7 @@ impl Running {
             pins,
             ground: None,
             now: weather_at(moment, &pins),
+            struck: Struck::default(),
         }
     }
 
@@ -99,11 +104,38 @@ impl Running {
         past
     }
 
+    /// The world's own time is now `seconds` (`clock.rs`): the lightning of a thunderstorm goes by it, not by the day's
+    /// clock.
+    pub fn strikes_until(&mut self, seconds: f64) {
+        let storm = Thunderstorm::of(&self.now);
+        self.struck
+            .follow(self.moment.seed, storm.as_ref(), seconds);
+    }
+
+    /// The flash of lightning that is alight, and how bright, 0 to 1.
+    pub fn flash(&self) -> Option<(&Flash, f64)> {
+        self.struck.alight()
+    }
+
+    /// The lightning of the `span` seconds after `seconds` as text, each flash with its thunder at `listener` (metres
+    /// east and north), after those whose thunder is still on its way there.
+    pub fn lightning(&self, seconds: f64, span: f64, listener: [f64; 2]) -> String {
+        lightning::told(
+            self.moment.seed,
+            &self.now,
+            &self.struck,
+            seconds,
+            span,
+            listener,
+        )
+    }
+
     /// Another time, set and not lived through: the ground is as that time has it.
     pub fn set_moment(&mut self, moment: Moment) {
         if moment != self.moment {
             self.moment = moment;
             self.ground = None;
+            self.struck.forget();
             self.work_out();
         }
     }
@@ -144,6 +176,7 @@ impl Running {
     fn change(&mut self, pins: Pins, keeps_ground: bool) {
         let was = self.now.wetness();
         self.pins = pins;
+        self.struck.forget();
         self.ground = (keeps_ground && pins.get(Quantity::Wetness).is_none()).then_some(was);
         self.work_out();
         self.ground_after(0.0);

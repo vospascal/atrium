@@ -7,6 +7,9 @@
 //! arithmetic with the numbers of `constants`. Pure: no graphics type is in the answers (`Showers::rain_at`,
 //! `Showers::outflow_at`), which the sound can ask as the drawing does.
 //!
+//! A thunderstorm is one more cell beside them, heavier and with a place of its own (`thunderstorm.rs`): what is asked
+//! here of a place is answered for both.
+//!
 //! The figures and their sources are in the README, "Showers and wet ground".
 
 use std::sync::LazyLock;
@@ -14,6 +17,7 @@ use std::sync::LazyLock;
 use bytemuck::{Pod, Zeroable};
 
 use super::chance::eased;
+use super::thunderstorm::{self, Thunderstorm};
 use super::{Quantity, Weather};
 use crate::clouds;
 use crate::wet_ground;
@@ -39,6 +43,8 @@ const CLOUD_FROM: f32 = 0.10;
 const CLOUD_WHOLE: f32 = 0.04;
 /// The showery weather from which all of the rain is in cells.
 const ALL_IN_CELLS: f64 = 0.6;
+/// From this strength on a thunderstorm's cloud is the one that closes the sky, and no shower's.
+const STORM_TAKES_OVER: f64 = 0.3;
 /// How much of the sky is cloud between the cells at most (`kinds/showery.rs`'s midday).
 const COVER_BETWEEN: f64 = 0.6;
 
@@ -129,10 +135,20 @@ fn share(place: [f64; 2], way: [f64; 2], drift: [f32; 4], edge: f32) -> f32 {
     smooth(from, from + soft, here)
 }
 
+/// How far the edge of a thunderstorm's rain wanders at a place, -1 to 1, by the clouds' noise that goes over it.
+fn storm_wanders(place: [f64; 2], drift: [f32; 4]) -> f64 {
+    let across = cells_across();
+    let broad = clouds::read(
+        0,
+        [0, 1].map(|part| (place[part] as f32 - drift[part]) / across),
+    );
+    f64::from(1.2 * (broad - 0.5) + 0.8 * (clouds::detail(place, drift) - 0.5))
+}
+
 /// The rain of a moment over the whole map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Showers {
-    /// The mean rain, in mm an hour.
+    /// The mean rain, in mm an hour, without a thunderstorm's.
     rain: f64,
     /// How much of it falls in cells, 0 to 1.
     in_cells: f64,
@@ -142,34 +158,42 @@ pub struct Showers {
     trails: f64,
     base: f64,
     drift: [f32; 4],
+    /// The thunderstorm, while any of it can be seen from the map.
+    storm: Option<Thunderstorm>,
 }
 
 impl Showers {
     /// The rain of `weather` when its clouds have drifted `drift` (`Carried::clouds`).
     pub fn of(weather: &Weather, drift: [f32; 4]) -> Showers {
         Showers {
-            rain: weather.rain(),
+            rain: weather.rain_beside_the_storm(),
             in_cells: weather.in_cells(),
             way: weather.wind().towards(),
             trails: LEFT_BEHIND * weather.wind().speed() / FALL_METRES_PER_SECOND,
             base: weather.cloud_base(),
             drift,
+            storm: weather.storm_near(),
         }
     }
 
     /// Whether it rains anywhere.
     pub fn any(&self) -> bool {
-        self.rain > 0.0
+        self.rain > 0.0 || self.storm.is_some()
     }
 
     /// Whether the rain is not the same everywhere.
     pub fn uneven(&self) -> bool {
+        self.in_showers() || self.storm.is_some()
+    }
+
+    fn in_showers(&self) -> bool {
         self.rain > 0.0 && self.in_cells > 0.0
     }
 
     /// The most it rains anywhere, in mm an hour.
     pub fn heaviest(&self) -> f64 {
         self.rain * (1.0 + self.in_cells * (FITTED.whole - 1.0))
+            + self.storm.map_or(0.0, |storm| storm.heaviest())
     }
 
     /// The rain at a place (metres east, north and up), in mm an hour.
@@ -183,13 +207,27 @@ impl Showers {
             place[0] + self.way[0] * along,
             place[1] + self.way[1] * along,
         ];
-        let share = f64::from(share(above, self.way, self.drift, FITTED.edge));
-        self.rain * (1.0 + self.in_cells * (FITTED.whole * share - 1.0))
+        let showers = if self.in_showers() {
+            let share = f64::from(share(above, self.way, self.drift, FITTED.edge));
+            self.rain * (1.0 + self.in_cells * (FITTED.whole * share - 1.0))
+        } else {
+            self.rain
+        };
+        let storm = self.storm.map_or(0.0, |storm| {
+            storm.rain_at(above, storm_wanders(above, self.drift))
+        });
+        showers + storm
     }
 
     /// The wind that a cell's cold air adds at a place (metres east and north), in m/s east and north: out from
     /// under the rain, ahead of the edge that leads.
     pub fn outflow_at(&self, place: [f64; 2]) -> [f64; 2] {
+        let showers = self.showers_outflow_at(place);
+        let storm = self.storm.map_or([0.0; 2], |storm| storm.outflow_at(place));
+        [showers[0] + storm[0], showers[1] + storm[1]]
+    }
+
+    fn showers_outflow_at(&self, place: [f64; 2]) -> [f64; 2] {
         let most = self.outflow();
         if most == 0.0 {
             return [0.0; 2];
@@ -239,11 +277,16 @@ impl Showers {
             way: [
                 self.way[0] as f32,
                 self.way[1] as f32,
-                self.outflow() as f32,
+                if self.in_showers() {
+                    self.outflow()
+                } else {
+                    0.0
+                } as f32,
                 0.0,
             ],
             drift: self.drift,
             ground: [0.0; 4],
+            storm: self.storm.map_or([0.0; 4], |storm| storm.words()),
         }
     }
 }
@@ -254,15 +297,47 @@ impl Weather {
         eased(0.0, ALL_IN_CELLS, self.value(Quantity::Showery))
     }
 
+    /// How much of the sky is the showers' cells' to close, 0 to 1: a thunderstorm's cloud is whole over all of a map.
+    fn beside_a_storm(&self) -> f64 {
+        1.0 - eased(0.0, STORM_TAKES_OVER, self.value(Quantity::Thunder))
+    }
+
     /// The share of the sky that is cloud where no cell is: all of `sky_cover` but on a showery day.
     pub fn cover_between_cells(&self) -> f64 {
         let cover = self.sky_cover();
-        cover - self.in_cells() * (cover - COVER_BETWEEN).max(0.0)
+        cover - self.beside_a_storm() * self.in_cells() * (cover - COVER_BETWEEN).max(0.0)
     }
 
     /// How far the clouds of the cells have closed, 0 to 1: they carry what of the sky's cover the rest leaves.
     pub fn cells_closed(&self) -> f64 {
-        self.in_cells() * ((self.sky_cover() - COVER_BETWEEN) / (1.0 - COVER_BETWEEN)).max(0.0)
+        self.beside_a_storm()
+            * self.in_cells()
+            * ((self.sky_cover() - COVER_BETWEEN) / (1.0 - COVER_BETWEEN)).max(0.0)
+    }
+}
+
+impl Weather {
+    /// The thunderstorm, if any of its rain can be seen from the map.
+    pub(super) fn storm_near(&self) -> Option<Thunderstorm> {
+        Thunderstorm::of(self).filter(Thunderstorm::rains_near)
+    }
+
+    /// The rain over the map that is not the thunderstorm's, in mm an hour.
+    pub(super) fn rain_beside_the_storm(&self) -> f64 {
+        let storm = Thunderstorm::of(self).map_or(0.0, |storm| storm.rain());
+        let beside = self.rain() - storm;
+        // (what is left of taking the same number off again is no rain)
+        if storm > 0.0 && beside < 1.0e-6 {
+            0.0
+        } else {
+            beside
+        }
+    }
+
+    /// The thunderstorm as `Clouds` and `Shower` in the shaders have it, all nothing with none near: the way it goes,
+    /// how far the edge of its rain has still to go, and how heavy it is.
+    pub fn storm_words(&self) -> [f32; 4] {
+        self.storm_near().map_or([0.0; 4], |storm| storm.words())
     }
 }
 
@@ -278,6 +353,8 @@ pub struct ShowerWords {
     pub drift: [f32; 4],
     /// Where the water on the ground is held (`wet_ground::Seen::placed`): all nothing where the ground is alike.
     pub ground: [f32; 4],
+    /// The thunderstorm (`Weather::storm_words`).
+    pub storm: [f32; 4],
 }
 
 /// The constants `shower.wgsl` reads, as WGSL.
@@ -305,7 +382,7 @@ pub fn shower_constants() -> String {
         (f64::from(wet_ground::MOST_ALONG) * wet_ground::CELL) as f32,
         (0.5 * wet_ground::CELL) as f32,
         super::UNDER_WET as f32,
-    )
+    ) + &thunderstorm::constants()
 }
 
 /// How whole the cloud of a cell is over a place of the clouds' base, 0 to 1 (`cell_cloud` in `shower.wgsl`).
@@ -334,7 +411,8 @@ mod tests {
                 let weather = weather_at(moment, &Pins::default());
                 let gone = (f64::from(step) * 9100.0) as f32;
                 let showers = Showers::of(&weather, [gone, 0.3 * gone, gone, 0.4 * gone]);
-                if showers.uneven() {
+                // (a thunderstorm's own rain is checked with it)
+                if showers.uneven() && showers.storm.is_none() {
                     found.push((weather, showers));
                 }
             }
