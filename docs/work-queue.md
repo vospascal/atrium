@@ -43,10 +43,11 @@ This list is the hand-over: each line names the section or the document that hol
 
 **Merged after this was written:** the hitches (`claude/smooth-frames`): nothing slower than half a millisecond
 runs on the frame's thread because the clock or the weather moved; what it left is under "Left over on smooth frames".
+And showers and wet ground, weather step 4 (`claude/weather-showers`), with its list "Left over on showers and wet
+ground": above all its cost, 0.7 to 1.3 ms a frame in rain against 0.5 asked.
 
 **In flight when this was written (each on its own pushed branch; the sections below say what came of them):**
 
-- Showers and wet ground, weather step 4: `claude/weather-showers`.
 - The stormy sea's old faults and the tree colour before sunrise: `claude/weather-old-faults`.
 
 **Not started:**
@@ -1061,10 +1062,11 @@ days feel right and how the dew, the fog and the showers look, all partly by eye
 
 Step 4, showers and wet ground, is built (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
-Its seven scenarios wait for the lead's eye.
+Its seven scenarios are approved (2026-12-25, by the lead).
 
 Left over on showers and wet ground:
 
+- From a walk a shower's shaft ends in a fairly straight, upright edge, so it reads a little like a wall.
 - Cost: a shower takes 0.8 to 1.3 ms a frame over the rain of before, even rain 0.7, a dry day up to 0.2; 0.5, 0.5 and 0
   were asked. What was measured and tried is in the README's known gaps.
 - Under a bridge's deck the ground is not kept dry.
