@@ -673,3 +673,10 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `dew-left-in-the-shade-of-a-wood-edge-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `dew-on-a-pasture-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `dew-on-tufts-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `a-misty-morning-in-a-walk-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-and-ground-fog-at-sunrise-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `fog-on-a-polder-at-sunrise-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `fog-on-a-polder-in-a-walk-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `ground-fog-on-a-polder-before-sunrise-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `sea-fog-on-a-cornish-coast-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `shallow-fog-over-a-pasture-tiles@0.png`: new: fog and mist, second round (pale by day, shallow ground fog first, a sea-fog front); approved by the lead under Pascal's work order of 2026-12-25

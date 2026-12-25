@@ -994,7 +994,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1 and 3 of 6 built)
+## A more realistic weather (2026-12-25, steps 1, 2 and 3 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1002,15 +1002,19 @@ the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
 hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
-its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"): on
-`claude/weather-fog`, seven new scenarios (one with fog and dew together) whose pictures wait for approval. For
-Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
+its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"), its seven scenarios
+approved (one with fog and dew together); it costs 0.2 ms a frame where there is fog. Next: showers and wet ground
+(step 4, on `claude/weather-showers`). For Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
 
 Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
 nothing); the shade since sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once
 a quarter of an hour of the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike
 is not counted; some glints run together into short dashes; the walker's glow has no shadow of the head in its
 middle.
+
+Open on the fog: ground fog lies in patches more than as one sheet and hardly shows from straight above; no ribbon
+of it lies along a ditch; the sea fog's front is soft over about 100 m; falling rain is not fogged; banks do not
+rise or tear; how fast ground fog deepens is by eye.
 
 Found reading a week's forecast, still open: each degree the wind turns makes the shelter of the map again (4.5 ms),
 which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
