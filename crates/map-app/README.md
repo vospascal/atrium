@@ -3747,7 +3747,9 @@ heiligenschein round the walker's own head shadow).
   stay and it never turns blue.
 - **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
   eye looks near the sun's mirrored ray or straight away from the sun.
-- **Cost**: without dew nothing (the pass asks one number of its uniform); with it COSTLINE
+- **Cost**: without dew nothing (the pass asks one number of its uniform). With it, **not measured since the sheen went
+  to Oklab and the glints to blade tips**: the machine's load stayed far above 20. The plainer first drawing took 0.1
+  to 0.4 ms more than no dew at 2560x1720, so whether 0.1 ms is kept is open.
   The shade grid is made on the CPU, 10 ms for 2000 trees and about 40 ms for 20000, once a quarter hour of the day
   and only while shade and sun have different dew (mornings).
 
