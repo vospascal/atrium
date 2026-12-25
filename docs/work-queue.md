@@ -56,9 +56,10 @@ raised rock behind a sand beach at the sea ends in a cliff wall, with no foredun
 rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, approved 2026-12-25. Still to do for the
 coast: the coast itself, arch and stack models, basalt. Second round done: one ragged wall round the beach's end,
 a foot of rock models (chalk falls and lone blocks, slate boulder heaps) and a shingle band, the chalk blocks toned to
-the wall (changes the sea cliffs' falls too; approved 2026-12-25). Third round (2026-12-25, on
-`claude/vibrant-poincare-fa407b`, its `slate-behind-a-beach-tiles` picture awaits approval): the slate's foot has no
-slivers of sand and the boulders the wall's tones (README, "Raised rock behind a sand beach").
+the wall (changes the sea cliffs' falls too; approved 2026-12-25). Third round (2026-12-25, in `look-all`,
+its picture approved): the slate's foot has no slivers of sand and the boulders the wall's tones (README, "Raised
+rock behind a sand beach"). Still off at walker's height: small see-through gaps and long black slivers between the
+slate's blocks, and the timings want measuring again on a quiet machine.
 The other coasts are not built; their shared new pieces would be arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
