@@ -67,6 +67,16 @@ impl Baked {
     }
 }
 
+/// How far through a loop its baked pose `key` is taken.
+pub(super) fn share_of(clip: Clip, key: u32) -> f64 {
+    if clip.once() {
+        // just short of the end, past which a loop starts again
+        f64::from(key) / f64::from(clip.keys() - 1) * 0.9999
+    } else {
+        f64::from(key) / f64::from(clip.keys())
+    }
+}
+
 /// The poses of a rigged model.
 pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
     let rigged = Rigged::read(bytes)?;
@@ -79,13 +89,7 @@ pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
             .or_else(|| rigged.clip(Clip::Stand.name()))
             .ok_or("it has no loop")?;
         for key in 0..clip.keys() {
-            let share = if clip.once() {
-                // just short of the end, past which a loop starts again
-                f64::from(key) / f64::from(clip.keys() - 1) * 0.9999
-            } else {
-                f64::from(key) / f64::from(clip.keys())
-            };
-            let pose = rigged.pose(made, share * made.seconds());
+            let pose = rigged.pose(made, share_of(clip, key) * made.seconds());
             for point in rigged.skinned(&pose) {
                 // glTF's y is up and an animal faces -z
                 let turned = |of: [f32; 3]| [of[0], -of[2], of[1], 0.0];
@@ -125,6 +129,8 @@ pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use crate::animals::habitat::HAUL;
     use crate::animals::species::Home;
@@ -190,23 +196,18 @@ mod tests {
         }
     }
 
-    /// The soles of each foot: the points that stand at the very ground, parted by the side they are on and, for
-    /// four legs, fore from hind.
-    fn feet(baked: &Baked, two_legs: bool) -> Vec<Vec<usize>> {
+    /// The soles of each foot: the points that stand at the very ground, parted by the bone they follow. Where they
+    /// stand does not part them: a fox's hind toes stand ahead of the middle of its feet.
+    fn feet(species: &Species, baked: &Baked) -> Vec<Vec<usize>> {
+        let rigged = Rigged::read(species.near).expect(species.name);
         let standing = places(baked, keys_at(Clip::Stand, 0.0).0);
-        let soles: Vec<usize> = (0..standing.len())
-            .filter(|&at| standing[at][2] < DOWN)
-            .collect();
-        let (hind, fore) = soles.iter().fold((f32::MAX, f32::MIN), |(low, high), &at| {
-            (low.min(standing[at][1]), high.max(standing[at][1]))
-        });
-        let mut feet = vec![Vec::new(); 4];
-        for at in soles {
-            let ahead = !two_legs && standing[at][1] > (hind + fore) / 2.0;
-            feet[usize::from(standing[at][0] > 0.0) * 2 + usize::from(ahead)].push(at);
+        let mut feet: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (at, bone) in rigged.followed().into_iter().enumerate() {
+            if standing[at][2] < DOWN {
+                feet.entry(bone).or_default().push(at);
+            }
         }
-        feet.retain(|foot| !foot.is_empty());
-        feet
+        feet.into_values().collect()
     }
 
     /// The most a foot slides in `clip` while it is down, in metres: how far the middle of its sole moves in the
@@ -255,7 +256,7 @@ mod tests {
             .filter(|species| !matches!(species.home, Home::Territory { ground: HAUL, .. }));
         for species in walkers.filter(|species| species.walk_speed > 0.0) {
             let baked = bake(species.near).expect(species.name);
-            let feet = feet(&baked, species.bird);
+            let feet = feet(species, &baked);
             let measures = species.measures();
             for (clip, stride) in [
                 (Clip::Walk, measures.stride_walk),

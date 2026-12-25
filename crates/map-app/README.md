@@ -1433,7 +1433,9 @@ has enough of its ground; a piece looks only at itself, so painting changes only
   from 20:00 to 6:00 (by eye). The drawn light (no hour) shows all.
 - **The models** are made from the scans by `scripts/optimize-model.py` onto `animal-shape.py`'s shape (all but
   the seal; a plain decimation baked black patches) and rigged by `scripts/rig-wild.py`: 500 triangles close and
-  120 far, from 228 to 920 thousand in the scans. `Strike` is the one new loop.
+  120 far, from 228 to 920 thousand in the scans. `Strike` is the one new loop. The light models are not kept: both
+  rig scripts take a model they made themselves and give it its skeleton and loops anew (the far form from the near
+  one), then `run-gait.py` its run.
 - **Figures** (read on Wikipedia): heron 84 to 102 cm long, stork 100 to 115 cm, hare head and body 55 to 65 cm,
   fox 70 to 90 cm with a tail of 70 %, roe 63 to 67 cm at the shoulder, grey seal 1.6 to 2.3 m. The fox's trot
   and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander's dynamic similarity, recalled and not read again); every other speed, rate, angle and
@@ -1458,9 +1460,37 @@ none inside another or a fence, and the most of each on a map (one fox on a 30 b
 frame on `animals-across-a-wide-land-tiles` and 0.0 to 0.3 ms over the whole start map at 560 m, all animals
 against none (`--bench-profile`). Their poses take graphics memory only once a species has been seen.
 
-Not there yet: no seal swims, the heron's strike does not splash, the heron keeps
-a thin slit at the back of its neck (the scan's shape), and the legs have no joint between hip and hock (two
-bones and a foot), so close up they still bend stiffly.
+### The skin and the legs seen close (2026-12-25)
+
+What a walker sees of an animal two metres off, and what each of these cost to learn:
+
+- **A leg of the hare, fox and roe deer has four bones**: hip, stifle or elbow, hock or wrist, ball, toes
+  (`Upper`, `Lower`, `Cannon`, `Foot`). With two bones and a foot the thigh and shank were one straight bone and the
+  wrist, where the mesh does have a ring of points to bend at, had no joint. The joints are set for each leg by hand, since a
+  scan lifts a paw or stands with one foot before the other. A leg is solved from the ground up: where the ball of the
+  foot is, how the long bone over it tilts, then the two bones above. The hare has a bone more, `Rump`: its haunch and hindquarters
+  are one block in the scan, so the loin bends and not only the hip.
+- **A hock and a wrist have limits** (`scripts/leg_joints.py`), and the tilt nearest to the one asked for that keeps
+  them is searched for, not stepped towards: steps settled on the wrong side of a folded leg.
+- **Which way a knee bends is said, not read off the resting leg**: a cow's stands so straight that its run bent the
+  front knees backwards.
+- **A leg's skin is what hangs together with the leg**, not what is as low as one: the bellies of sheep and cow hung on their
+  legs and were drawn out into a dark web at each step, and the tuft of the cow's tail went with a hind leg.
+- **The skin is closed first** (`scripts/closed_skin.py`). The heron's slit was no fault of its weights: the scan has two
+  tunnels between neck and shoulder. A tunnel is found by counting (points less edges plus triangles is 2 for a closed
+  skin, and each tunnel takes 2 off), cut round its narrowest ring and capped, and as many triangles as the caps add
+  are collapsed away. The hare's forepaws, one piece in the scan, are parted the same way.
+- **A far form is thinned from points joined along the picture's seams.** Thinned with the seams apart every one was cracked
+  along them, which showed as dark specks on the sheep.
+- **The checks** (`animals/skin_tests.rs`) go over every pose of both forms of all species: the skin is closed, no
+  seam opens, no edge of it is drawn out more than a share of the animal's length, every hock, wrist, elbow and
+  stifle folds its own way. The planted-foot check takes a foot from the bone its sole follows: by where they stand, a
+  fox's hind toes counted as its forefoot.
+
+Not there yet: no seal swims, the heron's strike does not splash. A few parts that touch in a scan are still one
+skin and are drawn out between them, hidden under the body: the hare's hind feet and its rump, the stork's thighs and its
+tail (their own, wider limits in `most_drawn_out`). The fox's brush goes some 9 cm into the ground halfway through
+sitting down, and lying sheep and cows have their folded legs in the ground.
 
 ### What an animal does when somebody comes, and in foul weather (2026-12-25)
 

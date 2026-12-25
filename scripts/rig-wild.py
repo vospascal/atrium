@@ -6,12 +6,17 @@ seal without one):
 
     /Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/rig-wild.py -- <light.glb> <output.glb> <species> [<triangles>]
 
+The light model need not be kept: given a model this script wrote, it takes the skin and the picture out of it, as
+they stand, and rigs them anew. What is wrong with the skin itself is mended first (`closed_skin.py`): a tunnel right
+through it, paws that touch, a tail grown to a foot. Then run `run-gait.py` on what comes out of a quadruped.
+
 The model that comes out is as `rig-animal.py`'s: at its real size (`animal_align.SIZES`), facing glTF's -Z,
 its feet at height 0, its loops as clips, and `stride_walk`, `stride_graze` and `waterline` as extras of the
 skeleton's node. Each kind of body has its own skeleton:
 
-- **a quadruped** (hare, fox, roe deer): legs of three bones, upper, lower and a foot that stays level while the
-  others bend, so a paw stays flat on the ground;
+- **a quadruped** (hare, fox, roe deer): legs of four bones, as the animal's: a hind leg has its knee at the belly,
+  pointing forward, its heel (the hock) pointing back, and the long bone of the foot from there to the toes; a front
+  leg its elbow at the chest, pointing back, its wrist, which folds the foot up behind it, and the toes;
 - **a wader** (heron, stork): the same legs, two of them, with the ankle bent backwards, and a neck of two bones;
 - **a seal**: no legs; a body that bends at its middle and chest, a neck, a head, the fore flippers and the tail
   flippers.
@@ -20,6 +25,7 @@ Every joint is (y, z) in metres of the aligned model, read off side views of it:
 ground goes back under the body as fast as the body goes on, so it does not slide.
 """
 
+import heapq
 import math
 import os
 import sys
@@ -29,7 +35,9 @@ from mathutils import Matrix, Quaternion, Vector
 from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from animal_align import align  # noqa: E402
+from animal_align import light_model  # noqa: E402
+from leg_joints import held_tilt  # noqa: E402
+from closed_skin import Skin  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
 source, target, species = arguments[0], arguments[1], arguments[2]
@@ -39,52 +47,86 @@ FRAMES_A_SECOND = 30
 X, Y, Z = Vector((1.0, 0.0, 0.0)), Vector((0.0, 1.0, 0.0)), Vector((0.0, 0.0, 1.0))
 TAU = 2.0 * math.pi
 
-# A leg's joints from the hip out: hip, knee, ankle, toe. `bend` is +1 where the knee (the middle joint) points
-# forward and -1 where it points back. `x` is how far the leg stands off the middle. The gait: when in a stride
-# each leg comes down (`order`), the share of it on the ground (`duty`), how high a foot is lifted (`lift`), how
-# far the whole body goes up and down (`bounce`).
+# A quadruped's legs, each side's own, for a scan stands with one foot before the other or lifts one. The joints from
+# the body out: `hip` (the shoulder), `knee` (the elbow), `hock` (the wrist), `ball` (where the foot stands) and `toe`,
+# read where the skin has its rings of points: a joint where it has none bends nothing. `x` is how far the leg stands
+# off the middle, `stands` where its ball is when the animal stands, if that is not where the scan has it.
+# Below `under` a point is all leg. `tilt` is how the long bone of the foot stands, degrees, more than 0 with its top
+# ahead of the ball: as the foot stands (`stand`), as it lands, leaves and is folded most in a walk. `flat` is how the
+# toes lie on the ground. The gait: when in a stride each leg comes down (`order`), the share of it on the ground
+# (`duty`), how high a foot is lifted (`lift`), how far the whole body goes up and down (`bounce`).
 QUADRUPEDS = {
     "hare": {
         "neck": (0.07, 0.25), "head": (0.11, 0.34), "nose": (0.215, 0.32), "band": 0.02, "neck_thick": 0.075,
-        "tail": (-0.17, 0.07), "tail_from": -0.17, "ear_x": 0.015, "ear_z": 0.37,
-        "front": {"hip": (0.06, 0.20), "knee": (0.035, 0.11), "ankle": (0.062, 0.028), "toe": (0.095, 0.01),
-                  "x": 0.035, "bend": -1.0, "under": 0.17},
-        "hind": {"hip": (-0.11, 0.16), "knee": (-0.015, 0.11), "ankle": (-0.11, 0.035), "toe": (0.0, 0.01),
-                 "x": 0.06, "bend": 1.0, "under": 0.20},
+        "tail": (-0.185, 0.08), "tail_from": -0.18, "ear_x": 0.015, "ear_z": 0.37,
+        "front": {"under": 0.135, "flat": -20.0, "tilt": {"stand": -20.0, "land": -25.0, "leave": 35.0, "fold": 85.0}},
+        "hind": {"under": 0.15, "flat": -12.0, "tilt": {"stand": -80.0, "land": -72.0, "leave": -8.0, "fold": -50.0}},
+        "legs": {
+            ("front", "L"): {"hip": (0.075, 0.22), "knee": (0.035, 0.145), "hock": (0.041, 0.056),
+                             "ball": (0.057, 0.022), "toe": (0.092, 0.008), "x": -0.026},
+            ("front", "R"): {"hip": (0.075, 0.22), "knee": (0.035, 0.145), "hock": (0.041, 0.056),
+                             "ball": (0.057, 0.022), "toe": (0.092, 0.008), "x": 0.015},
+            ("hind", "L"): {"hip": (-0.13, 0.18), "knee": (-0.05, 0.13), "hock": (-0.135, 0.03),
+                            "ball": (-0.045, 0.012), "toe": (-0.012, 0.005), "x": -0.05},
+            ("hind", "R"): {"hip": (-0.13, 0.18), "knee": (-0.02, 0.13), "hock": (-0.125, 0.03),
+                            "ball": (-0.01, 0.012), "toe": (0.018, 0.005), "x": 0.07},
+        },
         "stride_walk": 0.55, "stride_graze": 0.16, "duty": 0.3, "duty_graze": 0.5,
+        # the back bends here: a hare hops with it, its haunches being one with its rump
+        "loin": (-0.045, 0.21), "loin_band": 0.06,
         # a half-bound: the hind feet come down and push off together, the forefeet land one after the other
         "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.57},
-        "lift": 0.09, "bounce": 0.07, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
+        "lift": 0.03, "bounce": 0.05, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
+        # degrees the hindquarters are turned as the hind feet land and as they leave, less than 0 with the feet back
+        "rump": (4.0, -30.0),
         "neck_stretch": (0.01, -0.015), "stand": "sitting",
     },
     "fox": {
         "neck": (0.22, 0.40), "head": (0.34, 0.49), "nose": (0.52, 0.41), "band": 0.035, "neck_thick": 0.12,
         "tail": (-0.25, 0.39), "tail_from": -0.26, "ear_x": 0.045, "ear_z": 0.52,
-        "front": {"hip": (0.14, 0.31), "knee": (0.105, 0.155), "ankle": (0.125, 0.035), "toe": (0.17, 0.012),
-                  "x": 0.065, "bend": -1.0, "under": 0.27},
-        "hind": {"hip": (-0.19, 0.33), "knee": (-0.255, 0.14), "ankle": (-0.23, 0.035), "toe": (-0.19, 0.012),
-                 "x": 0.065, "bend": -1.0, "under": 0.29},
+        "front": {"under": 0.25, "flat": -25.0, "tilt": {"stand": -10.0, "land": -10.0, "leave": 30.0, "fold": 80.0}},
+        "hind": {"under": 0.27, "flat": -25.0, "tilt": {"stand": -14.0, "land": -28.0, "leave": 20.0, "fold": 55.0}},
+        "legs": {
+            # the scan lifts this paw
+            ("front", "L"): {"hip": (0.14, 0.31), "knee": (0.15, 0.20), "hock": (0.272, 0.158),
+                             "ball": (0.262, 0.098), "toe": (0.255, 0.055), "x": -0.045, "stands": 0.145},
+            ("front", "R"): {"hip": (0.14, 0.31), "knee": (0.095, 0.195), "hock": (0.085, 0.09),
+                             "ball": (0.10, 0.035), "toe": (0.155, 0.014), "x": 0.045},
+            ("hind", "L"): {"hip": (-0.19, 0.34), "knee": (-0.115, 0.205), "hock": (-0.178, 0.114),
+                            "ball": (-0.128, 0.038), "toe": (-0.06, 0.012), "x": -0.09},
+            ("hind", "R"): {"hip": (-0.19, 0.34), "knee": (-0.16, 0.212), "hock": (-0.283, 0.132),
+                            "ball": (-0.29, 0.04), "toe": (-0.238, 0.012), "x": 0.11},
+        },
         # a trot: the legs in diagonal pairs
         "stride_walk": 0.56, "stride_graze": 0.22, "duty": 0.45, "duty_graze": 0.7,
         "order": {("hind", "L"): 0.0, ("front", "R"): 0.0, ("hind", "R"): 0.5, ("front", "L"): 0.5},
-        "lift": 0.055, "bounce": 0.012, "graze_dip": 14.0, "neck_most": 75.0, "nose_down": 0.09,
+        "lift": 0.045, "bounce": 0.012, "graze_dip": 14.0, "neck_most": 75.0, "nose_down": 0.09,
         "neck_stretch": (0.02, -0.02), "stand": "standing",
     },
     "roe-deer": {
         "neck": (0.17, 0.60), "head": (0.255, 0.83), "nose": (0.43, 0.79), "band": 0.045, "neck_thick": 0.13,
         "tail": (-0.40, 0.55), "tail_from": -0.41, "ear_x": 0.055, "ear_z": 0.91,
-        "front": {"hip": (0.075, 0.48), "knee": (0.055, 0.25), "ankle": (0.055, 0.045), "toe": (0.095, 0.012),
-                  "x": 0.065, "bend": -1.0, "under": 0.40},
-        "hind": {"hip": (-0.31, 0.50), "knee": (-0.40, 0.29), "ankle": (-0.375, 0.05), "toe": (-0.33, 0.012),
-                 "x": 0.065, "bend": -1.0, "under": 0.43},
+        "front": {"under": 0.40, "flat": -32.0, "tilt": {"stand": 1.0, "land": -8.0, "leave": 22.0, "fold": 75.0}},
+        "hind": {"under": 0.43, "flat": -38.0, "tilt": {"stand": -5.0, "land": -16.0, "leave": 20.0, "fold": 42.0}},
+        "legs": {
+            ("front", "L"): {"hip": (0.10, 0.53), "knee": (0.05, 0.42), "hock": (0.088, 0.245),
+                             "ball": (0.092, 0.05), "toe": (0.15, 0.01), "x": -0.065},
+            ("front", "R"): {"hip": (0.10, 0.53), "knee": (0.035, 0.42), "hock": (0.055, 0.245),
+                             "ball": (0.035, 0.052), "toe": (0.085, 0.01), "x": 0.07},
+            ("hind", "L"): {"hip": (-0.33, 0.53), "knee": (-0.25, 0.40), "hock": (-0.362, 0.285),
+                            "ball": (-0.325, 0.052), "toe": (-0.27, 0.01), "x": -0.085},
+            ("hind", "R"): {"hip": (-0.33, 0.53), "knee": (-0.28, 0.40), "hock": (-0.42, 0.29),
+                            "ball": (-0.43, 0.053), "toe": (-0.37, 0.01), "x": 0.085},
+        },
         # a lateral walk: each foot a quarter of a stride after the one before
         "stride_walk": 0.64, "stride_graze": 0.30, "duty": 0.64, "duty_graze": 0.7,
         "order": {("hind", "L"): 0.0, ("front", "L"): 0.25, ("hind", "R"): 0.5, ("front", "R"): 0.75},
-        "lift": 0.10, "bounce": 0.012, "graze_dip": 16.0, "neck_most": 120.0, "nose_down": 0.07,
+        "lift": 0.07, "bounce": 0.012, "graze_dip": 16.0, "neck_most": 120.0, "nose_down": 0.07,
         "neck_stretch": (0.03, -0.04), "stand": "standing",
     },
 }
 
+# A wader's leg: hip, knee (the ankle, bent backwards), ankle and toe. `bend` is -1: the knee points back.
 WADERS = {
     "heron": {
         "neck": (0.075, 0.66), "middle": (0.105, 0.755), "head": (0.025, 0.855), "nose": (0.32, 0.785),
@@ -117,14 +159,9 @@ shape = QUADRUPEDS.get(species) or WADERS.get(species) or SEAL
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = FRAMES_A_SECOND
-bpy.ops.import_scene.gltf(filepath=source)
-body_mesh = next(item for item in bpy.data.objects if item.type == "MESH")
-body_mesh.name = species
-bpy.ops.object.select_all(action="DESELECT")
-body_mesh.select_set(True)
-bpy.context.view_layer.objects.active = body_mesh
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-align(body_mesh, species)
+body_mesh, rigged_before = light_model(source, species)
+
+
 def eased(start, end, value):
     share = min(1.0, max(0.0, (value - start) / (end - start)))
     return share * share * (3.0 - 2.0 * share)
@@ -221,11 +258,11 @@ def squared():
 
 
 # the hare sits, its hind feet under it: it keeps the align's turn
-if kind == "quadruped" and species != "hare":
+if kind == "quadruped" and species != "hare" and not rigged_before:
     squared()
 
 # ---- the head turned forward: a scan looks aside, so the neck and head are turned back about the neck's base
-if kind != "seal":
+if kind != "seal" and not rigged_before:
     def forward_weight(point):
         first, second = at(shape["neck"]), at(shape["head"])
         along = (at(shape["nose"]) - first).normalized() if kind == "wader" else (second - first).normalized()
@@ -246,49 +283,106 @@ if kind != "seal":
     body_mesh.data.update()
     print(f"{species}: head turned back by {math.degrees(turned_by):.0f} degrees")
 
+# ---- the skin mended, before anything is asked of its points
+def smooth_normals():
+    """The skin's normals as the light model has them, smooth over its facets, by place."""
+    body_mesh.data.calc_loop_triangles()
+    sums = {}
+    for loop, normal in zip(body_mesh.data.loops, body_mesh.data.corner_normals):
+        sums[loop.vertex_index] = sums.get(loop.vertex_index, Vector()) + normal.vector
+    tree = KDTree(len(sums))
+    normals = []
+    for index, whole in sums.items():
+        tree.insert(body_mesh.data.vertices[index].co, len(normals))
+        normals.append(whole.normalized())
+    tree.balance()
+    return tree, normals
+
+
+def taken_skin():
+    """The mesh as a skin, the points along the picture's seams joined: apart, they are no closed skin, and a collapse
+    for the far form opens them into cracks."""
+    layer = body_mesh.data.uv_layers.active.data
+    body_mesh.data.calc_loop_triangles()
+    number_at, number_of = {}, []
+    for vertex in body_mesh.data.vertices:
+        number_of.append(number_at.setdefault(tuple(round(part, 5) for part in vertex.co), len(number_at)))
+    faces, uvs = [], []
+    for triangle in body_mesh.data.loop_triangles:
+        face = [number_of[index] for index in triangle.vertices]
+        if len(set(face)) == 3:
+            faces.append(face)
+            uvs.append([layer[loop].uv for loop in triangle.loops])
+    return Skin(number_at, faces, uvs)
+
+
+def put_skin(skin):
+    """Gives the mesh the skin's points and triangles; points keep their numbers."""
+    before = body_mesh.data
+    made = bpy.data.meshes.new(species)
+    made.from_pydata(skin.points, [], skin.faces)
+    for material in before.materials:
+        made.materials.append(material)
+    layer = made.uv_layers.new(name=before.uv_layers.active.name)
+    for polygon, corners in zip(made.polygons, skin.uvs):
+        polygon.use_smooth = True
+        for loop, uv in zip(polygon.loop_indices, corners):
+            layer.data[loop].uv = uv
+    made.update()
+    body_mesh.data = made
+    bpy.data.meshes.remove(before)
+
+
+def dressed(tree, normals, moved=()):
+    """Gives each point the normal the light model has there; a point that was moved keeps its own."""
+    body_mesh.data.update()
+    body_mesh.data.normals_split_custom_set_from_vertices([
+        vertex.normal.copy() if vertex.index in moved else normals[tree.find(vertex.co)[1]]
+        for vertex in body_mesh.data.vertices
+    ])
+
+
+NORMALS = smooth_normals()
+skin = taken_skin()
+print(f"{species}: {skin.drop_flecks()} triangles hung loose")
+tunnels = skin.close_tunnels(bridge=species == "hare")
+used = sorted({point for face in skin.faces for point in face})
+number_of = {point: number for number, point in enumerate(used)}
+put_skin(Skin([skin.points[point] for point in used],
+              [[number_of[point] for point in face] for face in skin.faces], skin.uvs))
+if tunnels:
+    dressed(*NORMALS, {number_of[point] for point in skin.moved})
+    NORMALS = smooth_normals()
+
 # the points of each leg as the full light mesh has them: the far form's are matched to them
 LEG_POINTS = []
-if kind != "seal":
-    pairs = ("front", "hind") if kind == "quadruped" else ("leg",)
+if kind == "wader":
     mean = lambda part, axis: sum(body_mesh.data.vertices[i].co[axis] for i in part) / len(part)
-    found = {}
-    if species != "hare":
-        # the cut that parts the most legs, the highest first
-        under = min(shape[pair]["under"] for pair in pairs)
-        for share in (0.8, 0.65, 0.5, 0.4, 0.3, 0.2):
-            parts = leg_parts(under * share, 2 * len(pairs))
-            if len(parts) == 2 * len(pairs) and len(parts[-1]) >= 4:
-                break
-        if len(parts) != 2 * len(pairs):
-            raise SystemExit(f"{species}: {len(parts)} legs found")
-        parts.sort(key=lambda part: mean(part, 1))
-        for number, pair in enumerate(("hind", "front") if kind == "quadruped" else ("leg",)):
-            two = sorted(parts[2 * number: 2 * number + 2], key=lambda part: mean(part, 0))
-            for side, part in zip(("L", "R"), two):
-                found[(pair, side)] = part
-    for pair in pairs:
-        leg = shape[pair]
-        for side, sign in (("L", -1.0), ("R", 1.0)):
-            joints = {name: list(leg[name]) for name in ("hip", "knee", "ankle", "toe")}
-            x = sign * leg["x"]
-            part = found.get((pair, side))
-            if part:
-                points = [body_mesh.data.vertices[i].co for i in part]
-                low = min(point.z for point in points)
-                soles = [point for point in points if point.z < low + 0.03]
-                off = sum(point.y for point in soles) / len(soles) - (leg["ankle"][0] + leg["toe"][0]) / 2
-                x = sum(point.x for point in points) / len(points)
-                # where its own foot stands, the hip staying where the body has it
-                joints["toe"][0] += off
-                joints["ankle"][0] += off
-                joints["knee"][0] += off * 0.55
-                if low > 0.03:
-                    # a lifted paw: its joints are where it is held, and the legs' bending brings it down
-                    for name, share in (("toe", 1.0), ("ankle", 1.0), ("knee", 0.5)):
-                        joints[name][1] += low * share
-                LEG_POINTS.extend((point.copy(), (pair, side)) for point in points)
-                print(f"{species}: {pair} {side} stands {off:+.3f} m off at x {x:+.3f}, sole at {low:.3f}")
-            LEGS[(pair, side)] = dict(leg, **joints, sign=sign, x=x)
+    leg = shape["leg"]
+    # the cut that parts the most legs, the highest first
+    for share in (0.8, 0.65, 0.5, 0.4, 0.3, 0.2):
+        parts = leg_parts(leg["under"] * share, 2)
+        if len(parts) == 2 and len(parts[-1]) >= 4:
+            break
+    if len(parts) != 2:
+        raise SystemExit(f"{species}: {len(parts)} legs found")
+    for side, sign, part in zip(("L", "R"), (-1.0, 1.0), sorted(parts, key=lambda part: mean(part, 0))):
+        joints = {name: list(leg[name]) for name in ("hip", "knee", "ankle", "toe")}
+        points = [body_mesh.data.vertices[i].co for i in part]
+        low = min(point.z for point in points)
+        soles = [point for point in points if point.z < low + 0.03]
+        # where its own foot stands, the hip staying where the body has it
+        off = sum(point.y for point in soles) / len(soles) - (leg["ankle"][0] + leg["toe"][0]) / 2
+        joints["toe"][0] += off
+        joints["ankle"][0] += off
+        joints["knee"][0] += off * 0.55
+        x = sum(point.x for point in points) / len(points)
+        LEG_POINTS.extend((point.copy(), ("leg", side)) for point in points)
+        print(f"{species}: leg {side} stands {off:+.3f} m off at x {x:+.3f}")
+        LEGS[("leg", side)] = dict(leg, **joints, sign=sign, x=x)
+elif kind == "quadruped":
+    for (pair, side), joints in shape["legs"].items():
+        LEGS[(pair, side)] = dict(shape[pair], **joints)
 
 if far_triangles is not None:
     body_mesh.data.calc_loop_triangles()
@@ -311,6 +405,37 @@ if far_triangles is not None:
 
 # which leg each of the points low down is of
 LEG_OF = {}
+if kind == "quadruped":
+    # the legs hang apart under some height, the highest that parts them; above it a point is of the leg it is nearest
+    # to over the skin. The hare's sits too low for that and goes by its sides (`hare_weights`).
+    lowest = min(shape[pair]["under"] for pair in ("front", "hind"))
+    parts = []
+    for share in (0.9, 0.8, 0.65, 0.5, 0.4, 0.3) if species != "hare" else ():
+        parts = leg_parts(lowest * share, 4)
+        if len(parts) == 4 and len(parts[-1]) >= 3:
+            break
+    if species != "hare" and len(parts) != 4:
+        raise SystemExit(f"{species}: {len(parts)} legs found")
+    places = [vertex.co for vertex in body_mesh.data.vertices]
+    beside = {}
+    for edge in body_mesh.data.edges:
+        one, other = edge.vertices
+        beside.setdefault(one, []).append(other)
+        beside.setdefault(other, []).append(one)
+    waiting = []
+    for part in parts:
+        middle = sum((places[index] for index in part), Vector()) / len(part)
+        leg = min(LEGS, key=lambda name: math.hypot(middle.x - LEGS[name]["x"], middle.y - LEGS[name]["hock"][0]))
+        waiting.extend((0.0, index, leg) for index in part)
+    heapq.heapify(waiting)
+    while waiting:
+        gone, index, leg = heapq.heappop(waiting)
+        if index in LEG_OF:
+            continue
+        LEG_OF[index] = leg
+        for other in beside[index]:
+            if other not in LEG_OF and places[other].z < shape[leg[0]]["under"] + shape["band"] * 1.5:
+                heapq.heappush(waiting, (gone + (places[other] - places[index]).length, other, leg))
 if LEG_POINTS:
     nearest_leg = KDTree(len(LEG_POINTS))
     for number, (point, _) in enumerate(LEG_POINTS):
@@ -339,30 +464,36 @@ def bone(name, head, tail, parent=None):
 
 def leg_names(pair, side):
     stem = pair.capitalize()
-    return f"{stem}Upper{side}", f"{stem}Lower{side}", f"{stem}Foot{side}"
+    parts = ("Upper", "Lower", "Cannon", "Foot") if kind == "quadruped" else ("Upper", "Lower", "Foot")
+    return tuple(f"{stem}{part}{side}" for part in parts)
+
+
+JOINTS = ("hip", "knee", "hock", "ball", "toe") if kind == "quadruped" else ("hip", "knee", "ankle", "toe")
 
 
 def leg_bones(pair, side, root):
     leg = LEGS[(pair, side)]
-    x = leg["x"]
-    upper_name, lower_name, foot_name = leg_names(pair, side)
-    upper = bone(upper_name, at(leg["hip"], x), at(leg["knee"], x), root)
-    lower = bone(lower_name, at(leg["knee"], x), at(leg["ankle"], x), upper)
-    bone(foot_name, at(leg["ankle"], x), at(leg["toe"], x), lower)
+    above = root
+    for name, start, end in zip(leg_names(pair, side), JOINTS, JOINTS[1:]):
+        above = bone(name, at(leg[start], leg["x"]), at(leg[end], leg["x"]), above)
 
 
 if kind == "quadruped":
-    middle_y = (shape["front"]["hip"][0] + shape["hind"]["hip"][0]) / 2
-    height = shape["front"]["hip"][1]
+    front_hip, hind_hip = LEGS[("front", "L")]["hip"], LEGS[("hind", "L")]["hip"]
+    middle_y = (front_hip[0] + hind_hip[0]) / 2
+    height = front_hip[1]
     root = bone("Body", Vector((0.0, middle_y, height)), Vector((0.0, middle_y + 0.1, height)))
+    rear = root
+    if "loin" in shape:
+        rear = bone("Rump", at(shape["loin"]), at(LEGS[("hind", "L")]["hip"]), root)
     neck_bone = bone("Neck", at(shape["neck"]), at(shape["head"]), root)
     head_bone = bone("Head", at(shape["head"]), at(shape["nose"]), neck_bone)
-    bone("Tail", at(shape["tail"]), at(shape["tail"]) + Vector((0.0, -0.1, -0.05)), root)
+    bone("Tail", at(shape["tail"]), at(shape["tail"]) + Vector((0.0, -0.1, -0.05)), rear)
     for side, sign in (("L", -1.0), ("R", 1.0)):
         ear = Vector((sign * shape["ear_x"], shape["head"][0], shape["ear_z"]))
         bone("Ear" + side, ear, ear + Vector((sign * 0.05, 0.0, 0.05)), head_bone)
         for pair in ("front", "hind"):
-            leg_bones(pair, side, root)
+            leg_bones(pair, side, rear if pair == "hind" else root)
 elif kind == "wader":
     root_at = Vector((0.0, shape["leg"]["hip"][0], shape["centre"]))
     root = bone("Body", root_at, root_at + Vector((0.0, 0.1, 0.0)))
@@ -385,9 +516,6 @@ else:
 bpy.ops.object.mode_set(mode="OBJECT")
 
 # ---- which bones each point follows: at most two
-groups = {item.name: body_mesh.vertex_groups.new(name=item.name) for item in skeleton_data.bones}
-
-
 def off_segment(point, start, end):
     """How far a point is from a segment in the side view, and how far along it (0 to 1)."""
     along = (end[0] - start[0], end[1] - start[1])
@@ -403,6 +531,91 @@ def blend(first, second, share):
     if share >= 1.0:
         return {second: 1.0}
     return {first: 1.0 - share, second: share}
+
+
+def along_leg(point, leg):
+    """How far a point is off a quadruped's leg in the side view, the bone it is nearest to (0 the upper) and how far
+    along that bone (metres from its start and to its end)."""
+    best = None
+    for number, (start, end) in enumerate(zip(JOINTS, JOINTS[1:])):
+        off, share = off_segment(point, leg[start], leg[end])
+        if best is None or off < best[0] - 1e-9:
+            length = math.dist(leg[start], leg[end])
+            best = (off, number, share * length, (1.0 - share) * length)
+    return best
+
+
+def quadruped_leg_weights(point, pair, side):
+    """The weights of a point of a leg by where it is along the bones, shared across each joint, and with the body
+    above its top. Before `settled` it may have three."""
+    leg = LEGS[(pair, side)]
+    names = leg_names(pair, side)
+    _, number, from_start, to_end = along_leg(point, leg)
+    lengths = [math.dist(leg[start], leg[end]) for start, end in zip(JOINTS, JOINTS[1:])]
+    weights = {names[number]: 1.0}
+    if number > 0:
+        band = 0.35 * min(lengths[number - 1], lengths[number])
+        if from_start < band:
+            weights = blend(names[number - 1], names[number], eased(-band, band, from_start))
+    if number + 1 < len(names) and len(weights) == 1:
+        band = 0.35 * min(lengths[number], lengths[number + 1])
+        if to_end < band:
+            weights = blend(names[number + 1], names[number], eased(-band, band, to_end))
+    if number <= 1:
+        into = eased(leg["under"] - shape["band"] * 2, leg["under"] + shape["band"] * 1.5, point.z)
+        # what reaches over the shank is thigh, and the body has that
+        weights = {name: weight * (1.0 - into) for name, weight in weights.items()}
+        weights["Body"] = into
+    return weights
+
+
+def settled(weighted, among):
+    """Shares the weights of the points `among` with their neighbours on the skin, twice over, so no step is left
+    where a leg meets the body, and keeps the two largest of each."""
+    beside = {}
+    for edge in body_mesh.data.edges:
+        one, other = edge.vertices
+        beside.setdefault(one, set()).add(other)
+        beside.setdefault(other, set()).add(one)
+    for _ in range(2):
+        new = {}
+        for index in among:
+            mixed = {name: weight * 0.5 for name, weight in weighted[index].items()}
+            for other in beside[index]:
+                for name, weight in weighted[other].items():
+                    mixed[name] = mixed.get(name, 0.0) + 0.5 * weight / len(beside[index])
+            new[index] = mixed
+        weighted.update(new)
+    for index, weights in weighted.items():
+        kept = sorted(weights.items(), key=lambda item: -item[1])[:2]
+        whole = sum(weight for _, weight in kept)
+        weighted[index] = {name: weight / whole for name, weight in kept}
+
+
+def hare_weights(point):
+    """The bones of a point of the sitting hare's hind part, or None elsewhere. Its thigh, shank and foot lie folded on
+    each other against the rump, so height says nothing: what is on the outside is leg, what is between is body."""
+    x, y, z = point
+    if y < shape["tail_from"] and z < 0.085 and x > 0.025:
+        return {"Tail": 1.0}
+    if y > 0.0 and z > 0.05 or y > 0.02:
+        return None
+    behind = eased(shape["loin"][0] + shape["loin_band"], shape["loin"][0] - shape["loin_band"], y)
+    trunk = {"Body": 1.0 - behind, "Rump": behind}
+    side = "R" if x > 0.0 else "L"
+    if z > 0.045 and (y < -0.15 or -0.03 < x < 0.045) or y < -0.15 and x > 0.0 or 0.0 < x < 0.03:
+        return trunk
+    if z > 0.2:
+        return trunk
+    weights = quadruped_leg_weights(point, "hind", side)
+    if y < -0.11 and z > 0.045:
+        # the back of the haunch follows half
+        weights = {name: weight * 0.5 for name, weight in weights.items()}
+        weights["Body"] = weights.get("Body", 0.0) + 0.5
+    rest_of = weights.pop("Body", 0.0)
+    for name, weight in trunk.items():
+        weights[name] = weight * rest_of
+    return weights
 
 
 def leg_weights(point, pair, side):
@@ -516,15 +729,19 @@ def point_weights(point, index):
             return blend("Chest", "Neck", eased(-band, band, past))
         return blend("Body", "Chest", eased(shape["chest"][0] - band, shape["chest"][0] + band, y))
 
+    if species == "hare":
+        weights = hare_weights(point)
+        if weights:
+            return weights
     # the tail first: it hangs behind the hind legs
-    if index not in LEG_OF and point.y < shape["tail_from"] + band and (point.z > shape.get("hind", shape.get("leg"))["under"] * 0.55
+    if species != "hare" and index not in LEG_OF and point.y < shape["tail_from"] + band and (point.z > shape.get("hind", shape.get("leg"))["under"] * 0.55
                                                 or point.y < shape["tail_from"] - band):
         share = eased(shape["tail_from"] + band, shape["tail_from"] - band, point.y)
         if share > 0.0:
             return blend("Body", "Tail", share)
     side = "R" if point.x > 0 else "L"
     if index in LEG_OF:
-        return leg_weights(point, *LEG_OF[index])
+        return (quadruped_leg_weights if kind == "quadruped" else leg_weights)(point, *LEG_OF[index])
     if kind == "wader":
         if point.z < shape["leg"]["under"]:
             nearest = min(("L", "R"), key=lambda name: abs(point.x - LEGS[("leg", name)]["x"]))
@@ -542,26 +759,66 @@ def point_weights(point, index):
         weights = neck_weights(point, joints, band, shape["neck_thick"])
         if weights:
             return weights
-    # the legs: the one whose line is nearest, if the point is below its top
-    best = None
-    for (pair, name), leg in LEGS.items():
-        if point.z > leg["under"] + band or (species == "hare" and name != side):
-            continue
-        off = min(off_segment(point, leg[a], leg[b])[0]
-                  for a, b in (("hip", "knee"), ("knee", "ankle"), ("ankle", "toe")))
-        across = abs(point.x - leg["x"])
-        # below the belly it is a leg whatever it is off the line; above, only near the leg
-        reach = 1.0 if point.z < leg["knee"][1] + band else (0.09 if species == "hare" and pair == "hind" else 0.06)
-        if off < reach and (best is None or math.hypot(off, across) < best[0]):
-            best = (math.hypot(off, across), pair, name)
-    if best:
-        return leg_weights(point, best[1], best[2])
+    if species == "hare" and point.z < shape["front"]["under"] + band * 1.5:
+        side = min("LR", key=lambda side: abs(point.x - LEGS[("front", side)]["x"]))
+        return quadruped_leg_weights(point, "front", side)
     return {"Body": 1.0}
 
 
 weighted = {vertex.index: point_weights(vertex.co, vertex.index) for vertex in body_mesh.data.vertices}
 if kind == "wader":
     smoothed_at_base(weighted, at(shape["neck"]), shape["neck_thick"] * 2.5, "Neck1")
+if kind == "quadruped":
+    # only where a leg comes out of the body: farther down a wrist lies next to an elbow on the skin, with no point
+    # between, and would follow it
+    settled(weighted, [index for index, weights in weighted.items()
+                       if any(name.startswith(("Front", "Hind")) for name in weights)
+                       and weights.get("Body", 0.0) + weights.get("Rump", 0.0) > 0.0])
+
+# In the hare a triangle that runs past a joint of a foreleg, or from a hind foot to a part it only lies against, is
+# laid along its other diagonal. The legs of the others have a ring at each joint, and turning edges only pinches them.
+above_of = {item.name: item.parent.name if item.parent else None for item in skeleton_data.bones}
+
+
+def chain_of(name):
+    chain = []
+    while name:
+        chain.append(name)
+        name = above_of[name]
+    return chain
+
+
+def bones_between(one, other):
+    first, second = chain_of(one), chain_of(other)
+    return len(first) + len(second) - 2 * len(set(first) & set(second))
+
+
+def strangers(one, other):
+    """How little two bones have to do with each other. On a foreleg an edge may run past one joint, not two; the hind
+    feet lie against the rump, the belly and the tail and belong to none of them."""
+    pair = (one, other)
+    if any(name.startswith(("HindCannon", "HindFoot")) for name in pair):
+        on_one_leg = all(name.startswith("Hind") for name in pair) and one[-1] == other[-1]
+        return 0 if on_one_leg else bones_between(one, other) - 1
+    if any(name.startswith("Front") for name in pair) and (one in chain_of(other) or other in chain_of(one)):
+        return max(0, bones_between(one, other) - 2)
+    return 0
+
+
+def apart(one, other):
+    """How far two points are strangers, for each metre between them."""
+    far = sum(first * second * strangers(name, beside)
+              for name, first in weighted[one].items() for beside, second in weighted[other].items())
+    return far * math.dist(body_mesh.data.vertices[one].co, body_mesh.data.vertices[other].co)
+
+
+if species == "hare":
+    skin = taken_skin()
+    print(f"{species}: {skin.part(apart)} edges turned")
+    put_skin(skin)
+if kind != "seal":
+    dressed(*NORMALS)
+groups = {item.name: body_mesh.vertex_groups.new(name=item.name) for item in skeleton_data.bones}
 for vertex in body_mesh.data.vertices:
     for name, weight in weighted[vertex.index].items():
         if weight > 1e-4:
@@ -641,17 +898,97 @@ def leg_ik(pose, pair, side, body_down, body_pitch, ankle_y, ankle_z, foot_pitch
     pose.turn(foot_name, pitch=foot_pitch - body_pitch - upper_turn - lower_turn)
 
 
-def stands(pair, side):
-    """Where a leg's ankle is when the animal stands: at its own height, a lifted paw brought down."""
+def turned_at_hip(leg, body_down, body_pitch, rump=0.0):
+    """Where a leg's top is with the body `body_down` lower than at rest and pitched `body_pitch`, and the hindquarters
+    turned `rump` against it."""
+    middle = heads["Body"]
+    top = leg["hip"]
+    if rump:
+        loin_y, loin_z = shape["loin"]
+        dy, dz = top[0] - loin_y, top[1] - loin_z
+        top = (loin_y + dy * math.cos(rump) - dz * math.sin(rump), loin_z + dy * math.sin(rump) + dz * math.cos(rump))
+    dy, dz = top[0] - middle.y, top[1] - middle.z
+    return (middle.y + dy * math.cos(body_pitch) - dz * math.sin(body_pitch),
+            middle.z - body_down + dy * math.sin(body_pitch) + dz * math.cos(body_pitch))
+
+
+def heel_over(pair, side, ball_y, ball_z, tilt):
+    """Where the hock or wrist is with the ball of the foot at a place and the long bone of the foot tilted `tilt`
+    (radians, more than 0 ahead of the ball)."""
     leg = LEGS[(pair, side)]
-    low = shape[pair]["ankle"][1]
-    return leg["ankle"][0], low
+    length = math.dist(leg["hock"], leg["ball"])
+    return ball_y + length * math.sin(tilt), ball_z + length * math.cos(tilt)
 
 
-def stand_legs(pose, body_down=0.0, body_pitch=0.0, forward=None):
+def missing(pair, side, body_down, body_pitch, ball_y, ball_z, tilt, rump=0.0):
+    """How much a leg is too short to stand so."""
+    leg = LEGS[(pair, side)]
+    whole = math.dist(leg["hip"], leg["knee"]) + math.dist(leg["knee"], leg["hock"])
+    return math.dist(turned_at_hip(leg, body_down, body_pitch, rump), heel_over(pair, side, ball_y, ball_z, tilt)) - whole
+
+
+def quadruped_leg(pose, pair, side, body_down, body_pitch, ball_y, ball_z, tilt, toes=0.0, rump=0.0):
+    """Puts the ball of a foot at (ball_y, ball_z), the long bone above it tilted `tilt`, and bends knee and hip for it
+    by the law of cosines: a hind leg's knee points forward and a front leg's elbow back. The toes lie flat but for
+    `toes` (radians, less than 0 with the tip down)."""
+    leg = LEGS[(pair, side)]
+    upper_name, lower_name, cannon_name, foot_name = leg_names(pair, side)
+    rump = rump if pair == "hind" else 0.0
+    hip = turned_at_hip(leg, body_down, body_pitch, rump)
+    upper_length = math.dist(leg["hip"], leg["knee"])
+    lower_length = math.dist(leg["knee"], leg["hock"])
+
+    def reached(tilt):
+        """Where the leg's bones go for a tilt: how much it is too short, the upper bone's angle, the knee, the heel."""
+        heel = heel_over(pair, side, ball_y, ball_z, tilt)
+        reach = math.dist(hip, heel)
+        towards = math.atan2(heel[1] - hip[1], heel[0] - hip[0])
+        short = max(0.0, reach - (upper_length + lower_length - 1e-4))
+        reach = min(upper_length + lower_length - 1e-4, max(abs(upper_length - lower_length) + 0.005, reach))
+        inner = math.acos(
+            max(-1.0, min(1.0, (upper_length**2 + reach**2 - lower_length**2) / (2 * upper_length * reach)))
+        )
+        upper = towards + (inner if pair == "hind" else -inner)
+        knee = (hip[0] + upper_length * math.cos(upper), hip[1] + upper_length * math.sin(upper))
+        end = (hip[0] + reach * math.cos(towards), hip[1] + reach * math.sin(towards))
+        return short, towards, upper, angle_of(knee, end), math.atan2(-math.cos(tilt), -math.sin(tilt))
+
+    short, towards, upper, lower, cannon = reached(held_tilt(pair, tilt, lambda tilt: reached(tilt)[3:]))
+    whole = body_pitch + rump
+    for name, joints, angle in (
+        (upper_name, ("hip", "knee"), upper),
+        (lower_name, ("knee", "hock"), lower),
+        (cannon_name, ("hock", "ball"), cannon),
+        (foot_name, ("ball", "toe"), degrees(leg["flat"]) + toes),
+    ):
+        turn = angle - angle_of(leg[joints[0]], leg[joints[1]]) - whole
+        turn = (turn + math.pi) % TAU - math.pi
+        if name == upper_name and short > 0.0:
+            # a leg too short for a step is drawn out by the little it lacks, as a shoulder blade gives in the animal
+            away = Vector((0.0, math.cos(towards), math.sin(towards)))
+            pose.move(upper_name, Quaternion(X, -body_pitch - rump) @ (away * short))
+        pose.turn(name, pitch=turn)
+        whole += turn
+
+
+def stands(pair, side):
+    """Where the ball of a foot is when the animal stands: at its own height, a lifted paw brought down."""
+    leg = LEGS[(pair, side)]
+    return leg.get("stands", leg["ball"][0]), min(LEGS[(pair, other)]["ball"][1] for other in "LR")
+
+
+def stand_tilt(pair, share=0.0, to=0.0):
+    """The tilt of a standing foot's long bone, `share` of the way to `to` degrees; radians."""
+    own = shape[pair]["tilt"]["stand"]
+    return degrees(own + (to - own) * share)
+
+
+def stand_legs(pose, body_down=0.0, body_pitch=0.0):
     for pair, side in LEGS:
-        y, z = stands(pair, side)
-        leg_ik(pose, pair, side, body_down, body_pitch, y + (forward(pair, side) if forward else 0.0), z)
+        if kind == "wader":
+            leg_ik(pose, pair, side, body_down, body_pitch, LEGS[(pair, side)]["ankle"][0], shape[pair]["ankle"][1])
+        else:
+            quadruped_leg(pose, pair, side, body_down, body_pitch, *stands(pair, side), stand_tilt(pair))
 
 
 def foot_in_stride(phase, stride, duty, lift):
@@ -670,20 +1007,64 @@ def foot_in_stride(phase, stride, duty, lift):
     return forward, lift * math.sin(math.pi * swung)
 
 
-def walk_legs(pose, phase, stride, duty, lift, order, body_down, body_pitch=0.0, rise=0.0):
+def step_of(pair, side, phase, stride, duty, lift, short=1.0):
+    """A quadruped's foot `phase` of its own stride: (ball_y, ball_z, tilt, toes). The heel or wrist goes on over the
+    planted ball, so the foot leaves off its toes; in the air it folds up behind, the more the shorter the rest of the
+    leg must be to swing under the body, and stretches out again to land. `short` is the share of that a small step takes."""
+    tilts = {name: degrees(angle) for name, angle in shape[pair]["tilt"].items()}
+    land = tilts["stand"] + (tilts["land"] - tilts["stand"]) * short
+    leave = tilts["stand"] + (tilts["leave"] - tilts["stand"]) * short
+    fold = tilts["stand"] + (tilts["fold"] - tilts["stand"]) * short
+    forward, up = foot_in_stride(phase, stride, duty, lift)
+    _, z = stands(pair, side)
+    # both sides step about the same place, however the model stands
+    y = (stands(pair, "L")[0] + stands(pair, "R")[0]) / 2
+    if phase < duty:
+        return y + forward, z, land + (leave - land) * eased(0.15, 1.1, phase / duty) / eased(0.15, 1.1, 1.0), 0.0
+    swung = (phase - duty) / (1.0 - duty)
+    folded = eased(0.0, 0.4, swung) * (1.0 - eased(0.45, 0.95, swung))
+    tilt = land + (leave - land) * (1.0 - eased(0.3, 0.95, swung))
+    tilt += (fold - tilt) * folded
+    toes = -0.8 * max(0.0, tilt - leave) - 0.45 * math.sin(math.pi * min(1.0, swung / 0.7)) ** 2 * (swung < 0.7)
+    leg = LEGS[(pair, side)]
+    # the wrist or heel keeps its height as the foot folds under it, so the foot comes up; its toes clear the ground
+    if pair == "front":
+        up += 0.8 * math.dist(leg["hock"], leg["ball"]) * (1.0 - math.cos(max(0.0, tilt - leave)))
+    up = max(up, math.dist(leg["ball"], leg["toe"]) * math.sin(-toes) * 0.9)
+    return y + forward, z + up, tilt, toes
+
+
+def walk_legs(pose, phase, stride, duty, lift, order, body_down, body_pitch=0.0, rise=0.0, short=1.0, rump=0.0):
     """Each leg where its stride has it; `rise` is what the whole body is raised over `body_down`."""
     for pair, side in LEGS:
-        forward, up = foot_in_stride((phase - order[(pair, side)]) % 1.0, stride, duty, lift)
-        _, z = stands(pair, side)
+        own = (phase - order[(pair, side)]) % 1.0
+        if kind == "quadruped":
+            quadruped_leg(pose, pair, side, body_down - rise, body_pitch,
+                          *step_of(pair, side, own, stride, duty, lift, short), rump)
+            continue
+        forward, up = foot_in_stride(own, stride, duty, lift)
         # both sides step about the same place, however the model stands
-        y = (stands(pair, "L")[0] + stands(pair, "R")[0]) / 2
+        y = (LEGS[(pair, "L")]["ankle"][0] + LEGS[(pair, "R")]["ankle"][0]) / 2
         # a foot rolls up off its toe as it leaves and lands flat
-        roll = -(0.35 if species == "hare" else 0.7) * math.sin(math.pi * min(1.0, up / max(lift, 1e-6))) if up > 0.0 else 0.0
-        leg_ik(pose, pair, side, body_down - rise, body_pitch, y + forward, z + up, roll)
+        roll = -0.7 * math.sin(math.pi * min(1.0, up / max(lift, 1e-6))) if up > 0.0 else 0.0
+        leg_ik(pose, pair, side, body_down - rise, body_pitch, y + forward, shape[pair]["ankle"][1] + up, roll)
 
 
-def crouch(stride, duty, most=0.035):
+def hop_of_rump(phase, duty):
+    """The hindquarters' turn in a hop, radians: tucked under as the hind feet land, thrown back as they leave."""
+    tucked, thrown = (degrees(angle) for angle in shape["rump"])
+    return tucked + (thrown - tucked) * eased(0.0, duty, phase) * (1.0 - eased(duty + 0.05, 0.95, phase))
+
+
+def crouch(stride, duty, most=0.035, short=1.0):
     """How far the body must go down for the legs to reach both ends of a stride."""
+    if kind == "quadruped":
+        for step in range(int(most * 500)):
+            down = step / 500
+            if all(missing(pair, side, down, 0.0, *step_of(pair, side, duty * share, stride, duty, 0.0, short)[:3]) < 0.0
+                   for pair, side in LEGS for share in (0.0, 0.25, 0.5, 0.75, 0.999)):
+                return down
+        return most
     needed = 0.0
     for pair, side in LEGS:
         leg = LEGS[(pair, side)]
@@ -691,7 +1072,7 @@ def crouch(stride, duty, most=0.035):
         for end in (-stride * duty / 2, stride * duty / 2):
             across = abs(leg["ankle"][0] + end - leg["hip"][0])
             reachable = math.sqrt(max(length**2 * 0.98 - across**2, 0.0))
-            needed = max(needed, leg["hip"][1] - stands(pair, side)[1] - reachable)
+            needed = max(needed, leg["hip"][1] - shape[pair]["ankle"][1] - reachable)
     return min(needed, most)
 
 
@@ -727,7 +1108,9 @@ def quadruped_clips():
     order, lift = shape["order"], shape["lift"]
     lateral = {("hind", "L"): 0.0, ("front", "L"): 0.25, ("hind", "R"): 0.5, ("front", "R"): 0.75}
     graze_order = order if species == "hare" else lateral
-    down_walk, down_graze = crouch(stride_walk, duty), crouch(stride_graze, duty_graze)
+    # a grazing step is a small one: the foot folds and tilts less
+    small = 0.5
+    down_walk, down_graze = crouch(stride_walk, duty), crouch(stride_graze, duty_graze, short=small)
     dip = degrees(shape["graze_dip"])
     hare = species == "hare"
 
@@ -759,15 +1142,18 @@ def quadruped_clips():
             # a hop: off the hind feet and up, down onto the front ones
             # gathered low over the hind feet as they take hold, then thrown up and forward by both of them
             rise = shape["bounce"] * (bump(phase, 0.22, 0.55) - 0.3 * bump(phase, 0.0, 0.22))
-            pitch = degrees(11.0) * math.sin(TAU * (phase - 0.12))
+            pitch = degrees(9.0) * math.sin(TAU * (phase - 0.12)) - degrees(9.0)
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down_walk)))
         pose.turn("Body", pitch=pitch)
-        walk_legs(pose, phase, stride_walk, duty, lift, order, down_walk, pitch, rise)
+        rump = hop_of_rump(phase, duty) if hare else 0.0
+        if hare:
+            pose.turn("Rump", pitch=rump)
+        walk_legs(pose, phase, stride_walk, duty, lift, order, down_walk, pitch, rise, rump=rump)
         nod = degrees(3.0) * math.sin(TAU * (phase * 2 + 0.15))
         pose.turn("Neck", pitch=nod - pitch * 0.6)
         pose.turn("Head", pitch=-nod * 0.6)
-        pose.turn("Tail", yaw=degrees(7.0) * math.sin(TAU * phase), pitch=degrees(16.0) if species == "fox" else 0.0)
+        pose.turn("Tail", yaw=degrees(7.0) * math.sin(TAU * phase), pitch=degrees(-14.0) if species == "fox" else 0.0)
         if hare:
             ears(pose, 0.0, back=degrees(12.0) + pitch)
         return pose
@@ -789,7 +1175,7 @@ def quadruped_clips():
         for pair, side in LEGS:
             y, z = stands(pair, side)
             ahead = (0.03 if side == "L" else -0.01) if pair == "front" and not hare else 0.0
-            leg_ik(pose, pair, side, down, -dip, y + ahead, z)
+            quadruped_leg(pose, pair, side, down, -dip, y + ahead, z, stand_tilt(pair))
         breathing(pose, seconds)
         head_down(pose, phase, 1.0)
         ears(pose, phase, back=degrees(20.0) if hare else 0.0)
@@ -802,7 +1188,7 @@ def quadruped_clips():
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down)))
         pose.turn("Body", pitch=-dip)
-        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.8, graze_order, down, -dip, rise)
+        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.6, graze_order, down, -dip, rise, small)
         head_down(pose, phase, 0.0)
         if hare:
             ears(pose, 0.0, back=degrees(20.0))
@@ -823,9 +1209,9 @@ def quadruped_clips():
     def lying(share, seconds=0.0, phase=0.0, rest_=0.0):
         """`share` of the way down: a fox sits, a hare flattens into its form, a deer lies, front first."""
         pose = Pose()
-        hind_under = LEGS[("hind", "L")]["hip"][1] - shape["hind"]["ankle"][1]
-        front_under = LEGS[("front", "L")]["hip"][1] - shape["front"]["ankle"][1]
-        wheelbase = shape["front"]["hip"][0] - shape["hind"]["hip"][0]
+        hind_under = LEGS[("hind", "L")]["hip"][1] - stands("hind", "L")[1]
+        front_under = LEGS[("front", "L")]["hip"][1] - stands("front", "L")[1]
+        wheelbase = LEGS[("front", "L")]["hip"][0] - LEGS[("hind", "L")]["hip"][0]
         if species == "fox":
             # on its haunches, the forelegs straight under a raised chest
             sunk_front, sunk_hind = 0.0, smooth(share) * hind_under * 0.86
@@ -849,15 +1235,26 @@ def quadruped_clips():
             y, z = stands(pair, side)
             sunk = sunk_front if pair == "front" else sunk_hind
             under = front_under if pair == "front" else hind_under
+            # a hind foot comes forward until its heel lies just behind the hip, wherever the scan had it stand
+            leg = LEGS[(pair, side)]
+            folded = turned_at_hip(leg, down, pitch, 0.0)[0] + 0.85 * math.dist(leg["hock"], leg["ball"]) - y
             if species == "fox":
                 # the forefeet come back under the shoulders as the chest rises; the hind feet go forward beside them
                 dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
                 dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
-                tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch) if pair == "front" else 0.3 * smooth(share) * wheelbase
-                leg_ik(pose, pair, side, down, pitch, y + tuck, z, -0.0 if pair == "front" else 0.0)
+                tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch) if pair == "front" else folded * smooth(share)
+                # it sits on its heels
+                tilt = stand_tilt(pair) if pair == "front" else stand_tilt(pair, smooth(share), -82.0)
+                quadruped_leg(pose, pair, side, down, pitch, y + tuck, z, tilt)
             else:
-                tuck = (-0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
-                leg_ik(pose, pair, side, down, pitch, y + tuck, z)
+                if pair == "front" or hare:
+                    tuck = (-0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
+                else:
+                    tuck = folded * sunk / under / 0.62
+                # a deer lies on its folded wrists and its heels
+                flat = -80.0 if pair == "hind" else 84.0
+                tilt = stand_tilt(pair) if hare else stand_tilt(pair, sunk / under / 0.62, flat)
+                quadruped_leg(pose, pair, side, down, pitch, y + tuck, z, tilt)
         side = held(phase, 0.2, 0.3, 0.45, 0.55) - held(phase, 0.62, 0.7, 0.86, 0.95)
         level = 0.85 if species == "fox" else 0.7
         pose.turn("Neck", pitch=-pitch * level + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
@@ -865,7 +1262,7 @@ def quadruped_clips():
         if species == "fox":
             # the brush laid along the ground and round
             # down to the ground behind it and round to the feet
-            pose.turn("Tail", pitch=-pitch + degrees(58.0) * smooth(share), yaw=degrees(130.0) * smooth(share))
+            pose.turn("Tail", pitch=-pitch + degrees(45.0) * smooth(share), yaw=degrees(130.0) * smooth(share))
         ears(pose, phase, back=degrees(38.0) * smooth(share) if hare else 0.0, when=(0.16, 0.66))
         return pose
 

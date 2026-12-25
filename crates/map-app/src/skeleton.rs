@@ -28,6 +28,8 @@ struct Follow {
 }
 
 struct Joint {
+    #[cfg(test)]
+    name: String,
     /// The joint it hangs from, always an earlier one.
     parent: Option<usize>,
     /// Takes a point of the model, as it was made, to where it is in this joint's own axes.
@@ -137,6 +139,8 @@ impl Rigged {
             .map(|&node_index| {
                 let node = &nodes[node_index];
                 Ok(Joint {
+                    #[cfg(test)]
+                    name: node["name"].as_str().unwrap_or_default().to_owned(),
                     parent: skeleton.parent_joint[node_index],
                     inverse_bind: inverse_binds[skeleton.slot_of_node[node_index]],
                     rest: read_rest(node)?,
@@ -216,9 +220,8 @@ impl Rigged {
         }
     }
 
-    /// The model's points as a pose moves them: places and unit normals, in the model's own axes, in the
-    /// order of `model.points`.
-    pub fn skinned(&self, pose: &Pose) -> Vec<ModelPoint> {
+    /// Where a pose puts each joint, in the model's own axes.
+    fn worlds(&self, pose: &Pose) -> Vec<Matrix> {
         let mut worlds: Vec<Matrix> = Vec::with_capacity(self.joints.len());
         for (joint, placed) in self.joints.iter().zip(&pose.joints) {
             let local = matrix_of(placed);
@@ -227,7 +230,41 @@ impl Rigged {
                 None => local,
             });
         }
-        let skin_matrices: Vec<Matrix> = worlds
+        worlds
+    }
+
+    /// Every joint's name, its parent's, and the way its bone points in a pose: along its own y, as Blender writes
+    /// bones.
+    #[cfg(test)]
+    pub fn bones(&self, pose: &Pose) -> Vec<(&str, Option<&str>, [f32; 3])> {
+        self.worlds(pose)
+            .iter()
+            .zip(&self.joints)
+            .map(|(world, joint)| {
+                let parent = joint.parent.map(|parent| self.joints[parent].name.as_str());
+                let [x, y, z, _] = world[1];
+                (joint.name.as_str(), parent, [x, y, z])
+            })
+            .collect()
+    }
+
+    /// The name of the joint each point follows most.
+    #[cfg(test)]
+    pub fn followed(&self) -> Vec<&str> {
+        self.follows
+            .iter()
+            .map(|follow| {
+                let most = usize::from(follow.weights[1] > follow.weights[0]);
+                self.joints[follow.joints[most]].name.as_str()
+            })
+            .collect()
+    }
+
+    /// The model's points as a pose moves them: places and unit normals, in the model's own axes, in the
+    /// order of `model.points`.
+    pub fn skinned(&self, pose: &Pose) -> Vec<ModelPoint> {
+        let skin_matrices: Vec<Matrix> = self
+            .worlds(pose)
             .iter()
             .zip(&self.joints)
             .map(|(world, joint)| multiply(world, &joint.inverse_bind))

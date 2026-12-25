@@ -3,6 +3,7 @@ x, at its real size. The scans stand facing -Y, some a little turned."""
 
 import math
 
+import bpy
 from mathutils import Matrix, Vector
 
 # Per species: the size the model is scaled to, as the length of its box from nose to tail, as the height of its box (`height`), or as the height of its
@@ -70,3 +71,31 @@ def align(mesh, species):
         vertex.co.x -= offset
     data.update()
     return scale
+
+
+def light_model(source, species):
+    """Imports a light model to be rigged, as the one object of the scene, and says whether it had a skeleton: a model
+    these scripts rigged can be rigged again. Its skeleton and loops are dropped, and it stands turned and at its size
+    already; a model without one is aligned."""
+    bpy.ops.import_scene.gltf(filepath=source, disable_bone_shape=True)
+    mesh = next(item for item in bpy.data.objects if item.type == "MESH")
+    mesh.name = species
+    skeleton = next((item for item in bpy.data.objects if item.type == "ARMATURE"), None)
+    if skeleton:
+        place = mesh.matrix_world.copy()
+        mesh.parent = None
+        mesh.matrix_world = place
+        mesh.modifiers.clear()
+        mesh.vertex_groups.clear()
+        bones = skeleton.data
+        bpy.data.objects.remove(skeleton)
+        bpy.data.armatures.remove(bones)
+        for action in list(bpy.data.actions):
+            bpy.data.actions.remove(action)
+    bpy.ops.object.select_all(action="DESELECT")
+    mesh.select_set(True)
+    bpy.context.view_layer.objects.active = mesh
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    if skeleton is None:
+        align(mesh, species)
+    return mesh, skeleton is not None
