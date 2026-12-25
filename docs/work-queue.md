@@ -1022,7 +1022,7 @@ Found reading a week's forecast, still open: each degree the wind turns makes th
 which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
 orange-brown, dew or not.
 
-## Sound on the map (2026-12-25, the first half of step 1 built)
+## Sound on the map (2026-12-25, step 1 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
@@ -1030,7 +1030,12 @@ where one stands, on headphones, proved by a measured render).
 
 Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
 app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound"). Next: the
-plan's later steps. Not yet judged by ear.
+plan's later steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
+first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB
+either way); a table of measured offsets stands between a bed's dB(A) and a preset's level and must be measured
+again when a preset's sound changes; front against back is not tested; the sounds are found from the build's
+repository path; a bed far under the loudest one is still played (masking is not worked out); the map app's
+binary and clean build grew (156 to 167 MB, about 70 % more build time).
 
 ## Parked
 
