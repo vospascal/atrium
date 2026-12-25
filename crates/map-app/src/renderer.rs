@@ -2947,6 +2947,8 @@ impl Renderer {
                 .position(|run| matches!(run, Run::Plants { .. }))
         });
         let world_end = plants_from.unwrap_or(frame_end);
+        // no hour is set: the drawing's own light, whose shadows are drawn over the ground with the things
+        let drawn_light = !draws.iter().any(|draw| matches!(draw, Draw::Light(_)));
         let parts = [0..world_end, world_end..frame_end];
         let parts = &parts[..if plants_from.is_some() { 2 } else { 1 }];
         let [red, green, blue] = BACKGROUND.map(|channel| f64::from(channel) / 255.0);
@@ -3223,7 +3225,7 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
-                    Run::Animals => self.animals.draw(&mut pass, &self.view_group),
+                    Run::Animals => self.animals.draw(&mut pass, &self.view_group, drawn_light),
                     Run::Rain(layers) => {
                         pass.set_pipeline(&self.rain_pipeline);
                         pass.set_bind_group(1, &self.view_group, &[]);
@@ -3274,6 +3276,10 @@ impl Renderer {
                         self.frame_trees
                             .as_ref()
                             .map(|(buffer, _)| (buffer, casting)),
+                        runs.iter()
+                            .any(|run| matches!(run, Run::Animals))
+                            .then(|| self.animals.shadows())
+                            .flatten(),
                         plan.ground_shadow.is_some(),
                         self.timer.as_mut(),
                     );

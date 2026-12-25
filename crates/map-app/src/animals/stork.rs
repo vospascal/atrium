@@ -11,6 +11,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/stork-far.glb"),
     length: 0.74,
     shadow: [0.24, 0.13],
+    bird: true,
     walk_speed: 0.7,
     graze_speed: 0.25,
     swim_speed: 0.0,

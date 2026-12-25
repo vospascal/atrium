@@ -30,13 +30,14 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 ## Animals on the map (2026-12-25, built)
 
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
-cows, mallards, mute swans and geese, and the rest of his sketches: heron, standing
-stork, hare, fox, roe deer and grey seal (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
-`art/map/animals/`), bench scenarios `animals-*`, all approved, in `look-all`. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal walks through a
-gate, nothing flees or reacts to the person or to the weather, no seal swims, the walking stork is not the flying
-one. Still off to the eye: the cows' black patches read grey-mauve, the animals' soft shadows are faint, a grazing
-flock hardly moves seen from map height, a pair of ducks paddles in lockstep, a swan's neck has a notch when it
-dabbles, the fox walks straight across rather than along its edge, the hare's and fox's legs are stiff close up.
+cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer and grey seal (map-app README,
+"Animals"; `crates/map-app/src/animals/`, models in `art/map/animals/`), bench scenarios `animals-*`, in
+`look-all`. A second round (2026-12-25, on `claude/animals-polish`, its changed pictures waiting for approval):
+black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
+paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
+goose, no herd leaves its chunk, no animal walks through a gate, nothing flees or reacts to the person or to the
+weather, no seal swims, the walking stork is not the flying one, the hare's and fox's legs still bend stiffly close
+up, the heron keeps a slit at the back of its neck, and no slow-motion film was watched for the gaits.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 

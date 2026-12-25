@@ -827,6 +827,89 @@ fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
     return vec4<f32>(max(crown, trunk), under, 0.0, 0.0);
 }
 
+// ---- the animals' shadows ----
+//
+// A body over its feet (`animals/view.rs`): the ground near it is shaded from under it to where the sun would put
+// the middle of the body, drawn into the trees' mask, so it is as dark as theirs, a cloud takes it away as theirs,
+// and a point in an animal's shadow and a tree's is in one shadow. Only points near the height of its feet: its own
+// body above them is not shaded.
+
+// how high the middle of an animal's body is of its height, and the longest its shadow is, of its height
+const BODY_MIDDLE: f32 = 0.6;
+const LONGEST_SHADOW: f32 = 2.5;
+// the shadow's edge: whole inside this much of the body's half sizes, gone beyond that much
+const WHOLE_EDGE: f32 = 0.75;
+const SOFT_EDGE: f32 = 1.2;
+// how far over or under its feet ground still counts as ground, in metres, and more so the further from them
+const GROUND_WITHIN: f32 = 0.2;
+const GROUND_SLOPE: f32 = 0.25;
+
+struct AnimalShadowOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) @interpolate(flat) foot: vec3<f32>,
+    // half its width and half its length, and the way it faces
+    @location(1) @interpolate(flat) half: vec2<f32>,
+    @location(2) @interpolate(flat) forward: vec2<f32>,
+    // to where the body's shadow lies, in half widths and half lengths, and how strong the shadow is
+    @location(3) @interpolate(flat) cast_to: vec2<f32>,
+    @location(4) @interpolate(flat) strength: f32,
+}
+
+// A level box round all the ground the shadow can fall on, as deep as the ground may lie over or under the feet.
+@vertex
+fn vs_animal_shadow(
+    @builtin(vertex_index) index: u32,
+    @location(0) foot: vec3<f32>,
+    @location(1) heading: f32,
+    @location(2) size: vec2<f32>,
+    @location(3) strength: f32,
+    @location(4) height: f32,
+) -> AnimalShadowOut {
+    var corners = array<u32, 36>(
+        0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u,
+        0u, 1u, 5u, 0u, 5u, 4u, 2u, 6u, 7u, 2u, 7u, 3u,
+        0u, 2u, 3u, 0u, 3u, 1u, 4u, 5u, 7u, 4u, 7u, 6u,
+    );
+    let corner = corners[index];
+    var cast_to = -params.sun.xy / max(params.sun.z, 0.15) * height * BODY_MIDDLE;
+    cast_to *= min(1.0, height * LONGEST_SHADOW / max(length(cast_to), 1.0e-4));
+    let forward = vec2<f32>(cos(heading), sin(heading));
+    let right = vec2<f32>(forward.y, -forward.x);
+    let half = vec2<f32>(size.y, size.x);
+    let reach = max(half.x, half.y) * SOFT_EDGE;
+    let low = min(vec2<f32>(0.0), cast_to) - reach;
+    let high = max(vec2<f32>(0.0), cast_to) + reach;
+    let aside = vec2<f32>(select(low.x, high.x, (corner & 1u) != 0u), select(low.y, high.y, (corner & 2u) != 0u));
+    let deep = GROUND_WITHIN + GROUND_SLOPE * length(high - low);
+    var out: AnimalShadowOut;
+    out.clip = clip_of(foot + vec3<f32>(aside, select(-deep, deep, (corner & 4u) != 0u)));
+    out.foot = foot;
+    out.half = half;
+    out.forward = forward;
+    out.cast_to = vec2<f32>(dot(cast_to, right), dot(cast_to, forward)) / half;
+    out.strength = strength;
+    return out;
+}
+
+@fragment
+fn fs_animal_shadow(in: AnimalShadowOut) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(in.clip.xy);
+    let z = depth_at(at);
+    if (z > FAR_FROM || !inside_area_i(at)) {
+        return vec4<f32>(0.0);
+    }
+    let point = world_at(at, z);
+    let from_foot = point.xy - in.foot.xy;
+    if (abs(point.z - in.foot.z) > GROUND_WITHIN + GROUND_SLOPE * length(from_foot)) {
+        return vec4<f32>(0.0);
+    }
+    let right = vec2<f32>(in.forward.y, -in.forward.x);
+    let across = vec2<f32>(dot(from_foot, right), dot(from_foot, in.forward)) / in.half;
+    let along = clamp(dot(across, in.cast_to) / max(dot(in.cast_to, in.cast_to), 1.0e-4), 0.0, 1.0);
+    let from_body = length(across - in.cast_to * along);
+    return vec4<f32>(in.strength * (1.0 - smoothstep(WHOLE_EDGE, SOFT_EDGE, from_body)), 0.0, 0.0, 0.0);
+}
+
 // ---- the ground's shadow ----
 //
 // A point is in the ground's shadow when it is under the shadow's top over its place (`ground_shadow.rs`): the

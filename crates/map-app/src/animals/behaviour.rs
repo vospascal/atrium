@@ -17,16 +17,37 @@ use std::f64::consts::TAU;
 use std::sync::{Mutex, PoisonError};
 
 use super::habitat::{mix, HAUL, SWIM};
-use super::herds::{unit, Herd, Member, Random};
+use super::herds::{drifts, unit, Herd, Member, Random};
+use super::route::{away_from_edge, Route};
 use super::species::{Clip, Deed, Home, Species, ALL};
 
 /// How long it takes a new loop to take over from the last.
 const CROSSFADE: f32 = 0.5;
+/// The share of a turn on the spot the body takes over: before it the head has begun to look the new way, and
+/// after it the hindquarters come round (by eye).
+const BODY_TURNS: f32 = 0.65;
+const BODY_FROM: f32 = 0.2;
+const HINDQUARTERS_FROM: f32 = 0.35;
+/// How far the head and neck, and the hindquarters, bend from the body at the most, radians.
+const HEAD_BENDS: f32 = 1.3;
+const HIND_BENDS: f32 = 0.6;
+/// How far a paddling bird strays to either side of and along the group's course, over how long a paddle it
+/// settles into that, and how far the group's course bows off the straight at the most, in metres and seconds (by
+/// eye).
+const WOBBLE: f32 = 0.12;
+const ASTRAY_ALONG: f32 = 0.18;
+const SETTLES: f32 = 2.0;
+const BOW: f32 = 0.6;
+/// How much later than the first a bird of the group may set off, in seconds.
+const LATE: f32 = 0.8;
+/// The share of its swimming speed a bird goes at when it has somewhere to get to: its own way round the group's
+/// comes on top, and the two together stay within what it can do.
+const HOMEWARD: f32 = 0.75;
 /// How long it takes to get up to speed, or to stop.
 const SPEED_UP: f32 = 0.6;
 /// The share of rounds a grazing herd lies down in, and of its animals that graze on while it does: a flock
 /// spends 8.6 of 14 daylight hours grazing and 1.4 chewing the cud lying down, the rest idle (README).
-const RESTS: f64 = 0.25;
+const RESTS_EVERY: i64 = 6;
 const STRAGGLERS: f64 = 0.2;
 /// The share of rounds a group of water birds sleeps through.
 const SLEEPS: f64 = 0.12;
@@ -116,6 +137,8 @@ pub struct State {
     pub blend: f32,
     /// How far it is in the water, 0 on land to 1 afloat.
     pub wet: f32,
+    /// How far the head and the hindquarters are turned from the body, radians counter-clockwise.
+    pub bend: [f32; 2],
 }
 
 /// What of the hour and the tide says which animals are there to be seen.
@@ -134,6 +157,11 @@ enum Motion {
     Turn,
     /// A walk or a paddle, at most this fast.
     Go(f32),
+    /// A paddle out with the group or back from it, along a way looked at for water: each bird takes its own
+    /// course round it.
+    Paddle(f32),
+    /// The same along the herd's way (`route.rs`), from and to the lengths along it in `Step::arc`.
+    Along(f32),
     /// A clip played once, or back again.
     Once {
         back: bool,
@@ -149,6 +177,7 @@ struct Step {
     from: (f32, f32),
     to: (f32, f32),
     heading: (f32, f32),
+    arc: (f32, f32),
 }
 
 struct Program {
@@ -170,6 +199,7 @@ impl Program {
             from: at,
             to: at,
             heading: (facing, facing),
+            arc: (0.0, 0.0),
         };
         Program {
             steps: [step; STEPS],
@@ -193,6 +223,7 @@ impl Program {
             from: self.at,
             to,
             heading: (self.facing, facing),
+            arc: (0.0, 0.0),
         };
         self.count += 1;
         self.now += seconds;
@@ -214,8 +245,22 @@ impl Program {
         if by.abs() < 0.05 {
             return;
         }
-        let seconds = by.abs() / self.turn_rate + 0.3;
+        let seconds = by.abs() / self.turn_rate / BODY_TURNS + 0.45;
         self.push(clip, Motion::Turn, self.at, self.facing + by, seconds);
+    }
+
+    /// Faces along `route` and goes from `from` metres of it to `to`.
+    fn along(&mut self, route: &Route, (from, to): (f32, f32), clip: Clip, speed: f32) {
+        let length = (to - from).abs();
+        if length < 0.3 || speed <= 0.0 || self.count + 1 >= STEPS {
+            return;
+        }
+        let back = if to < from { std::f32::consts::PI } else { 0.0 };
+        self.turn(route.heading(from) + back, clip);
+        let end = self.facing + turned(self.facing, route.heading(to) + back);
+        let seconds = length / speed + SPEED_UP.min(length / speed);
+        self.push(clip, Motion::Along(speed), route.at(to), end, seconds);
+        self.steps[self.count - 1].arc = (from, to);
     }
 
     /// Faces `to` and goes there.
@@ -235,6 +280,20 @@ impl Program {
             length / speed + speed_up,
         );
     }
+
+    /// The last walk or paddle, taken as a course of its own round the group's if it was one.
+    fn astray_on_the_way(&mut self) {
+        if let Some(step) = self.steps[..self.count].last_mut() {
+            if let Motion::Go(speed) = step.motion {
+                step.motion = Motion::Paddle(speed);
+            }
+        }
+    }
+}
+
+/// The longest a turn on the spot takes.
+fn turning_takes(species: &Species) -> f32 {
+    180.0 / species.turn_rate / BODY_TURNS + 0.45
 }
 
 /// The turn from one heading to another the short way round, in radians.
@@ -293,11 +352,28 @@ fn herd_unit(herd: &Herd, number: i64, salt: u64) -> f64 {
 
 /// Where the herd is for round `number`: home two rounds, away two rounds.
 fn station(herd: &Herd, number: i64) -> usize {
+    let count = herd.stations.len() as i64;
+    if drifts(ALL[herd.members[0].species]) && count > 1 {
+        // along its places and back, one for every round that is not for resting: an animal lying down and one
+        // grazing on would otherwise go over at different times, through each other
+        let grazed = number - (number + rest_offset(herd)).div_euclid(RESTS_EVERY);
+        let along = grazed.rem_euclid(2 * (count - 1));
+        return along.min(2 * (count - 1) - along) as usize;
+    }
     let phase = number.div_euclid(2);
     if herd.stations.len() < 2 || phase.rem_euclid(2) == 0 {
         return 0;
     }
     1 + (herd_unit(herd, phase, 3) * (herd.stations.len() - 1) as f64) as usize
+}
+
+/// Whether round `number` is one the herd rests in.
+fn rests(herd: &Herd, number: i64) -> bool {
+    (number + rest_offset(herd)).rem_euclid(RESTS_EVERY) == 0
+}
+
+fn rest_offset(herd: &Herd) -> i64 {
+    (herd_unit(herd, 0, 7) * RESTS_EVERY as f64) as i64
 }
 
 /// A step this way or that from the animal's place, for the end of round `number`: each round's goes a third of
@@ -342,9 +418,108 @@ fn rest_clip(species: &Species, water: bool) -> Clip {
     }
 }
 
+/// Where along its way an animal of an edge is at the end of round `number`: about the middle, a stretch this
+/// way or that.
+fn stands_at(route: &Route, member: &Member, number: i64) -> f32 {
+    let spread = route.length().min(30.0);
+    route.length() / 2.0 + (unit(mix(member.seed ^ number as u64), 14) as f32 - 0.5) * spread
+}
+
+/// A round of an animal that keeps to an edge: it trots along its way, stops to look into the open, and at the end
+/// is where the round leaves it, looking on along the way.
+fn keep_to_its_edge(
+    herd: &Herd,
+    member: &Member,
+    route: &Route,
+    deeds: &[(f32, Deed)],
+    round: Round,
+) -> Program {
+    let species = ALL[member.species];
+    let number = round.number;
+    let mut along = stands_at(route, member, number - 1);
+    let end = stands_at(route, member, number);
+    let mut program = Program::new(route.at(along), route.heading(along), species.turn_rate);
+    let mut random = Random(mix(member.seed ^ (number as u64).wrapping_mul(0x2545_F491)));
+    let total: f32 = deeds.iter().map(|(weight, _)| weight).sum();
+    let turning = turning_takes(species);
+    // the time it takes from `from` to where the round ends
+    let home = |from: f32| (end - from).abs() / species.walk_speed + 3.0 * turning + 2.0;
+    while program.count + 12 < STEPS {
+        let spare = round.length - program.now - home(along);
+        if spare < 3.0 {
+            break;
+        }
+        let mut at = random.unit() as f32 * total;
+        let deed = deeds
+            .iter()
+            .find(|(weight, _)| {
+                at -= weight;
+                at < 0.0
+            })
+            .unwrap_or(&deeds[0])
+            .1;
+        let mut between = |[low, high]: [f32; 2]| low + (high - low) * random.unit() as f32;
+        match deed {
+            Deed::Stay(clip, seconds) => {
+                if matches!(clip, Clip::Look) {
+                    // out into the open, away from the edge
+                    let point = route.at(along);
+                    let open = herd.habitat.as_ref().and_then(|habitat| {
+                        away_from_edge(
+                            habitat,
+                            herd.origin.0 + f64::from(point.0),
+                            herd.origin.1 + f64::from(point.1),
+                        )
+                    });
+                    if let Some(open) = open.filter(|_| spare > turning + 4.0) {
+                        program.turn(open.1.atan2(open.0), Clip::Walk);
+                    }
+                }
+                let spare = round.length - program.now - home(along);
+                program.stay(clip, between(seconds).min(spare));
+            }
+            Deed::Move(clip, far, faster) => {
+                // on the way it has been going, or back from near its end
+                let far = between(far) * 2.5;
+                let on = if between([0.0, 1.0]) < 0.6 { 1.0 } else { -1.0 };
+                let mut to = along + far * on;
+                if !(0.0..=route.length()).contains(&to) {
+                    to = (along - far * on).clamp(0.0, route.length());
+                }
+                let speed = species.walk_speed * faster;
+                if (to - along).abs() / speed + 2.0 * turning + home(to) <= spare + home(along) {
+                    program.along(route, (along, to), clip, speed);
+                    along = to;
+                } else {
+                    program.stay(Clip::Stand, spare);
+                }
+            }
+            Deed::Lie(seconds) => {
+                let seconds = between(seconds);
+                if 2.0 * LIE_DOWN + seconds <= spare {
+                    program.once(Clip::LieDown, false);
+                    program.stay(Clip::Lie, seconds);
+                    program.once(Clip::LieDown, true);
+                } else {
+                    program.stay(Clip::Stand, spare);
+                }
+            }
+        }
+    }
+    program.along(route, (along, end), Clip::Walk, species.walk_speed);
+    program.turn(route.heading(end), Clip::Walk);
+    program
+}
+
 fn program(herd: &Herd, member: &Member, round: Round) -> Program {
     let species = ALL[member.species];
     let number = round.number;
+    if let (Some(route), Home::Territory { deeds, .. }) = (&herd.route, &species.home) {
+        let mut program = keep_to_its_edge(herd, member, route, deeds, round);
+        let left = round.length - program.now;
+        program.stay(rest_clip(species, false), left.max(0.01));
+        return program;
+    }
     let from = place(herd, member, number - 1);
     let mut program = Program::new(from, facing(herd, member, number - 1), species.turn_rate);
     let mut random = Random(mix(member.seed ^ (number as u64).wrapping_mul(0x2545_F491)));
@@ -355,8 +530,14 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
     let strays = strayed(herd, member, number);
     let centre = (to.0 - strays.0, to.1 - strays.1);
     let end_facing = facing(herd, member, number);
+    // a drifting herd's way there is its grazing
+    let drifts = drifts(species);
+    let shifted = (
+        (herd.stations[there].shift.0 - herd.stations[here].shift.0) as f32,
+        (herd.stations[there].shift.1 - herd.stations[here].shift.1) as f32,
+    );
     // to where the herd goes, each a moment after the other
-    if here != there {
+    if here != there && !drifts {
         let (old, new) = (herd.stations[here], herd.stations[there]);
         program.stay(
             if old.water { Clip::Float } else { Clip::Look },
@@ -367,7 +548,7 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
             from.1 + (new.shift.1 - old.shift.1) as f32,
         );
         let (clip, speed) = if old.water {
-            (Clip::Swim, species.swim_speed)
+            (Clip::Swim, species.swim_speed * HOMEWARD)
         } else {
             (Clip::Walk, species.walk_speed)
         };
@@ -394,16 +575,21 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
             end_facing,
         );
     } else {
-        let lies = herd_unit(herd, number, 7) < RESTS && random.unit() >= STRAGGLERS;
+        let lies = rests(herd, number) && random.unit() >= STRAGGLERS;
         if lies {
             lie(&mut program, species, &mut random, round, to, end_facing);
         } else {
+            let was = if drifts {
+                (centre.0 - shifted.0, centre.1 - shifted.1)
+            } else {
+                centre
+            };
             graze(
                 &mut program,
                 species,
                 &mut random,
                 round,
-                (centre, to),
+                ([was, centre], to),
                 end_facing,
             );
         }
@@ -428,7 +614,7 @@ fn graze(
     species: &Species,
     random: &mut Random,
     round: Round,
-    (centre, end): ((f32, f32), (f32, f32)),
+    ([was, centre], end): ([(f32, f32); 2], (f32, f32)),
     end_facing: f32,
 ) {
     let start = program.at;
@@ -446,11 +632,13 @@ fn graze(
     let bow = side * species.wander * (0.5 + 0.5 * random.unit() as f32);
     // how long the walking and turning take at the most, the rest is for standing
     let walking = walks as f32 * (SPEED_UP + 0.8)
-        + (length + 3.0 * bow.abs()) / species.graze_speed.max(0.01);
+        + (length + 2.0 * bow.abs()) / species.graze_speed.max(0.01);
     let spare = (free - walking).max(0.0);
     let mut weights = [0.0f32; MOST_WALKS];
     for weight in &mut weights[..walks] {
-        *weight = 0.2 + random.unit() as f32;
+        // a herd on its way keeps near enough in step not to walk into one another
+        *weight = if was == centre { 0.2 } else { 0.7 }
+            + random.unit() as f32 * if was == centre { 1.0 } else { 0.5 };
     }
     let total: f32 = weights.iter().sum::<f32>() + 0.8;
     let looks = (random.unit() * f64::from(MOST_WALKS as u32 * 2)) as usize;
@@ -466,8 +654,13 @@ fn graze(
         }
         let share = (at + 1) as f32 / walks as f32;
         let out = bow * (std::f32::consts::PI * share).sin();
+        // the middle of where it may be goes over with the herd
+        let middle = (
+            was.0 + (centre.0 - was.0) * share,
+            was.1 + (centre.1 - was.1) * share,
+        );
         let point = within(
-            centre,
+            middle,
             species.wander,
             (
                 start.0 + east * share + aside.0 * out,
@@ -491,7 +684,7 @@ fn keep_to_its_ground(
     end_facing: f32,
 ) {
     // the time kept back to get to where the round ends
-    let back = species.wander * 2.0 / species.walk_speed + 360.0 / species.turn_rate + 3.0;
+    let back = species.wander * 2.0 / species.walk_speed + 2.0 * turning_takes(species) + 3.0;
     let total: f32 = deeds.iter().map(|(weight, _)| weight).sum();
     while program.count + 10 < STEPS && round.length - back - program.now > 3.0 {
         let spare = round.length - back - program.now;
@@ -530,7 +723,7 @@ fn keep_to_its_ground(
                     _ => species.walk_speed,
                 };
                 // a way that would not be done in time is not set out on: it would be cut off half way
-                let turning = 180.0 / species.turn_rate + 0.3;
+                let turning = turning_takes(species);
                 let going = (to.0 - program.at.0).hypot(to.1 - program.at.1) / (speed * faster);
                 if turning + going + SPEED_UP <= spare {
                     program.go(to, clip, speed * faster);
@@ -610,13 +803,18 @@ impl Tour {
                 );
                 let end = (home.0 + to.0, home.1 + to.1);
                 let steps = ((end.0 - start.0).hypot(end.1 - start.1) / LOOK_EVERY).ceil() as usize;
+                let long = (end.0 - start.0).hypot(end.1 - start.1).max(1e-3);
+                let left = (-(end.1 - start.1) / long, (end.0 - start.0) / long);
                 (0..=steps.max(1)).all(|step| {
                     let share = step as f32 / steps.max(1) as f32;
+                    let bow = bow_of(herd, long) * (std::f32::consts::PI * share).sin().powi(2);
                     // a disk is measured with half a sample more, so this keeps well off the bank
                     habitat.clear(
-                        herd.origin.0 + f64::from(start.0 + (end.0 - start.0) * share),
-                        herd.origin.1 + f64::from(start.1 + (end.1 - start.1) * share),
-                        0.1,
+                        herd.origin.0
+                            + f64::from(start.0 + (end.0 - start.0) * share + left.0 * bow),
+                        herd.origin.1
+                            + f64::from(start.1 + (end.1 - start.1) * share + left.1 * bow),
+                        0.1 + ASTRAY_ALONG,
                         SWIM,
                     )
                 })
@@ -635,8 +833,8 @@ impl Tour {
             let to = (way.cos() as f32 * far, way.sin() as f32 * far);
             // the legs end a little off where each starts, a few seconds more than the way takes
             let seconds = (to.0 - at.0).hypot(to.1 - at.1) / (species.swim_speed * 0.6) + 4.0;
-            let ends = (tour.slot * (tour.count + 1) as f32).max(free_from) + seconds;
-            let home = far / species.swim_speed;
+            let ends = (tour.slot * (tour.count + 1) as f32).max(free_from) + seconds * 1.2 + LATE;
+            let home = far / (species.swim_speed * HOMEWARD);
             let from = (tour.count > 0).then_some(at);
             if ends + home + back < round.length && water(from, to) && water(Some(to), (0.0, 0.0)) {
                 tour.offsets[tour.count] = to;
@@ -660,9 +858,10 @@ fn swim(
     end_facing: f32,
 ) {
     // the time kept back to get to where the round ends
-    let back = species.wander * 4.0 / species.swim_speed + 360.0 / species.turn_rate + 3.0;
+    let back =
+        species.wander * 4.0 / (species.swim_speed * HOMEWARD) + 2.0 * turning_takes(species) + 3.0;
     if herd_unit(herd, round.number, 8) < SLEEPS {
-        program.go(end, Clip::Swim, species.swim_speed);
+        program.go(end, Clip::Swim, species.swim_speed * HOMEWARD);
         program.turn(end_facing, Clip::Swim);
         program.stay(Clip::Sleep, round.length - program.now - 3.0);
         return;
@@ -670,22 +869,28 @@ fn swim(
     let tour = herd
         .kept
         .tour(round.number, || Tour::of(herd, species, round, back));
-    // the longest a turn on the spot takes
-    let turning = 180.0 / species.turn_rate + 0.3;
+    let turning = turning_takes(species);
     for (leg, offset) in tour.offsets[..tour.count].iter().enumerate() {
         let starts = tour.slot * (leg + 1) as f32;
         potter(program, random, starts - turning);
         let to = (end.0 + offset.0, end.1 + offset.1);
         let (east, north) = (to.0 - program.at.0, to.1 - program.at.1);
         program.turn(north.atan2(east), Clip::Swim);
-        program.stay(Clip::Float, starts - program.now);
-        program.go(to, Clip::Swim, species.swim_speed * 0.6);
+        // each of them a moment after the first, and none at quite the others' pace
+        let late = random.unit() as f32 * LATE;
+        program.stay(Clip::Float, starts + late - program.now);
+        let pace = 0.54 + 0.12 * random.unit() as f32;
+        program.go(to, Clip::Swim, species.swim_speed * pace);
+        program.astray_on_the_way();
     }
-    let home = tour.offsets[..tour.count]
-        .last()
-        .map_or(0.0, |offset| offset.0.hypot(offset.1) / species.swim_speed);
+    let home = tour.offsets[..tour.count].last().map_or(0.0, |offset| {
+        offset.0.hypot(offset.1) / (species.swim_speed * HOMEWARD)
+    });
     potter(program, random, round.length - back - home);
-    program.go(end, Clip::Swim, species.swim_speed);
+    program.go(end, Clip::Swim, species.swim_speed * HOMEWARD);
+    if tour.count > 0 {
+        program.astray_on_the_way();
+    }
     program.turn(end_facing, Clip::Swim);
 }
 
@@ -737,7 +942,7 @@ fn phase(step: &Step, species: &Species, member: &Member, into: f32, time: f64) 
             }
             clip => around(clip.period()),
         },
-        Motion::Turn | Motion::Go(_) => {
+        Motion::Turn | Motion::Go(_) | Motion::Paddle(_) | Motion::Along(_) => {
             let measures = species.measures();
             let stride = match step.clip {
                 Clip::Walk => measures.stride_walk,
@@ -745,7 +950,8 @@ fn phase(step: &Step, species: &Species, member: &Member, into: f32, time: f64) 
                 clip => return around(clip.period()),
             };
             let walked = match step.motion {
-                Motion::Go(speed) => distance(length(step), speed, into),
+                Motion::Go(speed) | Motion::Paddle(speed) => distance(length(step), speed, into),
+                Motion::Along(speed) => distance((step.arc.1 - step.arc.0).abs(), speed, into),
                 // on the spot: as far as the feet go round
                 _ => {
                     (step.heading.1 - step.heading.0).abs()
@@ -759,13 +965,75 @@ fn phase(step: &Step, species: &Species, member: &Member, into: f32, time: f64) 
     }
 }
 
+/// Where a paddling bird is off the straight way, `into` seconds of a leg: the group's course bows to one side,
+/// and each strays round it in its own time, now a little ahead of the others and now behind. Returns how far
+/// off, east and north, and how far to the left of the way alone.
+fn astray(herd: &Herd, member: &Member, step: &Step, into: f32, speed: f32) -> (f32, f32, f32) {
+    let length = length(step);
+    let lasts = step.ends - step.starts;
+    let settled = ease(into, 0.0, SETTLES) * ease(lasts - into, 0.0, SETTLES);
+    let along = (
+        (step.to.0 - step.from.0) / length.max(1e-3),
+        (step.to.1 - step.from.1) / length.max(1e-3),
+    );
+    let share = distance(length, speed, into) / length.max(1e-3);
+    let bow = bow_of(herd, length) * (std::f32::consts::PI * share).sin().powi(2);
+    let wave = |salt: u64, period: f32| {
+        let own = unit(member.seed, salt) as f32;
+        ((into / (period * (0.8 + 0.4 * own)) + own * 7.0) * std::f32::consts::TAU).sin()
+    };
+    // on a water with little room to paddle in, a bird keeps to its course
+    let settled = settled * ease(herd.room, 0.6, 1.4);
+    let left = bow + WOBBLE * settled * wave(15, 16.0);
+    let ahead = ASTRAY_ALONG * settled * wave(16, 21.0);
+    (
+        along.0 * ahead - along.1 * left,
+        along.1 * ahead + along.0 * left,
+        left,
+    )
+}
+
+/// How far to the left of its course a group bows in the middle of a leg `length` metres long, to the same side
+/// on every leg, so that there and back are two curves. It grows with the square of a short leg, or its birds
+/// swung their heads round faster than they can turn.
+fn bow_of(herd: &Herd, length: f32) -> f32 {
+    let side = if unit(herd.seed, 17) < 0.5 { -1.0 } else { 1.0 };
+    side * ease(herd.room, 0.6, 1.4) * BOW.min(herd.room / 4.0).min(length * length * 0.02)
+}
+
 fn length(step: &Step) -> f32 {
     (step.to.0 - step.from.0).hypot(step.to.1 - step.from.1)
 }
 
+/// How far round the body is, `into` seconds of a turn.
 fn turned_share(step: &Step, into: f32) -> f32 {
-    let share = (into / (step.ends - step.starts)).clamp(0.0, 1.0);
+    ease(into / (step.ends - step.starts), BODY_FROM, BODY_TURNS)
+}
+
+/// 0 before `from`, 1 from `from + over`, and smoothly between.
+fn ease(share: f32, from: f32, over: f32) -> f32 {
+    let share = ((share - from) / over).clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
+}
+
+/// How far the head and the hindquarters are from the body, `into` seconds of a turn on the spot: an animal
+/// looks first, the neck follows, then the shoulders, and the hindquarters last. A bird's head goes over in two
+/// quick steps and holds between them.
+fn bends(species: &Species, step: &Step, into: f32) -> [f32; 2] {
+    let share = into / (step.ends - step.starts);
+    let by = step.heading.1 - step.heading.0;
+    let body = turned_share(step, into);
+    let head = if species.bird {
+        0.65 * ease(share, 0.02, 0.1) + 0.35 * ease(share, 0.42, 0.1)
+    } else {
+        ease(share, 0.0, 0.45)
+    };
+    let hind = ease(share, HINDQUARTERS_FROM, 1.0 - HINDQUARTERS_FROM);
+    let stiff = if species.bird { 0.3 } else { 1.0 };
+    [
+        (by * (head - body)).clamp(-HEAD_BENDS, HEAD_BENDS),
+        (stiff * by * (hind - body)).clamp(-HIND_BENDS, HIND_BENDS),
+    ]
 }
 
 /// How far afloat an animal that walks into water is, where the water is `depth` deep.
@@ -786,6 +1054,22 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
     let step = &step;
     let into = round.into - step.starts;
     let (position, heading) = match step.motion {
+        Motion::Paddle(speed) => {
+            let length = length(step);
+            let share = distance(length, speed, into) / length;
+            let off = astray(herd, member, step, into, speed);
+            // it faces the way it goes: the course's, turned as far as it is drifting across it
+            let drift = (astray(herd, member, step, into + 0.2, speed).2
+                - astray(herd, member, step, into - 0.2, speed).2)
+                / 0.4;
+            (
+                (
+                    step.from.0 + (step.to.0 - step.from.0) * share + off.0,
+                    step.from.1 + (step.to.1 - step.from.1) * share + off.1,
+                ),
+                step.heading.1 + (drift / speed).atan(),
+            )
+        }
         Motion::Go(speed) => {
             let length = length(step);
             let share = distance(length, speed, into) / length;
@@ -796,6 +1080,22 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
                 ),
                 step.heading.1,
             )
+        }
+        Motion::Along(speed) => {
+            let route = herd
+                .route
+                .as_ref()
+                .expect("only a herd with a way goes along it");
+            let (from, to) = step.arc;
+            let sign = (to - from).signum();
+            let along = from + sign * distance((to - from).abs(), speed, into);
+            let back = if sign < 0.0 {
+                std::f32::consts::PI
+            } else {
+                0.0
+            };
+            let way = route.heading(along) + back;
+            (route.at(along), way)
         }
         Motion::Turn => (
             step.from,
@@ -832,6 +1132,10 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         from_phase,
         blend: (into / CROSSFADE).min(1.0),
         wet: if herd.swimmers() { 1.0 } else { 0.0 },
+        bend: match step.motion {
+            Motion::Turn => bends(species, step, into),
+            _ => [0.0; 2],
+        },
     };
     if species.swims() && !herd.swimmers() {
         let depth = herd
@@ -930,6 +1234,7 @@ fn fixed(herd: &Herd, member: &Member, clip: Clip, heading: f32, time: f64) -> S
         from_phase: phase,
         blend: 1.0,
         wet: if herd.swimmers() { 1.0 } else { 0.0 },
+        bend: [0.0; 2],
     }
 }
 

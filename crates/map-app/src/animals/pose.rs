@@ -9,6 +9,11 @@ use crate::skeleton::Rigged;
 /// Texels a point takes in a row of poses: its place and its normal.
 pub const TEXELS_A_POINT: u32 = 2;
 
+/// The share of the way from the middle to the nose, or to the tail, from which a point bends with a turn's
+/// head or hindquarters, and from which it goes the whole way with them (by eye: about the shoulders and hips).
+const BENDS_FROM: f32 = 0.3;
+const BENDS_WHOLE: f32 = 0.85;
+
 /// Where the poses of a loop begin among all of them.
 pub fn first_key(clip: Clip) -> u32 {
     Clip::ALL
@@ -89,6 +94,27 @@ pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
             }
         }
     }
+    // how far each point turns with the head (above 0) or with the hindquarters (below 0), and about where
+    // along it: from where it stands, the same in every pose
+    let standing: Vec<f32> = poses[..points * TEXELS_A_POINT as usize]
+        .chunks_exact(TEXELS_A_POINT as usize)
+        .map(|texels| texels[0][1])
+        .collect();
+    let nose = standing.iter().fold(0.0f32, |most, y| most.max(*y));
+    let tail = standing.iter().fold(0.0f32, |least, y| least.min(*y));
+    for (point, forward) in standing.iter().enumerate() {
+        let (end, sign) = if *forward >= 0.0 {
+            (nose, 1.0)
+        } else {
+            (tail, -1.0)
+        };
+        let share = ((forward / end.abs().max(1e-3) * sign - BENDS_FROM)
+            / (BENDS_WHOLE - BENDS_FROM))
+            .clamp(0.0, 1.0);
+        let weight = share * share * (3.0 - 2.0 * share);
+        poses[point * TEXELS_A_POINT as usize][3] = sign * weight;
+        poses[point * TEXELS_A_POINT as usize + 1][3] = BENDS_FROM * end;
+    }
     Ok(Baked {
         uvs: rigged.model.points.iter().map(|point| point.uv).collect(),
         indices: rigged.model.triangles.iter().flatten().copied().collect(),
@@ -162,6 +188,88 @@ mod tests {
         for species in ALL {
             check(species);
         }
+    }
+
+    /// The soles of each foot: the points that stand at the very ground, parted by the side they are on and, for
+    /// four legs, fore from hind.
+    fn feet(baked: &Baked, two_legs: bool) -> Vec<Vec<usize>> {
+        let standing = places(baked, keys_at(Clip::Stand, 0.0).0);
+        let soles: Vec<usize> = (0..standing.len())
+            .filter(|&at| standing[at][2] < DOWN)
+            .collect();
+        let (hind, fore) = soles.iter().fold((f32::MAX, f32::MIN), |(low, high), &at| {
+            (low.min(standing[at][1]), high.max(standing[at][1]))
+        });
+        let mut feet = vec![Vec::new(); 4];
+        for at in soles {
+            let ahead = !two_legs && standing[at][1] > (hind + fore) / 2.0;
+            feet[usize::from(standing[at][0] > 0.0) * 2 + usize::from(ahead)].push(at);
+        }
+        feet.retain(|foot| !foot.is_empty());
+        feet
+    }
+
+    /// The most a foot slides in `clip` while it is down, in metres: how far the middle of its sole moves in the
+    /// world, the body going on a `stride` in the loop, over each run of poses it is down in. A heel or a toe
+    /// rolling up takes the middle off the ground, and ends the run.
+    fn most_slid(baked: &Baked, clip: Clip, stride: f32, feet: &[Vec<usize>]) -> f32 {
+        let keys = clip.keys();
+        let standing = places(baked, keys_at(Clip::Stand, 0.0).0);
+        let middle = |pose: &[[f32; 3]], foot: &[usize], axis: usize| {
+            foot.iter().map(|&at| pose[at][axis]).sum::<f32>() / foot.len() as f32
+        };
+        let loop_of: Vec<Vec<[f32; 3]>> = (0..keys)
+            .map(|key| places(baked, (first_key(clip) + key) as u16))
+            .collect();
+        let mut most = 0.0f32;
+        for foot in feet {
+            let down = middle(&standing, foot, 2) + DOWN;
+            let mut run: Option<(f32, f32)> = None;
+            // twice round, so that a foot down over the loop's end is one run
+            for step in 0..keys * 2 {
+                let pose = &loop_of[(step % keys) as usize];
+                if middle(pose, foot, 2) < down {
+                    let world = middle(pose, foot, 1) + stride * step as f32 / keys as f32;
+                    let (low, high) = run.map_or((world, world), |(low, high)| {
+                        (low.min(world), high.max(world))
+                    });
+                    most = most.max(high - low);
+                    run = Some((low, high));
+                } else {
+                    run = None;
+                }
+            }
+        }
+        most
+    }
+
+    /// How high a sole may be over where it stands and still be down, in metres.
+    const DOWN: f32 = 0.008;
+
+    #[test]
+    fn no_planted_foot_slides_more_than_a_few_centimetres() {
+        let mut slid = Vec::new();
+        // a seal heaves itself along on its belly and plants no foot
+        let walkers = ALL
+            .into_iter()
+            .filter(|species| !matches!(species.home, Home::Territory { ground: HAUL, .. }));
+        for species in walkers.filter(|species| species.walk_speed > 0.0) {
+            let baked = bake(species.near).expect(species.name);
+            let feet = feet(&baked, species.bird);
+            let measures = species.measures();
+            for (clip, stride) in [
+                (Clip::Walk, measures.stride_walk),
+                (Clip::GrazeWalk, measures.stride_graze),
+            ] {
+                if clip == Clip::GrazeWalk && !species.grazes() {
+                    continue;
+                }
+                let most = most_slid(&baked, clip, stride, &feet);
+                slid.push((species.name, clip, (most * 1000.0).round() / 1000.0));
+            }
+        }
+        let worst: Vec<_> = slid.iter().filter(|(.., most)| *most > 0.04).collect();
+        assert!(worst.is_empty(), "soles slide: {worst:?} of {slid:?}");
     }
 
     /// A walking foot on the ground goes back under the body by a stride as the body goes on by one.

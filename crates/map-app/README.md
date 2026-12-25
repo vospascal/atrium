@@ -1292,11 +1292,30 @@ animals to be in the game, moving so that they look natural, with everything sti
 - **What each does** is a function of herd, animal and time (`behaviour::state`), with no memory: time is cut
   into rounds of 90 to 300 s, and each round is worked out from where the last one ended and where this one
   ends. So a herd can be asked about at any moment without stepping up to it, and a herd out of view costs
-  nothing. A grazer walks with its herd to another spot, then grazes (short walks of a few centimetres a second
-  with the head down, standing between, a look up now and then) or lies down to ruminate, a quarter of the
-  rounds, most of the flock together with stragglers. A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few
-  metres together, up to three legs a round, and back.
-  A walking step is as long as the model's own (the feet do not slide), turns are limited.
+  nothing. A grazer grazes (short walks of a few centimetres a second with the head down, standing between, a look
+  up now and then) or lies down to ruminate, a sixth of the rounds, most of the flock together with stragglers.
+  A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few metres
+  together, up to three legs a round, and back. A walking step is as long as the model's own (no planted foot
+  slides more than 4 cm, `animals/pose.rs`), turns are limited.
+- **Sheep and cows drift over their field**: the herd has a chain of up to nine places, 3 to 5 m apart, and goes a
+  place a round along them and back, grazing on the way (not in the round in six it rests). Measured over ten
+  maps: in a herd of 7 two are walking on average, and the herd is some 25 m from where it was at some time in an
+  hour (median). Grazing stock cover 4 to 14 km a day on open range (a search summary of pedometer and GPS
+  studies, not the papers); on a map's field the drift and the grazing step rate are by eye.
+- **A paddling bird has its own course** round the group's: a bow of up to 0.6 m, the same side for all, and each
+  strays a little to either side and along it in its own time, sets off up to 0.8 s after the first and goes a little
+  faster or slower, so a pair is now abreast, now one behind.
+- **An animal looks before it turns**: in a turn on the spot the head goes first (a mammal's in one glide, a
+  bird's in two quick steps), then the shoulders, then the hindquarters. It is not a loop of the rig: the shader
+  bends the points ahead of the shoulders and behind the hips, by weights worked out from the standing pose
+  (`pose.rs`, `behaviour::bends`).
+- **Shadows are the trees' rule.** With a sun an animal is drawn into the trees' shadow mask (`passes.wgsl`,
+  `vs_animal_shadow`): a body over its feet, the ground from under it to where the sun puts its middle, so it is
+  as dark as a tree's shadow, a cloud takes it away and a point in two shadows is in one. Only ground near the
+  height of its feet, or it would shade itself. In the drawing's own light the trees' drawn shadow is multiplied
+  over the ground instead.
+- **The sun's white is mixed into a coat only as far as the coat is light**: mixed into a black patch it read
+  grey-mauve. The cows' patches were also charcoal-brown in the sketch; `scripts/black-coat.py` paints them black.
 - **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
   place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
   far between them, size and coat, and the vertex shader blends. Nothing is skinned on the processor, unlike the
@@ -1311,15 +1330,15 @@ Numbers, and where they are from:
 
 | | stocking | size | speed: walking, grazing, swimming (m/s) |
 |---|---|---|---|
-| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.12 |
-| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.15 |
+| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.08 |
+| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.09 |
 | mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45 |
 | mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6 |
 | greylag goose | on 35 in 100 fields of 0.15 ha or more beside 1500 m² of water, 12 to 18 a hectare | 76 cm (74 to 91) | 0.55, 0.1, swims 0.45 |
 
 By eye: the walking and swimming speeds, the mallards' and geese's densities, how often a field has geese, how
 often a herd lies (a ewe grazes 8.6 of 14 daylight hours, ruminates 1.4 and idles 3.2:
-[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a quarter of the
+[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a sixth of the
 rounds are spent lying), spacing and how far each strays, turn rates, every angle of every loop, the sizes from
 which the near form (45 px) and the shadow (5 px) are drawn, and that sizes differ by a few percent.
 
@@ -1354,10 +1373,11 @@ measurement. The program of each animal's round is worked out once and kept: wit
 0.44 ms on behaviour alone. With no animal in view the frame's list takes 0.005 ms longer at most. A chunk's ground for animals is read where the chunk is made, 0.2 to 0.5 ms each; after a
 paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remakes a chunk's herds in 0.03 ms.
 The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
-that have been seen.
+that have been seen. With their shadows in the trees' mask and their own courses on the water (2026-12-25, best of
+five, load 99 to 136): 7.9 ms a frame with the 590 animals and 7.7 without, 0.2 ms.
 
 Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
-night, and seen very close the swan's neck shows a notch where it leaves the body as it dabbles.
+night.
 
 ### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
 
@@ -1371,10 +1391,14 @@ has enough of its ground; a piece looks only at itself, so painting changes only
 | heron | fresh water up to 0.3 m deep, and the bank 2 m round it | alone, 1 of 3 by 3 pieces in 7 of 10 | stands, draws its neck in, watches, a few slow steps, a stab |
 | white stork | pasture, meadow, hay and damp ground | one or two, 1 of 4 by 4 in 6 of 10 | walks slowly with its head down, stops, looks up |
 | brown hare | pasture, crops and the dunes' grass (tall meadow grass hides it) | one or two, 1 piece in 5 | sits low and feeds, sits up, hops, seldom runs |
-| red fox | open land within 14 m of a wood, fence, dike or dune | alone, 1 of 5 by 5 in 8 of 10 | trots on, stops, looks, sits |
+| red fox | open land within 14 m of a wood, fence, dike or dune | alone, 1 of 5 by 5 in 8 of 10 | trots along the edge, stops to look into the open, sits |
 | roe deer | open land within 25 m of a wood or carr | one to three, 1 of 3 by 3 in 8 of 10 | grazes, looks up, steps, sometimes lies |
 | grey seal | a sandbank the tide uncovers, or a beach within 30 m of the sea | two to four, 1 piece in 4 | lies, lifts its head, shuffles |
 
+- **The fox keeps to its edge** (`route.rs`): a way 3 m out from the wood, fence, dike or dune is followed both
+  ways from its home by the lines of equal distance, once for its herd, and smoothed, which is what rounds its
+  corners off. Where it is on it is a length along it, so it is still a function of the time. Where no such way of
+  12 m is found it strays about its place as the others do.
 - **Seen or not.** A seal on a bank is gone while the tide covers it (`behaviour::presence`, from the depth of its
   place and the tide's fall). Two of three foxes and three of ten roe deer are not to be seen at noon; all are
   from 20:00 to 6:00 (by eye). The drawn light (no hour) shows all.
@@ -1394,12 +1418,20 @@ Checked with the rest (`animals/tests.rs`): every animal on its ground, the hero
 none inside another or a fence, and the most of each on a map (one fox on a 30 by 26 map, at most eight on 70 by
 70).
 
+- **The legs.** A foot in swing leaves and meets the ground at the ground's own speed, or it scuffed forward as
+  it came down. The fox sits on its haunches with the forelegs straight and the brush round its feet; the hare's
+  hop is gathered low over both hind feet and thrown off by them together, the forefeet landing one after the
+  other (the hopping rabbit family's half-bound, from a search summary; not checked against film).
+- **The neck's base blends over the mesh** (`smoothed_at_base` in both rig scripts): a neck whose points stopped
+  all at once showed a notch as it reached down.
+
 **Cost** (2026-12-25, M-series Mac, 2560x1720, best of five, load 4 to 7): within the noise, 0.0 to 0.1 ms a
 frame on `animals-across-a-wide-land-tiles` and 0.0 to 0.3 ms over the whole start map at 560 m, all animals
 against none (`--bench-profile`). Their poses take graphics memory only once a species has been seen.
 
-Not there yet: no seal swims, nothing flees from the person, a fox walks straight from spot to spot and not
-along its edge, the heron's strike does not splash, and the legs of the hare and the fox are stiff close up.
+Not there yet: no seal swims, nothing flees from the person, the heron's strike does not splash, the heron keeps
+a thin slit at the back of its neck (the scan's shape), and the legs have no joint between hip and hock (two
+bones and a foot), so close up they still bend stiffly.
 
 ## Living water (2026-12-10)
 

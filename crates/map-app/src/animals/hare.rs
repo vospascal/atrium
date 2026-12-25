@@ -11,6 +11,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/hare-far.glb"),
     length: 0.44,
     shadow: [0.2, 0.11],
+    bird: false,
     walk_speed: 1.2,
     graze_speed: 0.2,
     swim_speed: 0.0,

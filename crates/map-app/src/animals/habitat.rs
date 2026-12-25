@@ -115,6 +115,9 @@ pub struct Habitat {
     covered: Vec<u8>,
     pub fields: Parts,
     pub waters: Parts,
+    /// How far each sample is from an edge (a wood, a fence, a dike, the dunes), in decimetres, at most 255; empty
+    /// where nothing is said of edges.
+    edges: Vec<u8>,
 }
 
 impl Habitat {
@@ -183,6 +186,7 @@ impl Habitat {
             covered,
             fields,
             waters,
+            edges: Vec::new(),
         }
     }
 
@@ -359,7 +363,7 @@ impl Habitat {
                 }
             }
         }
-        let habitat = Habitat::new(corner, |column, row| {
+        let mut habitat = Habitat::new(corner, |column, row| {
             let index = row * ACROSS + column;
             let water_here = water.and_then(|water| water.kind(column, row));
             let swim = match water_here {
@@ -389,6 +393,7 @@ impl Habitat {
                 covered: covered[index],
             }
         });
+        habitat.edges = from_marked(&edge);
         habitat
             .flags
             .iter()
@@ -428,6 +433,14 @@ impl Habitat {
             .map_or(0.0, |&covered| f32::from(covered) / 100.0)
     }
 
+    /// How far a point is from an edge, in metres, mixed between the samples round it; far where nothing says.
+    pub fn off_edge(&self, east: f64, north: f64) -> f32 {
+        if self.edges.is_empty() {
+            return f32::from(u8::MAX) / 10.0;
+        }
+        self.mixed(&self.edges, east, north, 10.0)
+    }
+
     /// Whether the sample nearest the point is of `mask`.
     pub fn at(&self, east: f64, north: f64, mask: u8) -> bool {
         self.nearest(east, north)
@@ -436,13 +449,18 @@ impl Habitat {
 
     /// The depth of the water at a point, mixed between the samples round it, 0 on land.
     pub fn depth(&self, east: f64, north: f64) -> f32 {
+        self.mixed(&self.depths, east, north, 100.0)
+    }
+
+    /// `values` at a point, mixed between the samples round it, each that many `parts` of a metre.
+    fn mixed(&self, values: &[u8], east: f64, north: f64, parts: f32) -> f32 {
         let last = (ACROSS - 1) as f64;
         let column = (east - self.corner.0).clamp(0.0, last);
         let row = (self.corner.1 - north).clamp(0.0, last);
         let (left, top) = (column.floor() as usize, row.floor() as usize);
         let (right, bottom) = ((left + 1).min(ACROSS - 1), (top + 1).min(ACROSS - 1));
         let (across, down) = ((column - left as f64) as f32, (row - top as f64) as f32);
-        let at = |column: usize, row: usize| f32::from(self.depths[row * ACROSS + column]) / 100.0;
+        let at = |column: usize, row: usize| f32::from(values[row * ACROSS + column]) / parts;
         let north_side = at(left, top) + (at(right, top) - at(left, top)) * across;
         let south_side = at(left, bottom) + (at(right, bottom) - at(left, bottom)) * across;
         north_side + (south_side - north_side) * down
@@ -487,6 +505,42 @@ impl Habitat {
             )
         })
     }
+}
+
+/// How far each sample is from one that is marked, in decimetres, at most 255: two sweeps that take the nearest
+/// of the neighbours before, so within a few parts in a hundred of the straight distance.
+fn from_marked(marked: &[bool]) -> Vec<u8> {
+    const SIDE: u16 = 10;
+    const SLANT: u16 = 14;
+    let mut far: Vec<u16> = marked
+        .iter()
+        .map(|&marked| if marked { 0 } else { u16::from(u8::MAX) })
+        .collect();
+    for sign in [1isize, -1] {
+        for step in 0..ACROSS * ACROSS {
+            let index = if sign > 0 {
+                step
+            } else {
+                ACROSS * ACROSS - 1 - step
+            };
+            let (column, row) = ((index % ACROSS) as isize, (index / ACROSS) as isize);
+            for (across, down, cost) in [
+                (-1, 0, SIDE),
+                (0, -1, SIDE),
+                (-1, -1, SLANT),
+                (1, -1, SLANT),
+            ] {
+                let (column, row) = (column + across * sign, row + down * sign);
+                if (0..ACROSS as isize).contains(&column) && (0..ACROSS as isize).contains(&row) {
+                    let near = far[row as usize * ACROSS + column as usize] + cost;
+                    far[index] = far[index].min(near);
+                }
+            }
+        }
+    }
+    far.into_iter()
+        .map(|far| far.min(u16::from(u8::MAX)) as u8)
+        .collect()
 }
 
 /// The samples at most `steps` samples side by side from one that is marked.

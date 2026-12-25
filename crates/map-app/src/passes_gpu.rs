@@ -55,6 +55,7 @@ pub struct PassGpu {
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    animal_shadow_pipeline: wgpu::RenderPipeline,
     ground_layout: wgpu::BindGroupLayout,
     ground_pipeline: wgpu::RenderPipeline,
     /// The field of the ground's shadow the GPU holds, and which revision of it.
@@ -344,6 +345,60 @@ impl PassGpu {
                 cache: None,
             })
         };
+        let animal_shadow_pipeline = {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pass animal shadows"),
+                bind_group_layouts: &[Some(&shadow_layout)],
+                immediate_size: 0,
+            });
+            let greatest = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("pass animal shadows"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_animal_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<crate::animals::Shadow>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32,
+                            2 => Float32x2,
+                            3 => Float32,
+                            4 => Float32
+                        ],
+                    })],
+                },
+                // the far sides of each box: a pixel once, and a box the camera is in is still drawn
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Front),
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_animal_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: SHADOW_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: greatest,
+                            alpha: greatest,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         // the ground's over the whole frame, into the same mask by the greatest
         let ground_pipeline = {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -415,6 +470,7 @@ impl PassGpu {
             compose_pipeline: pipeline("pass compose", &compose_layout, "fs_compose", format),
             blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
             shadow_pipeline,
+            animal_shadow_pipeline,
             shadow_layout,
             ground_pipeline,
             ground_layout,
@@ -739,6 +795,7 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         trees: Option<(&wgpu::Buffer, Vec<std::ops::Range<u32>>)>,
+        animals: Option<(&wgpu::Buffer, u32)>,
         ground: bool,
         timer: Option<&mut PassTimer>,
     ) {
@@ -767,6 +824,13 @@ impl PassGpu {
             for trees in casting.into_iter().filter(|trees| !trees.is_empty()) {
                 pass.draw(0..36, trees);
             }
+        }
+        if let Some((instances, count)) = animals {
+            let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
+            pass.set_pipeline(&self.animal_shadow_pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.set_vertex_buffer(0, instances.slice(..));
+            pass.draw(0..36, 0..count);
         }
         if let Some(field) = self.ground.as_ref().filter(|_| ground) {
             let bind = self.group(
