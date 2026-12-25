@@ -443,12 +443,20 @@ fn herd_of(
     } else {
         (f64::from(main.spacing) * 1.5, f64::from(main.spacing) * 4.5)
     };
+    // how broad the way between two places has to be: a wild animal sets out from wherever it has strayed to
+    let wild = matches!(main.home, Home::Territory { .. });
     let fits = |shift: (f64, f64), mask_at_end: u8, travel: u8| {
         homes.iter().all(|home| {
             let to = (home.0 + shift.0, home.1 + shift.1);
             let radius = clear_radius(main, mask_at_end == SWIM);
+            // the way between: a wild animal sets out from wherever it has strayed to, so it has to be broader
+            let wide = if wild {
+                main.wander + 0.2
+            } else {
+                radius.min(main.wander * 0.5 + 0.2)
+            };
             habitat.clear(to.0, to.1, radius, mask_at_end)
-                && habitat.corridor(*home, to, radius.min(main.wander * 0.5 + 0.2), travel)
+                && habitat.corridor(*home, to, wide, travel)
                 && keeps_off(taken, *home, to, radius)
         })
     };
@@ -456,6 +464,10 @@ fn herd_of(
     // a flock or a herd of cows drifts over its field as it grazes: a chain of places, each a little further on
     // than the last, that it goes along and back
     if drifts(main) {
+        // its own throw, so that how a flock drifts moves no other animal of the map
+        let mut random = Random(mix(
+            homes[0].0.to_bits() ^ homes[0].1.to_bits().rotate_left(32)
+        ));
         let mut way = random.between(0.0, std::f64::consts::TAU);
         let mut last = (0.0, 0.0);
         for _ in 0..DRIFT_TRIES {
@@ -549,17 +561,16 @@ fn herd_of(
     }
 }
 
-/// Whether a herd of this species drifts over its field: sheep and cows. A sheep grazing walks some 3 to 8 m a
-/// minute and a flock covers a few hundred metres an hour (README); a field's herd goes along its places a round
-/// each, some 100 m an hour.
+/// Whether a herd of this species drifts over its field: sheep and cows. Grazing stock move on as they eat, some
+/// kilometres a day on open range; a field's herd goes along its places a round each (README).
 pub(super) fn drifts(species: &Species) -> bool {
     matches!(species.home, Home::Pasture { .. })
 }
 
 /// The places of a drifting herd: how many at the most, how far apart, and how often one is tried.
 const DRIFT_PLACES: usize = 9;
-const DRIFT_LEAST: f64 = 5.0;
-const DRIFT_MOST: f64 = 9.0;
+const DRIFT_LEAST: f64 = 2.0;
+const DRIFT_MOST: f64 = 4.0;
 const DRIFT_TRIES: usize = 60;
 
 /// The species a field holds, if any.

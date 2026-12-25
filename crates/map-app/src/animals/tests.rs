@@ -505,6 +505,26 @@ fn nothing_jumps_spins_or_slides() {
             }
         }
     }
+    let mut kinds: HashMap<String, usize> = HashMap::new();
+    for why in &wrong {
+        let kind = why
+            .split(": a ")
+            .nth(1)
+            .unwrap_or("")
+            .split(" at ")
+            .next()
+            .unwrap_or("");
+        let what = why
+            .split(" s, ")
+            .nth(1)
+            .unwrap_or("")
+            .split(' ')
+            .take(4)
+            .collect::<Vec<_>>()
+            .join(" ");
+        *kinds.entry(format!("{kind} {what}")).or_default() += 1;
+    }
+    eprintln!("KINDS {kinds:?}");
     assert!(
         wrong.is_empty(),
         "{} faults, among them:\n{}",
