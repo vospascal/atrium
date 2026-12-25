@@ -101,7 +101,7 @@ WADERS = {
         "leg": {"hip": (-0.095, 0.46), "knee": (-0.125, 0.31), "ankle": (-0.14, 0.034), "toe": (-0.05, 0.008),
                 "x": 0.055, "bend": -1.0, "under": 0.45},
         "stride_walk": 0.52, "stride_graze": 0.34, "duty": 0.65, "duty_graze": 0.7,
-        "lift": 0.11, "nose_down": 0.07, "graze_dip": 28.0, "neck_most": 130.0, "hunch": (0.0, -0.1, 0.1),
+        "lift": 0.11, "nose_down": -0.02, "graze_dip": 38.0, "neck_most": 140.0, "hunch": (0.0, -0.1, 0.1),
     },
 }
 
@@ -194,6 +194,10 @@ def leg_parts(cut, how_many):
     return sorted(legs, key=len, reverse=True)[:how_many]
 
 
+# how much wider the neck blends with the body at its base than at its other joints, and how far off its line, as
+# a share of its thickness, the body's points still follow it a little
+BASE_BAND = 2.5
+NECK_FADES = 1.7
 LEGS = {}
 def squared():
     """Turns a quadruped so that its front legs stand straight before its hind ones, with x = 0 between them: the
@@ -413,6 +417,46 @@ def leg_weights(point, pair, side):
     return blend(upper, "Body", eased(leg["under"] - band * 2, leg["under"] + band, point.z))
 
 
+def smoothed_at_base(weighted, base, radius, first):
+    """Smooths the share of the neck's first bone `first` over the mesh round the neck's base, `radius` about `base`,
+    a few times over: the points of the breast and back there follow the neck down a little, the neck's lowest
+    follow the body, and no step opens where the two meet."""
+    places = {}
+    for vertex in body_mesh.data.vertices:
+        places.setdefault(tuple(round(c, 4) for c in vertex.co), []).append(vertex.index)
+    place_of = {index: key for key, indices in places.items() for index in indices}
+    beside = {key: set() for key in places}
+    for edge in body_mesh.data.edges:
+        one, other = (place_of[index] for index in edge.vertices)
+        if one != other:
+            beside[one].add(other)
+            beside[other].add(one)
+    only = {"Body", first}
+    share = {key: weighted[indices[0]].get(first, 0.0) if set(weighted[indices[0]]) <= only else None
+             for key, indices in places.items()}
+    near = [key for key in places if share[key] is not None and (Vector(key) - base).length < radius]
+    for _ in range(4):
+        new = {}
+        for key in near:
+            others = [share[other] for other in beside[key] if share[other] is not None]
+            new[key] = (share[key] + sum(others) / len(others)) / 2 if others else share[key]
+        share.update(new)
+    for key in near:
+        for index in places[key]:
+            weighted[index] = {"Body": 1.0 - share[key], first: share[key]}
+
+
+def fading(weights, near):
+    """`weights` of the neck's bones, faded towards the body's as `near` goes from 1 to 0: a neck whose points stop
+    all at once where it meets the body shows a notch there as it bends down. A point keeps to two bones."""
+    if near >= 1.0:
+        return weights
+    name, weight = max(((name, weight) for name, weight in weights.items() if name != "Body"),
+                       key=lambda item: item[1])
+    kept = (weight if "Body" in weights else 1.0) * near
+    return {"Body": 1.0 - kept, name: kept}
+
+
 def neck_weights(point, joints, band, neck_thick):
     """Along the neck's line from its base: `joints` [(bone, start (y, z))], the last one started has it, sharing
     the band with the one before. A point farther off the line than the neck is thick stays with the body."""
@@ -432,18 +476,22 @@ def neck_weights(point, joints, band, neck_thick):
     along, off = best
     # the crown and crest reach farther off the line than the neck is thick
     crown = point.z > shape["head"][1] - 0.02 and point.y > shape["neck"][0] - 0.14 and kind == "wader"
-    if (off > neck_thick and not crown) or point.z < shape["neck"][1] - band * 3:
+    base = band * BASE_BAND
+    near = 1.0 if crown else eased(neck_thick * NECK_FADES, neck_thick, off)
+    near *= eased(shape["neck"][1] - base * 1.5, shape["neck"][1] - base * 0.5, point.z)
+    if near <= 0.0:
         return None
     if crown and along < starts[-1]:
         along = starts[-1] + band
     weights, before = None, "Body"
-    for (name, _), start in zip(joints, starts):
-        share = eased(-band, band, along - start)
+    for index, ((name, _), start) in enumerate(zip(joints, starts)):
+        wide = base if index == 0 else band
+        share = eased(-wide, wide, along - start)
         if share <= 0.0:
             break
         weights = blend(before, name, share)
         before = name
-    return weights
+    return weights and fading(weights, near)
 
 
 def point_weights(point, index):
@@ -510,8 +558,11 @@ def point_weights(point, index):
     return {"Body": 1.0}
 
 
+weighted = {vertex.index: point_weights(vertex.co, vertex.index) for vertex in body_mesh.data.vertices}
+if kind == "wader":
+    smoothed_at_base(weighted, at(shape["neck"]), shape["neck_thick"] * 2.5, "Neck1")
 for vertex in body_mesh.data.vertices:
-    for name, weight in point_weights(vertex.co, vertex.index).items():
+    for name, weight in weighted[vertex.index].items():
         if weight > 1e-4:
             groups[name].add([vertex.index], weight, "REPLACE")
 body_mesh.parent = skeleton
@@ -879,7 +930,8 @@ def wader_clips():
 
     def graze(phase, seconds):
         pose = Pose()
-        down = down_graze * 0.6
+        # a stork bends its legs as well to get its bill into the grass
+        down = down_graze * 0.6 + (0.0 if heron else 0.09)
         pose.move("Body", Vector((0.0, 0.0, -down)))
         pose.turn("Body", pitch=-dip)
         stand_legs(pose, down, -dip)

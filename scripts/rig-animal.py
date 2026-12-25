@@ -253,21 +253,69 @@ def point_weights(point):
     along, off = along_neck(point)
     # nothing of the body reaches over the head, however far off the line the crown of it is
     crown = point.z > shape["head"][1] and point.y > shape["middle"][0]
-    if (off > shape["neck_thick"] and not crown) or point.z < shape["neck"][1] - band * 2:
+    base = band * BASE_BAND
+    near = 1.0 if crown else eased(shape["neck_thick"] * NECK_FADES, shape["neck_thick"], off)
+    near *= eased(shape["neck"][1] - base * 1.5, shape["neck"][1] - base * 0.5, point.z)
+    if near <= 0.0:
         return {"Body": 1.0}
     weights, before = {"Body": 1.0}, "Body"
     for name, start in zip(("Neck1", "Neck2", "Head"), NECK_STARTS):
-        share = eased(-band, band, along - start)
+        wide = base if name == "Neck1" else band
+        share = eased(-wide, wide, along - start)
         if share <= 0.0:
             break
         weights = {before: 1.0 - share, name: share} if share < 1.0 else {name: 1.0}
         before = name
-    return weights
+    return weights if weights == {"Body": 1.0} else fading(weights, near)
 
 
+# how much wider the neck blends with the body at its base than at its other joints, and how far off its line, as
+# a share of its thickness, the body's points still follow it a little
+BASE_BAND = 2.5
+NECK_FADES = 1.7
 NECK_LINE = [] if quadruped else [Vector((0.0, *shape[name])) for name in ("neck", "middle", "head", "nose")]
 # how far along the neck each of its bones begins
 NECK_STARTS = [sum((b - a).length for a, b in zip(NECK_LINE[:index], NECK_LINE[1:index + 1])) for index in range(3)]
+
+
+def smoothed_at_base(weighted, base, radius, first):
+    """Smooths the share of the neck's first bone `first` over the mesh round the neck's base, `radius` about `base`,
+    a few times over: the points of the breast and back there follow the neck down a little, the neck's lowest
+    follow the body, and no step opens where the two meet."""
+    places = {}
+    for vertex in body_mesh.data.vertices:
+        places.setdefault(tuple(round(c, 4) for c in vertex.co), []).append(vertex.index)
+    place_of = {index: key for key, indices in places.items() for index in indices}
+    beside = {key: set() for key in places}
+    for edge in body_mesh.data.edges:
+        one, other = (place_of[index] for index in edge.vertices)
+        if one != other:
+            beside[one].add(other)
+            beside[other].add(one)
+    only = {"Body", first}
+    share = {key: weighted[indices[0]].get(first, 0.0) if set(weighted[indices[0]]) <= only else None
+             for key, indices in places.items()}
+    near = [key for key in places if share[key] is not None and (Vector(key) - base).length < radius]
+    for _ in range(4):
+        new = {}
+        for key in near:
+            others = [share[other] for other in beside[key] if share[other] is not None]
+            new[key] = (share[key] + sum(others) / len(others)) / 2 if others else share[key]
+        share.update(new)
+    for key in near:
+        for index in places[key]:
+            weighted[index] = {"Body": 1.0 - share[key], first: share[key]}
+
+
+def fading(weights, near):
+    """`weights` of the neck's bones, faded towards the body's as `near` goes from 1 to 0: a neck whose points stop
+    all at once where it meets the body shows a notch there as it bends down. A point keeps to two bones."""
+    if near >= 1.0:
+        return weights
+    name, weight = max(((name, weight) for name, weight in weights.items() if name != "Body"),
+                       key=lambda item: item[1])
+    kept = (weight if "Body" in weights else 1.0) * near
+    return {"Body": 1.0 - kept, name: kept}
 
 
 def along_neck(point):
@@ -288,8 +336,11 @@ def along_neck(point):
     return best
 
 
+weighted = {vertex.index: point_weights(vertex.co) for vertex in body_mesh.data.vertices}
+if not quadruped:
+    smoothed_at_base(weighted, at(shape["neck"]), shape["neck_thick"] * 2.5, "Neck1")
 for vertex in body_mesh.data.vertices:
-    for name, weight in point_weights(vertex.co).items():
+    for name, weight in weighted[vertex.index].items():
         if weight > 1e-4:
             groups[name].add([vertex.index], weight, "REPLACE")
 body_mesh.parent = skeleton
