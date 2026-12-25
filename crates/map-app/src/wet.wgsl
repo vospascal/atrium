@@ -1,5 +1,5 @@
 // What rain does to a surface: land and what stands on it grow darker and a little richer in colour, and water takes
-// rings. Part of every shader of the map. How wet the ground is, `view.weather.w`, is `weather.rs`'s.
+// rings. Part of every shader of the map. How wet the ground is, `view.weather.w`, is `weather/wetting.rs`'s.
 
 // How much darker a wet surface is, and how much more on a pale one (dry sand and paths take up water and halve
 // their reflectance; dark soil and leaves change less), and how much richer its colour. By eye, gentler than the

@@ -10,7 +10,7 @@ use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
 use crate::requests::{coast_named, pair, MapSource, Paint, PictureRequest, ViewRequest};
-use crate::weather::Weather;
+use crate::weather::{Moment, Pins};
 use crate::wind::Wind;
 
 const USAGE: &str = "\
@@ -54,6 +54,15 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                Clouds drift with the wind and cast shadows; rain falls, rings the water and darkens the
                land, and needs at least a broken sky. In the window the K key steps the cover: clear, few,
                scattered, broken, overcast (shift goes back).
+  --pin        any value of the weather held, <name>=<value>[,...], as temperature=9,humidity=1: wind_speed,
+               wind_from, gustiness, cloud_cover, cloud_base, cloud_heaped, rain, showery, temperature, humidity,
+               visibility, fog_depth, dew, wetness. In the window what is not held by --wind, --weather or
+               --pin follows the map's own weather, which goes on with the day's clock; J lets go of all of it
+  --weather-at the weather worked out for a time, <seed>,<day from 0>,<hour>, as 7,3,14.5, lit by the sun of that
+               hour. Without it a picture has a clear dry day and the window begins on the first day of its
+               map's seed, a calm and fair one
+  --forecast   print the weather of so many days (1 to 60) an hour a line, for --seed from its first day or from
+               --weather-at on, with what is held; no window
   --control    open the control channel on 127.0.0.1:<port> (0 picks a free port, printed and written to
                <write root>/control-port), off unless given: the tools (view, screenshot, probe, pointer,
                world, map, paint, undo, spawn) driven from outside while the window is open; see `atrium-map mcp`
@@ -153,6 +162,8 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
                 edit of the map, which the bar and the muis of a sandy beach follow (the storm tool)
   M             another start map: the next seed, shift-M the one before (not under 1); C: the next coast.
                 Not where the map has changes of its own: the title says so (the start tool, with discard)
+  K, J          K holds the cloud cover at the next of clear, few, scattered, broken and overcast (shift the one
+                before); J lets go of all that is held of the weather, which then follows the day again
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   U             vsync off and on: off, the window draws as fast as it can and the stats panel's frames a
@@ -170,6 +181,9 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   P             a snapshot: a picture of the window, its camera, wind and time, written under the write
                 root, and the command that draws it again printed
   Cmd+Z, Cmd+Shift+Z, Cmd+S  undo, redo, save (with --file)";
+
+/// The most days `--forecast` prints.
+const MOST_FORECAST_DAYS: u32 = 60;
 
 /// The columns and rows of the start map when none are asked for.
 pub(crate) const DEFAULT_START: (usize, usize) = (30, 26);
@@ -190,8 +204,9 @@ pub enum Command {
         timings: bool,
         threads: usize,
         living_water: bool,
-        wind: Wind,
-        weather: Weather,
+        /// The time the weather begins at, or the map's own first day; and what of it is held.
+        weather_at: Option<Moment>,
+        pins: Pins,
         control: ControlOptions,
     },
     /// `mcp` and `call`: the tools of `control/`.
@@ -202,6 +217,8 @@ pub enum Command {
         timings: bool,
         threads: usize,
     },
+    /// `--forecast`: the weather's hours from a time on, as text.
+    Forecast { from: Moment, days: u32, pins: Pins },
     /// The shader bench (`bench/`).
     Bench(crate::bench::command::Command),
 }
@@ -239,8 +256,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut seams = false;
     let mut seconds = 0.0;
     let mut living_water = true;
-    let mut wind = Wind::default();
-    let mut weather = Weather::default();
+    let mut weather_at = None;
+    let mut pins = Pins::default();
+    let mut forecast_days = None;
     let mut debug = DebugView::Off;
     let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
@@ -418,8 +436,23 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 control.write_root = Some(PathBuf::from(value("--write-root")?));
             }
             "--no-water" => living_water = false,
-            "--wind" => wind = Wind::parse(&value("--wind")?)?,
-            "--weather" => weather = Weather::parse(&value("--weather")?)?,
+            "--wind" => pins = pins.with_wind(Wind::parse(&value("--wind")?)?),
+            "--weather" => pins = pins.under(&Pins::parse_sky(&value("--weather")?)?),
+            "--pin" => pins = pins.under(&Pins::parse(&value("--pin")?)?),
+            "--weather-at" => weather_at = Some(Moment::parse(&value("--weather-at")?)?),
+            "--forecast" => {
+                let text = value("--forecast")?;
+                forecast_days = Some(
+                    text.parse::<u32>()
+                        .ok()
+                        .filter(|days| (1..=MOST_FORECAST_DAYS).contains(days))
+                        .ok_or_else(|| {
+                            format!(
+                                "--forecast wants a number of days from 1 to {MOST_FORECAST_DAYS}, not `{text}`"
+                            )
+                        })?,
+                );
+            }
             "--debug" => {
                 picture_option_seen = Some("--debug");
                 let text = value("--debug")?;
@@ -629,6 +662,21 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             camera::MOST_TILT_DEGREES
         ));
     }
+    if weather_at.is_some() && hour.is_some() {
+        return Err(format!(
+            "--weather-at says the hour, --hour says it again\n\n{USAGE}"
+        ));
+    }
+    if let Some(days) = forecast_days {
+        let from = weather_at.unwrap_or(Moment {
+            hour: 0.0,
+            ..Moment::start_of(source.seed)
+        });
+        return match output {
+            Some(_) => Err(format!("--forecast is text, not a picture\n\n{USAGE}")),
+            None => Ok(Command::Forecast { from, days, pins }),
+        };
+    }
     match output {
         Some(output) => Ok(Command::Picture {
             source,
@@ -652,15 +700,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seams,
                 seconds,
                 living_water,
-                wind,
-                weather,
+                weather_at,
+                pins,
                 debug,
                 passes,
                 steps,
                 plants,
                 trees,
                 birds,
-                hour,
+                hour: hour.or(weather_at.map(|moment| moment.hour)),
                 tide,
                 world_scale,
             }),
@@ -674,8 +722,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 timings,
                 threads,
                 living_water,
-                wind,
-                weather,
+                weather_at,
+                pins,
                 control,
             }),
         },
@@ -924,19 +972,54 @@ mod tests {
 
     #[test]
     fn the_wind_is_set_for_the_window_and_for_a_picture_and_checked() {
-        let Ok(Command::Window { wind, .. }) = parse_words(&["--wind", "8,270"]) else {
+        let Ok(Command::Window { pins, .. }) = parse_words(&["--wind", "8,270"]) else {
             panic!("a window");
         };
+        let wind = pins.still().wind();
         assert_eq!((wind.speed(), wind.bearing_degrees()), (8.0, 270.0));
         let Ok(Command::Picture { picture, .. }) =
             parse_words(&["--picture", "a.png", "--wind", "12,90"])
         else {
             panic!("a picture");
         };
-        assert_eq!(picture.wind, Wind::new(12.0, 90.0).unwrap());
+        assert_eq!(picture.pins.still().wind(), Wind::new(12.0, 90.0).unwrap());
         assert!(parse_words(&["--wind"]).is_err());
         assert!(parse_words(&["--wind", "windy"]).is_err());
         assert!(parse_words(&["--wind", "99,0"]).is_err());
+    }
+
+    #[test]
+    fn the_weather_is_held_worked_out_for_a_time_or_told_as_a_forecast() {
+        let words = [
+            "--weather",
+            "0.5,2",
+            "--pin",
+            "temperature=9,rain=3",
+            "--weather-at",
+            "7,3,14.5",
+        ];
+        let Ok(Command::Window {
+            pins, weather_at, ..
+        }) = parse_words(&words)
+        else {
+            panic!("a window");
+        };
+        assert_eq!(pins.to_string(), "cloud_cover=0.5,rain=3,temperature=9");
+        assert_eq!(weather_at, Some(Moment::parse("7,3,14.5").unwrap()));
+        let Ok(Command::Picture { picture, .. }) =
+            parse_words(&["--picture", "a.png", "--weather-at", "7,3,14.5"])
+        else {
+            panic!("a picture");
+        };
+        assert_eq!(picture.hour, Some(14.5), "it is lit by the sun of its hour");
+        assert!(parse_words(&["--weather-at", "7,3,14.5", "--hour", "3"]).is_err());
+        let Ok(Command::Forecast { from, days, .. }) =
+            parse_words(&["--forecast", "3", "--seed", "9"])
+        else {
+            panic!("a forecast");
+        };
+        assert_eq!((from.seed, from.day, from.hour, days), (9, 0, 0.0, 3));
+        assert!(parse_words(&["--forecast", "0"]).is_err());
     }
 
     #[test]
@@ -946,16 +1029,18 @@ mod tests {
             timings,
             threads,
             living_water,
-            wind,
-            weather,
+            weather_at,
+            pins,
             control,
         }) = parse_words(&[])
         else {
             panic!("a window");
         };
         assert!(living_water, "the water lives unless it is asked not to");
-        assert_eq!(wind, Wind::default());
-        assert!(weather.is_clear());
+        assert!(
+            weather_at.is_none() && pins.is_empty(),
+            "the weather is the map's own"
+        );
         assert_eq!(
             control,
             ControlOptions::default(),

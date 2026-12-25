@@ -9,6 +9,7 @@ use crate::model::ModelledVertex;
 
 use bytemuck::{Pod, Zeroable};
 
+use crate::carried::CarriedWords;
 use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
 use crate::geometry::PixelRect;
@@ -33,6 +34,7 @@ use crate::trees_shader;
 use crate::tufts_gpu::{self, Growing, TuftsGpu};
 use crate::water_field::WaterField;
 use crate::water_shader;
+use crate::weather::AirWords;
 use crate::wind::Wind;
 use atrium_tiles::Piece;
 
@@ -107,9 +109,13 @@ struct ViewUniform {
     detail: [f32; 4],
     /// For what the wind moves on land: its speed and the way it goes (`Wind::words`).
     wind: [f32; 4],
-    /// The weather (`weather.rs`): in x the cloud cover, in y the rain in mm an hour, in z 1 for a walk and in w
+    /// What else has gone by with the wind (`carried.rs`).
+    carried: CarriedWords,
+    /// The weather (`weather/`): in x the cloud cover, in y the rain in mm an hour, in z 1 for a walk and in w
     /// how wet the land is; nothing when clear.
     weather: [f32; 4],
+    /// The air near the ground, for fog and dew.
+    air: AirWords,
     /// The clouds (`clouds.rs`).
     clouds: CloudWords,
     /// For the small plants: `plants::words`.
@@ -2559,13 +2565,13 @@ impl Renderer {
         // a new wind is a few hundred bytes written over the old: nothing else changes with it
         let (wind, look, shelter, tides) = match draws.iter().find_map(|draw| match draw {
             Draw::Water {
-                wind,
+                carried,
                 look,
                 shelter,
                 tides,
                 days_since_storm,
                 ..
-            } => Some(((*wind, *days_since_storm), look, shelter, *tides)),
+            } => Some(((carried.wind(), *days_since_storm), look, shelter, *tides)),
             _ => None,
         }) {
             Some((wind, look, shelter, tides)) => {
@@ -3295,7 +3301,9 @@ impl Renderer {
                         water: [0.0; 4],
                         detail: steps.detail_words(),
                         wind: [0.0; 4],
+                        carried: CarriedWords::default(),
                         weather: [0.0; 4],
+                        air: AirWords::default(),
                         clouds: CloudWords::default(),
                         plants: plants::words(camera.pixels_per_metre_at(1.0), steps),
                         sun: [1.0; 4],
@@ -3367,6 +3375,7 @@ impl Renderer {
                             if walking { 1.0 } else { 0.0 },
                             weather.wetness() as f32,
                         ];
+                        view.air = AirWords::of(weather);
                         let [ray_x, ray_y, ray_base] = clouds::pixel_rays(
                             [view.row_x, view.row_y, view.row_depth],
                             f64::from(width),
@@ -3399,15 +3408,15 @@ impl Renderer {
                 Draw::Water {
                     seconds,
                     tide_fall,
-                    wind,
-                    travelled,
+                    carried,
                     debug,
                     ..
                 } => {
                     living = true;
                     if let Some(view) = &mut view {
                         view.water = water_words(*seconds, *debug, *tide_fall);
-                        view.wind = wind.words(*travelled);
+                        view.wind = carried.wind_words(f64::from(*seconds));
+                        view.carried = carried.words(f64::from(*seconds));
                     }
                 }
                 Draw::Mesh { surface, stride } => runs.push(Run::Mesh {
@@ -3657,6 +3666,22 @@ fn quad(rect: PixelRect, uv: [f32; 4], width: u32, height: u32) -> [ScreenVertex
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_word_of_the_view_is_where_the_shaders_read_it() {
+        use crate::carried::CarriedWords;
+        use crate::shaders::{laid_out, laid_out_in_rust};
+        for shader in shaders::LIST {
+            let module = shaders::check(&shader.compiled_in()).unwrap();
+            let view = laid_out_in_rust!(ViewUniform: position, row_x, row_y, row_depth, light, tones, water, detail,
+                wind, carried, weather, air, clouds, plants, sun, ground);
+            assert_eq!(laid_out(&module, "View"), view);
+            let carried = laid_out_in_rust!(CarriedWords: shift, way_seconds, waves, waves_shift);
+            assert_eq!(laid_out(&module, "Carried"), carried);
+            let air = laid_out_in_rust!(AirWords: visibility, fog_depth, fog_extinction, dew, temperature);
+            assert_eq!(laid_out(&module, "Air"), air);
+        }
+    }
 
     #[test]
     fn the_debug_view_reaches_the_view_uniform_next_to_the_time() {

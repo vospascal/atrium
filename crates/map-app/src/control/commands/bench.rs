@@ -12,8 +12,7 @@ use crate::bench::{
 };
 use crate::control::roots::Roots;
 use crate::debug_view::DebugView;
-use crate::weather::Weather;
-use crate::wind::Wind;
+use crate::weather::{Pins, Quantity};
 
 #[derive(Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -108,14 +107,21 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                 .seen(arguments.hour, arguments.camera.as_deref())
                 .map_err(ToolError::InvalidParams)?;
             let size = size_of(&arguments)?;
-            let wind = match (arguments.wind_speed, arguments.wind_from) {
-                (None, None) => scenario.wind,
-                (speed, from) => Wind::new(
-                    speed.unwrap_or_else(|| scenario.wind.speed()),
-                    from.unwrap_or_else(|| scenario.wind.bearing_degrees()),
-                )
-                .map_err(ToolError::InvalidParams)?,
-            };
+            let mut pins = Pins::default();
+            for (quantity, value) in [
+                (Quantity::WindSpeed, arguments.wind_speed),
+                (Quantity::WindFrom, arguments.wind_from),
+                (Quantity::CloudCover, arguments.cloud_cover),
+                (Quantity::Rain, arguments.rain),
+            ] {
+                if let Some(value) = value {
+                    pins = pins
+                        .with(quantity, value)
+                        .map_err(ToolError::InvalidParams)?;
+                }
+            }
+            let scenario = scenario.holding(&pins);
+            let wind = scenario.wind;
             let seconds = arguments.time.unwrap_or(scenario.times[0]);
             let path = roots.named_file("bench", &scenario.name, "png")?;
             let debug = match arguments.debug.as_deref() {
@@ -130,23 +136,11 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
             show.set_debug(debug);
-            let weather = if arguments.cloud_cover.is_some() || arguments.rain.is_some() {
-                let held = scenario.weather.unwrap_or_default();
-                let weather = Weather::new(
-                    arguments.cloud_cover.unwrap_or_else(|| held.cover()),
-                    arguments.rain.unwrap_or_else(|| held.rain()),
-                )
-                .map_err(ToolError::InvalidParams)?;
-                show.set_weather(weather);
-                Some(weather)
-            } else {
-                scenario.weather
-            };
             show.picture(seconds, wind)?.write_png(&path)?;
             Ok(json!({
                 "path": path, "scenario": scenario.name, "time": seconds,
                 "wind": {"speed": wind.speed(), "from": wind.bearing_degrees()},
-                "cloud_cover": weather.unwrap_or_default().cover(),
+                "cloud_cover": scenario.weather.unwrap_or_default().cover(),
                 "width": size.0, "height": size.1, "debug": debug.name(), "hour": scenario.hour,
             }))
         }

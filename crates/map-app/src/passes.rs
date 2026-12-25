@@ -19,6 +19,7 @@ use std::sync::Arc;
 use bytemuck::{Pod, Zeroable};
 
 use crate::camera::PassView;
+use crate::carried::{Carried, CarriedWords};
 use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
 use crate::ground_shadow::{self, GroundShadow};
@@ -26,6 +27,7 @@ use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::rain;
 use crate::sun::{self, Light};
+use crate::weather::{AirWords, Weather};
 
 /// Depth of field up to this tilt from straight above is nothing.
 pub const TILT_NONE_BELOW: f64 = 8.0;
@@ -161,7 +163,10 @@ pub struct PassUniform {
     /// The wind the trees' shadows sway in (`Wind::words`), and in the first place the world's time in seconds:
     /// none of either is a calm (`PassPlan::in_wind`).
     pub wind: [f32; 4],
+    pub carried: CarriedWords,
     pub seconds: [f32; 4],
+    /// The air near the ground, for fog and dew (`PassPlan::in_weather`).
+    pub air: AirWords,
     /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
     pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
@@ -202,8 +207,10 @@ impl PassPlan {
             || self.clouds
     }
 
-    /// The plan with `rain` mm an hour in the walk's haze (`rain::haze`); as it was where there is none.
-    pub fn with_rain(mut self, rain: f64) -> PassPlan {
+    /// The plan with the air of `weather`, and its rain in the walk's haze (`rain::haze`).
+    pub fn in_weather(mut self, weather: &Weather) -> PassPlan {
+        self.uniform.air = AirWords::of(weather);
+        let rain = weather.rain();
         if self.haze && rain > 0.0 {
             let [red, green, blue, visibility] = self.uniform.haze;
             let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
@@ -213,8 +220,9 @@ impl PassPlan {
     }
 
     /// The plan with the trees' shadows swaying as the trees do.
-    pub fn in_wind(mut self, wind: [f32; 4], seconds: f32) -> PassPlan {
-        self.uniform.wind = wind;
+    pub fn in_wind(mut self, carried: &Carried, seconds: f32) -> PassPlan {
+        self.uniform.wind = carried.wind_words(f64::from(seconds));
+        self.uniform.carried = carried.words(f64::from(seconds));
         self.uniform.seconds = [seconds, 0.0, 0.0, 0.0];
         self
     }
@@ -346,7 +354,9 @@ pub fn plan(
             [1.0, 1.0, 1.0, 0.0]
         },
         wind: [0.0; 4],
+        carried: CarriedWords::default(),
         seconds: [0.0; 4],
+        air: AirWords::default(),
         clouds,
         lamps,
     };
@@ -412,6 +422,7 @@ pub fn shader_text() -> String {
     text.push_str(include_str!("cloud.wgsl"));
     text.push_str(&crate::tree_species::wgsl());
     text.push_str(include_str!("wind.wgsl"));
+    text.push_str(include_str!("air.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
 }
@@ -445,6 +456,24 @@ mod tests {
             height: 900.0,
         };
         Camera::centred(page, area, (0.0, 0.0), metres_across, tilt_degrees, 0.0).pass_view()
+    }
+
+    #[test]
+    fn every_word_of_a_pass_is_where_its_shader_reads_it() {
+        use crate::shaders::{check, laid_out, laid_out_in_rust, Part};
+        let text = Part {
+            name: "passes.wgsl".into(),
+            text: shader_text(),
+        };
+        let mut read = laid_out(&check(&[text]).unwrap(), "Params");
+        // the look comes after what is written from the struct (`look_vecs`)
+        let whole = read.pop().unwrap().1;
+        let (name, look) = read.pop().unwrap();
+        assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
+        read.push((String::new(), look));
+        let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
+            shade, ground, haze, sky, wind, carried, seconds, air, clouds, lamps);
+        assert_eq!(read, written);
     }
 
     #[test]

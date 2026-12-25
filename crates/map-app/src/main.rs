@@ -12,6 +12,7 @@ mod by_size;
 mod camera;
 mod camera_input;
 mod carr;
+mod carried;
 mod chunks;
 mod clarity;
 mod clock;
@@ -129,18 +130,22 @@ fn main() -> ExitCode {
             timings,
             threads,
             living_water,
-            wind,
-            weather,
+            weather_at,
+            pins,
             control,
         }) => app::run(
             source,
             timings,
             threads,
             living_water,
-            wind,
-            weather,
+            weather_at,
+            pins,
             control,
         ),
+        Ok(Command::Forecast { from, days, pins }) => {
+            print!("{}", weather::forecast(from, 24 * days, &pins));
+            Ok(())
+        }
         Ok(Command::Remote(remote)) => control::command::run(remote),
         Ok(Command::Picture {
             source,

@@ -18,9 +18,9 @@ use crate::palette::Choice;
 use crate::passes::DepthOfField;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
+use crate::screen::Screen;
 use crate::tree_forms::Counted;
-use crate::weather::Weather;
-use crate::wind::Wind;
+use crate::weather::{Moment, Pins, Quantity, Running};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct WindState {
@@ -30,24 +30,28 @@ pub struct WindState {
     pub from: f64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct WeatherState {
-    /// The share of the sky that is cloud, 0 to 1.
-    pub cloud_cover: f64,
-    /// Rain in mm an hour.
-    pub rain: f64,
-    /// How wet the land is, 0 to 1.
-    pub wetness: f64,
-}
-
-impl From<Weather> for WeatherState {
-    fn from(weather: Weather) -> WeatherState {
-        WeatherState {
-            cloud_cover: weather.cover(),
-            rain: weather.rain(),
-            wetness: weather.wetness(),
-        }
+/// The weather as an answer says it: every value by its name, the dew point that follows from them, the time it is
+/// of, and which values are held.
+fn weather_words<S: serde::Serializer>(
+    weather: &Running,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut words = serde_json::Map::new();
+    for quantity in Quantity::ALL {
+        words.insert(quantity.name().into(), weather.now().value(quantity).into());
     }
+    words.insert("dew_point".into(), weather.now().dew_point().into());
+    let Moment { seed, day, hour } = weather.moment();
+    words.insert("seed".into(), seed.into());
+    words.insert("day".into(), day.into());
+    words.insert("hour".into(), hour.into());
+    let held: Vec<&str> = weather
+        .pins()
+        .held()
+        .map(|(quantity, _)| quantity.name())
+        .collect();
+    words.insert("held".into(), held.into());
+    words.serialize(serializer)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -63,7 +67,8 @@ pub struct TimeState {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct WorldState {
     pub wind: WindState,
-    pub weather: WeatherState,
+    #[serde(serialize_with = "weather_words")]
+    pub weather: Running,
     pub time: TimeState,
     pub living_water: bool,
     /// What the water's drawing shows in place of the look (`debug_view.rs`), by name.
@@ -118,10 +123,12 @@ fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S
 /// What a `world` call changes; what is `None` stays.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct StateChange {
-    pub wind: Option<Wind>,
-    pub weather: Option<Weather>,
-    /// The weather's wetness was not said: a world whose land wets and dries by itself keeps what it has.
-    pub keeps_ground: bool,
+    /// Values of the weather to hold, the wind's among them, and to let go: first these are let go.
+    pub pins: Pins,
+    pub release: Vec<Quantity>,
+    /// The seed the weather is worked out from, and the day of it.
+    pub weather_seed: Option<u64>,
+    pub weather_day: Option<u32>,
     pub time: Option<f64>,
     pub paused: Option<bool>,
     pub rate: Option<f64>,
@@ -149,6 +156,26 @@ pub struct StateChange {
     pub world_scale: Option<f64>,
     /// Whether the window's frames wait for the screen's refresh.
     pub vsync: Option<bool>,
+}
+
+impl StateChange {
+    /// What it changes of the weather of `screen`, once nothing of the change is refused. With `keeps_ground` the land
+    /// gets wet and dries from what it is (`Running::pin`).
+    pub fn change_weather(&self, screen: &mut Screen, keeps_ground: bool) {
+        if self.weather_seed.is_some() || self.weather_day.is_some() {
+            let now = screen.running_weather().moment();
+            screen.set_weather_day(
+                self.weather_seed.unwrap_or(now.seed),
+                self.weather_day.unwrap_or(now.day),
+            );
+        }
+        if !self.release.is_empty() {
+            screen.release_weather(&self.release, keeps_ground);
+        }
+        if !self.pins.is_empty() {
+            screen.pin_weather(&self.pins, keeps_ground);
+        }
+    }
 }
 
 /// A picture asked for: another size, and/or another camera than the world's own.

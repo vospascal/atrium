@@ -373,7 +373,9 @@ impl Bench {
                 } else if text.eq_ignore_ascii_case("k") {
                     let back = self.modifiers.shift_key();
                     if let Some(show) = &mut self.show {
-                        show.weather_stepped(back);
+                        if let Err(why) = show.weather_stepped(back) {
+                            eprintln!("{why}");
+                        }
                     }
                 } else if text.eq_ignore_ascii_case("g") {
                     if let Some(show) = &mut self.show {

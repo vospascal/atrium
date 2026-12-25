@@ -10,6 +10,7 @@
 use crate::birds::Species;
 use crate::by_size::Steps;
 use crate::camera::Camera;
+use crate::carried::Carried;
 use crate::chunks;
 use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
@@ -27,7 +28,6 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
 use crate::trees::{Standing, TreeInstance};
 use crate::weather::Weather;
-use crate::wind::Wind;
 use atrium_tiles::CurrentTides;
 use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
@@ -152,16 +152,15 @@ pub enum Draw {
     /// The camera the world things that follow are seen from, and from what size on the screen
     /// their shaders draw a detail (`by_size.rs`).
     View(Camera, Steps),
-    /// The living water that follows, at `seconds` of its clock, under the world's `wind`: the
+    /// The living water that follows, at `seconds` of its clock, under the world's wind: the
     /// ground that follows has the water of its chunk painted over it. Without it the ground is the
     /// drawing's alone.
     Water {
         seconds: f32,
         /// How far the sea stands below high water, in metres (`tide.rs`).
         tide_fall: f32,
-        wind: Wind,
-        /// How far the wind's air has gone, in metres (`wind::Travel`).
-        travelled: f32,
+        /// The wind, and what has gone by with it (`carried.rs`).
+        carried: Carried,
         debug: DebugView,
         /// The look's numbers (`look.rs`).
         look: Arc<Look>,
@@ -228,7 +227,7 @@ pub enum Draw {
     /// The light is the sun's from here on (`sun.rs`): where it is and the colour of its direct
     /// light, for what is lit. Without it the light is the drawing's own.
     Light(Light),
-    /// The clouds and the rain, when there are any, with what the clouds are (`clouds.rs`).
+    /// The weather, with what its clouds are (`clouds.rs`): nothing of them under a clear sky.
     Weather(Weather, CloudWords),
     /// Everything drawn so far is multiplied by this colour: the light of the hour on the world,
     /// before what lies over it (the palette, the scale) is drawn.
@@ -341,7 +340,7 @@ pub struct Frame<'a> {
     pub stats: Option<PixelRect>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
-    /// Cloud cover and rain; a clear sky draws nothing of them.
+    /// The weather, of which a clear sky draws nothing.
     pub weather: Weather,
     pub clouds: CloudWords,
     /// The passes over the finished frame, if any is on (`passes.rs`).
@@ -377,8 +376,7 @@ pub struct ScaleBar {
 pub struct LivingWater {
     pub seconds: f32,
     pub tide_fall: f32,
-    pub wind: Wind,
-    pub travelled: f32,
+    pub carried: Carried,
     pub debug: DebugView,
     pub look: Arc<Look>,
     pub shelter: Arc<Shelter>,
@@ -396,15 +394,12 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if let Some(light) = frame.light {
             draws.push(Draw::Light(light));
         }
-        if !frame.weather.is_clear() {
-            draws.push(Draw::Weather(frame.weather, frame.clouds));
-        }
+        draws.push(Draw::Weather(frame.weather, frame.clouds));
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds: water.seconds,
                 tide_fall: water.tide_fall,
-                wind: water.wind,
-                travelled: water.travelled,
+                carried: water.carried,
                 debug: water.debug,
                 look: water.look,
                 shelter: water.shelter,
@@ -1114,6 +1109,7 @@ mod tests {
     use crate::fixtures::{highest_piece, started_terrain};
     use crate::look;
     use crate::rim::Side;
+    use crate::wind::Wind;
     use atrium_tiles::Place;
 
     fn page() -> MetreRect {
@@ -1362,14 +1358,13 @@ mod tests {
     fn the_clock_and_the_wind_come_right_after_the_camera_and_only_when_the_water_lives() {
         let camera = camera(50.0, 0.0);
         let mut with = frame(Some(&camera), &[], &[]);
-        let wind = Wind::new(8.0, 90.0).unwrap();
+        let carried = Carried::since_the_start(Wind::new(8.0, 90.0).unwrap(), None);
         let look = look::WATER.defaults();
         let shelter = Arc::new(Shelter::open());
         with.water = Some(LivingWater {
             seconds: 2.5,
             tide_fall: 0.7,
-            wind,
-            travelled: 20.0,
+            carried,
             debug: DebugView::Depth,
             look: look.clone(),
             shelter: shelter.clone(),
@@ -1379,12 +1374,11 @@ mod tests {
         let draws = draw_list(&with);
         assert_eq!(draws[0], Draw::View(camera, Steps::ALL_IN_FULL));
         assert_eq!(
-            draws[1],
+            draws[2],
             Draw::Water {
                 seconds: 2.5,
                 tide_fall: 0.7,
-                wind,
-                travelled: 20.0,
+                carried,
                 debug: DebugView::Depth,
                 look,
                 shelter,
@@ -1397,7 +1391,8 @@ mod tests {
             .iter()
             .any(|draw| matches!(draw, Draw::Water { .. })));
         // the rest is the same, so that a key press changes only how the ground is painted
-        assert_eq!(&draws[2..], &without[1..]);
+        assert_eq!(&draws[1], &without[1]);
+        assert_eq!(&draws[3..], &without[2..]);
     }
 
     #[test]
@@ -1425,6 +1420,7 @@ mod tests {
             things(&draws),
             [
                 Thing::View,
+                Thing::Weather,
                 Thing::Chunk,
                 Thing::Chunk,
                 Thing::Over,
@@ -1434,7 +1430,7 @@ mod tests {
         );
         assert_eq!(draws[0], Draw::View(camera, Steps::ALL_IN_FULL));
         assert_eq!(
-            draws[1],
+            draws[2],
             Draw::Mesh {
                 surface: Surface::Chunk(CHUNKS[0].piece),
                 stride: 1,
@@ -1569,6 +1565,7 @@ mod tests {
             things(&draws),
             [
                 Thing::View,
+                Thing::Weather,
                 Thing::Picture(Slot::SinglePiece),
                 Thing::Over,
                 Thing::Flat,
@@ -1592,6 +1589,7 @@ mod tests {
             things(&draws),
             [
                 Thing::View,
+                Thing::Weather,
                 Thing::Chunk,
                 Thing::Chunk,
                 Thing::Overlay,
@@ -1601,7 +1599,7 @@ mod tests {
                 Thing::Picture(Slot::Palette)
             ]
         );
-        let (Draw::Overlay(first), Draw::Overlay(second)) = (&draws[3], &draws[4]) else {
+        let (Draw::Overlay(first), Draw::Overlay(second)) = (&draws[4], &draws[5]) else {
             panic!("overlays");
         };
         assert_eq!(first[0].colour[3], 255);

@@ -50,7 +50,10 @@ struct Params {
     sky: vec4<f32>,
     // the wind the trees' shadows sway in (`View::wind`'s words), and in x the world's time in seconds
     wind: vec4<f32>,
+    carried: Carried,
     seconds: vec4<f32>,
+    // the air near the ground, for fog and dew (`air.wgsl`)
+    air: Air,
     // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
     // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
     // way; how bright its white is (candela) and the root mean square slope of the sea's waves
@@ -631,7 +634,7 @@ fn vs_shadow(
     let bend = tree_bend(growth);
     if (params.wind.x > 0.0 && bend.x > 0.0) {
         let height = max(sizes.x + sizes.y, 0.5);
-        let sway = tree_sway(params.wind, params.seconds.x, foot.xy, height, bend.x);
+        let sway = tree_sway(params.wind, params.carried.shift, params.seconds.x, foot.xy, height, bend.x);
         lean = sway.offset * pow(clamp(sizes.x / height, 0.0001, 1.1), bend.y);
     }
     let middle = foot.xyz + vec3<f32>(lean, sizes.x);
@@ -829,8 +832,11 @@ fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
     let edge = params.clouds.field.y * CLOUD_SEEN_SOFTER;
     let there = smoothstep(params.clouds.field.x - edge, params.clouds.field.x + edge, value);
     // near their height they fade, and thin over the land from above
-    let from_below = (1.0 - smoothstep(base - 300.0, base - 50.0, eye.z)) * frame_cloud_in_the_sky();
-    let from_above = smoothstep(base + 50.0, base + 600.0, eye.z) * frame_cloud_over_the_land();
+    // (a low base is still well over a walk: the height they fade over is no more than half of it)
+    let nearing = min(300.0, 0.5 * base);
+    let from_below = (1.0 - smoothstep(base - nearing, base - nearing / 6.0, eye.z)) * frame_cloud_in_the_sky();
+    let over = max(base, CLOUD_KEPT_CLEAR);
+    let from_above = smoothstep(over + 50.0, over + 600.0, eye.z) * frame_cloud_over_the_land();
     let opacity = there * max(from_below, from_above) * exp(-length(way) * along / CLOUD_SEEN_METRES);
     let core = smoothstep(params.clouds.field.x + CLOUD_CORE_FROM, params.clouds.field.x + CLOUD_CORE_FULL, value);
     return mix(colour, mix(CLOUD_WHITE, CLOUD_GREY, core) * params.clouds.look.rgb, opacity);

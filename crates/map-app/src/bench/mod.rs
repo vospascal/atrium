@@ -77,8 +77,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
             output,
             seconds,
             size,
-            wind,
-            weather,
+            pins,
             debug,
             passes,
             hour,
@@ -86,22 +85,36 @@ pub fn run(command: command::Command) -> Result<(), String> {
         } => {
             let scenario = chosen(&[scenario])?
                 .remove(0)
-                .seen(hour, camera.as_deref())?;
+                .seen(hour, camera.as_deref())?
+                .holding(&pins);
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
             show.set_debug(debug);
-            if let Some(weather) = weather {
-                show.set_weather(weather);
-            }
             // given on the command line the passes are those, and `--dof off --ao off` is off whatever the scenario says
             if let Some(passes) = passes {
                 show.set_passes(passes);
             }
-            show.picture(
-                seconds.unwrap_or(scenario.times[0]),
-                wind.unwrap_or(scenario.wind),
-            )?
-            .write_png(&output)
+            show.picture(seconds.unwrap_or(scenario.times[0]), scenario.wind)?
+                .write_png(&output)
+        }
+        Command::Day {
+            scenario,
+            folder,
+            at,
+            frames,
+            size,
+        } => {
+            let scenario = chosen(&[scenario])?.remove(0);
+            let day = at.or(scenario.weather_at).ok_or(
+                "the scenario has no `weather-at:`: say the day, --day <seed>,<day from 0>",
+            )?;
+            std::fs::create_dir_all(&folder)
+                .map_err(|why| format!("{} is not made: {why}", folder.display()))?;
+            let mut show = show::Show::headless(size.0, size.1)?;
+            show.load(&scenario)?;
+            show.day(day, frames, 25.0, |frame, image| {
+                image.write_png(&folder.join(format!("frame-{frame:04}.png")))
+            })
         }
         Command::Profile {
             only,

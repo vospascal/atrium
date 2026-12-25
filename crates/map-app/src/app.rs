@@ -36,8 +36,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Region, Screen};
 use crate::session::Session;
 use crate::shortcut::{shortcut, wind_key, Shortcut};
-use crate::weather::Weather;
-use crate::wind::Wind;
+use crate::weather::{Moment, Pins, Running};
 use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, PaletteWorker};
 
 mod control;
@@ -50,8 +49,8 @@ pub fn run(
     timings: bool,
     threads: usize,
     living_water: bool,
-    wind: Wind,
-    weather: Weather,
+    weather_at: Option<Moment>,
+    pins: Pins,
     control: ControlOptions,
 ) -> Result<(), String> {
     let map = map_file::load(&source)?;
@@ -107,8 +106,12 @@ pub fn run(
             let mut screen = Screen::new(WINDOW_SIZE.width, WINDOW_SIZE.height, 1.0);
             screen.open_with(Opening::for_source(&source, None, None));
             screen.set_living(living_water);
-            screen.set_wind(wind);
-            screen.set_weather(weather);
+            if let Some(moment) = weather_at {
+                screen.set_hour(Some(moment.hour));
+            }
+            // the weather of this map goes on by itself with the day's clock, but for what was asked for
+            let moment = weather_at.unwrap_or(Moment::start_of(source.seed));
+            screen.set_running_weather(Running::from(moment, pins));
             screen.set_sky_birds(true);
             screen
         },
@@ -450,6 +453,12 @@ impl ApplicationHandler<Event> for App {
                         let shift = self.modifiers.shift_key();
                         if let Ok(weather) = keys::step_weather(self, shift) {
                             println!("{weather}");
+                        }
+                    }
+                    // `J`: the weather follows the day again, whatever was held of it
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("j") {
+                        if let Ok(weather) = keys::release_weather(self) {
+                            println!("nothing of the weather is held: {weather}");
                         }
                     }
                     // `L`: the levels by size on the screen, and everything in full
@@ -1015,7 +1024,7 @@ impl App {
         if hours > 0.0 {
             self.screen.advance_day(hours);
         } else {
-            self.screen.pass_weather_time(passed / 3600.0);
+            self.screen.ground_after(passed / 3600.0);
         }
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {

@@ -30,7 +30,7 @@ use crate::bench::shape::Shape;
 use crate::birds::{Bird, Species as BirdSpecies};
 use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
-use crate::weather::Weather;
+use crate::weather::{weather_at, Moment, Pins, Quantity, Weather};
 use crate::wind::Wind;
 
 /// Where the bench looks from, as `--view`, `--tilt` and `--turn` say it.
@@ -76,6 +76,10 @@ pub struct Scenario {
     pub wind: Wind,
     /// `None` keeps the person's weather (clear, unless the `K` key said otherwise).
     pub weather: Option<Weather>,
+    /// The time its weather, its wind and its light are worked out for (`weather-at:`), with what of the weather it
+    /// holds (`wind:`, `weather:`, `pins:`).
+    pub weather_at: Option<Moment>,
+    pub pins: Pins,
     /// The hour of the day it is lit by the sun of (`hour:`, `sun.rs`); the drawing's own light without.
     pub hour: Option<f64>,
     /// The tide in hours after high water (`tide:`, `tide.rs`); high water without.
@@ -117,6 +121,8 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut camera = None;
     let mut wind = None;
     let mut weather = None;
+    let mut held = None;
+    let mut weather_at = None;
     let mut hour = None;
     let mut tide = None;
     let mut times = None;
@@ -211,9 +217,23 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             }
             "weather" => {
                 once(weather.is_some())?;
-                weather = Some(Weather::parse(value).map_err(|why| fail(line_number, why))?);
+                weather = Some(Pins::parse_sky(value).map_err(|why| fail(line_number, why))?);
+            }
+            "pins" => {
+                once(held.is_some())?;
+                held = Some(Pins::parse(value).map_err(|why| fail(line_number, why))?);
+            }
+            "weather-at" => {
+                once(weather_at.is_some())?;
+                if hour.is_some() {
+                    return Err(fail(line_number, "`weather-at` says the hour, and `hour` is given".into()));
+                }
+                weather_at = Some(Moment::parse(value).map_err(|why| fail(line_number, why))?);
             }
             "hour" => {
+                if weather_at.is_some() {
+                    return Err(fail(line_number, "`weather-at` said the hour".into()));
+                }
                 once(hour.is_some())?;
                 let asked: f64 = value.parse().map_err(|_| {
                     fail(line_number, format!("an hour is a number from 0 up to 24, not `{value}`"))
@@ -264,7 +284,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, weather, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, weather, weather-at, pins, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -309,13 +329,21 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     if times.is_empty() {
         return Err(missing("times"));
     }
-    Ok(Scenario {
+    let sky = weather;
+    let mut pins = sky.unwrap_or_default().under(&held.unwrap_or_default());
+    let still = (sky.is_some() || held.is_some()).then(|| pins.still());
+    if let Some(wind) = wind {
+        pins = pins.with_wind(wind);
+    }
+    let scenario = Scenario {
         name: name.to_string(),
         shows: shows.ok_or_else(|| missing("shows"))?,
         scene,
         camera: camera.ok_or_else(|| missing("camera"))?,
         wind: wind.unwrap_or_default(),
-        weather,
+        weather: still,
+        weather_at,
+        pins,
         hour,
         tide,
         times,
@@ -325,6 +353,10 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),
+    };
+    Ok(match weather_at {
+        Some(moment) => scenario.at(moment),
+        None => scenario,
     })
 }
 
@@ -505,7 +537,38 @@ fn parse_sketch(text: &str) -> Result<Sketch, String> {
 }
 
 impl Scenario {
-    /// The scenario seen at another `hour` (the light's, `sun.rs`) and from another `camera` (`view=east,north,metres
+    /// The scenario with these values of its weather held besides its own. A rain that is said has its own wet land,
+    /// not the scenario's.
+    pub fn holding(mut self, pins: &Pins) -> Scenario {
+        if pins.is_empty() {
+            return self;
+        }
+        if pins.get(Quantity::Rain).is_some() {
+            self.pins.release(&[Quantity::Wetness]);
+        }
+        self.pins = self.pins.under(pins);
+        match self.weather_at {
+            Some(moment) => self.at(moment),
+            None => {
+                let weather = self.pins.still();
+                self.wind = weather.wind();
+                self.weather = Some(weather);
+                self
+            }
+        }
+    }
+
+    /// The scenario in the weather of `moment`, lit by the sun of its hour, with what it holds held.
+    pub fn at(mut self, moment: Moment) -> Scenario {
+        let weather = weather_at(moment, &self.pins);
+        self.weather_at = Some(moment);
+        self.wind = weather.wind();
+        self.weather = Some(weather);
+        self.hour = Some(moment.hour);
+        self
+    }
+
+    /// The scenario seen at another `hour` (the light's, `sun.rs`, and the weather's where it is worked out) and from another `camera` (`view=east,north,metres
     /// tilt=degrees turn=degrees`, as its `camera:` line), where they are given: what a picture or the tools ask for
     /// to look at a scenario at another time of day or closer, without a scenario of its own.
     pub fn seen(mut self, hour: Option<f64>, camera: Option<&str>) -> Result<Scenario, String> {
@@ -513,7 +576,13 @@ impl Scenario {
             if let Some(why) = crate::sun::refusal(hour) {
                 return Err(why);
             }
-            self.hour = Some(hour);
+            self = match self.weather_at {
+                Some(moment) => self.at(Moment { hour, ..moment }),
+                None => Scenario {
+                    hour: Some(hour),
+                    ..self
+                },
+            };
         }
         if let Some(camera) = camera {
             self.camera = parse_camera(camera)?;
@@ -576,6 +645,49 @@ map:
    se se sa
 camera: view=0,0,100
 ";
+
+    #[test]
+    fn a_scenario_has_the_weather_it_says_or_that_of_the_time_it_says_but_for_what_it_holds() {
+        let read = |lines: &str| {
+            let text = FAKED
+                .replace("hour: 19.5\n", "")
+                .replace("wind: 8,225\n", "");
+            parse("beach", &format!("{text}{lines}\n"))
+        };
+        let plain = read("").unwrap();
+        assert_eq!((plain.weather, plain.wind), (None, Wind::default()));
+        let said = read("weather: 0.5,2\npins: dew=0.1").unwrap();
+        let weather = said.weather.unwrap();
+        assert_eq!(
+            (weather.cover(), weather.rain(), weather.dew()),
+            (0.5, 2.0, 0.1)
+        );
+        // the model's day, with a wind of its own
+        let day = read("weather-at: 2,4,10\nwind: 3,90").unwrap();
+        let there = day.weather.unwrap();
+        assert!(there.rain() > 1.0 && there.humidity() > 0.8, "{there}");
+        assert_eq!(
+            (day.hour, day.wind),
+            (Some(10.0), Wind::new(3.0, 90.0).unwrap())
+        );
+        let later = day.clone().seen(Some(22.0), None).unwrap();
+        assert_eq!(
+            later.weather.unwrap().rain(),
+            0.0,
+            "another hour, its weather"
+        );
+        // and what is asked for over it: a rain brings its own wet land
+        let held = said.holding(&Pins::parse("rain=30,wind_speed=9").unwrap());
+        let weather = held.weather.unwrap();
+        assert_eq!(
+            (weather.cover(), weather.rain(), weather.dew()),
+            (0.5, 30.0, 0.1)
+        );
+        assert_eq!((held.wind.speed(), weather.wetness()), (9.0, 1.0));
+        assert!(read("weather-at: 2,4,10\nhour: 3").is_err());
+        assert!(read("hour: 3\nweather-at: 2,4,10").is_err());
+        assert!(read("pins: warmth=3").is_err());
+    }
 
     #[test]
     fn a_faked_scenario_reads_with_every_part_of_it() {

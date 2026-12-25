@@ -555,6 +555,53 @@ mod tools {
     }
 
     #[test]
+    fn world_holds_the_weather_lets_go_of_it_works_it_out_for_a_day_and_tells_what_is_to_come() {
+        let (mut context, _) = context("world-weather");
+        let mut world = |arguments: Value| ask(&mut context, Tool::World, arguments);
+        let plain = world(json!({}));
+        let weather = &plain["state"]["weather"];
+        assert_eq!(
+            (&weather["cloud_cover"], &weather["day"]),
+            (&json!(0.0), &json!(0))
+        );
+        // a headless world's land is at once as wet as its rain makes it
+        let wet = world(json!({"cloud_cover": 1, "rain": 30, "temperature": 9}));
+        let weather = &wet["state"]["weather"];
+        assert_eq!(
+            (&weather["wetness"], &weather["temperature"]),
+            (&json!(1.0), &json!(9.0))
+        );
+        // let go of all of it, it is the weather of the seed, the day and the hour, but for what is held after
+        let day = world(json!({
+            "release": "all", "weather_seed": 2, "weather_day": 4, "hour": 10, "wind_speed": 3, "forecast": 3
+        }));
+        let weather = &day["state"]["weather"];
+        assert_eq!(
+            (
+                &weather["seed"],
+                &weather["day"],
+                &weather["hour"],
+                &weather["held"]
+            ),
+            (&json!(2), &json!(4), &json!(10.0), &json!(["wind_speed"]))
+        );
+        assert!(weather["rain"].as_f64().unwrap() > 1.0, "{weather}");
+        let told = day["forecast"].as_str().unwrap();
+        assert!(told.contains("a depression passes"), "{told}");
+        assert_eq!(
+            told.lines()
+                .filter(|line| line.contains(" 3.0 m/s"))
+                .count(),
+            3,
+            "{told}"
+        );
+        assert!(
+            world(json!({}))["forecast"].is_null(),
+            "only when it is asked for"
+        );
+    }
+
+    #[test]
     fn world_returns_every_look_key_and_sets_some_all_or_nothing() {
         let (mut context, _) = context("world-look");
         let all = ask(&mut context, Tool::World, json!({}));

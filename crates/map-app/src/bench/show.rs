@@ -17,7 +17,7 @@ use crate::passes::{DepthOfField, Passes};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
 use crate::screen::{Opening, Screen};
-use crate::weather::Weather;
+use crate::weather::{Moment, Pins, Quantity, Running, Weather};
 use crate::wind::{Wind, WindStep};
 
 /// How long a scenario took to be put on the screen: made (by the generator or from shapes) and
@@ -135,8 +135,7 @@ impl Show {
         // the same for the tide: a scenario that says none keeps the person's
         self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
-        self.screen
-            .set_weather(scenario.weather.unwrap_or(self.weather));
+        self.set_weather(scenario.weather.unwrap_or(self.weather));
         self.screen.set_birds(scenario.birds.clone());
         self.screen.set_sky_birds(scenario.sky_birds);
         self.screen.set_only_bird(scenario.only_bird);
@@ -191,14 +190,48 @@ impl Show {
         self.screen.wind_stepped(step);
     }
 
+    /// The weather is `weather` and stands still, but for the wind, which has a clock's hand (`set_clock`).
     pub fn set_weather(&mut self, weather: Weather) {
-        self.screen.set_weather(weather);
+        let pins = Pins::of(&weather).with_wind(self.screen.wind());
+        self.screen
+            .set_running_weather(Running::asked_for(0, None, &pins));
     }
 
     /// `K`: the next cloud cover, or with shift the one before.
-    pub fn weather_stepped(&mut self, back: bool) {
-        self.weather = self.screen.weather().stepped(back);
-        self.screen.set_weather(self.weather);
+    pub fn weather_stepped(&mut self, back: bool) -> Result<(), String> {
+        let cover = self.screen.weather().next_cover(back);
+        let pins = Pins::default().with(Quantity::CloudCover, cover)?;
+        self.screen.pin_weather(&pins, true);
+        self.weather = *self.screen.weather();
+        Ok(())
+    }
+
+    /// The shown scenario through the whole day of `day`, midnight to midnight, in `frames` pictures given to `each`: the
+    /// weather and the light go on with the day, as in the map's window while the day's clock runs, and the world's
+    /// own time `rate` pictures a second.
+    pub fn day(
+        &mut self,
+        day: Moment,
+        frames: u32,
+        rate: f32,
+        mut each: impl FnMut(u32, crate::image::Image) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let start = Moment { hour: 0.0, ..day };
+        self.screen.set_seconds(0.0);
+        self.screen.set_hour(Some(start.hour));
+        self.screen
+            .set_running_weather(Running::from(start, Pins::default()));
+        let (width, height) = self.size;
+        for frame in 0..frames {
+            self.screen.set_seconds(frame as f32 / rate);
+            if frame > 0 {
+                self.screen.advance_day(24.0 / f64::from(frames));
+            }
+            let draws = self.draws();
+            let image = crate::offscreen::draw_to_image(&mut self.renderer, width, height, &draws)?;
+            each(frame, image)?;
+        }
+        Ok(())
     }
 
     pub fn water_toggled(&mut self) {

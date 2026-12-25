@@ -53,6 +53,8 @@ pub fn constants() -> String {
         atrium_tiles::CURRENT_LEAST_STIRRING,
     );
     constant("GRAVITY", waves::GRAVITY);
+    // how fast the surface goes with the wind, as a share of it
+    constant("CURRENT_SHARE", waves::WIND_CURRENT_FRACTION);
     constant("RIPPLE_REACH", waves::RIPPLE_REACH_METRES);
     constant("ONSET", waves::ONSET_METRES_PER_SECOND);
     constant(

@@ -350,18 +350,8 @@ mod tests {
             crate::shaders::check(&crate::shaders::ShaderId::Plants.shader().compiled_in())
                 .unwrap_or_else(|why| panic!("{why}"));
         let bytes = |name: &str| {
-            module
-                .types
-                .iter()
-                .find_map(|(_, held)| match held.inner {
-                    wgpu::naga::TypeInner::Struct { span, .. }
-                        if held.name.as_deref() == Some(name) =>
-                    {
-                        Some(u64::from(span))
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("no {name}"))
+            let laid_out = crate::shaders::laid_out(&module, name);
+            laid_out[laid_out.len() - 1].1 as u64
         };
         assert_eq!(bytes("Tuft"), TUFT_BYTES);
         assert_eq!(bytes("Job"), std::mem::size_of::<Job>() as u64);

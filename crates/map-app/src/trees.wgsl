@@ -64,7 +64,7 @@ fn set_sway(tree: TreeInstance) {
     let foot = tree.foot_radius.xyz;
     let height = max(tree.shape.x + tree.shape.y, 0.5);
     let bend = tree_bend(tree.growth);
-    let top = tree_sway(view.wind, view.water.x, foot.xy, height, bend.x);
+    let top = tree_sway(view.wind, view.carried.shift, view.water.x, foot.xy, height, bend.x);
     sway_wind = top.speed;
     sway_own = top.own;
     sway = vec4<f32>(top.offset, foot.z, 1.0 / height);

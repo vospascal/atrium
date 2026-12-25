@@ -8,7 +8,7 @@ use crate::control::world::{Spawn, StateChange, World};
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
-use crate::weather::Weather;
+use crate::weather::{Pins, Quantity, Weather};
 use crate::wind::{Wind, WindStep};
 
 /// `W`: the living water on and off.
@@ -25,23 +25,28 @@ pub fn step_wind(world: &mut dyn World, step: WindStep) -> Result<(), String> {
     let state = world.state().wind;
     let wind = Wind::new(state.speed, state.from)?.stepped(step);
     world.change_state(&StateChange {
-        wind: Some(wind),
+        pins: Pins::default().with_wind(wind),
         ..StateChange::default()
     })
 }
 
-/// `K`: the next cloud cover, or with shift the one before. Returns the weather now.
+/// `K`: the cloud cover is held at the next, or with shift the one before. Returns the weather now.
 pub fn step_weather(world: &mut dyn World, back: bool) -> Result<Weather, String> {
-    let state = world.state().weather;
-    let weather = Weather::new(state.cloud_cover, state.rain)?
-        .with_wetness(state.wetness)?
-        .stepped(back);
+    let cover = world.state().weather.now().next_cover(back);
     world.change_state(&StateChange {
-        weather: Some(weather),
-        keeps_ground: true,
+        pins: Pins::default().with(Quantity::CloudCover, cover)?,
         ..StateChange::default()
     })?;
-    Ok(weather)
+    Ok(*world.state().weather.now())
+}
+
+/// `J`: everything that is held of the weather is let go, and it follows the day again. Returns the weather now.
+pub fn release_weather(world: &mut dyn World) -> Result<Weather, String> {
+    world.change_state(&StateChange {
+        release: Quantity::ALL.to_vec(),
+        ..StateChange::default()
+    })?;
+    Ok(*world.state().weather.now())
 }
 
 /// `D`: the next debug view of the water; the last goes back to the look. Returns the view now shown.
