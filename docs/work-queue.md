@@ -1016,11 +1016,16 @@ Found reading a week's forecast, still open: each degree the wind turns makes th
 which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
 orange-brown, dew or not.
 
-## Sound on the map (2026-12-25, planned)
+## Sound on the map (2026-12-25, the first half of step 1 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
-where one stands, on headphones, proved by a measured render). Nothing of it is built.
+where one stands, on headphones, proved by a measured render).
+
+Built: the first half of step 1, `crates/earshot` (`Earshot::new(&map)` then `heard`): surf along the shore and the
+wind in the plants round one, with bearing, width, distance and level, tested over the start maps; see its README
+for what is confirmed and what is by ear. Not built: the engine's weather in real units and asset root, the map
+app's `sound/` module and `sound` tool.
 
 ## Parked
 
