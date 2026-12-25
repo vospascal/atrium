@@ -215,6 +215,8 @@ pub struct Screen {
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
     sheltered: Sheltered,
+    /// The crowns' shade on the dew (`dew_shade.rs`) as it was last made, with the quarter hour of the day it is for.
+    dew_shade: std::sync::Mutex<Option<(i64, Option<Arc<crate::dew_shade::ShadeMap>>)>>,
     /// The ground's shadow by the sun, from the chunks that have arrived (`ground_shadow.rs`).
     ground_shadows: GroundShadows,
     /// Whether the water is painted over the drawing and moves (the `W` key).
@@ -293,6 +295,10 @@ impl Screen {
         self.landmarks = std::sync::OnceLock::new();
         self.lamps = std::sync::OnceLock::new();
         self.casters = std::sync::OnceLock::new();
+        *self
+            .dew_shade
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.walls.forget();
         self.surroundings.forget();
     }
@@ -337,6 +343,7 @@ impl Screen {
             stats_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
+            dew_shade: std::sync::Mutex::new(None),
             ground_shadows: GroundShadows::default(),
             living: true,
             plants: true,
@@ -1772,6 +1779,42 @@ impl Screen {
         self.palette_size.is_none()
     }
 
+    /// The crowns' shade on the dew now, made again when the day is a quarter of an hour on or a chunk changes; `None`
+    /// without an hour, before sunrise, or while shade and sun have the same dew.
+    fn dew_shaded(&self) -> Option<Arc<crate::dew_shade::ShadeMap>> {
+        let hour = self.hour?;
+        if self.weather().shade_dew() - self.weather().dew() < 0.001 {
+            return None;
+        }
+        let slot = (hour * 4.0).floor() as i64;
+        let mut held = self
+            .dew_shade
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((of, map)) = held.as_ref() {
+            if *of == slot {
+                return map.clone();
+            }
+        }
+        let crowns: Vec<crate::dew_shade::Crown> = self
+            .terrain
+            .every_tree()
+            .map(|tree| {
+                let standing = crate::trees::Standing::of(tree, 0.0);
+                crate::dew_shade::Crown {
+                    east: tree.east(),
+                    north: tree.north(),
+                    middle: standing.crown_middle,
+                    radius: standing.crown_radius,
+                    half_height: standing.crown_half_height,
+                }
+            })
+            .collect();
+        let map = crate::dew_shade::shade_map(&crowns, slot as f64 / 4.0).map(Arc::new);
+        *held = Some((slot, map.clone()));
+        map
+    }
+
     /// What to draw. `single_piece` is the page in one piece, for `--seams`, drawn
     /// where it says instead of the chunks.
     pub fn draws(
@@ -1930,6 +1973,15 @@ impl Screen {
                     Some(self.sky_colours().horizon),
                     lamps,
                     clouds,
+                    // (shade keeps at least as much dew as the sun)
+                    (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
+                        let [full, gone, ..] = self.steps.detail_words();
+                        passes::DewOnGrass {
+                            shaded: self.dew_shaded(),
+                            shade: self.weather().shade_dew() as f32,
+                            detail: [full, gone],
+                        }
+                    }),
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));

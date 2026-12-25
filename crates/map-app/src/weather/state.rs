@@ -131,9 +131,14 @@ impl Weather {
         }
     }
 
-    /// The dew on the grass, in mm of water.
+    /// The dew on the grass in the sun, in mm of water.
     pub fn dew(&self) -> f64 {
         self.value(Quantity::Dew)
+    }
+
+    /// The dew on grass in shadow, in mm of water.
+    pub fn shade_dew(&self) -> f64 {
+        self.value(Quantity::ShadeDew)
     }
 
     /// How much of what rain does to the sky it does already, 0 to 1.

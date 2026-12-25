@@ -345,6 +345,7 @@ mod tests {
                     metres_across: 650.0,
                     tilt_degrees: 40.0,
                     turn_degrees: 0.0,
+                    walking: false,
                 };
                 show.load(&scenario).unwrap();
                 let picture = show.picture(0.0, scenario.wind).unwrap();
@@ -422,6 +423,7 @@ mod tests {
                 metres_across: 110.0,
                 tilt_degrees: 70.0,
                 turn_degrees: 40.0,
+                walking: false,
             };
             // from straight above a face of 75 degrees is a strip a quarter of its height wide: the 100 m one
             let mut from_above = named("chalk-cliff-tiles");
@@ -431,6 +433,7 @@ mod tests {
                 metres_across: 200.0,
                 tilt_degrees: 0.0,
                 turn_degrees: 0.0,
+                walking: false,
             };
             let views = [
                 named("chalk-cliff-tiles"),

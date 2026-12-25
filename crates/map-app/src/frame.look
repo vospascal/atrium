@@ -219,3 +219,29 @@ cloud_in_the_sky = 0.92
 # the land under a thick one hides.
 # range: 0 to 0.6
 cloud_over_the_land = 0.22
+
+# Morning dew (`dew.wgsl`): how much paler (the share the lightness is raised, in Oklab) grass wet with dew is.
+# range: 0 to 0.3
+dew_lighten = 0.09
+
+# How much less green it is (the share taken off its green), and how much greyer the rest of its colour.
+# range: 0 to 0.8
+dew_less_green = 0.45
+# range: 0 to 0.8
+dew_greyer = 0.3
+
+# The dew, in mm of water, at which the sheen is about two thirds of its whole.
+# range: 0.01 to 0.5
+dew_seen_mm = 0.06
+
+# How bright a glint of a drop is, added to the colour under it.
+# range: 0 to 2
+dew_glint = 0.65
+
+# The white patch round the point opposite the sun that a walker sees on dewy grass: how much light it adds.
+# range: 0 to 1
+dew_glow = 0.14
+
+# How wide that patch is, in degrees from the point (the heiligenschein's glow is a few degrees).
+# range: 1 to 20
+dew_glow_degrees = 6

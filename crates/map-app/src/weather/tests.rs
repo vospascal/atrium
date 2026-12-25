@@ -94,8 +94,64 @@ fn there_is_no_dew_after_an_overcast_or_a_windy_night() {
     assert!(with_dew > nights / 10 && most < 0.5);
 }
 
+#[test]
+fn a_clear_calm_night_gives_dew_that_the_sun_takes_in_the_morning_and_shade_keeps() {
+    let (mut nights, mut dewed, mut all, mut in_shade_at_six) = (0u32, 0u32, 0.0f64, 0u32);
+    for seed in 0..SEEDS {
+        for day in 1..DAYS {
+            let calm_and_clear = (0..16).all(|quarter| {
+                let moment = Moment {
+                    seed,
+                    day: day - 1,
+                    hour: 23.0,
+                }
+                .later(0.25 * f64::from(quarter + 4));
+                let weather = weather_at(moment, &Pins::default());
+                weather.cover() < 0.2 && weather.wind().speed() < 2.0
+            });
+            // (the first of June's sun rises at about 3:50)
+            let sunrise = at(seed, day, 4.0);
+            if !calm_and_clear || sunrise.rain() > 0.0 {
+                continue;
+            }
+            nights += 1;
+            dewed += u32::from(sunrise.dew() >= 0.05);
+            all += sunrise.dew();
+            in_shade_at_six += u32::from(at(seed, day, 6.0).shade_dew() >= 0.02);
+            // the sun has taken it within three hours of rising, and no sooner than one
+            assert!(at(seed, day, 7.0).dew() < 0.02, "seed {seed}, day {day}");
+            // a thin dew of a dry night is soon gone
+            assert!(
+                sunrise.dew() < 0.08 || at(seed, day, 4.75).dew() >= 0.5 * sunrise.dew(),
+                "seed {seed}, day {day}"
+            );
+        }
+    }
+    let mean = all / f64::from(nights);
+    println!(
+        "{nights} clear calm nights: {dewed} with 0.05 mm or more at sunrise, {mean:.3} mm on average, \
+         {in_shade_at_six} still with dew in shade at six"
+    );
+    assert!(f64::from(dewed) > 0.6 * f64::from(nights));
+    // the mean measured on grass is 0.14 mm (Jacobs and others 2006; HESS 23, 1179)
+    assert!((0.06..0.22).contains(&mean), "{mean}");
+    assert!(f64::from(in_shade_at_six) > 0.6 * f64::from(nights));
+}
+
+#[test]
+fn shade_keeps_at_least_the_dew_the_sun_has_left() {
+    for (seed, course) in courses() {
+        for (hour, weather) in course.iter().enumerate() {
+            assert!(
+                weather.shade_dew() >= weather.dew(),
+                "seed {seed}, hour {hour}: {weather:?}"
+            );
+        }
+    }
+}
+
 /// The most a value changes from one hour to the next, each named with what makes it.
-const MOST_AN_HOUR: [(Quantity, f64); 11] = [
+const MOST_AN_HOUR: [(Quantity, f64); 12] = [
     // a cold front's squall, and a shower's gust
     (Quantity::WindSpeed, 7.0),
     (Quantity::Gustiness, 0.6),
@@ -111,6 +167,7 @@ const MOST_AN_HOUR: [(Quantity, f64); 11] = [
     (Quantity::Temperature, 5.0),
     (Quantity::Humidity, 0.3),
     (Quantity::Dew, 0.25),
+    (Quantity::ShadeDew, 0.25),
     (Quantity::Wetness, 1.0),
 ];
 

@@ -17,6 +17,8 @@
 //! With both off none of this exists in the frame: the renderer resolves to the target as it always did, and the
 //! textures here are not made until a pass is first asked for.
 
+use std::sync::Arc;
+
 use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
@@ -54,6 +56,9 @@ pub struct PassGpu {
     ground_pipeline: wgpu::RenderPipeline,
     /// The field of the ground's shadow the GPU holds, and which revision of it.
     ground: Option<GroundTexture>,
+    /// The crowns' shade on the dew as it is held, by the map it was made from; and a texel of none.
+    dew_shade: Option<(Arc<crate::dew_shade::ShadeMap>, wgpu::TextureView)>,
+    no_dew_shade: wgpu::TextureView,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
     occlusion_across_pipeline: wgpu::RenderPipeline,
@@ -67,7 +72,7 @@ pub struct PassGpu {
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
-const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 /// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
 const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 
@@ -155,6 +160,17 @@ impl PassGpu {
                 // the clouds' noise (`cloud.wgsl`), read between its texels
                 wgpu::BindGroupLayoutEntry {
                     binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                // the crowns' shade on the dew, read between its places
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -350,6 +366,9 @@ impl PassGpu {
             ground_pipeline,
             ground_layout,
             ground: None,
+            dew_shade: None,
+            no_dew_shade: Self::shade_texture(device, (1, 1))
+                .create_view(&wgpu::TextureViewDescriptor::default()),
             depth_layout,
             occlusion_layout,
             occlusion_blur_layout,
@@ -396,7 +415,62 @@ impl PassGpu {
         let ground = self.ground.as_ref().map_or(0, |held| {
             u64::from(held.size.0) * u64::from(held.size.1) * 8
         });
-        frame + ground
+        let shade = self
+            .dew_shade
+            .as_ref()
+            .map_or(0, |(map, _)| map.share.len() as u64);
+        frame + ground + shade
+    }
+
+    fn shade_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pass dew shade"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    /// Makes the GPU hold the crowns' shade of `map`: nothing if it does.
+    pub fn hold_dew_shade(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        map: Option<&Arc<crate::dew_shade::ShadeMap>>,
+    ) {
+        let Some(map) = map else {
+            self.dew_shade = None;
+            return;
+        };
+        if self
+            .dew_shade
+            .as_ref()
+            .is_some_and(|(held, _)| Arc::ptr_eq(held, map))
+        {
+            return;
+        }
+        let texture = Self::shade_texture(device, (map.across, map.down));
+        queue.write_texture(
+            texture.as_image_copy(),
+            &map.share,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(map.across),
+                rows_per_image: Some(map.down),
+            },
+            texture.size(),
+        );
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.dew_shade = Some((map.clone(), view));
     }
 
     /// Makes the GPU hold `field`: nothing if it does, the texels that changed if it holds the revision before, or
@@ -656,7 +730,7 @@ impl PassGpu {
                 &textures.occlusion,
             );
         }
-        if plan.occlusion || plan.shadows || plan.haze || plan.lamps {
+        if plan.occlusion || plan.shadows || plan.haze || plan.lamps || plan.dew {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {
@@ -709,6 +783,12 @@ impl PassGpu {
                 view(4, &textures.occlusion),
                 view(5, &textures.shadow_mask),
                 view(7, &self.cloud_map),
+                view(
+                    9,
+                    self.dew_shade
+                        .as_ref()
+                        .map_or(&self.no_dew_shade, |(_, held)| held),
+                ),
                 wgpu::BindGroupEntry {
                     binding: 8,
                     resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),

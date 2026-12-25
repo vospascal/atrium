@@ -690,7 +690,12 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
     let sun = frame
         .light
         .and_then(|light| Some((light.towards?, light.shade?)))
-        .map(|(towards, _)| towards);
+        .map(|(towards, _)| towards)
+        // with dew the trees are given to the pass with no shadow to cast, by an upright sun: it needs where the sky
+        // is hidden
+        .or_else(|| {
+            (frame.light.is_some() && frame.weather.shade_dew() > 0.0).then_some([0.0, 0.0, 1.0])
+        });
     let drawing_light = frame.light.is_none();
     let eye = camera.eye();
     // a tree on a tile that is of another kind now is gone, though its chunk has it until the blueprint comes:
@@ -1387,6 +1392,7 @@ mod tests {
             None,
             [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
             CloudWords::default(),
+            None,
         );
         let draws = draw_list(&with);
         assert!(

@@ -2133,7 +2133,8 @@ the sun at that hour of the day ("Day and night"); without it the light is the d
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
 generator's page does not begin at 0: print `Staged::extent`, or use the numbers of a scenario that is
-near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east).
+near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east). `walk=east,north` in place of
+`view=` stands a walker there, looking along `turn`.
 
 ### The two kinds of scene, and the seam between them
 
@@ -3785,9 +3786,9 @@ The weather is one state worked out for a moment: `weather_at(Moment { seed, day
 and without allocating. Wind (speed, direction, gustiness), cloud (cover, base, layered or heaped), rain (and how
 showery), the air's temperature and humidity come from the kind of day; how far one sees, the fog, the dew and the
 wet of the land follow from those, each in its own function. Everything drawn reads that one state. This is step 1 of
-`docs/realistic-weather-plan.md`: **it draws nothing new**. Fog, dew, gustiness, heaped cloud and showers are told
-and forecast, and what the first two need is in the uniform (`air.wgsl`: visibility, fog depth and extinction, dew,
-temperature), but nothing reads it yet.
+`docs/realistic-weather-plan.md`: **it drew nothing new**. Fog, gustiness, heaped cloud and showers are told
+and forecast; dew is drawn ("Morning dew"). What fog needs is in the uniform (`air.wgsl`: visibility, fog depth and
+extinction, temperature).
 
 - **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
   westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
@@ -3815,8 +3816,7 @@ temperature), but nothing reads it yet.
 | Extinction from it | 3.912 / visibility (Koschmieder, a contrast of 2 %) | `docs/realistic-weather-research.md` |
 
 **By eye**: the course and hours of each kind of day, how often each comes and what follows it, the gustiness, how
-fog thickens towards the dew point (`fog.rs`) and how high it stands, how much colder than the air grass gets and
-how fast dew falls (set so that a good night gives the 0.1 to 0.3 mm measured on Dutch grass). The sun stays at the first of June, so
+fog thickens towards the dew point (`fog.rs`) and how high it stands (the dew's: "Morning dew"). The sun stays at the first of June, so
 the temperatures are June's whatever the day's number.
 
 ### Decisions that look wrong and are right
@@ -3853,6 +3853,77 @@ other work, 7 to 100).
   shower comes and goes while the clouds hardly move.
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
+
+## Morning dew (2026-12-25)
+
+Dew falls on a clear calm night and the sun and the dry morning air take it off (`weather/dew.rs`), and the pass over
+the frame draws it (`dew.wgsl`, in `passes.wgsl`'s compose): a pale grey-silver sheen on grass and low plants, glints
+of drops toward a low sun, and, walking, a faint white patch round the point straight opposite the sun (the
+heiligenschein round the walker's own head shadow).
+
+- **The amount** is followed from the evening before, twice: for ground in the sun and for ground in shadow
+  (`dew` and `shade_dew`, both pinnable; a held `dew` is held in shade too). Night: it falls for each degree the grass is
+  under the dew point, the grass being up to 5 degrees colder than the air under a clear sky in a calm. Day: the sun dries
+  what it warms beyond what the ground radiates away, and the air takes a little for each degree over its dew point,
+  which is all that shade has. Over forty seeds, 388 of 392 clear calm nights give 0.05 mm or more at sunrise, 0.17 mm on
+  average; the sun has it gone within about three hours of rising; shade keeps it for some hours longer.
+- **Where it lies** is told by the colour of each pixel: green and olive of a middling brightness is grass and low
+  plants; sand, paths, soil, rock and water are not. The hour's light tint is divided out first.
+- **Under a tree and on it** there is none: the pass that casts the trees' shadows writes a second channel, where the sky
+  is hidden (the mask is `Rg8Unorm`). With dew it runs even when the sun casts no shadow, with the boxes upright.
+- **After sunrise it goes by how long the sun has been on a place** (`dew_shade.rs`), not by the shadow of this moment:
+  a shadow's edge moves tens of metres while the dew dries. Every quarter hour of the day the crowns' shadows of each
+  quarter hour since sunrise (four hours at most) are stamped on a grid of 4 m, each weighted by the sun's strength,
+  and smoothed over its eight neighbours. A 15 m tree's shade is then a soft band over 20 m and more, and the stripes
+  between trunks are gone (tests). The pass reads the share of the sun lost and mixes the two amounts by it.
+- **The sheen** is mixed in Oklab: the grass's own colour, paler by `dew_lighten`, less green and greyer by
+  `dew_less_green` and `dew_greyer`. It scales each pixel's colour and keeps its hue's side, so the ground's patches
+  stay and it never turns blue.
+- **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
+  eye looks near the sun's mirrored ray or straight away from the sun.
+- **Cost**: without dew nothing (the pass asks one number of its uniform). With it, **not measured since the sheen went
+  to Oklab and the glints to blade tips**: the machine's load stayed far above 20. The plainer first drawing took 0.1
+  to 0.4 ms more than no dew at 2560x1720, so whether 0.1 ms is kept is open.
+  The shade grid is made on the CPU, 10 ms for 2000 trees and about 40 ms for 20000, once a quarter hour of the day
+  and only while shade and sun have different dew (mornings).
+
+| what | figure | source |
+|---|---|---|
+| Dew on grass | 0.14 +- 0.12 mm a night on temperate grasslands, 0.5 to 0.6 the most measured | [HESS 23, 1179 (2019)](https://hess.copernicus.org/articles/23/1179/2019/) |
+| Dew in a Dutch year | 37 mm on grass at Wageningen, against 830 of rain; 0.8 mm a night the theoretical most | [Jacobs and others](https://studio.m-anage.com/ams/pdfpapers/109491.pdf) |
+| How often | 250 nights a year with over 0.05 mm at Wageningen (the abstract as a search gave it, the paper not read) | [Jacobs and others, 2006](https://doi.org/10.1029/2005WR004055) |
+| Gone after sunrise | tropical grassland's dew ends about 2 h after sunrise (no figure for a Dutch summer morning found) | HESS 2019 |
+| Heiligenschein | a bright spot round the shadow of one's head on dewy grass, the drops as lenses | [Wikipedia](https://en.wikipedia.org/wiki/Heiligenschein) |
+
+**By eye**: how much colder than the air the grass gets (5 degrees in a clear calm; search summaries give 1 to 6, no
+page could be read to settle it), the wind from which it no longer cools, the rate of fall and its most, how fast the air takes dew, the
+sheen's strength, the glints' density, brightness and lobes, the glow's width and strength (`frame.look`), the colour
+test for grass, how long the drying takes (1 to 3 hours is what was asked for).
+
+### Decisions that look wrong and are right
+
+- **The dew is drawn over the finished frame and not in the plants' and ground's shaders.** Only there are the
+  shadows known (the trees' are drawn into a mask after the world), and dew must stay in them. The price is that the
+  material is read from the colour and not from what the ground's shader knows of the place.
+- **The shade is worked out on the CPU** and not read from the shadow mask: the mask knows only this moment, and
+  only what is on screen.
+- **A tip is found in the picture** (a pixel that stands out from those two to each side, and the one above it less):
+  the plants are drawn after the depth the passes read is taken.
+- **Glints are placed by world cells**, so moving the eye changes which show, and none is drawn where a pixel is wider
+  than a few centimetres.
+- **The glow is on all dewy grass at that angle**, though the walker casts no shadow to stand in its middle.
+
+### Known gaps
+
+- Grass-coloured things that are not grass (a painted hull, a moss-green wall) would get the sheen; straw-yellow grass
+  and heather in flower get little or none.
+- The shade grid takes the ground level under each tree and leaves out the ground's own shadow (cliffs, dikes), so
+  those keep no dew longer. Making it takes a frame's time or more on a big map; on a fast clock that shows.
+- Glints may show on any thin light or dark thing on grass, not only on tips.
+- No crown mask without an hour (the drawing's own light), so crowns take the sheen in a picture with pinned dew and no
+  `hour`.
+- Not built: tracks where dew was brushed off, drops on webs. The sheen is the same at any angle.
+- Fog does not yet lie over it; a dawn with both waits for step 2.
 
 ## Weather and clouds (2026-12-24)
 
@@ -4423,6 +4494,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `slope` | the local slope of the bed over 6 m, black = flat to white = 1 in 20; sea only |
 | `phase` | where in its cycle the wave is at time 0, black to white, the crest where it falls back; blue = not a beach proper (floor, bank, mostly fresh); sea only |
 | `near` | white = a beach (rows made from the depth), black = a floor (plane wave); sea only |
+| `dew` | not the water's: the dew on each place, grey none, blue little to white 0.2 mm; dark where the sky is hidden |
 | `detail` | the smallest detail a shader draws in full at each place ("A shader's detail goes by the same rule"): white = 3 cm, orange = 1 m, dark blue = 30 m and more, a dark line at 10 cm, 1 m and 10 m |
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |

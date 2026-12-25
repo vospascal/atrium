@@ -1,0 +1,14 @@
+shows:  A walker on a dewy pasture with a low sun behind them: the pale patch round the point opposite the sun
+scene:  tiles
+map:
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+camera: walk=80,-60 tilt=75 turn=235
+hour:   5
+pins:   dew=0.25,shade_dew=0.25
+wind:   1,45
+times:  0
