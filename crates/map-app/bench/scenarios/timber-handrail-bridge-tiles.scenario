@@ -1,0 +1,12 @@
+shows:  A footpath over a canal on a timber bridge with handrails, a gate on the bank of the polder field it leads into
+scene:  tiles
+seed:   1
+map:
+  pa pa cn pa pa
+   pa pa cn pa pa
+  pa pa cn pa pa
+   pa pa cn pa pa
+camera: view=66,-3,26 tilt=50 turn=0
+wind:   4,225
+hour:   14
+times:  0

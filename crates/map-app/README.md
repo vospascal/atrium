@@ -138,7 +138,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
   `H` moves the day's clock to the next whole hour, the sun and the tide together, from noon, and shift-`H`
   gives the drawing's own light back; `T` runs or stands the clock and shift-`T` steps its speed ("The day's
-  clock", below). `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  clock", below). `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -1048,6 +1048,37 @@ frame each frame (`lamp::told`); the pass that adds them runs only then.
 Known gaps: no outline; no light leaks from the lantern below its beams (a real lens spills some, for which I found
 no figure), so at the map's scale the light on the ground is not seen; seen from a map's width a post is under a pixel,
 as a real one is.
+
+### Timber: fences, gates, stiles and bridges (2026-12-25)
+
+The generator says where each stands (`atrium_tiles::Prop`, the tiles README, "Timber props"); `src/props/` says how
+it looks. The models are made by `scripts/timber-props.py` from Pascal's scans in `docs/sketches/` (their sizes
+measured, their colours the scans' tones on one 1024 picture, `art/map/models/timber-atlas.png`): a post 40
+triangles, a rail bay 112, a wire bay 64, a handrail bay 88, a bridge's post 40, a narrow gate 192, a wide gate
+272, a stile 256, a deck module 142, a deck's end 60, a pile 38; the scans have 61,000 to 1,340,000 each.
+A bay is stretched to reach from post to post and leans with the ground; posts stand upright, square to the fence.
+A bridge is deck modules of 1.2 m stretched to its length with an end board on each bank, handrails and their posts
+on a bridge, piles under a plank. Each piece and tone varies a little by its place.
+
+Every piece of a chunk is one instance (`props.wgsl`); a chunk's instances are remade when it or a neighbour
+changes and drawn only when the chunk is in view. A part fades out by `detail_seen` of its thinnest timber
+(a post 0.15 m, a rail 0.08 m, a wire 0.03 m), so a wire goes first, then the rails, the posts last; decks and
+piles stay. A frame at 2560x1720 costs 0.0 to 0.1 ms more with them than without (`--bench-profile timber-…`).
+
+Seen and set three ways: `J` in the window, `world {"timber": false}`, `--no-timber` with `--picture`. `map` lists
+the fences as runs, the gates, stiles, bridges and lone posts with their places; `probe` names the prop under a
+point. Bench: the `timber-*-tiles` scenarios.
+
+Decisions that look wrong and are right:
+
+- **A wire is drawn 3 cm thick**, ten times a real one: the real one would never be a pixel.
+- **The models are built, not decimated.** A scan of thin parts decimates to shreds, and its colour carries the
+  dirt and shadow of one spot, which repeats along a fence.
+- **Fences are gone from a wide view** (a post is under 1.25 pixels beyond about 200 m across at 1600 pixels);
+  the field borders' lines of the drawing stay.
+
+Known gaps: the timber casts no shadows; a walker on a bridge follows the ground under it, not the deck; a path
+through a hedge has no gate, as no hedge is drawn; the reed screen is not placed.
 
 ### Birds: the herring gull (2026-12-17)
 

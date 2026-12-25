@@ -1,0 +1,12 @@
+shows:  The gate where a path comes off a bridge into a polder's field, a rail from each post to the water's side
+scene:  tiles
+seed:   1
+map:
+  pa pa cn pa pa
+   pa pa cn pa pa
+  pa pa cn pa pa
+   pa pa cn pa pa
+camera: view=61,-1,10 tilt=40 turn=-40
+wind:   4,225
+hour:   14
+times:  0
