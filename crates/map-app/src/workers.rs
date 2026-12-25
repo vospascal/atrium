@@ -77,6 +77,8 @@ pub enum Event {
     Palette {
         image: Image,
     },
+    /// A map the derived-maps worker made is ready: a frame takes it (`derived.rs`).
+    Derived,
     /// The system's fonts are read, in this long.
     FontsRead(Duration),
     BlueprintFailed(String),

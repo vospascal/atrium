@@ -4,6 +4,7 @@
 pub mod approved;
 pub mod command;
 pub mod faked;
+pub mod hitch;
 pub mod profile;
 pub mod reload;
 pub mod scenario;
@@ -116,6 +117,13 @@ pub fn run(command: command::Command) -> Result<(), String> {
             show.day(day, hours, frames, 25.0, |frame, image| {
                 image.write_png(&folder.join(format!("frame-{frame:04}.png")))
             })
+        }
+        Command::Hitch(hitch) => {
+            let scenario = match chosen(std::slice::from_ref(&hitch.target)) {
+                Ok(mut scenarios) => Some(scenarios.remove(0)),
+                Err(_) => None,
+            };
+            hitch::run(&hitch, scenario)
         }
         Command::Profile {
             only,

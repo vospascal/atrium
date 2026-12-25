@@ -587,7 +587,15 @@ impl PassGpu {
         {
             return;
         }
-        let texture = Self::shade_texture(device, (map.across, map.down));
+        // the next quarter hour's is written into the texture of the one before, when it is of its size
+        let held = self
+            .dew_shade
+            .take()
+            .filter(|(held, _)| (held.across, held.down) == (map.across, map.down));
+        let texture = held.map_or_else(
+            || Self::shade_texture(device, (map.across, map.down)),
+            |(_, view)| view.texture().clone(),
+        );
         queue.write_texture(
             texture.as_image_copy(),
             &map.share,
@@ -644,6 +652,29 @@ impl PassGpu {
             .ground
             .as_mut()
             .unwrap_or_else(|| unreachable!("made just above"));
+        // a whole field that the worker has staged is only copied, on the GPU
+        if let Some(buffer) = part.is_none().then(|| field.take_staged()).flatten() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ground's shadow"),
+            });
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(
+                            (size.0 * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+                        ),
+                        rows_per_image: Some(size.1),
+                    },
+                },
+                held.texture.as_image_copy(),
+                held.texture.size(),
+            );
+            queue.submit([encoder.finish()]);
+            held.revision = field.revision();
+            return;
+        }
         let (columns, rows) = match &part {
             Some(texels) => (texels.columns.clone(), texels.rows.clone()),
             None => (0..size.0 as usize, 0..size.1 as usize),

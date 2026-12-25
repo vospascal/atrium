@@ -5,7 +5,6 @@ use std::fmt::Write;
 
 use crate::day_panel::{self, HEIGHT, PLAY, SPEED, TEXT_LEFT, TRACK_Y, WIDTH};
 use crate::daytime::{self, Day};
-use crate::rasterise;
 use crate::renderer::Renderer;
 use crate::scene::Slot;
 use crate::screen::Screen;
@@ -165,12 +164,12 @@ pub fn write(shown: &Shown) -> String {
 }
 
 /// Draws the panel's picture again and gives it to the renderer if the one it has is not of what the
-/// screen shows now (`Screen::day_panel_wanted`): before a frame, in the window and offscreen.
+/// screen shows now (`Screen::day_panel_new`): before a frame, in the window and offscreen.
 pub fn keep_current(screen: &mut Screen, renderer: &mut Renderer) -> Result<(), String> {
-    if let Some((shown, scale_factor)) = screen.day_panel_wanted() {
-        let image = rasterise::draw_svg(&write(&shown), scale_factor)?;
+    if let Some((shown, scale_factor, image)) = screen.day_panel_new() {
+        let image = image?;
         screen.day_panel_drawn(shown, scale_factor, image.width, image.height);
-        renderer.set_image(Slot::DayPanel, &[image]);
+        renderer.set_image(Slot::DayPanel, std::slice::from_ref(&*image));
     }
     Ok(())
 }
@@ -193,7 +192,7 @@ mod tests {
         assert!(svg.contains(">10 min/s</text>"));
         // the night at both ends of the track and the day in its middle
         assert!(svg.contains(NIGHT) && svg.contains(DAYLIGHT));
-        let image = rasterise::draw_svg(&svg, 2.0).expect("an svg resvg reads");
+        let image = crate::rasterise::draw_svg(&svg, 2.0).expect("an svg resvg reads");
         assert_eq!(
             (image.width, image.height),
             ((WIDTH * 2.0) as u32, (HEIGHT * 2.0) as u32)

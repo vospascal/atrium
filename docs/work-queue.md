@@ -1058,18 +1058,40 @@ approved (one with fog and dew together); it costs 0.2 ms a frame where there is
 (step 4, on `claude/weather-showers`). For Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
 
 Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
-nothing); the shade since sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once
-a quarter of an hour of the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike
-is not counted; some glints run together into short dashes; the walker's glow has no shadow of the head in its
-middle.
+nothing); the shade of a cliff or a dike is not counted; some glints run together into short dashes; the walker's glow
+has no shadow of the head in its middle.
 
 Open on the fog: ground fog lies in patches more than as one sheet and hardly shows from straight above; no ribbon
 of it lies along a ditch; the sea fog's front is soft over about 100 m; falling rain is not fogged; banks do not
 rise or tear; how fast ground fog deepens is by eye.
 
-Found reading a week's forecast, still open: each degree the wind turns makes the shelter of the map again (4.5 ms),
-which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
+Found reading a week's forecast, still open: before sunrise at the start of June the crowns are drawn
 orange-brown, dew or not.
+
+## Left over on smooth frames (2026-12-25)
+
+Done: the maps that follow the clock and the weather are made on a worker (map-app README, "What never runs on the
+frame's thread"; measure with `--bench-hitch`). On a 100x100 map the clock at an hour a second went from a median
+frame of 300 ms to 8 ms. Still on the frame's thread:
+
+- The draw list, every frame: 3 ms, up to 9 ms. Recording and submitting it: 5 ms, up to 15 ms. Together they are
+  the 0 to 11 frames over 16.7 ms left in a day of 1440.
+- Animals posed, every frame they are seen: 0.2 ms, up to 0.6 ms (2 ms once).
+- After an edit, each chunk that arrives is given to the GPU: about 2 ms a chunk (meshes 1.3 ms); landmarks, walls
+  and surroundings are placed again. Not measured by `--bench-hitch`, which paints nothing.
+- Timber props are built for the whole map on every layout (`layout/props`, tiles): 40 ms on the layout's thread,
+  not the frame's. Per piece it needs fence runs that do not cross pieces.
+- A window's `screenshot` makes the derived maps on the window's thread, to be exact: a few hundred ms, once.
+- Once, the first time: the day panel's texture 1 ms.
+- The ground's shadow steps 2 to 3 degrees of sun at an hour a second; the dew's shade swaps without a blend.
+- The dew's GPU cost (0.2 to 0.3 ms, budget 0.1) was not worked on.
+
+What would buy most on the GPU, guessed from leaving parts out at 2560x1720 (noisy, the GPU was shared; measure
+again on an idle machine):
+
+- The living water's pixel shader: 6 to 11 ms where water fills much of the view; a cheaper far branch.
+- The grass tufts seen near: 0.5 to 1.1 million, 4 to 13 ms; thin them or draw triangles sooner.
+- The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 
 ## Sound on the map (2026-12-25, step 1 of 6 built)
 
@@ -1158,7 +1180,8 @@ chose weeping ones for the lanes).
 Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
 map-app README, "Timber"). Open: shadows for the timber; a fence reads as
 bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
-walking on a bridge's deck; the woven reed screen; props recomputed for the whole map on a paint.
+walking on a bridge's deck; the woven reed screen; props built for the whole map on each layout (see "Left over on
+smooth frames").
 
 ## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 

@@ -3889,9 +3889,8 @@ the temperatures are June's whatever the day's number.
   everything by a lot, the more the longer the app has run. For a wind that never changed it is exactly the old
   product, which is why no approved picture moved.
 - **The drawn wind follows in steps of 0.1 m/s and a degree** (`Screen::follow_the_wind`), because each new wind makes
-  the sea's tables and, when it turns, the shelter of the map again (4.5 ms of the frame's thread, on a loaded
-  machine). So a front that passes at an hour a second costs that in most frames while it veers. A wind set by hand
-  is drawn exactly.
+  the sea's tables and, when it turns, the shelter of the map again (on the worker: "What never runs on the frame's
+  thread"). A wind set by hand is drawn exactly.
 - **A pattern with a direction or a length turns and stretches about the middle of the view.** Something has to
   stand still when the pattern itself changes; far from there it slides.
 - **No cloud stands before the map**: with a base under 900 m the clouds are seen from no higher an eye
@@ -3916,6 +3915,36 @@ other work, 7 to 100).
   shower comes and goes while the clouds hardly move.
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
+
+## What never runs on the frame's thread (2026-12-25)
+
+**Nothing slower than half a millisecond runs on the frame's thread because the clock or the weather moved.** Such a
+map is made by one worker thread (`derived.rs`) from a snapshot of its inputs; the one made before stays in use until
+the new one is ready; and the swap is one cheap upload. Each says its inputs as a key (the revision of the chunks and
+what the clock or the weather gives), so it is never made again when they did not change, and `derived::ask` decides,
+with no doing in it, when a new one is asked for: the inputs have moved by a step that shows and none is being made.
+With no worker (pictures, the bench, the headless tools, a window's own `screenshot`) the same code makes each on the
+spot for exactly its inputs, so approved pictures do not depend on any of it.
+
+| map | a new one when | on the worker, 100x100 map | swapped in by |
+|---|---|---|---|
+| ground's shadow (`ground_shadow.rs`) | the sun 0.25 degrees on, the tide 0.05 m, a chunk | 110 to 190 ms (swept on half the cores) | a copy on the GPU from a buffer the worker filled |
+| shelter from the wind (`shelter.rs`) | the wind 2 degrees round, a chunk | 5 ms | blended over a second, 30 steps of 64 kB |
+| dew's shade (`dew_shade.rs`) | the next quarter hour, a chunk | 22 to 47 ms | a write of one byte a place |
+| fog's ground (`fog_field.rs`) | the tide 0.25 m, a chunk | 49 ms | a write |
+| day panel's picture (`day_panel_svg.rs`) | what it says changes | 2 ms | a small write |
+
+The ground's shadow was the large one, and nobody had it on a list: the sun moves every frame of a running clock and
+the field was compared with it exactly, so it was made whole on the frame's thread every frame, 450 ms on a 100x100
+map (a median frame of 300 ms with the clock at an hour a second). A sun far from the one a field was made for (10
+degrees: the evening's, at dawn) draws none until the new one is there. At an hour a second the sun goes 2 to 3
+degrees while one field is swept, so the shadows step rather than glide; only the shelter is blended, because a second
+field of the ground's shadow is another 40 MB or so of texture and another read a pixel.
+
+**Measuring.** `atrium-map --bench-hitch <scenario>|dutch|chalk|cornish [--start 100x100] [--hours 0..24] [--speed 1]
+[--walk] [--day <seed>,<day>]` runs the day's clock over it without a window, 60 frames a second in real time, and
+says each frame's time on the frame's thread, what ran in it (`frame_spans.rs`: name a new part there) and the
+slowest frames.
 
 ## Morning dew (2026-12-25)
 
@@ -3947,8 +3976,8 @@ heiligenschein round the walker's own head shadow).
 - **Cost**: without dew nothing (the pass asks one number of its uniform). With it, **not measured since the sheen went
   to Oklab and the glints to blade tips**: the machine's load stayed far above 20. The plainer first drawing took 0.1
   to 0.4 ms more than no dew at 2560x1720, so whether 0.1 ms is kept is open.
-  The shade grid is made on the CPU, 10 ms for 2000 trees and about 40 ms for 20000, once a quarter hour of the day
-  and only while shade and sun have different dew (mornings).
+  The shade grid is made on the CPU, 22 to 47 ms on a 100x100 map, once a quarter hour of the day and only while
+  shade and sun have different dew (mornings), on the worker ("What never runs on the frame's thread").
 
 | what | figure | source |
 |---|---|---|
