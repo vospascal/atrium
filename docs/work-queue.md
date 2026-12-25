@@ -63,7 +63,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    "Grass and flowers", "A tuft's colours are worked out once"). Open there: at high every tuft keeps its nine points
    however small it is; how many are wholly hidden is not counted. The profile measures at high, a window starts at low:
    `--quality low` measures that.
-4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
+4. The rest of weather step 6: the drizzle sky's bright patches.
 
 **Open on what is built (each section has the whole list):**
 
@@ -71,9 +71,9 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   flight distances and every fleeing speed are by eye; no seal swims; the
   walking stork is not the flying one; the grazing drift and several speeds are by eye; the cost with shadows
   (0.2 ms a frame for 590 animals) was taken on a loaded machine.
-- Timber props ("Timber props"): no shadows; a fence reads as bare posts from afar; nobody walks on a bridge's
+- Timber props ("Timber props"): a fence reads as bare posts from afar; nobody walks on a bridge's
   deck; the reed screen.
-- Birds ("Birds over the map"): no shadows, no landing, the gull's roll-out.
+- Birds ("Birds over the map"): no landing, the gull's roll-out.
 - The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 ms against a budget of 0.1;
   ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
@@ -1265,8 +1265,8 @@ chose weeping ones for the lanes).
 ## Timber props (2026-12-25, in `look-all`, pictures approved)
 
 Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
-map-app README, "Timber"). Open: shadows for the timber; a fence reads as
-bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
+map-app README, "Timber"). By the sun each part throws the shadow of its
+own shape. Open: a fence reads as bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
 walking on a bridge's deck; the woven reed screen; props built for the whole map on each layout (see "Left over on
 smooth frames").
 
@@ -1300,8 +1300,8 @@ The buzzard, the carrion crow and the white stork (2026-12-25) fly each its own 
 glide; straight beating passes in ones to threes; a wider, slower circle and a glide with deep beats), and which
 of the four comes is by what is under the window; figures and sources in the README. Scenarios
 `buzzard-soaring-close-tiles`, `crow-passing-close-tiles`, `stork-soaring-close-tiles` and `birds-from-afar-tiles`
-are approved (2026-12-25), and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
-the ground, where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
+are approved (2026-12-25), and `gulls-from-afar-tiles` now says `birds: herring-gull`. A bird
+throws a soft shadow by the sun, as large as it is drawn. Not done: where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
 before the turn stops), Pennycuick's tables.
 
 The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not

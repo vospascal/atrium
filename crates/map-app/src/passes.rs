@@ -696,7 +696,7 @@ pub fn parts(read: &dyn Fn(&File) -> Result<String, String>) -> Result<Vec<Part>
     ));
     text.push_str(&format!(
         "// the tangent of the sun's angular radius (`sun::ANGULAR_RADIUS_DEGREES`): the penumbra's spread\nconst SUN_SPREAD: f32 = {:?};\n",
-        crate::sun_grid::sun_spread()
+        crate::shadow_bar::sun_spread()
     ));
     let covers = |name: &str, [whole, none]: [f32; 2]| {
         format!("const {name}: vec2<f32> = vec2<f32>({whole:?}, {none:?});\n")

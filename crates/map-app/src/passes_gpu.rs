@@ -24,6 +24,7 @@ use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
 use crate::renderer::CloudMap;
+use crate::shadow_bar::Bar;
 use crate::shadow_count::{self, ShadowCount};
 use crate::sun_grid::{self, Listing, Sought};
 use crate::sun_grid_gpu::{self, SunGridGpu};
@@ -261,7 +262,7 @@ impl PassGpu {
             ],
         );
         let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
-        let [casters, cells, listed] = sun_grid_gpu::entries(wgpu::ShaderStages::FRAGMENT);
+        let [casters, cells, listed, bars] = sun_grid_gpu::entries(wgpu::ShaderStages::FRAGMENT);
         let trees_layout = layout(
             "pass trees' shadows",
             &[
@@ -270,6 +271,7 @@ impl PassGpu {
                 casters,
                 cells,
                 listed,
+                bars,
             ],
         );
         // what a compute step is given: the uniform, and the clouds' noise that a shower's cells are read from
@@ -281,12 +283,12 @@ impl PassGpu {
             }
         });
         let grid_layout = {
-            let [casters, cells, listed] = sun_grid_gpu::entries(compute);
+            let [casters, cells, listed, bars] = sun_grid_gpu::entries(compute);
             // (a tree sways in the gust ahead of a shower)
             let [uniform, clouds, sampler] = given;
             layout(
                 "pass sun grid",
-                &[uniform, clouds, sampler, casters, cells, listed],
+                &[uniform, clouds, sampler, casters, cells, listed, bars],
             )
         };
         let ground_layout = layout(
@@ -876,13 +878,15 @@ impl PassGpu {
         );
     }
 
-    /// Gives the GPU what casts a shadow in a frame of `plan`: `casters`, the trees and the landmarks asked for.
+    /// Gives the GPU what casts a shadow in a frame of `plan`: `casters`, the trees and the landmarks asked for, and
+    /// `bars`, the timber and the birds.
     pub fn hold_casters(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         plan: &PassPlan,
         casters: &[TreeInstance],
+        bars: &[Bar],
     ) {
         let place = |[east, north, up, _]: [f32; 4]| [east, north, up];
         // (as `cover_reach` in `passes.wgsl` has it)
@@ -893,6 +897,7 @@ impl PassGpu {
         };
         let listing = Listing::of(
             casters,
+            bars,
             &Sought {
                 towards: place(plan.uniform.sun),
                 covers: covers.map(|[_, none]| none),
@@ -936,29 +941,28 @@ impl PassGpu {
             binding: 3,
             resource: wgpu::BindingResource::TextureView(&textures.view_depth),
         };
-        let trees =
-            self.sun_grid
-                .bound()
-                .filter(|_| self.sun_grid.any())
-                .map(|[casters, cells, listed]| {
-                    let [uniform_given, clouds, sampler] = self.given();
-                    let making = group(
-                        &self.grid_layout,
-                        &[
-                            uniform_given,
-                            clouds,
-                            sampler,
-                            casters.clone(),
-                            cells.clone(),
-                            listed.clone(),
-                        ],
-                    );
-                    self.sun_grid.make(encoder, &making, timer.as_deref_mut());
-                    group(
-                        &self.trees_layout,
-                        &[uniform.clone(), depth.clone(), casters, cells, listed],
-                    )
-                });
+        let trees = self.sun_grid.bound().filter(|_| self.sun_grid.any()).map(
+            |[casters, cells, listed, bars]| {
+                let [uniform_given, clouds, sampler] = self.given();
+                let making = group(
+                    &self.grid_layout,
+                    &[
+                        uniform_given,
+                        clouds,
+                        sampler,
+                        casters.clone(),
+                        cells.clone(),
+                        listed.clone(),
+                        bars.clone(),
+                    ],
+                );
+                self.sun_grid.make(encoder, &making, timer.as_deref_mut());
+                group(
+                    &self.trees_layout,
+                    &[uniform.clone(), depth.clone(), casters, cells, listed, bars],
+                )
+            },
+        );
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pass shadows"),
             timestamp_writes: timer.and_then(|timer| timer.writes("pass shadows")),

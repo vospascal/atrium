@@ -29,11 +29,12 @@ use crate::plants::{self, PlantField};
 use crate::rain;
 use crate::scene::{Cast, Corner, Draw, Pictured, Slot, Surface, Vertex, BACKGROUND};
 use crate::shaders;
+use crate::shadow_bar::Bar;
 use crate::shelter::{self, Shelter};
 use crate::steep_shore::SpraySite;
 use crate::terrain::WorldVertex;
 use crate::tree_forms::{self, Drawn};
-use crate::trees::{self, Stand, TreeInstance};
+use crate::trees::{self, ShadowVertex, Stand, TreeInstance};
 use crate::trees_shader;
 use crate::tufts_gpu::{self, Growing, TuftsGpu};
 use crate::water_field::WaterField;
@@ -322,7 +323,6 @@ pub struct Renderer {
     wet_held: u64,
     overlay_pipeline: wgpu::RenderPipeline,
     /// The trees' shadows of the drawing's own light, which a cloud's shadow takes the place of.
-    drawn_shadow_pipeline: wgpu::RenderPipeline,
     /// See-through triangles drawn only where something stands before them (`Draw::Through`).
     through_pipeline: wgpu::RenderPipeline,
     modelled_pipeline: wgpu::RenderPipeline,
@@ -894,6 +894,8 @@ struct TreePipelines {
     trunk: wgpu::RenderPipeline,
     /// A tree seen near: its wood, the dark insides of its clumps and its rosettes of leaves.
     near: wgpu::RenderPipeline,
+    /// The shadow under a tree in the drawing's own light.
+    drawn_shadow: wgpu::RenderPipeline,
 }
 
 impl TreePipelines {
@@ -957,7 +959,38 @@ impl TreePipelines {
                 },
             )
         };
+        let shadow_attributes = wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Unorm8x4,
+            2 => Float32x2,
+            3 => Float32x3,
+            4 => Float32x2,
+        ];
+        let shadow_corners = wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<ShadowVertex>() as u64,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &shadow_attributes,
+        };
         TreePipelines {
+            drawn_shadow: build_pipeline(
+                device,
+                shader,
+                target_format,
+                &Spec {
+                    label: "drawn tree shadows",
+                    layout,
+                    vertex_entry: "vertex_drawn_shadow",
+                    buffers: &[Some(shadow_corners)],
+                    fragment_entry: "drawn_shadow_main",
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                    depth: Depth::Overlay,
+                    alpha_to_coverage: false,
+                    cull_mode: None,
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    looks: looks::ALL,
+                },
+            ),
             far_crown: build_pipeline(
                 device,
                 shader,
@@ -1457,18 +1490,6 @@ impl Renderer {
             false,
             None,
         );
-        let drawn_shadow_pipeline = pipeline(
-            "drawn tree shadows",
-            &world_flat_layout,
-            "vertex_world",
-            &[Some(world_vertices.clone())],
-            "drawn_shadow_main",
-            premultiplied,
-            wgpu::ColorWrites::ALL,
-            Depth::Overlay,
-            false,
-            None,
-        );
         let through_pipeline = pipeline(
             "world through",
             &world_flat_layout,
@@ -1738,7 +1759,6 @@ impl Renderer {
             wet_texture,
             wet_held: 0,
             overlay_pipeline,
-            drawn_shadow_pipeline,
             through_pipeline,
             modelled_pipeline,
             props_pipeline,
@@ -2149,30 +2169,17 @@ impl Renderer {
             self.gpu.queue.write_buffer(&buffer, 0, bytes);
             buffer
         };
-        let shadows: Vec<WorldGpuVertex> = stand
-            .shadows
-            .iter()
-            .map(|vertex| WorldGpuVertex {
-                position: vertex.position,
-                uv: [0.0, 0.0],
-                colour: vertex.colour,
-                kind: [0; 4],
-                rock: [0; 4],
-                shore: [0; 4],
-                field: [0; 4],
-            })
-            .collect();
         self.stands.insert(
             key,
             GpuStand {
                 instances: stand.instances.clone(),
                 shadows: buffer(
                     "chunk shadows",
-                    bytemuck::cast_slice(&shadows),
+                    bytemuck::cast_slice(&stand.shadows),
                     wgpu::BufferUsages::VERTEX,
                 ),
-                shadow_vertices: shadows.len() as u32,
-                bytes: (shadows.len() * std::mem::size_of::<WorldGpuVertex>()) as u64,
+                shadow_vertices: stand.shadows.len() as u32,
+                bytes: std::mem::size_of_val(stand.shadows.as_slice()) as u64,
             },
         );
     }
@@ -2669,6 +2676,7 @@ impl Renderer {
             screen: screen_vertices,
             world: world_vertices,
             trees: frame_trees,
+            bars,
             casting,
             runs,
             view,
@@ -2902,7 +2910,7 @@ impl Renderer {
             passes.write(&self.gpu.queue, plan);
             if plan.masks_the_trees() {
                 crate::frame_spans::timed("list shadow casters", || {
-                    passes.hold_casters(&self.gpu.device, &self.gpu.queue, plan, &casting)
+                    passes.hold_casters(&self.gpu.device, &self.gpu.queue, plan, &casting, &bars)
                 });
             }
             if let Some(field) = &plan.ground_shadow {
@@ -3117,7 +3125,7 @@ impl Renderer {
                     Run::Shadows { .. } if plan.is_some_and(|plan| plan.masks_the_trees()) => {}
                     Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
-                            pass.set_pipeline(&self.drawn_shadow_pipeline);
+                            pass.set_pipeline(&self.tree_pipelines.drawn_shadow);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, stand.shadows.slice(..));
                             pass.draw(0..stand.shadow_vertices.min(*vertices), 0..1);
@@ -3356,6 +3364,7 @@ impl Renderer {
         let mut world = Vec::new();
         let mut trees = Vec::new();
         let mut casting = Vec::new();
+        let mut bars = Vec::new();
         let mut walking = false;
         let mut runs = Vec::new();
         let mut view = None;
@@ -3526,6 +3535,7 @@ impl Renderer {
                 Draw::Casters(casters) => {
                     casting.extend(casters.iter().copied());
                 }
+                Draw::Bars(cast) => bars.extend(cast.iter().copied()),
                 Draw::Shadows {
                     piece,
                     cast: Cast::Trees(order),
@@ -3649,6 +3659,7 @@ impl Renderer {
             world,
             trees,
             casting,
+            bars,
             runs,
             view,
         }
@@ -3663,6 +3674,8 @@ struct Listed {
     trees: Vec<TreeInstance>,
     /// The trees and the landmarks that cast a shadow by the sun.
     casting: Vec<TreeInstance>,
+    /// The timber that does.
+    bars: Vec<Bar>,
     runs: Vec<Run>,
     view: Option<ViewUniform>,
 }

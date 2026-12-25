@@ -85,6 +85,13 @@ const TREE_SWING: f32 = 8.0;
 const CONIFER_SWING: f32 = 6.0;
 const TREE_REACH: f32 = 0.13;
 
+// How many times what swings `rate` times a second has gone to and fro after `seconds`, kept small so that the numbers
+// stay fine. It starts again after ten swings and not after each: what swings beside it at 0.8, 1.3 or 1.7 times its
+// rate has then gone round a whole number of times too, and nothing jumps.
+fn swings(rate: f32, seconds: f32) -> f32 {
+    return 10.0 * fract(0.1 * rate * seconds);
+}
+
 struct TreeSway {
     // how far the top has gone, east and north
     offset: vec2<f32>,
@@ -103,7 +110,7 @@ fn tree_sway(wind: vec4<f32>, shift: vec2<f32>, seconds: f32, foot: vec2<f32>, h
     found.own = part_unit(part_hash(bitcast<u32>(foot.x * 11.0) ^ part_hash(bitcast<u32>(foot.y * 17.0))));
     let rate = clamp(select(TREE_SWING, CONIFER_SWING, give < 0.5) / height, 0.15, 1.6);
     let reach = height * TREE_REACH * give * clamp(sqrt(12.0 / height), 0.7, 1.4) * smoothstep(3.0, 18.0, found.speed);
-    let turn = 6.2831853 * (fract(rate * seconds) + found.own);
+    let turn = 6.2831853 * (swings(rate, seconds) + found.own);
     let swing = 0.75 * sin(turn) + 0.25 * sin(1.7 * turn + 6.2831853 * fract(3.1 * found.own));
     let way = blown / max(found.speed, 1.0e-3);
     let aside = vec2<f32>(-way.y, way.x) * 0.3 * sin(0.8 * turn + 6.2831853 * fract(7.3 * found.own));

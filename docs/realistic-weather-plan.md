@@ -53,7 +53,7 @@ each other, and nothing happens by itself:
 | 3 | Morning dew | A silver sheen on grass and low plants after a clear calm night, glints toward a low sun, the bright patch round the walker's own shadow, drying after sunrise from the open ground first | 1 |
 | 4 | Showers and wet ground | Rain that falls from the clouds seen, as cells that cross the map with a sharp edge and a gust before them; shafts seen from afar; puddles in hollows by the soil's kind; splashes; dry ground under a crown and a bridge; drying by sun and wind | 1 |
 | 5 | The thunderstorm | A dark cell, the gust front, the burst, lightning with its strokes and its light on the land, thunder as an event with its delay, the sea's swell that stays after the wind | 1, 4 |
-| 6 | Old faults in the weather | The storm's foam streaks that show as thin straight lines over a whole map; waves that do not look higher at 24 m/s; the drizzle sky with bright patches; shadows drawn under a tree that stand still | any time |
+| 6 | Old faults in the weather | The storm's foam streaks that show as thin straight lines over a whole map; waves that do not look higher at 24 m/s; the drizzle sky with bright patches; shadows drawn under a tree that stand still (done 2026-12-25) | any time |
 
 Steps 2 and 3 can run at the same time (fog is a pass over the frame, dew is in the ground and plant shaders).
 Step 4 and step 5 follow each other. Step 6 is small fixes, made beside the others.

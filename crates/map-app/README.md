@@ -828,9 +828,8 @@ The pieces' drawing no longer has the crowns; `Pieces::trees` says them. The app
   there (the foot's height where there is none, so a shadow over a chunk that has not arrived yet is level
   rather than at 0). It is built once with the chunk, drawn see-through after all the ground and before all
   the trees. It follows the dune slopes without poking through in the pictures (checked on a slope turned to
-  the camera and on the wood by the dunes). Overlapping shadows add, as the drawing's did. It costs 10.8
-  of the 10.9 MB the trees hold on 30x26, because each vertex is 24 bytes where a position and a colour
-  would do (not changed).
+  the camera and on the wood by the dunes). Overlapping shadows add, as the drawing's did. It is nearly
+  all the trees hold: 144 corners of 44 bytes a tree, 6.3 kB, each with what the wind needs to move it.
 - **Whose trees are drawn is decided by the sight, and the sight knows how tall the trees are.** The ground
   of every chunk is always drawn (the GPU cuts what is off the screen); a tree is 900 triangles, so a chunk
   draws its trees only if the camera's sight, grown by the widest crown of the chunk, touches the chunk
@@ -1100,15 +1099,21 @@ Seen and set three ways: `J` in the window, `world {"timber": false}`, `--no-tim
 the fences as runs, the gates, stiles, bridges and lone posts with their places; `probe` names the prop under a
 point. Bench: the `timber-*-tiles` scenarios.
 
+By the sun each part throws the shadow of its own shape (`props/bars.rs`: its posts, rails and boards as bars; "The
+trees' shadows by the sun"), as strong as the part is drawn from there, so a shadow goes with its rail. By the
+drawing's own light timber throws none, as a landmark does not.
+
 Decisions that look wrong and are right:
 
+- **A wire throws no shadow.** A real one is 3 mm thick and its shadow is washed out by the sun's own width a third of
+  a metre behind it; the 3 cm it is drawn at would lay dark lines on the grass that are not there.
 - **A wire is drawn 3 cm thick**, ten times a real one: the real one would never be a pixel.
 - **The models are built, not decimated.** A scan of thin parts decimates to shreds, and its colour carries the
   dirt and shadow of one spot, which repeats along a fence.
 - **Fences are gone from a wide view** (a post is under 1.25 pixels beyond about 200 m across at 1600 pixels);
   the field borders' lines of the drawing stay.
 
-Known gaps: the timber casts no shadows; a walker on a bridge follows the ground under it, not the deck; a path
+Known gaps: a rail's sag and a pile's tip are not in their shadows; a walker on a bridge follows the ground under it, not the deck; a path
 through a hedge has no gate, as no hedge is drawn; the reed screen is not placed.
 
 ### Birds (the herring gull 2026-12-17; the buzzard, the carrion crow and the white stork 2026-12-25)
@@ -1286,6 +1291,15 @@ Decisions that look wrong and are right:
 - **The bird's bill does not point the way it goes over the ground.** It points the way it flies through the
   air, and the wind is added: across the wind a real bird crabs, and from above that is what shows the wind.
 
+- **A bird's shadow is as large as the bird is drawn, not as it is in life** (`placed`, the plates of `Rigged::plates`,
+  which follow the wingbeat). A real gull 25 m up throws a shadow that is hardly there: its wing is 0.2 m deep and the
+  sun's own width makes the edge 0.27 m soft at noon. Drawn so, it cannot be seen from any view the birds are seen in.
+  At the size the bird is drawn (1.5 to 3.5 times) it is a soft, faint bird on the grass, and it is what says how high
+  the bird flies. Past those sizes it fades out, and is gone at twice them: from high over the map a bird is flown at
+  half the eye's height and drawn many times larger, and its shadow would be a smudge as large as a tree among the
+  trees, far from its bird. It often lies outside the window: at 15:00 it is about as far from the bird as the bird is
+  high.
+
 Known gaps: the herring gull has one way of flying at one height, and in the last second of its circle its
 bank eases off while it still turns at the full rate, then the turn stops and the speed jumps from 8 to
 10 m/s (the three later birds do not; the gull is left as its approved pictures have it). No bird goes
@@ -1293,7 +1307,7 @@ anywhere in particular (a real one to the shore, a ploughed field, its nest), th
 follows the ground; a buzzard does not sit, a stork does not walk, crows do not land. A soarer's climb does
 not stop at a cloud and there are no thermals to see; two buzzards together do not happen. No bird comes while
 the horizon is in the window; in a strong wind a gull is blown far along; a change of wind moves a hand-put
-bird at once; ground higher than the bird flies is flown through; no shadow on the ground; birds do not take
+bird at once; ground higher than the bird flies is flown through; birds do not take
 the hour's light beyond what a landmark takes. A crow's deep upstroke, seen with the camera tilted, hides the
 near wing for a frame or two, as geometry has it. The models are light scans: the stork's neck and the crow's
 feathering are thin close to. The gull's wingbeat rate is from a search result's summary of a note in The
@@ -4104,8 +4118,13 @@ both built with.
   metre at 960x640) the edge of whole crowns goes to and fro 0.3 pixels (0.02 m) at 4 m/s, 8 to 16 (0.4 to 0.9 m)
   at 10 and 18 to 30 (1.1 to 1.7 m) at 18.
 - **The sun's shadows sway with their crowns** (`count_casters`): the shadow's crown is moved as far as the tree
-  shader moves the crown's middle. The pass is told the wind and the time (`PassPlan::in_wind`); a landmark's
-  caster has a growth of -1 and stands still.
+  shader moves the crown's middle, and the trunk's bends from its foot to there (`trunk_shadow`). The pass is told the
+  wind and the time (`PassPlan::in_wind`); a landmark's caster has a growth of -1 and stands still.
+- **The drawn shadows sway too** (`vertex_drawn_shadow`): the disc under a tree goes as far as its crown's middle does,
+  along the rise of the ground there. Without wind the shader asks nothing.
+- **What swings starts its count again after ten swings, not after each** (`swings` in `wind.wgsl`). Other swings go at
+  0.8, 1.3 and 1.7 times its rate; begun again after one swing they jumped, so each tree and its shadow gave a jerk
+  once every swing (four times the change of a usual frame) until 2026-12-25.
 
 ### Decisions that look wrong and are right
 
@@ -4117,8 +4136,7 @@ both built with.
 
 ### Known gaps
 
-- The shadow drawn under a tree when there is no sun's pass, and the soft shade on the ground under a crown, stand
-  still. A sun's shadow takes its crown's sway but not its limbs' own moving, and the trunk's shadow stands.
+- A shadow takes its crown's sway but not its limbs' own moving.
 - A gust that changes the wind's direction is not made: a new direction turns the pattern about the map's corner,
   and a new speed changes the waves' length, so the small waves (not the gusts) jump ("The weather over time").
 
@@ -4162,8 +4180,8 @@ where the sun never is at this latitude), and every approved picture is as it wa
 ### The trees' shadows by the sun (2026-12-12)
 
 With an hour, a tree's shadow is the sun's: it lies away from the sun, as long as the sun is low, on whatever
-is there. By the drawing's own light the shadow is the drawing's disc, as before, and every picture without
-an hour is the same bytes.
+is there. By the drawing's own light the shadow is the drawing's disc, as before. Timber and birds throw theirs by the
+same pass and the same rule, and only by the sun.
 
 - **A pass over the frame, not a mesh.** A shadow is not made of triangles on the ground. After the world is
   drawn and its depth read (the same split as for the occlusion, before the plants), each pixel's point is taken
@@ -4174,10 +4192,20 @@ an hour is the same bytes.
   sides of chunks, with no heights to look up and nothing made again when the hour changes.
 - **A pixel asks the trees of one cell of a grid seen from the sun** (`sun_grid.rs`, since 2026-12-25). Seen along
   the light a shadow has no length: a tree and all its shadow are one silhouette. So the frame's casters (the trees
-  asked for, the landmarks and the timber) are listed in a grid of 2 m cells across the sun's way, by three short
+  asked for, the landmarks, the timber and the birds) are listed in a grid of 2 m cells across the sun's way, by three short
   compute steps (they sway, and the view changes which there are), and a pixel asks the list of its own cell: the
   trees in line with it and the sun. A shadow is looked for down to 3 m under the lower of the foot and the paper
   (`passes::SHADOW_BELOW_THE_FOOT`: the beds of ditches and canals lie under the paper).
+- **What is straight and thin is a bar** (`shadow_bar.rs`): a box, straight or leaning, of which the timber's parts and a bird's
+  plates are made. Seen from the sun its outline is where three strips cross, and how much of the sun a strip hides is
+  the strip's width against the soft edge at that distance. So a rail thinner than the soft edge fades with its distance
+  and is then left out, the gaps between rails stay open, and no fence closes to a wall of shade at any hour. The tests
+  hold the bars of each part and each bird against the outline of its model
+  (`a_part_s_shadow_is_its_own_shape_from_every_side`, `a_bird_casts_the_shadow_of_its_own_shape_…`).
+  What it costs (2026-12-25, 2560x1720, the GPU's ms for the grid and the mask, before then after, the least of five
+  rounds in turn, load 26 to 93): `thunderstorm-at-dusk-walk-tiles` 1.78 then 1.80, `timber-field-gate-tiles` 0.19 then
+  0.32, `timber-wide-tiles` 0.49 then 0.47, `windy-wood-edge-tiles` at 17:00 0.43 then 0.47 and by the drawn light none
+  both ways. Over open land with no other caster a bird in the sky asks for the pass: 0.5, and 0.2 of the whole frame.
 - **What is under a crown is asked of a second grid, seen from above** (`Grid::above`, 4 m cells), and only on wet ground
   and in dew; on a dry day it is not made. Seen from above only the crowns over a place are in its cell, so each question
   stops at its first whole answer. While one grid served both, a wet pixel had to ask every tree in line with a low sun,
@@ -4225,7 +4253,7 @@ an hour is the same bytes.
   its shadow as a line several times too dark.
 - **The check of its cost counts, it does not time**: `a_low_sun_asks_no_pixel_for_many_trees` (`sun_grid.rs`, needs a
   GPU) walks the sun from noon to 19:48 beside a wood, in a walk and from above, and fails when a pixel asks 20
-  trees or more in the mean, wet or dry; the pure `a_shadow_has_no_length_in_the_grid_however_low_the_sun` holds the cause. The
+  trees and bars or more in the mean, wet or dry, by a fence too; the pure `a_shadow_has_no_length_in_the_grid_however_low_the_sun` holds the cause. The
   profile's line of a scenario says the count too (`shadow_count.rs`).
 - **Checked by** `a_shadow_is_lit_by_the_sky_alone_so_it_is_bluer_and_fades_as_the_sun_sinks` (`sun.rs`),
   `a_sun_that_casts_shadows_is_a_pass_with_both_settings_off_and_the_drawing_s_light_is_not` (`passes.rs`),
@@ -4236,8 +4264,8 @@ an hour is the same bytes.
 
 ### Known gaps
 
-- **The drawing's disc shadows are still made and held** for every tree (48 triangles, 10.8 of the 10.9 MB the
-  trees hold at 30x26), though with an hour they are not drawn. Made by the same pass from the drawing's light
+- **The drawing's disc shadows are still made and held** for every tree (48 triangles, 6.3 kB, nearly all the
+  trees hold), though with an hour they are not drawn. Made by the same pass from the drawing's light
   they would be nothing held.
 - **A shadow on the grass is the ground's under it**, not cast on the tufts themselves, and a tuft casts none.
 - **The water does not answer the hour** beyond the tint: no light on the waves from the sun's side.

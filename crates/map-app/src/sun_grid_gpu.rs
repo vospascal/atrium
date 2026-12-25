@@ -3,22 +3,24 @@
 //! changes which trees are asked for.
 
 use crate::pass_timer::PassTimer;
+use crate::shadow_bar::Seen;
 use crate::sun_grid::{Caster, Grid, Listing};
 
 /// The invocations of a workgroup (`count_casters` in `passes.wgsl`).
 const IN_A_GROUP: u32 = 64;
 
-/// The bindings of the casters, the cells and the lists in `passes.wgsl`.
-const BINDINGS: [u32; 3] = [12, 13, 14];
+/// The bindings of the casters, the cells, the lists and the bars in `passes.wgsl`.
+const BINDINGS: [u32; 4] = [12, 13, 14, BARS];
+const BARS: u32 = 17;
 
 /// Their entries in a pass's layout.
-pub fn entries(visibility: wgpu::ShaderStages) -> [wgpu::BindGroupLayoutEntry; 3] {
+pub fn entries(visibility: wgpu::ShaderStages) -> [wgpu::BindGroupLayoutEntry; 4] {
     BINDINGS.map(|binding| wgpu::BindGroupLayoutEntry {
         binding,
         visibility,
         ty: wgpu::BindingType::Buffer {
             ty: wgpu::BufferBindingType::Storage {
-                read_only: visibility != wgpu::ShaderStages::COMPUTE,
+                read_only: visibility != wgpu::ShaderStages::COMPUTE || binding == BARS,
             },
             has_dynamic_offset: false,
             min_binding_size: None,
@@ -31,11 +33,12 @@ struct Buffers {
     casters: wgpu::Buffer,
     cells: wgpu::Buffer,
     listed: wgpu::Buffer,
+    bars: wgpu::Buffer,
 }
 
 impl Buffers {
-    fn sizes(&self) -> [u64; 3] {
-        [&self.casters, &self.cells, &self.listed].map(wgpu::Buffer::size)
+    fn sizes(&self) -> [u64; 4] {
+        [&self.casters, &self.cells, &self.listed, &self.bars].map(wgpu::Buffer::size)
     }
 }
 
@@ -104,9 +107,10 @@ impl SunGridGpu {
             head + std::mem::size_of_val(listing.casters.as_slice()) as u64,
             word * (1 + 2 * u64::from(listing.grid.cells())),
             word * u64::from(listing.places),
+            std::mem::size_of_val(listing.bars.as_slice()) as u64,
         ];
-        let held = self.buffers.as_ref().map_or([0; 3], Buffers::sizes);
-        if (0..3).any(|which| held[which] < needed[which]) {
+        let held = self.buffers.as_ref().map_or([0; 4], Buffers::sizes);
+        if (0..4).any(|which| held[which] < needed[which]) {
             // to a power of two, so a walk past a few more trees does not make buffers each frame
             let buffer = |label, which: usize| {
                 device.create_buffer(&wgpu::BufferDescriptor {
@@ -120,6 +124,7 @@ impl SunGridGpu {
                 casters: buffer("shadow casters", 0),
                 cells: buffer("shadow cells", 1),
                 listed: buffer("shadow lists", 2),
+                bars: buffer("shadow bars", 3),
             });
         }
         if let Some(buffers) = &self.buffers {
@@ -129,18 +134,24 @@ impl SunGridGpu {
                 head,
                 bytemuck::cast_slice::<Caster, u8>(&listing.casters),
             );
+            queue.write_buffer(
+                &buffers.bars,
+                0,
+                bytemuck::cast_slice::<Seen, u8>(&listing.bars),
+            );
         }
     }
 
     /// The buffers for a pass's group, at the bindings of `entries`.
-    pub fn bound(&self) -> Option<[wgpu::BindGroupEntry<'_>; 3]> {
+    pub fn bound(&self) -> Option<[wgpu::BindGroupEntry<'_>; 4]> {
         let buffers = self.buffers.as_ref()?;
-        let [casters, cells, listed] = BINDINGS;
+        let [casters, cells, listed, bars] = BINDINGS;
         Some(
             [
                 (casters, &buffers.casters),
                 (cells, &buffers.cells),
                 (listed, &buffers.listed),
+                (bars, &buffers.bars),
             ]
             .map(|(binding, buffer)| wgpu::BindGroupEntry {
                 binding,
@@ -166,9 +177,9 @@ impl SunGridGpu {
         });
         pass.set_bind_group(0, group, &[]);
         for (step, invocations) in [
-            (&self.count, grid.casters),
+            (&self.count, grid.listed()),
             (&self.give, grid.cells()),
-            (&self.list, grid.casters),
+            (&self.list, grid.listed()),
         ] {
             pass.set_pipeline(step);
             pass.dispatch_workgroups(invocations.div_ceil(IN_A_GROUP), 1, 1);

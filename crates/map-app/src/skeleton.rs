@@ -17,6 +17,15 @@ pub struct Rigged {
     /// The joints, a parent before its children.
     joints: Vec<Joint>,
     clips: Vec<Clip>,
+    /// What follows each joint as flat plates, as the model was made.
+    plates: Vec<(usize, Plate)>,
+}
+
+/// A flat piece: its middle, and from there to its sides, the thinnest up.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plate {
+    pub middle: [f32; 3],
+    pub half: [[f32; 3]; 3],
 }
 
 /// The two joints a point follows and how much of each. The weights sum to 1; a point that follows
@@ -173,6 +182,7 @@ impl Rigged {
             .map(|(index, animation)| read_clip(&file, animation, index, &skeleton))
             .collect::<Result<Vec<_>, String>>()?;
         Ok(Rigged {
+            plates: plates(&model, &follows, joints.len()),
             model,
             follows,
             joints,
@@ -260,6 +270,25 @@ impl Rigged {
             .collect()
     }
 
+    /// The plates as a pose moves them.
+    pub fn plates(&self, pose: &Pose) -> Vec<Plate> {
+        let worlds = self.worlds(pose);
+        self.plates
+            .iter()
+            .map(|(joint, plate)| {
+                let matrix = multiply(&worlds[*joint], &self.joints[*joint].inverse_bind);
+                let turned = |way: [f32; 3]| {
+                    [0, 1, 2].map(|row| (0..3).map(|axis| matrix[axis][row] * way[axis]).sum())
+                };
+                let middle: [f32; 3] = turned(plate.middle);
+                Plate {
+                    middle: [0, 1, 2].map(|row| middle[row] + matrix[3][row]),
+                    half: plate.half.map(turned),
+                }
+            })
+            .collect()
+    }
+
     /// The model's points as a pose moves them: places and unit normals, in the model's own axes, in the
     /// order of `model.points`.
     pub fn skinned(&self, pose: &Pose) -> Vec<ModelPoint> {
@@ -306,6 +335,101 @@ impl Rigged {
             })
             .collect()
     }
+}
+
+/// What follows each joint as flat plates, seen from above: the model is made lying flat, y up. Each is cut along
+/// its length in pieces about half as long as it is wide, so that a wing's taper and a neck are there.
+fn plates(model: &Model, follows: &[Follow], joints: usize) -> Vec<(usize, Plate)> {
+    let leads = |point: u32| {
+        let follow = &follows[point as usize];
+        follow.joints[usize::from(follow.weights[1] > follow.weights[0])]
+    };
+    let mut led: Vec<Vec<[[f32; 3]; 3]>> = vec![Vec::new(); joints];
+    for triangle in &model.triangles {
+        let [a, b, c] = triangle.map(leads);
+        led[if b == c { b } else { a }]
+            .push(triangle.map(|point| model.points[point as usize].position));
+    }
+    let mut found = Vec::new();
+    for (joint, triangles) in led.iter().enumerate() {
+        let Some(whole) = plate(triangles) else {
+            continue;
+        };
+        let [long, second] = [0, 1].map(|side| length(whole.half[side]));
+        let pieces = (2.0 * long / second.max(1e-3))
+            .round()
+            .clamp(1.0, MOST_PIECES);
+        let along = whole.half[0].map(|part| part / long);
+        let mut cut: Vec<Vec<[[f32; 3]; 3]>> = vec![Vec::new(); pieces as usize];
+        for part in triangles.iter().flat_map(|triangle| quartered(*triangle)) {
+            let off: f32 = (0..3)
+                .map(|axis| {
+                    (part.iter().map(|corner| corner[axis]).sum::<f32>() / 3.0 - whole.middle[axis])
+                        * along[axis]
+                })
+                .sum();
+            let piece = (0.5 * (off / long + 1.0) * pieces).clamp(0.0, pieces - 1.0);
+            cut[piece as usize].push(part);
+        }
+        found.extend(cut.iter().filter_map(|part| Some((joint, plate(part)?))));
+    }
+    found
+}
+
+/// The most pieces a part is cut in.
+const MOST_PIECES: f32 = 8.0;
+
+fn length(way: [f32; 3]) -> f32 {
+    way.iter().map(|part| part * part).sum::<f32>().sqrt()
+}
+
+/// A triangle in sixteen, by the middles of its sides twice over.
+fn quartered(triangle: [[f32; 3]; 3]) -> impl Iterator<Item = [[f32; 3]; 3]> {
+    let four = |[a, b, c]: [[f32; 3]; 3]| {
+        let middle =
+            |from: [f32; 3], to: [f32; 3]| [0, 1, 2].map(|axis| 0.5 * (from[axis] + to[axis]));
+        let (ab, bc, ca) = (middle(a, b), middle(b, c), middle(c, a));
+        [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]
+    };
+    four(triangle).into_iter().flat_map(four)
+}
+
+/// The rectangle that has the middle and the spread of the area of triangles seen from above, none if they have none.
+fn plate(triangles: &[[[f32; 3]; 3]]) -> Option<Plate> {
+    // the middles of a triangle's sides, a third of its area each, have its middle and its spread
+    let spots: Vec<([f32; 3], f32)> = triangles
+        .iter()
+        .flat_map(|[a, b, c]| {
+            let area = ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])).abs();
+            [(a, b), (b, c), (c, a)]
+                .map(|(from, to)| ([0, 1, 2].map(|axis| 0.5 * (from[axis] + to[axis])), area))
+        })
+        .collect();
+    let all: f32 = spots.iter().map(|(_, area)| area).sum();
+    if all <= 0.0 {
+        return None;
+    }
+    let mean = |of: &dyn Fn([f32; 3]) -> f32| {
+        spots.iter().map(|(at, area)| of(*at) * area).sum::<f32>() / all
+    };
+    let middle = [0, 1, 2].map(|axis| mean(&|at| at[axis]));
+    let spread = |one: usize, other: usize| {
+        mean(&|at| (at[one] - middle[one]) * (at[other] - middle[other]))
+    };
+    let (across, along, both) = (spread(0, 0), spread(2, 2), spread(0, 2));
+    let (sin, cos) = (0.5 * (2.0 * both).atan2(across - along)).sin_cos();
+    let (half, apart) = (0.5 * (across + along), (0.5 * (across - along)).hypot(both));
+    // (a rectangle's spread is a third of its half side squared)
+    let long = |spread: f32| (3.0 * spread.max(0.0)).sqrt();
+    let (longest, second) = (long(half + apart), long(half - apart));
+    Some(Plate {
+        middle,
+        half: [
+            [cos * longest, 0.0, sin * longest],
+            [-sin * second, 0.0, cos * second],
+            [0.0, long(spread(1, 1)), 0.0],
+        ],
+    })
 }
 
 impl Pose {

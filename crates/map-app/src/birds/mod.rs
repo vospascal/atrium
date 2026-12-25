@@ -27,6 +27,7 @@ pub use sky::{Called, Comes, Sky, View};
 use std::sync::{Arc, OnceLock};
 
 use crate::model::ModelledVertex;
+use crate::shadow_bar::Bar;
 use flight::Returning;
 use habit::Habit;
 
@@ -207,15 +208,18 @@ impl Bird {
     }
 }
 
+/// The birds in the air at a moment.
+#[derive(Debug, Default)]
+pub struct InTheAir {
+    /// By species, the triangles of all of that species that are in sight, species with none left out.
+    pub drawn: Vec<(Species, Arc<[ModelledVertex]>)>,
+    /// What casts their shadows by the sun: the plates of each (`Rigged::plates`).
+    pub casting: Vec<Bar>,
+}
+
 /// The birds as they are in the air `seconds` into the living water's time, in a wind (how far the air moves
-/// east and north, in metres a second), those put there by hand and those of the sky: by species, the
-/// triangles of all of that species that are in sight, species with none left out.
-pub fn flying(
-    birds: &[Bird],
-    sky: &Sky,
-    seconds: f64,
-    wind: [f64; 2],
-) -> Vec<(Species, Arc<[ModelledVertex]>)> {
+/// east and north, in metres a second), those put there by hand and those of the sky.
+pub fn flying(birds: &[Bird], sky: &Sky, seconds: f64, wind: [f64; 2]) -> InTheAir {
     let in_sight: Vec<InSight> = birds
         .iter()
         .filter_map(|bird| {
@@ -230,16 +234,18 @@ pub fn flying(
         })
         .chain(sky.flying(seconds))
         .collect();
-    Species::ALL
+    let mut casting = Vec::new();
+    let drawn = Species::ALL
         .into_iter()
         .filter_map(|species| {
             let mut triangles = Vec::new();
             for bird in in_sight.iter().filter(|bird| bird.species == species) {
-                placed(bird, &mut triangles);
+                placed(bird, &mut triangles, &mut casting);
             }
             (!triangles.is_empty()).then(|| (species, Arc::from(triangles)))
         })
-        .collect()
+        .collect();
+    InTheAir { drawn, casting }
 }
 
 /// The triangles of a bird in sight: its model, as many times life size as it is drawn, in the pose of
@@ -248,7 +254,7 @@ pub fn flying(
 /// where it is. The model's axes are glTF's with its bill to -z: x is its right wing, y its back. It is lit as
 /// a landmark is (`landmarks::lit`), and how much of it is seen is its colour's alpha (`modelled_main` in
 /// `shader.wgsl`).
-fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>) {
+fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>, casting: &mut Vec<Bar>) {
     let (flying, into) = (&bird.flying, bird.into);
     let rigged = rigged(bird.species);
     let clip = |name: &str| {
@@ -276,6 +282,21 @@ fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>) {
             up,
         ]
     };
+    // over a whole map seen from far up a bird is drawn many times life size, and its shadow would lie among
+    // the trees as large as one of them: it fades out past the sizes birds are drawn at elsewhere
+    let casts = (2.0 - bird.size / DRAWN_AT[1]).clamp(0.0, 1.0) * flying.seen;
+    let carried = |way: [f32; 3]| turned(way.map(|part| f64::from(part) * bird.size));
+    let plates = (casts > 0.0).then(|| rigged.plates(&pose));
+    casting.extend(plates.into_iter().flatten().map(|plate| {
+        let middle = carried(plate.middle);
+        Bar {
+            middle: [0, 1, 2].map(|axis| (flying.at[axis] + middle[axis]) as f32),
+            half: plate.half.map(|half| carried(half).map(|part| part as f32)),
+            strength: casts as f32,
+            // (none of it on the bird itself)
+            clear: (bird.species.form().span * bird.size) as f32,
+        }
+    }));
     let points: Vec<ModelledVertex> = rigged
         .skinned(&pose)
         .iter()

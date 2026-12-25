@@ -97,6 +97,7 @@ mod sea_current;
 mod seams;
 mod session;
 mod shaders;
+mod shadow_bar;
 mod shadow_count;
 mod shelter;
 mod shortcut;

@@ -1,0 +1,10 @@
+shows:  Four lone trees in a strong wind, their drawn shadows on a grey floor moving with their crowns: the light of the map without an hour of the day
+scene:  faked
+area:   -70,-50,90,60
+tree:   at=-26,4 radius=2.6 height=28 growth=lombardy-poplar
+tree:   at=0,0 radius=7 height=17 growth=weeping-willow
+tree:   at=24,-2 radius=5 height=16 growth=hornbeam
+tree:   at=8,-22 radius=3 height=7 growth=wild-cherry
+camera: view=0,-4,70 tilt=35 turn=0
+wind:   14,250
+times:  2, 3.3
