@@ -24,7 +24,7 @@ pub(super) fn build(layout: &Layout) -> Vec<Prop> {
     let bridges = bridges::build(&site);
     openings::dam_gates(&site, &bridges, &mut built);
     fences::build(&site, &mut built);
-    openings::hedge_gates(&site, &mut built);
+    openings::field_gates(&site, &mut built);
     openings::junction_posts(&site, &mut built);
     bridges.into_iter().chain(built.finish()).collect()
 }

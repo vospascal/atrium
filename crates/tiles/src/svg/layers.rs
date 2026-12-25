@@ -692,46 +692,88 @@ pub(super) fn reeds(drawing: &Drawing) -> Option<Group> {
     Group::clipped(shapes)
 }
 
+/// How far along `line` the point of it nearest `to` is, and how far off `to` is.
+fn nearest_along(line: &[Point], to: Point) -> (f64, f64) {
+    let (mut far, mut nearest) = (0.0, (0.0, f64::INFINITY));
+    for pair in line.windows(2) {
+        let way = pair[1] - pair[0];
+        let length = way.length();
+        let share = if length > 0.0 {
+            (((to - pair[0]).x * way.x + (to - pair[0]).y * way.y) / (length * length))
+                .clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let off = to.distance(pair[0] + way * share);
+        if off < nearest.1 {
+            nearest = (far + length * share, off);
+        }
+        far += length;
+    }
+    nearest
+}
+
 /// The stretches of a path's line that are on no bridge: a bridge's model is the path there (`Pieces::props`),
-/// and the water under it stays water.
+/// and the water under it stays water. What lies between a bridge's two ends along the line is on it, however
+/// the line bends over the water, and so is what lies close along the deck.
 fn off_bridges(line: &[Point], bridges: &[(Point, Point)]) -> Vec<Vec<Point>> {
     // how near a bridge's middle line a path's point is on it: a track's ruts run a metre off it
     const BESIDE: f64 = 1.8;
     // how far in from a bridge's ends the path still runs, so that it meets the deck
     const ONTO: f64 = 0.3;
     const STEP: f64 = 0.25;
-    let on_bridge = |point: Point| {
-        bridges.iter().any(|(from, to)| {
-            let along = *to - *from;
-            let length = along.length();
-            let far = ((point.x - from.x) * along.x + (point.y - from.y) * along.y) / length;
-            (ONTO..=length - ONTO).contains(&far) && point.distance_to_segment(*from, *to) < BESIDE
+    let spans: Vec<(f64, f64)> = bridges
+        .iter()
+        .filter_map(|(from, to)| {
+            let [first, second] = [*from, *to].map(|end| nearest_along(line, end));
+            let (low, high) = (first.0.min(second.0), first.0.max(second.0));
+            // a line that comes by both ends a long way apart goes round, not over
+            (first.1 < BESIDE && second.1 < BESIDE && high - low < 1.5 * from.distance(*to) + 2.0)
+                .then_some((low + ONTO, high - ONTO))
         })
+        .collect();
+    let on_bridge = |point: Point, far: f64| {
+        spans
+            .iter()
+            .any(|(low, high)| (*low..=*high).contains(&far))
+            || bridges.iter().any(|(from, to)| {
+                let along = *to - *from;
+                let length = along.length();
+                let on = ((point.x - from.x) * along.x + (point.y - from.y) * along.y) / length;
+                (ONTO..=length - ONTO).contains(&on)
+                    && point.distance_to_segment(*from, *to) < BESIDE
+            })
     };
-    let near = |from: Point, to: Point| {
-        bridges.iter().any(|(start, end)| {
-            let middle = (*start + *end) * 0.5;
-            middle.distance_to_segment(from, to) < start.distance(*end) / 2.0 + BESIDE
-        })
+    let near = |from: Point, to: Point, far: f64| {
+        let next = far + from.distance(to);
+        spans.iter().any(|(low, high)| next >= *low && far <= *high)
+            || bridges.iter().any(|(start, end)| {
+                let middle = (*start + *end) * 0.5;
+                middle.distance_to_segment(from, to) < start.distance(*end) / 2.0 + BESIDE
+            })
     };
     let mut stretches: Vec<Vec<Point>> = Vec::new();
     let mut open: Vec<Point> = Vec::new();
+    let mut far = 0.0;
     for (index, point) in line.iter().enumerate() {
         if index > 0 {
             let before = line[index - 1];
-            if near(before, *point) {
-                let steps = (before.distance(*point) / STEP).ceil().max(1.0) as usize;
+            let length = before.distance(*point);
+            if near(before, *point, far) {
+                let steps = (length / STEP).ceil().max(1.0) as usize;
                 for step in 1..steps {
-                    let between = before + (*point - before) * (step as f64 / steps as f64);
-                    if on_bridge(between) {
+                    let share = step as f64 / steps as f64;
+                    let between = before + (*point - before) * share;
+                    if on_bridge(between, far + length * share) {
                         stretches.push(std::mem::take(&mut open));
                     } else {
                         open.push(between);
                     }
                 }
             }
+            far += length;
         }
-        if on_bridge(*point) {
+        if on_bridge(*point, far) {
             stretches.push(std::mem::take(&mut open));
         } else {
             open.push(*point);

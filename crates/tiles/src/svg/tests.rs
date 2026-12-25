@@ -481,7 +481,7 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // fence, and the path's line stops at a bridge's ends (they were 0xc5b4_57f6_b15f_a96d, 152,479 bytes;
     // 0xa6cc_4a0b_108a_92da, 184,327; 0xbee0_70d5_8c84_fa70, 551,172).
     let drawn = [
-        (0xc70a_4b29_4a5c_8fdc, 152_763),
+        (0xc2c5_3a31_eac7_6d24, 152_791),
         (0x9b51_c9d3_e4d7_c02f, 183_850),
         // the big pick's bog pools lobed (`ponds::lobed`; it was 0x2a7c_6218_c3ae_1593, the same length), then their
         // peat water lighter, #65594c for #3d3326 (it was 0xd18b_0d16_937a_9032, the same length)

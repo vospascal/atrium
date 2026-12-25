@@ -802,6 +802,39 @@ lines the tiles laid and the borders that are a fence or a hedge (`layout/path/d
 `Pieces::paths(piece)` gives every path's stretches within `PATH_MARGIN` of a piece, each with its width; the stretches
 and their widths are in the piece's fingerprint, so a way redraws only the pieces it reaches.
 
+**Timber props** (`src/prop.rs`, `src/layout/props/`): `Pieces::props(piece)` says where fences, gates, stiles,
+posts and bridges stand, each as two places in metres; a consumer says how they look. All of it follows from the
+finished layout and nothing is drawn by chance but by place (which gates stand open: one in four), so the same map
+and seed give the same props. A prop is in the piece its middle is on and in that piece's fingerprint.
+
+- **Bridges** stand where a path crosses a water line, both ends on the path's line, a sill past the top of each
+  bank, the deck at most 1.2 m over the water. Over more than 2.5 m of water they have handrails (a stream, a
+  canal), over less they are a plank (a ditch). A footpath's deck is 1.2 m, a track's 3 m. The drawing has no
+  bridge and no crossing bar: its path stops at the bridge's ends and the water under it stays water.
+- **Fences** where ditches and canals drain the land (within 60 m): the ditches are the fences, and timber stands
+  only beside a path that has a grazed field on one side, and at the foot of a dike or sea dike a grazed field comes
+  to. Elsewhere along every border of a pasture or damp field that no hedge, water or sea keeps: rails within 6 m
+  of a path, wire further off, set back where the ground falls more than 2.5 m within 8 m. No post or bay stands
+  in water, within 0.6 m of a trunk, on a path, or where one end would be 1.6 m over the other. The drawing shows
+  only a field border's line; the props are the fence.
+- **Openings:** a stile where a footpath crosses a fence, a gate where a track does, a gate on the dam where a path
+  comes off a bridge into a polder's field (a rail from each post to the water), and a post where two paths meet.
+- **Sizes:** rail bays at most 2.4 m and posts 1.1 m with rails at 0.45 and 0.9 m (Pascal's
+  `docs/sketches/timber-module-sheet.md`; a stock post-and-rail fence to BS 1722-7 has the same 1.1 m and three or
+  four rails, [Bracknell Forest drawing SD/300/01B](https://www.bracknell-forest.gov.uk/sites/default/files/2021-08/timber-fencing.pdf));
+  wire bays at most 3 m (stakes 3 to 5 m apart,
+  [Forestry Commission, Forest fencing](https://cdn.forestresearch.gov.uk/2022/02/fctg002.pdf)); gates 1.2 and
+  3.2 m ([Peak District National Park, Field gates](https://www.peakdistrict.gov.uk/__data/assets/pdf_file/0023/64643/fieldgates.pdf));
+  a stile 1 m; a footbridge at least 1.2 m (Hampshire County Council, footbridge guidance).
+
+Decisions that look wrong and are right: the line is set back from a cliff *before* its crossings with paths are
+found, or a stile is left standing alone where the fence no longer is; a fence's gate or stile is kept only with a
+bay at each end; a path through a hedge gets no gate, because nothing draws the hedge it would hang in; a bridge
+over wide water may lie some metres off the crossing where the path bends, and only its ends are on the path.
+
+Known gaps: the props are recomputed for the whole layout on every change (30x26: 2 to 6 ms, 100x100: 31 to 89 ms
+of a layout of 0.2 to 0.6 s); a wall or hedge is not a prop; Pascal's woven reed screen is not placed.
+
 **The drawing's frame is a promise** (`Layout::svg`): the `viewBox` is in metres and in the top view a point east and
 north is at `(east, -north)`. A test holds it, because a consumer that shows the drawing finds the tile under a point
 that way. `Layout::map_svg` is the same drawing without the legend, with one margin on all four sides: the map app
@@ -926,7 +959,7 @@ grid of `Heights` (129 by 129, a sample every metre, the same samples) three thi
   same margin and numbers (`write` in `pieces.rs` is run on a second sheet). *What is not*: the pattern of the sea, the
   casing of a water line (a dark outline, `OUTLINE`; it is a bank, not water, so it stays in the drawing and shows round
   the consumer's water), the outline of a pond or a pool, the contours, the chevrons, the shore lines, the reeds, the
-  bridges, the labels and the paper. The fill of a region has a stroke of its own colour (it fills the seam between
+  labels and the paper. The fill of a region has a stroke of its own colour (it fills the seam between
   regions); that is water and stays. `layers::Seen` says which layers draw all of themselves and which the water alone.
   The two tint layers are the costly ones to write, so the water's sheet holds clones of the groups the drawing has
   (`assemble.rs`), and does not write them again.
@@ -954,7 +987,7 @@ grid of `Heights` (129 by 129, a sample every metre, the same samples) three thi
 - *`over_svg()` is what the drawing draws over the water*, so a consumer that paints moving water over `svg()` can draw
   the things back on top. Layer by layer, in the drawing's order (`assemble.rs`, `Sheet::add_over`): **in** are the rim
   (a thing: the edge of the map), the borders (what stands where two kinds meet: hedges, fences, banks, beaches), the
-  reeds, the path, the crossings (bridges and gates) and the labels. **Left out** are the signs on the water, which the
+  reeds, the path and the labels. **Left out** are the signs on the water, which the
   moving water replaces: the contours below the water, the hex grid, the chevrons of the flow, the pattern of the sea.
   Also left out, though they lie over the water in the drawing, are the casing of a water line and the outline of a pond
   or a pool: they are the shore of the water itself, half of each lies outside the water's fill and stays visible
@@ -1010,7 +1043,7 @@ experiment did (`docs/map-creation-plan.md`) and which is the wrong way round, s
 *group* (`sheet.rs`): what wraps it (nothing, clipped to the map, softened and clipped, the label group) and its shapes in
 order. A shape is a path (its attributes, how it is painted, and its parts: points, whether closed, and the data exactly as
 the whole drawing writes it, the shading's relative `h` and `v` or the absolute `M L`), a circle (centre, radius, and what
-else is said of it), or a thing placed at a point (a text, a bar of a bridge, a shadow: where it is, how far it reaches,
+else is said of it), or a thing placed at a point (a text, a shadow: where it is, how far it reaches,
 its text). `whole.rs` writes the whole drawing from the list, byte for byte what it was: the existing test holds the top
 view of the three demo maps, and this change was held to the bytes by comparing, before and after, the CLI's drawings of the
 start maps 30x26 seed 1, 20x16 seed 3 and 44x36 seed 2 and of the three demo maps, and `svg` and `map_svg` in both views of
@@ -1067,9 +1100,8 @@ seeds 1 to 8. The tests hold ceilings with room (10, 3, 4, 16, 16).
   `definition_over` gives the filter the grown square as its region. This is reasoned from the SVG specification and not
   yet seen: the app's rasteriser is what compares a piece with the whole drawing.
 - **The shading's own piece type is called `Strip`.** It was `Piece` before there was a `Piece` that anyone may name.
-- **Texts, circles and the bars of bridges are in a piece by their reach, and never cut.** A text reaches as far as its
-  box and its halo, a bridge as far as half its diagonal; a circle as far as its radius. The margin already covers their
-  strokes.
+- **Texts and circles are in a piece by their reach, and never cut.** A text reaches as far as its box and its halo; a
+  circle as far as its radius. The margin already covers their strokes.
 
 **Known gaps**
 
@@ -1082,9 +1114,8 @@ seeds 1 to 8. The tests hold ceilings with room (10, 3, 4, 16, 16).
   one is written from its other end, and the label of its number, placed on the first free stretch from the start of the
   line, moves); this is the order `join` in `height/contours.rs` traces them in, which follows the order of the grid's
   crossings, and why adding tiles reverses some of them was not followed further; **the chevrons**, which are placed at
-  equal shares of a line's length, so a longer line moves them (0.01 m seen); and **a few gates and bridges** of the path
-  (which differ by position, cause not looked into). Each is a candidate to make local by anchoring it in the world and
-  none is done: the pieces were to be a way of writing the drawing, and the generator is another job.
+  equal shares of a line's length, so a longer line moves them (0.01 m seen). Each is a candidate to make local by
+  anchoring it in the world and none is done: the pieces were to be a way of writing the drawing, and the generator is another job.
 - **Only the top view has pieces.** The tilted view's shapes are in the sheet and are written whole; nothing cuts them.
 - **No pixels are compared here.** That a piece looks like the whole drawing is the app's check, which has a rasteriser;
   what is held here is the text: that every shape that reaches into a piece is in it, that no shape that does not is,

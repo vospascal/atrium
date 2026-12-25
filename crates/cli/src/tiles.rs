@@ -22,7 +22,7 @@ usage: atrium-cli tiles (--map <file> [--share <columns>x<rows>] | --pick <kind>
 
 Lay a hex map out and draw it as an SVG outline, or write it as a 3D model (.glb): merged regions with organic outlines, what
 stands where two kinds meet, lakes, the sea, ponds, streams, ditches, canals, dikes and willow
-lanes, tidal creeks in marshes, one walking path with gates and bridges, and trees, pools and
+lanes, tidal creeks in marshes, one walking path, and trees, pools and
 reeds, shaded by the slope of the ground and tinted by the depth of the water, with hills and
 hollows where tiles are raised or lowered, drawn with contour lines (every 0.5, 1 or 2 m by how
 high the land is; every fourth is heavy and numbered, and where the interval is over 0.5 m a dashed

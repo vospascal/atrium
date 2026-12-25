@@ -1,12 +1,10 @@
 //! The gates, stiles and junction posts a path calls for that no fence's own opening gives: a gate on the
-//! dam where a path comes off its bridge into a polder's field, one in a hedge or a polder's fence, and a
-//! post where two paths meet.
+//! dam where a path comes off its bridge into a polder's field, one where a path comes into such a field
+//! through its ditch line, and a post where two paths meet.
 
 use super::runs::{bay_stands, Built, Opening};
 use super::site::{grazed, Site};
-use crate::layout::index::{Segment, SegmentIndex};
 use crate::layout::CrossingKind;
-use crate::meet::Border;
 use crate::point::Point;
 use crate::prop::{Prop, PropKind, RAIL_BAY_METRES};
 use crate::way::WayKind;
@@ -84,36 +82,20 @@ pub(super) fn dam_gates(site: &Site, bridges: &[Prop], built: &mut Built) {
     }
 }
 
-/// Where a path goes through a hedge, or through a fence that stands in a polder's field and no run of
-/// fence opened for it.
-pub(super) fn hedge_gates(site: &Site, built: &mut Built) {
-    let hedges: Vec<Segment> = site
-        .layout
-        .chains
-        .iter()
-        .enumerate()
-        .filter(|(_, chain)| chain.border == Some(Border::Hedge))
-        .flat_map(|(owner, chain)| {
-            chain.line.windows(2).map(move |pair| Segment {
-                start: pair[0],
-                end: pair[1],
-                owner,
-            })
-        })
-        .collect();
-    let hedges = SegmentIndex::new(site.layout.bounds, hedges);
+/// Where a path comes through a polder's ditch line into a grazed field and no run of fence opened for it.
+/// A path through a hedge gets nothing: the map draws no hedge to hang a gate in.
+pub(super) fn field_gates(site: &Site, built: &mut Built) {
     for path in &site.layout.paths {
         for crossing in &path.crossings {
             let at = crossing.point;
             if crossing.kind != CrossingKind::Gate || built.opening_near(at, 4.0) {
                 continue;
             }
-            let hedged = hedges.nearest(at, 2.0, |_| true) < 1.0;
             let into_field = site.ditched(at)
                 && [1.5, -1.5]
                     .iter()
                     .any(|far| grazed(site.ground(at + crossing.direction * *far)));
-            if hedged || into_field {
+            if into_field {
                 let opening = Opening::for_path(site, path.kind, at);
                 across(site, opening, at, crossing.direction, built);
             }

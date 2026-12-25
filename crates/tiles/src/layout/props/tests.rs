@@ -43,6 +43,21 @@ fn key(point: Point) -> (i64, i64) {
     )
 }
 
+/// How far along `line` the point of it nearest `to` is, and how far off `to` is.
+fn along_line(line: &[Point], to: Point) -> (f64, f64) {
+    let (mut far, mut nearest) = (0.0, (0.0, f64::INFINITY));
+    for pair in line.windows(2) {
+        let length = pair[0].distance(pair[1]);
+        let off = to.distance_to_segment(pair[0], pair[1]);
+        if off < nearest.1 {
+            let into = (to.distance(pair[0]).powi(2) - off * off).max(0.0).sqrt();
+            nearest = (far + into.min(length), off);
+        }
+        far += length;
+    }
+    nearest
+}
+
 /// The faults of one map, each a line.
 fn faults(layout: &Layout) -> Vec<String> {
     let site = Site::new(layout);
@@ -58,6 +73,11 @@ fn faults(layout: &Layout) -> Vec<String> {
             ],
             _ => Vec::new(),
         })
+        .collect();
+    let bayed: std::collections::BTreeSet<(i64, i64)> = props
+        .iter()
+        .filter(|prop| matches!(prop.kind(), PropKind::RailBay | PropKind::WireBay))
+        .flat_map(|prop| [key(ends(prop).0), key(ends(prop).1)])
         .collect();
     let path_segments: Vec<(Point, Point)> = layout
         .paths
@@ -90,6 +110,13 @@ fn faults(layout: &Layout) -> Vec<String> {
                 }
                 if !held.contains_key(&key(from)) || !held.contains_key(&key(to)) {
                     fault("does not meet a post");
+                }
+                // a polder's stile may stand on a dam between ditches instead
+                if prop.kind() == PropKind::Stile
+                    && !site.ditched(from)
+                    && !(bayed.contains(&key(from)) && bayed.contains(&key(to)))
+                {
+                    fault("has no fence on both sides of it");
                 }
                 for at in along(from, to, 0.2) {
                     if site.wet(at) {
@@ -128,6 +155,12 @@ fn faults(layout: &Layout) -> Vec<String> {
                     {
                         fault("does not reach a bank");
                     }
+                    if !path_segments
+                        .iter()
+                        .any(|(one, other)| end.distance_to_segment(*one, *other) < 0.3)
+                    {
+                        fault("is not on its path at an end");
+                    }
                 }
                 if !along(from, to, 0.25).any(|at| site.water_within(at, 0.0).is_some()) {
                     fault("is over no water");
@@ -145,13 +178,21 @@ fn faults(layout: &Layout) -> Vec<String> {
     // every water a path crosses has its bridge
     for path in &layout.paths {
         for crossing in &path.crossings {
-            if matches!(crossing.kind, CrossingKind::Bridge { .. })
-                && !props.iter().any(|prop| {
-                    let (from, to) = ends(prop);
-                    matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge)
-                        && crossing.point.distance_to_segment(from, to) < 2.5
-                })
-            {
+            if !matches!(crossing.kind, CrossingKind::Bridge { .. }) {
+                continue;
+            }
+            // a path that bends over wide water is bridged straight from bank to bank, so the crossing may
+            // lie well off the deck: then the deck's ends are on the path, one either side of it
+            let crossed = along_line(&path.line, crossing.point).0;
+            if !props.iter().any(|prop| {
+                let (from, to) = ends(prop);
+                let [one, other] = [from, to].map(|end| along_line(&path.line, end));
+                matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge)
+                    && (crossing.point.distance_to_segment(from, to) < 2.5
+                        || (one.1 < 0.3
+                            && other.1 < 0.3
+                            && (one.0.min(other.0)..=one.0.max(other.0)).contains(&crossed)))
+            }) {
                 faults.push(format!(
                     "no bridge at ({:.1}, {:.1})",
                     crossing.point.x, crossing.point.y

@@ -284,7 +284,7 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // 0x099f_541f_0f30_a7be): no bar for a gate or a bridge, no dashed line for a fence, and the path's line
     // stops at a bridge's ends.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0xc787_9236_ac3b_bb1d);
+    assert_eq!(hash_of_texts(&pieces), 0x3670_d92c_e872_39c5);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -302,7 +302,7 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // shapes are 46_157, the depth tint and the contours 22_895 fewer. 5_546_180 before damp ground's faint
     // flecks, 64 more, and the meadow's lost pattern of dots, 24_909 fewer. 5_521_335 before the timber became
     // props: no bars, no dashed fence, and the path split at the bridges.)
-    assert_eq!(whole.len(), 5_518_955);
+    assert_eq!(whole.len(), 5_519_083);
 }
 
 #[test]

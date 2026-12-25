@@ -2,7 +2,7 @@
 //! says and the ground takes it, made straight stretches, and set with posts no further apart than a bay.
 //! Where a path crosses it, it opens: a gate or a stile stands in the opening.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::site::{Site, TRUNK_CLEARANCE};
 use crate::point::Point;
@@ -20,6 +20,9 @@ const STRAIGHT_WITHIN: f64 = 0.35;
 
 /// Ground that rises or falls more than this over one step is too steep to fence: a bank or a cliff.
 const STEEP_METRES: f64 = 0.8;
+
+/// The most one end of a bay may stand over the other, in metres.
+const STEEPEST_BAY_METRES: f64 = 1.6;
 
 /// A fence keeps this far off a path's edge, in metres, but where it opens for that path.
 const PATH_CLEAR: f64 = 0.15;
@@ -47,6 +50,8 @@ pub(super) struct Built {
     /// The places of the posts, and of the gates' own posts, by cell.
     posts: HashMap<(i64, i64), Vec<Point>>,
     openings: Vec<Point>,
+    /// Which of `props` are the gates and stiles that opened a fenced line.
+    opened: Vec<usize>,
 }
 
 fn cell(point: Point) -> (i64, i64) {
@@ -130,7 +135,42 @@ impl Built {
         self.openings.iter().any(|open| open.distance(at) < reach)
     }
 
-    pub(super) fn finish(self) -> Vec<Prop> {
+    /// The props, less the gates and stiles that opened a line whose fence did not come to stand on both
+    /// sides of them after all, and the posts that were only theirs.
+    pub(super) fn finish(mut self) -> Vec<Prop> {
+        let key = |(east, north): (f64, f64)| (east.to_bits(), north.to_bits());
+        let bayed: HashSet<_> = self
+            .props
+            .iter()
+            .filter(|prop| matches!(prop.kind(), PropKind::RailBay | PropKind::WireBay))
+            .flat_map(|prop| [key(prop.from()), key(prop.to())])
+            .collect();
+        let mut dropped = HashSet::new();
+        let mut lone_ends = HashSet::new();
+        // a gate's posts are its own: a fence that ends on one of a gate dropped needs a post there
+        let mut orphaned = Vec::new();
+        for &index in &self.opened {
+            let prop = &self.props[index];
+            let ends = [prop.from(), prop.to()];
+            if !ends.iter().all(|end| bayed.contains(&key(*end))) {
+                dropped.insert(index);
+                for end in ends {
+                    if !bayed.contains(&key(end)) {
+                        lone_ends.insert(key(end));
+                    } else if prop.kind() == PropKind::Gate {
+                        orphaned.push(end);
+                    }
+                }
+            }
+        }
+        let mut index = 0;
+        self.props.retain(|prop| {
+            let lone = prop.kind() == PropKind::Post && lone_ends.contains(&key(prop.from()));
+            let kept = !lone && !dropped.contains(&index);
+            index += 1;
+            kept
+        });
+        self.props.extend(orphaned.into_iter().map(Prop::post));
         self.props
     }
 }
@@ -255,8 +295,44 @@ fn crossed(site: &Site, line: &Measured) -> Vec<(f64, WayKind)> {
     found
 }
 
+/// `line` moved back from any cliff's edge, in as many parts as it can be: the fence then has its crossings
+/// where it stands, not where the line it stands for ran.
+fn set_back(site: &Site, line: &[Point]) -> Vec<Vec<Point>> {
+    let measured = Measured::new(line);
+    let steps = (measured.length() / STEP).ceil().max(1.0) as usize;
+    let mut parts = vec![Vec::new()];
+    for step in 0..=steps {
+        let mut here = measured.at(measured.length() * step as f64 / steps as f64);
+        for _ in 0..12 {
+            let Some(way) = site.drop_near(here) else {
+                break;
+            };
+            here = here - way;
+        }
+        if site.drop_near(here).is_none() {
+            if let Some(part) = parts.last_mut() {
+                part.push(here);
+            }
+        } else if parts.last().is_some_and(|part| !part.is_empty()) {
+            parts.push(Vec::new());
+        }
+    }
+    parts
+}
+
 /// Builds the fence along `line` as `rule` says.
 pub(super) fn run(site: &Site, line: &[Point], rule: &Rule, built: &mut Built) {
+    if rule.set_back && line.len() >= 2 {
+        for part in set_back(site, line) {
+            along(site, &part, rule, built);
+        }
+    } else {
+        along(site, line, rule, built);
+    }
+}
+
+/// The same along a line that already runs where the fence is to stand.
+fn along(site: &Site, line: &[Point], rule: &Rule, built: &mut Built) {
     if line.len() < 2 {
         return;
     }
@@ -272,14 +348,19 @@ pub(super) fn run(site: &Site, line: &[Point], rule: &Rule, built: &mut Built) {
             measured.at((far + half).min(measured.length())),
         );
         // an opening stands where the fence on both sides of it does
-        let stands = before.distance(after) > 0.6 * opening.length()
-            && [before, after]
-                .iter()
-                .all(|end| (rule.keep)(*end) && !site.wet(*end) && !site.built_on(*end, 4.0));
-        if !stands || built.opening_near((before + after) * 0.5, 2.5) {
+        let (Some(before), Some(after)) = (
+            placed(site, before, rule, true),
+            placed(site, after, rule, true),
+        ) else {
+            continue;
+        };
+        let width = before.distance(after) / opening.length();
+        if !(0.6..1.5).contains(&width) || built.opening_near((before + after) * 0.5, 2.5) {
             continue;
         }
         opening.stand(built, before, after);
+        // the gate or stile itself is what was pushed last, after any posts of its own
+        built.opened.push(built.props.len() - 1);
         pieces.push((start, (far - half).max(0.0), opened, true));
         (start, opened) = (far + half, true);
     }
@@ -315,11 +396,7 @@ fn stretches(
         let at_end = (open_before && step == 0) || (open_after && step == steps);
         // beside its own opening the fence comes up to the path
         let near_opening = (open_before && far - from < 2.0) || (open_after && to - far < 2.0);
-        let taken = if at_end {
-            Some(line.at(far))
-        } else {
-            placed(site, line.at(far), rule, near_opening)
-        };
+        let taken = placed(site, line.at(far), rule, near_opening || at_end);
         let steep = match (taken, run.last()) {
             (Some(here), Some(last)) => match (site.height(here), site.height(*last)) {
                 (Some(here), Some(last)) => (here - last).abs() > STEEP_METRES,
@@ -346,17 +423,6 @@ fn placed(site: &Site, at: Point, rule: &Rule, near_opening: bool) -> Option<Poi
         return None;
     }
     let mut here = at;
-    if rule.set_back {
-        for _ in 0..12 {
-            let Some(way) = site.drop_near(here) else {
-                break;
-            };
-            here = here - way;
-        }
-        if site.drop_near(here).is_some() {
-            return None;
-        }
-    }
     if let Some(trunk) = site.trunk(here, TRUNK_CLEARANCE) {
         let away = here - trunk;
         let length = away.length();
@@ -399,7 +465,8 @@ fn corners(run: &[Point]) -> Vec<Point> {
         .collect()
 }
 
-/// Whether a bay may run from `from` to `to`: dry all along, clear of trunks, buildings and paths.
+/// Whether a bay may run from `from` to `to`: not up a bank, dry all along, clear of trunks, buildings
+/// and paths.
 pub(super) fn bay_stands(site: &Site, from: Point, to: Point) -> bool {
     let length = from.distance(to);
     let steps = (length / 0.2).ceil().max(1.0) as usize;
@@ -420,7 +487,12 @@ pub(super) fn bay_stands(site: &Site, from: Point, to: Point) -> bool {
             });
         crosses
     };
+    let level = matches!(
+        (site.height(from), site.height(to)),
+        (Some(one), Some(other)) if (one - other).abs() < STEEPEST_BAY_METRES
+    );
     !crosses_path
+        && level
         && (0..=steps).all(|step| {
             let at = from + (to - from) * (step as f64 / steps as f64);
             !site.wet(at) && site.trunk(at, 0.4).is_none() && !site.built_on(at, 4.0)

@@ -1,5 +1,6 @@
 //! A bridge stands where a path crosses water the tiles laid, from the top of one bank to the top of the
-//! other, straight on the way the path crosses. It has handrails over water wider than a ditch's.
+//! other, both ends on the path's line, so that the path leads onto it however it curves. It has handrails
+//! over water wider than a ditch's.
 
 use super::site::Site;
 use crate::layout::CrossingKind;
@@ -34,17 +35,71 @@ const SILL: f64 = 0.25;
 /// between dikes) it rests on their slopes and is no longer than it needs to be.
 const HIGHEST_DECK: f64 = 1.2;
 
-/// How far from `middle` (the middle of water `width` wide) the way `out` the first dry ground is that is no
-/// lower than `level`, and that ground's height; past `level`, where the bank has levelled off.
-fn bank(site: &Site, middle: Point, out: Point, width: f64, level: f64) -> (f64, f64) {
+/// A path's line, walked from a point on it.
+struct Walk<'a> {
+    line: &'a [Point],
+    along: Vec<f64>,
+    /// How far along the line the point walked from is.
+    from: f64,
+}
+
+impl<'a> Walk<'a> {
+    fn new(line: &'a [Point], from: Point) -> Self {
+        let mut along = vec![0.0];
+        let mut nearest = (f64::INFINITY, 0.0);
+        for pair in line.windows(2) {
+            let (start, way) = (pair[0], pair[1] - pair[0]);
+            let length = way.length();
+            let share = if length > 0.0 {
+                (((from - start).x * way.x + (from - start).y * way.y) / (length * length))
+                    .clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let off = from.distance(start + way * share);
+            let far = along[along.len() - 1];
+            if off < nearest.0 {
+                nearest = (off, far + length * share);
+            }
+            along.push(far + length);
+        }
+        Walk {
+            line,
+            along,
+            from: nearest.1,
+        }
+    }
+
+    /// The point `reach` metres along the line, back for a negative one; straight on past its ends.
+    fn at(&self, reach: f64) -> Point {
+        let far = self.from + reach;
+        let last = self.line.len() - 1;
+        let next = self
+            .along
+            .partition_point(|along| *along < far)
+            .clamp(1, last);
+        let (start, end) = (self.line[next - 1], self.line[next]);
+        let span = self.along[next] - self.along[next - 1];
+        if span > 0.0 {
+            start + (end - start) * ((far - self.along[next - 1]) / span)
+        } else {
+            start
+        }
+    }
+}
+
+/// How far along the path from the middle of water `width` wide, forwards (`way` 1) or back (-1), the first
+/// dry ground is that is no lower than `level`, and that ground's height; past `level`, where the bank has
+/// levelled off.
+fn bank(site: &Site, path: &Walk, way: f64, width: f64, level: f64) -> (f64, f64) {
     let half = width / 2.0;
     let mut reach = half + 0.25;
     loop {
-        let at = middle + out * reach;
+        let at = path.at(way * reach);
         let dry = site.water_within(at, 0.25).is_none() && !site.wet(at);
         let here = site.height(at).unwrap_or(0.0);
         if dry && here >= BANK_TOP_METRES {
-            let beyond = site.height(middle + out * (reach + LOOK_AHEAD));
+            let beyond = site.height(path.at(way * (reach + LOOK_AHEAD)));
             let levelled = beyond.is_none_or(|beyond| beyond - here < STILL_RISING);
             if levelled || here >= level {
                 return (reach, here);
@@ -57,18 +112,16 @@ fn bank(site: &Site, middle: Point, out: Point, width: f64, level: f64) -> (f64,
     }
 }
 
-/// Where the two ends of the bridge over water `width` wide at `middle` lie, that runs `way`: how far back
-/// and how far ahead of the middle, a sill past where each bank carries the deck.
-fn ends(site: &Site, middle: Point, way: Point, width: f64) -> (f64, f64) {
-    let back = way * -1.0;
-    let level = bank(site, middle, back, width, HIGHEST_DECK)
+/// The two ends of the bridge over water `width` wide that the path crosses, on the path's line, a sill past
+/// where each bank carries the deck.
+fn ends(site: &Site, path: &Walk, width: f64) -> (Point, Point) {
+    let level = bank(site, path, -1.0, width, HIGHEST_DECK)
         .1
-        .min(bank(site, middle, way, width, HIGHEST_DECK).1)
+        .min(bank(site, path, 1.0, width, HIGHEST_DECK).1)
         .min(HIGHEST_DECK);
-    (
-        bank(site, middle, back, width, level - 0.1).0 + SILL,
-        bank(site, middle, way, width, level - 0.1).0 + SILL,
-    )
+    let [from, to] =
+        [-1.0, 1.0].map(|way| path.at(way * (bank(site, path, way, width, level - 0.1).0 + SILL)));
+    (from, to)
 }
 
 pub(super) fn build(site: &Site) -> Vec<Prop> {
@@ -83,9 +136,9 @@ pub(super) fn build(site: &Site) -> Vec<Prop> {
             let CrossingKind::Bridge { width } = crossing.kind else {
                 continue;
             };
-            let (middle, way) = (crossing.point, crossing.direction);
-            let (back, ahead) = ends(site, middle, way, width);
-            let (from, to) = (middle - way * back, middle + way * ahead);
+            let middle = crossing.point;
+            let (from, to) = ends(site, &Walk::new(&path.line, middle), width);
+            let way = (to - from) * (1.0 / from.distance(to).max(1e-9));
             // two waters side by side, or two crossings of one, are one bridge
             let joined = bridges.iter_mut().find(|(start, end, heading, ..)| {
                 let parallel = (heading.x * way.x + heading.y * way.y).abs() > 0.85;
