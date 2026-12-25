@@ -7,7 +7,7 @@
 //! ray all use it: a chunk's samples are a grid a metre apart (`Heights`); each
 //! cell of four samples is two triangles, split along the diagonal from its
 //! north-west corner to its south-east corner (`cell_height` and
-//! `GroundMesh::indices` are the same triangles); a cell with a corner that has
+//! the mesh's are the same triangles, but for level ground, drawn as fewer: `even_ground.rs`); a cell with a corner that has
 //! no height is not part of the surface. Where there is no surface the ground is
 //! the paper, at height 0.
 
@@ -376,10 +376,29 @@ pub struct MeshVertex {
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundMesh {
     pub vertices: Vec<MeshVertex>,
-    /// The triangles' corners when some cell has no height and is left out; when
-    /// every cell is complete, which is nearly every chunk, it is `None` and the
-    /// triangles are `complete_indices()`, which all such chunks share.
+    /// The triangles' corners when some cell has no height and is left out, or when much of the chunk is even ground
+    /// drawn as few (`even_ground.rs`); else, which is most land, it is `None` and the triangles are
+    /// `complete_indices()`, which all such chunks share.
     pub own_indices: Option<Vec<u16>>,
+    /// Whether every cell has its heights, so that the chunk may be drawn at any of `STRIDES`.
+    pub complete: bool,
+}
+
+/// An even chunk's own triangles are at the most one in this many of the full mesh's: with more, holding them (2 bytes
+/// a corner) is not worth what they save.
+const EVEN_SHARE: usize = 2;
+
+impl MeshVertex {
+    /// Whether two points are the same ground at the same height, wherever each is.
+    fn same_ground(&self, other: &MeshVertex) -> bool {
+        self.position[2] == other.position[2]
+            && *self
+                == MeshVertex {
+                    position: self.position,
+                    uv: self.uv,
+                    ..*other
+                }
+    }
 }
 
 /// The triangles of a chunk in which every cell is complete: for the cell at
@@ -387,7 +406,19 @@ pub struct GroundMesh {
 /// `a + ACROSS` (south-west) and `a + ACROSS + 1` (south-east), and its triangles
 /// are north-west, south-west, south-east and north-west, south-east, north-east.
 pub fn complete_indices() -> Vec<u16> {
-    cell_indices(|_, _| true)
+    let across = Heights::ACROSS;
+    let mut indices = Vec::with_capacity(CELLS * CELLS * 6);
+    for row in 0..CELLS {
+        for column in 0..CELLS {
+            let north_west = (row * across + column) as u16;
+            let (north_east, south_west) = (north_west + 1, north_west + across as u16);
+            let south_east = south_west + 1;
+            indices.extend([
+                north_west, south_west, south_east, north_west, south_east, north_east,
+            ]);
+        }
+    }
+    indices
 }
 
 /// How many metres a cell of a chunk's mesh may be, the finest first: a far chunk is drawn with fewer
@@ -484,25 +515,6 @@ pub fn stride_indices(stride: usize) -> Vec<u16> {
     indices
 }
 
-fn cell_indices(wanted: impl Fn(usize, usize) -> bool) -> Vec<u16> {
-    let across = Heights::ACROSS;
-    let mut indices = Vec::with_capacity(CELLS * CELLS * 6);
-    for row in 0..CELLS {
-        for column in 0..CELLS {
-            if !wanted(column, row) {
-                continue;
-            }
-            let north_west = (row * across + column) as u16;
-            let (north_east, south_west) = (north_west + 1, north_west + across as u16);
-            let south_east = south_west + 1;
-            indices.extend([
-                north_west, south_west, south_east, north_west, south_east, north_east,
-            ]);
-        }
-    }
-    indices
-}
-
 impl GroundMesh {
     /// The mesh over `piece`'s heights, in the world's metres. The picture's texture coordinates run
     /// over the part of it that the chunk shows (`INNER_UV`) from the chunk's
@@ -554,16 +566,23 @@ impl GroundMesh {
                 });
             }
         }
-        let own_indices = (!complete).then(|| {
-            cell_indices(|column, row| {
+        let own_indices = crate::even_ground::indices(
+            |column, row| {
                 [(0, 0), (1, 0), (0, 1), (1, 1)]
                     .iter()
                     .all(|(across, down)| heights.at(column + across, row + down).is_some())
-            })
-        });
+            },
+            |one, other| vertices[one].same_ground(&vertices[other]),
+            if complete {
+                CELLS * CELLS * 6 / EVEN_SHARE
+            } else {
+                usize::MAX
+            },
+        );
         GroundMesh {
             vertices,
             own_indices,
+            complete,
         }
     }
 }
@@ -658,24 +677,7 @@ mod tests {
     fn mesh_height(piece: Piece, heights: &Ground, east: f64, north: f64) -> Option<f64> {
         let mesh = GroundMesh::of(piece, heights, false);
         let indices = mesh.own_indices.clone().unwrap_or_else(complete_indices);
-        let (corner_east, corner_north) = piece.corner();
-        // only the cell the point is in: its triangles are the six indices of the cell
-        let column = ((east - corner_east).floor() as usize).min(CELLS - 1);
-        let row = ((corner_north - north).floor() as usize).min(CELLS - 1);
-        let first = row * Heights::ACROSS + column;
         for triangle in indices.chunks(3) {
-            if !triangle.iter().all(|index| {
-                let index = usize::from(*index);
-                [
-                    first,
-                    first + 1,
-                    first + Heights::ACROSS,
-                    first + Heights::ACROSS + 1,
-                ]
-                .contains(&index)
-            }) {
-                continue;
-            }
             let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
                 .map(|index| mesh.vertices[usize::from(index)].position)
                 .map(|position| {
@@ -755,23 +757,23 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_with_every_cell_complete_shares_the_triangles_and_one_without_has_its_own() {
+    fn a_chunk_shares_the_triangles_unless_a_cell_is_left_out_or_much_of_it_is_even() {
         let pieces = started_pieces();
-        let (mut complete, mut partial) = (0, 0);
+        let (mut shared, mut even, mut partial) = (0, 0, 0);
         for (piece, _) in pieces.fingerprints() {
             let heights = &Ground::of(pieces.heights(piece).unwrap());
             let mesh = GroundMesh::of(piece, heights, false);
             assert_eq!(mesh.vertices.len(), Heights::ACROSS * Heights::ACROSS);
             let whole = (0..Heights::ACROSS)
                 .all(|row| (0..Heights::ACROSS).all(|column| heights.at(column, row).is_some()));
+            assert_eq!(mesh.complete, whole);
             match &mesh.own_indices {
                 None => {
                     assert!(whole);
-                    complete += 1;
+                    shared += 1;
                 }
                 Some(indices) => {
-                    assert!(!whole);
-                    assert!(indices.len() < CELLS * CELLS * 6 && indices.len() % 6 == 0);
+                    assert!(indices.len() < CELLS * CELLS * 6 && indices.len() % 3 == 0);
                     // no triangle has a corner without a height
                     for index in indices {
                         let at = usize::from(*index);
@@ -779,13 +781,17 @@ mod tests {
                             .at(at % Heights::ACROSS, at / Heights::ACROSS)
                             .is_some());
                     }
-                    partial += 1;
+                    if whole {
+                        even += 1;
+                    } else {
+                        partial += 1;
+                    }
                 }
             }
         }
         assert!(
-            complete > 0 && partial > 0,
-            "{complete} complete, {partial} partial"
+            shared > 0 && even > 0 && partial > 0,
+            "{shared} shared, {even} even, {partial} partial"
         );
         assert_eq!(complete_indices().len(), CELLS * CELLS * 6);
     }

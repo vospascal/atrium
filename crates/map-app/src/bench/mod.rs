@@ -141,17 +141,34 @@ pub fn run(command: command::Command) -> Result<(), String> {
             size,
             frames,
             hour,
+            functions,
+            from_source,
         } => {
             let scenarios = chosen(&only)?
                 .into_iter()
                 .map(|scenario| scenario.seen(hour, None))
                 .collect::<Result<Vec<_>, _>>()?;
             let mut show = show::Show::headless(size.0, size.1)?;
+            let source = from_source.then(shaders_directory);
+            if from_source {
+                show.use_shaders(source.as_deref(), None)?;
+            }
             let milliseconds = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
             println!(
                 "{}x{} pixels, 4 samples each; the median of {frames} frames, each waited for",
                 size.0, size.1
             );
+            if !functions.is_empty() {
+                let rows = profile::functions(
+                    &mut show,
+                    &scenarios,
+                    frames,
+                    &functions,
+                    source.as_deref(),
+                )?;
+                println!("{}", profile::says_functions(&scenarios, &functions, &rows));
+                return Ok(());
+            }
             for scenario in &scenarios {
                 show.load(scenario)?;
                 let (lines, listed, counts) = profile::profile(&mut show, scenario, frames)?;
@@ -175,9 +192,12 @@ pub fn run(command: command::Command) -> Result<(), String> {
             }
             Ok(())
         }
-        Command::Check { only } => {
+        Command::Check { only, from_source } => {
             let scenarios = chosen(&only)?;
             let mut show = show::Show::headless(approved::SIZE.0, approved::SIZE.1)?;
+            if from_source {
+                show.use_shaders(Some(&shaders_directory()), None)?;
+            }
             let mut failed = 0;
             for scenario in &scenarios {
                 for checked in approved::check(&mut show, scenario, &approved_directory())? {

@@ -3,6 +3,7 @@
 //! a picture; both with the renderer's own `draw`, so what is judged is what the app draws.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use atrium_tiles::Piece;
@@ -17,6 +18,7 @@ use crate::passes::{DepthOfField, Passes};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
 use crate::screen::{Opening, Screen};
+use crate::shaders;
 use crate::weather::{Moment, Pins, Quantity, Running, Weather};
 use crate::wind::{Wind, WindStep};
 
@@ -83,6 +85,33 @@ impl Show {
         };
         show.screen.without_controls();
         show
+    }
+
+    /// Draws from here on with every shader as `directory` has its files now, or as built, and with the function
+    /// `emptied` of them doing nothing (`shaders::empty_function`); refused if no shader has it.
+    pub fn use_shaders(
+        &mut self,
+        directory: Option<&Path>,
+        emptied: Option<&str>,
+    ) -> Result<(), String> {
+        let mut found = emptied.is_none();
+        for shader in shaders::LIST {
+            let mut parts = match directory {
+                Some(directory) => shader.parts_in_directory(directory)?,
+                None => shader.compiled_in(),
+            };
+            found |= emptied.is_some_and(|name| shaders::empty_function(&mut parts, name));
+            shaders::check(&parts)?;
+            self.renderer
+                .replace_shader(shader.id, &shaders::joined(&parts))?;
+        }
+        if !found {
+            return Err(format!(
+                "no shader has a function `{}`",
+                emptied.unwrap_or_default()
+            ));
+        }
+        Ok(())
     }
 
     pub fn resized(&mut self, width: u32, height: u32, scale_factor: f64) {

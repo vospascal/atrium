@@ -1762,11 +1762,11 @@ fn swell(
     return vec2<f32>(tone, foam);
 }
 
-// How much of the waves break at a point of the sea, `uv_data` in the field: the share of a Rayleigh sea whose
-// height is more than BREAKER_INDEX of the depth, exp(-(gamma d / H_rms)^2), H_rms the significant height over
+// How much of the waves break at a point of the sea, `uv_data` in the field, where the current is `flow`: the share of
+// a Rayleigh sea whose height is more than BREAKER_INDEX of the depth, exp(-(gamma d / H_rms)^2), H_rms the significant height over
 // the square root of two, here after the shelter, the shoaling and a current against the waves. Nothing where
 // the tide has left the bed dry.
-fn breaking_share(point: vec2<f32>, uv_data: vec2<f32>) -> f32 {
+fn breaking_share(point: vec2<f32>, uv_data: vec2<f32>, flow: vec2<f32>) -> f32 {
     let here = field_at(uv_data);
     let fall = min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     let depth = here.x - fall;
@@ -1774,7 +1774,7 @@ fn breaking_share(point: vec2<f32>, uv_data: vec2<f32>) -> f32 {
         return 0.0;
     }
     let slope = depth_slope(uv_data);
-    let raised = raised_by_current(depth, dot(current_at(point, uv_data), slope / max(length(slope), 1e-5)));
+    let raised = raised_by_current(depth, dot(flow, slope / max(length(slope), 1e-5)));
     return breaking_in(point, depth, raised);
 }
 
@@ -1791,48 +1791,28 @@ fn breaking_in(point: vec2<f32>, depth: f32, raised: f32) -> f32 {
     return exp(-ratio * ratio);
 }
 
+// How white the foam a current carries is at the most, and how much of the sea breaking upstream it is seen from
+// and full at.
+const CARRIED_FOAM_MOST: f32 = 0.3;
+const CARRIED_FROM: f32 = 0.15;
+const CARRIED_FULL: f32 = 0.7;
+
 // The foam a current carries off the surf (a mui's rip carries it out past the bar in a plume): the water here is
 // followed back up its flow, a few seconds a step, and the foam is the most of what broke on the way, thinned by
 // how long ago (RESIDUAL_FOAM), less what breaks here: the surf draws its own foam where the waves break
 // (`swell`), and this is only what the current has carried away from it. The way back goes no farther than the field's margin, so a chunk and its
 // neighbour follow the same water and the plume has no seam. Its lace is carried with the water, two copies half
 // their time apart and faded into each other, so it moves and does not stretch.
-fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32) -> f32 {
-    let flow = current_at(point, uv_data);
+// The way back is by far the dearest part, so it is gone last and no farther than it can still change the foam: only
+// where the lace has a strand here whiter than the foam that lies there `already` (the caller keeps the most of the two).
+fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, flow: vec2<f32>, time: f32, footprint: f32, already: f32) -> f32 {
     if (length(flow) < 0.02) {
-        return 0.0;
-    }
-    let step_seconds = 2.5;
-    var place = point;
-    var place_uv = uv_data;
-    var travelled = 0.0;
-    let breaking_here = breaking_share(place, place_uv);
-    var amount = 0.0;
-    for (var step = 1; step <= 12; step = step + 1) {
-        let velocity = current_at(place, place_uv);
-        let speed = length(velocity);
-        if (speed < 0.02 || travelled + speed * step_seconds > f32(DATA_MARGIN)) {
-            break;
-        }
-        let moved = velocity * step_seconds;
-        place = place - moved;
-        place_uv = place_uv - vec2<f32>(moved.x, -moved.y) / f32(DATA_ACROSS);
-        travelled = travelled + speed * step_seconds;
-        amount = max(amount, breaking_share(place, place_uv) * exp(-f32(step) * step_seconds / RESIDUAL_FOAM));
-    }
-    // and further back than the field reaches, the generator's word for how shallow the bed was that the
-    // water went over (`atrium_tiles::Water::upstream`), at this tide: the foam is as old as the window's start
-    let upstream = textureSampleLevel(water_tide, water_data_sampler, uv_data, 0.0).zw;
-    amount = max(amount, breaking_in(point, upstream.x - view.water.z, 1.0) * exp(-UPSTREAM_SOONEST / RESIDUAL_FOAM));
-    amount = max(amount, breaking_in(point, upstream.y - view.water.z, 1.0) * exp(-UPSTREAM_LATER / RESIDUAL_FOAM));
-    amount = amount - breaking_here;
-    if (amount < 0.01) {
         return 0.0;
     }
     // the lace is not drawn out along the current: turned to follow it, a lace laid in world metres swings far
     // where the current's way changes by a little, and is torn into hairs
     let streaks = smoothstep(0.45, 0.8, pasture_noise(point / look_foam_break_size(), 1795u));
-    if (streaks <= 0.0) {
+    if (streaks * CARRIED_FOAM_MOST <= already) {
         return 0.0;
     }
     var lace = 0.0;
@@ -1848,7 +1828,42 @@ fn carried_foam(point: vec2<f32>, uv_data: vec2<f32>, time: f32, footprint: f32)
         let noise = laced(vec3<f32>(carried / look_foam_lace_size(), 0.0), bitcast<u32>(i32(floor(cycle))) * 2u + u32(copy) + 31u, LACE_HOLE * look_foam_lace_size(), footprint);
         lace = lace + weight * (1.0 - abs(2.0 * noise - 1.0));
     }
-    return smoothstep(0.75, 1.0, lace) * smoothstep(0.15, 0.7, amount) * streaks * 0.3;
+    let strands = smoothstep(0.75, 1.0, lace) * streaks * CARRIED_FOAM_MOST;
+    if (strands <= already) {
+        return 0.0;
+    }
+    let breaking_here = breaking_share(point, uv_data, flow);
+    // from further back than the field reaches, the generator's word for how shallow the bed was that the
+    // water went over (`atrium_tiles::Water::upstream`), at this tide: the foam is as old as the window's start
+    let upstream = textureSampleLevel(water_tide, water_data_sampler, uv_data, 0.0).zw;
+    var amount = max(
+        breaking_in(point, upstream.x - view.water.z, 1.0) * exp(-UPSTREAM_SOONEST / RESIDUAL_FOAM),
+        breaking_in(point, upstream.y - view.water.z, 1.0) * exp(-UPSTREAM_LATER / RESIDUAL_FOAM),
+    );
+    let step_seconds = 2.5;
+    var place = point;
+    var place_uv = uv_data;
+    var travelled = 0.0;
+    var velocity = flow;
+    for (var step = 1; step <= 12; step = step + 1) {
+        // all of the sea breaking there would leave this much of it here: when that is no more than there is, or too
+        // little to be seen, or there is as much as is ever drawn, no step farther back changes anything
+        let at_most = exp(-f32(step) * step_seconds / RESIDUAL_FOAM);
+        if (at_most <= max(amount, breaking_here + CARRIED_FROM) || amount >= breaking_here + CARRIED_FULL) {
+            break;
+        }
+        let speed = length(velocity);
+        if (speed < 0.02 || travelled + speed * step_seconds > f32(DATA_MARGIN)) {
+            break;
+        }
+        let moved = velocity * step_seconds;
+        place = place - moved;
+        place_uv = place_uv - vec2<f32>(moved.x, -moved.y) / f32(DATA_ACROSS);
+        travelled = travelled + speed * step_seconds;
+        velocity = current_at(place, place_uv);
+        amount = max(amount, breaking_share(place, place_uv, velocity) * at_most);
+    }
+    return strands * smoothstep(CARRIED_FROM, CARRIED_FULL, amount - breaking_here);
 }
 
 // ---- the white water at a steep shore (`steep_shore.rs`, which has the physics, its sources and its tests)
@@ -2284,12 +2299,15 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
     colour = mix(colour, look_still_colour(), (1.0 - fresh) * measured * (1.0 - salty));
     // and its skin is never quite still: long low swells of light across the wind
-    let rows = down_wind(point);
-    let on_the_skin = vec2<f32>(rows.y / SKIN_LONG, rows.x / SKIN_ACROSS - SKIN_SPEED * time);
-    let skin = smoothstep(SKIN_FROM, SKIN_FULL, pasture_noise(on_the_skin, 1761u)) * pasture_noise(on_the_skin * 0.7, 1762u);
-    // in patches, still water between: the same over a whole lake it was brushed metal
-    let ruffled = smoothstep(0.35, 0.75, pasture_noise(point / SKIN_PATCH, 1763u));
-    colour = colour * (1.0 + fresh * SKIN_TONE * skin * ruffled * detail_seen(SKIN_ACROSS, footprint));
+    let skin_seen = fresh * detail_seen(SKIN_ACROSS, footprint);
+    if (skin_seen > 0.0) {
+        let rows = down_wind(point);
+        let on_the_skin = vec2<f32>(rows.y / SKIN_LONG, rows.x / SKIN_ACROSS - SKIN_SPEED * time);
+        let skin = smoothstep(SKIN_FROM, SKIN_FULL, pasture_noise(on_the_skin, 1761u)) * pasture_noise(on_the_skin * 0.7, 1762u);
+        // in patches, still water between: the same over a whole lake it was brushed metal
+        let ruffled = smoothstep(0.35, 0.75, pasture_noise(point / SKIN_PATCH, 1763u));
+        colour = colour * (1.0 + skin_seen * SKIN_TONE * skin * ruffled);
+    }
     colour = mix(colour, look_fresh_bank_colour(), fresh * look_fresh_bank_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
     let shallows = mix(look_still_shallow_colour(), look_shallow_colour(), salty);
     colour = mix(colour, shallows, (1.0 - fresh) * measured * look_shallow_amount() * (1.0 - smoothstep(0.0, look_shallow_depth(), depth)));
@@ -2335,7 +2353,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             // the air over the breakers of a high sea is full of spray (all of the generator's shelf breaks in one)
             spray_haze = storm * storm_high;
         }
-        foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
+        let laid = max(moving.y, max(white.x, patches));
+        foam = swell_share * max(laid, carried_foam(point, uv_data, flow, time, footprint, laid));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
         // streaks lie on the open sea, beyond the breakers: none where the surf has its own foam or is shallow
@@ -3736,6 +3755,15 @@ fn puddled(ground: vec3<f32>, world: vec2<f32>, cover: f32, footprint: f32) -> v
     return mix(colour, water, smoothstep(0.3, 1.0, inside));
 }
 
+// The living water over the fragment, `drawn` its colour in the picture, with the rain on it (`living_water`).
+fn water_over(fragment: GroundFragment, drawn: vec3<f32>, footprint: f32) -> vec4<f32> {
+    let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
+    return vec4<f32>(rain_on_water(living.rgb, fragment.world, footprint, rain_here(vec3<f32>(fragment.world, 0.0))), living.a);
+}
+
+// How much of the picture's water covers its ground whole: all of it, but for the rounding of a sample.
+const WATER_WHOLE: f32 = 0.999;
+
 // The ground with the water of its chunk painted over the picture.
 @fragment
 fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
@@ -3767,86 +3795,9 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (view_index != 0u) {
         return vec4<f32>(debug_colour(view_index, colour, fragment.uv, fragment.world, cover, footprint), texel.a);
     }
-    // (a cliff's foot and a path are as pale; and only where the drawing is that pale is water looked for)
-    let cream_line = has(LOOK_SAND) && fragment.rock == 0.0 && fragment.shore.w <= 0.0 && colour.r > 0.86
-        && water_beside(data_uv(fragment.uv)) > 0.05;
-    // a bridge's deck is the drawing's and stays, told by its colour (`BRIDGE_FILL`): redder than any sand or path, and
-    // lighter than a thick contour, whose line is as red; over water and as far past it as a deck lies on the bank
-    var deck = 0.0;
-    if (has(LOOK_SAND) && fragment.bare_sand.y > 0.0) {
-        deck = smoothstep(1.13, 1.17, colour.r / max(colour.g, 0.01)) * smoothstep(0.55, 0.59, colour.r);
-        if (deck > 0.0) {
-            // (the drawing's water, and not the field's, which reaches metres over the bank)
-            let past = 2.0 * INNER_SPAN / f32(DATA_CELLS);
-            let east = vec2<f32>(past, 0.0);
-            let south = vec2<f32>(0.0, past);
-            let wet = max(
-                max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + east, 0.0).a,
-                    textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - east, 0.0).a),
-                max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + south, 0.0).a,
-                    textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - south, 0.0).a),
-            );
-            deck *= smoothstep(0.1, 0.4, wet);
-        }
-    }
-    colour = mix(dry_sand(colour, fragment, footprint, cream_line), colour, deck);
-    colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
-    let wetness = field_at(data_uv(fragment.uv)).w;
-    let unmeasured = 1.0 - smoothstep(0.0, 0.05, wetness);
-    colour = rock_ground(colour, fragment, across, down, slope_pixel);
-    // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
-    // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
-    // stair
-    let tide_out = view.water.z > 0.0 && wetness > 0.05;
-    // a pool of a bog or damp ground is the drawing's water with no field: its edge is drawn crisp at the middle of
-    // the drawing's soft edge, softened over a pixel, and on a bog the soft edge outside it is a ring of wet moss
-    let edge = clamp(footprint / POOL_EDGE_SOFT + BOG_POOL_FEATHER * fragment.moss, 0.02, 0.5);
-    // the edge frayed, where the fray is seen
-    // only on the drawing's soft edge of a pool: away from one the cover is 0 and the fray must not make water there
-    let on_the_edge = smoothstep(0.0, 0.12, cover.a) * (1.0 - smoothstep(0.88, 1.0, cover.a));
-    let fray_seen = detail_seen(POOL_FRAY_ACROSS, footprint) * fragment.moss * on_the_edge;
-    let fray = (moss_noise(fragment.world / POOL_FRAY_ACROSS, 861u).x - 0.5
-        + 0.5 * (moss_noise(fragment.world / (0.4 * POOL_FRAY_ACROSS), 862u).x - 0.5)) * POOL_FRAY * fray_seen;
-    let crisp = smoothstep(0.5 - edge, 0.5 + edge, cover.a + fray);
-    // a fresh water's edge the same way, with bare mud along it
-    let fresh = (1.0 - fragment.moss) * textureSampleLevel(water_shore, water_data_sampler, data_uv(fragment.uv), 0.0).y
-        * smoothstep(0.0, 0.12, cover.a);
-    let bank_edge = clamp(footprint / POOL_EDGE_SOFT, 0.04, 0.5);
-    let bank_fray = (pasture_noise(fragment.world / BANK_FRAY_ACROSS, 1771u) - 0.5) * BANK_FRAY * on_the_edge
-        * detail_seen(BANK_FRAY_ACROSS, footprint);
-    let bank_cover = smoothstep(0.5 - bank_edge, 0.5 + bank_edge, cover.a + bank_fray);
-    let bare = smoothstep(0.35, 0.65, pasture_noise(fragment.world / BANK_MUD_STRETCH, 1772u));
-    // (all of it where the drawing has its own pale water under the edge, or that shows as flecks along the bank)
-    let mud_strip = fresh * (1.0 - bank_cover) * max(smoothstep(0.15, 0.4, cover.a),
-        BANK_MUD_MOST * smoothstep(0.08, 0.35, cover.a + bank_fray) * mix(0.35, 1.0, bare));
-    colour = mix(colour, BANK_MUD * mix(1.0, soil_grain(fragment.world, footprint), 0.5), mud_strip);
-    let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
-    colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
-    // water the drawing has and the field has none of, with the field's water beside it, is not a pool: it is ground the
-    // drawing painted the sea over (the foot of a sea dike, a strip a few metres wide whose stair-stepped edge is the
-    // field's texels), and is the beach's wet sand, as the foreshore it is
-    // (a bog's pool, known by the drawing's peat water, is water wherever it lies, beside a pond too)
-    let peat = unmeasured * (1.0 - smoothstep(0.04, 0.12, distance(cover.rgb / max(cover.a, 0.004), DRAWN_PEAT_WATER)));
-    var land_strip = 0.0;
-    if (cover.a > 0.002 && fragment.rock == 0.0) {
-        let here = field_at(data_uv(fragment.uv));
-        let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
-        if (dry_here > 0.0) {
-            land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(data_uv(fragment.uv))) * smoothstep(0.002, 0.05, cover.a) * (1.0 - peat);
-        }
-    }
-    colour = mix(colour, wet_sand(0.0), land_strip);
-    // a puddle of damp ground, told by the drawing's colour of it: unmeasured as a bog's pool is, but shallow and still
-    // in the grass, grey blue green, its edge going softly over into it (after `docs/sketches/field-kinds-v2.png`)
-    let puddle = unmeasured * (1.0 - fragment.moss) * (1.0 - land_strip)
-        * (1.0 - smoothstep(0.02, 0.04, distance(cover.rgb / max(cover.a, 0.004), PUDDLE_DRAWN)));
-    let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip) * (1.0 - puddle);
-    if (puddle > 0.0 && cover.a > 0.004) {
-        colour = mix(colour, puddled(colour, fragment.world, cover.a, footprint), puddle);
-    }
-    colour = rained_ground(colour, fragment, footprint, deck);
-    // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
+    let wetness = field_at(uv_data).w;
+    // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
     // and slate that the field has no water on (a rib's side, a gully's floor at high water) takes none either:
     // the drawing's blue lay on it in stairs
@@ -3855,23 +3806,105 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         dry_slate = 1.0 - smoothstep(0.01, 0.06, field_at(uv_data).x);
     }
     let in_the_water = (1.0 - rock_over_the_sea(fragment, slope_pixel, footprint, sea_level)) * (1.0 - dry_slate);
-    // where that leaves the drawing's own water showing (by a stream's mouth, on the sand beside the rock, whose
-    // triangles carry a number mixed between their corners) it is wet sand
-    if (dry_slate > 0.0 && map_has_slate()) {
-        let drawn_water = smoothstep(0.002, 0.05, cover.a)
-            * (1.0 - smoothstep(0.03, 0.12, distance(colour, cover.rgb / max(cover.a, 0.004))));
-        colour = mix(colour, wet_sand(0.0), dry_slate * drawn_water);
-    }
-    if ((water_cover > 0.004 || tide_out) && in_the_water > 0.0) {
+    var drawn = cover.rgb / max(cover.a, 0.004);
+    var water_share = 1.0;
+    // under the open water, most of what is seen of any, the ground is hidden whole, and nothing of it is worked out
+    if (cover.a < WATER_WHOLE || wetness < 0.5 || in_the_water < 1.0) {
+        // (a cliff's foot and a path are as pale; and only where the drawing is that pale is water looked for)
+        let cream_line = has(LOOK_SAND) && fragment.rock == 0.0 && fragment.shore.w <= 0.0 && colour.r > 0.86
+            && water_beside(uv_data) > 0.05;
+        // a bridge's deck is the drawing's and stays, told by its colour (`BRIDGE_FILL`): redder than any sand or path, and
+        // lighter than a thick contour, whose line is as red; over water and as far past it as a deck lies on the bank
+        var deck = 0.0;
+        if (has(LOOK_SAND) && fragment.bare_sand.y > 0.0) {
+            deck = smoothstep(1.13, 1.17, colour.r / max(colour.g, 0.01)) * smoothstep(0.55, 0.59, colour.r);
+            if (deck > 0.0) {
+                // (the drawing's water, and not the field's, which reaches metres over the bank)
+                let past = 2.0 * INNER_SPAN / f32(DATA_CELLS);
+                let east = vec2<f32>(past, 0.0);
+                let south = vec2<f32>(0.0, past);
+                let wet = max(
+                    max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + east, 0.0).a,
+                        textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - east, 0.0).a),
+                    max(textureSampleLevel(water_cover, water_cover_sampler, fragment.uv + south, 0.0).a,
+                        textureSampleLevel(water_cover, water_cover_sampler, fragment.uv - south, 0.0).a),
+                );
+                deck *= smoothstep(0.1, 0.4, wet);
+            }
+        }
+        colour = mix(dry_sand(colour, fragment, footprint, cream_line), colour, deck);
+        colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
+        let unmeasured = 1.0 - smoothstep(0.0, 0.05, wetness);
+        colour = rock_ground(colour, fragment, across, down, slope_pixel);
+        // with the tide out the bed it uncovered reaches as far as the field's water, which is smooth at a
+        // metre, and not only as far as the drawing's cover, whose outer 2 m texels drew the old waterline as a
+        // stair
+        let tide_out = view.water.z > 0.0 && wetness > 0.05;
+        // a pool of a bog or damp ground is the drawing's water with no field: its edge is drawn crisp at the middle of
+        // the drawing's soft edge, softened over a pixel, and on a bog the soft edge outside it is a ring of wet moss
+        let edge = clamp(footprint / POOL_EDGE_SOFT + BOG_POOL_FEATHER * fragment.moss, 0.02, 0.5);
+        // the edge frayed, where the fray is seen
+        // only on the drawing's soft edge of a pool: away from one the cover is 0 and the fray must not make water there
+        let on_the_edge = smoothstep(0.0, 0.12, cover.a) * (1.0 - smoothstep(0.88, 1.0, cover.a));
+        let fray_seen = detail_seen(POOL_FRAY_ACROSS, footprint) * fragment.moss * on_the_edge;
+        let fray = (moss_noise(fragment.world / POOL_FRAY_ACROSS, 861u).x - 0.5
+            + 0.5 * (moss_noise(fragment.world / (0.4 * POOL_FRAY_ACROSS), 862u).x - 0.5)) * POOL_FRAY * fray_seen;
+        let crisp = smoothstep(0.5 - edge, 0.5 + edge, cover.a + fray);
+        // a fresh water's edge the same way, with bare mud along it
+        let fresh = (1.0 - fragment.moss) * textureSampleLevel(water_shore, water_data_sampler, uv_data, 0.0).y
+            * smoothstep(0.0, 0.12, cover.a);
+        let bank_edge = clamp(footprint / POOL_EDGE_SOFT, 0.04, 0.5);
+        let bank_fray = (pasture_noise(fragment.world / BANK_FRAY_ACROSS, 1771u) - 0.5) * BANK_FRAY * on_the_edge
+            * detail_seen(BANK_FRAY_ACROSS, footprint);
+        let bank_cover = smoothstep(0.5 - bank_edge, 0.5 + bank_edge, cover.a + bank_fray);
+        let bare = smoothstep(0.35, 0.65, pasture_noise(fragment.world / BANK_MUD_STRETCH, 1772u));
+        // (all of it where the drawing has its own pale water under the edge, or that shows as flecks along the bank)
+        let mud_strip = fresh * (1.0 - bank_cover) * max(smoothstep(0.15, 0.4, cover.a),
+            BANK_MUD_MOST * smoothstep(0.08, 0.35, cover.a + bank_fray) * mix(0.35, 1.0, bare));
+        colour = mix(colour, BANK_MUD * mix(1.0, soil_grain(fragment.world, footprint), 0.5), mud_strip);
+        let rim = unmeasured * fragment.moss * smoothstep(0.02, 0.45, cover.a) * (1.0 - crisp);
+        colour = mix(colour, look_moss_wet_colour() * POOL_RIM_DARK, 0.65 * rim);
+        // water the drawing has and the field has none of, with the field's water beside it, is not a pool: it is ground the
+        // drawing painted the sea over (the foot of a sea dike, a strip a few metres wide whose stair-stepped edge is the
+        // field's texels), and is the beach's wet sand, as the foreshore it is
+        // (a bog's pool, known by the drawing's peat water, is water wherever it lies, beside a pond too)
+        let peat = unmeasured * (1.0 - smoothstep(0.04, 0.12, distance(cover.rgb / max(cover.a, 0.004), DRAWN_PEAT_WATER)));
+        var land_strip = 0.0;
+        if (cover.a > 0.002 && fragment.rock == 0.0) {
+            let here = field_at(uv_data);
+            let dry_here = (1.0 - smoothstep(0.3, 0.5, here.w)) * (1.0 - smoothstep(0.03, 0.12, here.x));
+            if (dry_here > 0.0) {
+                land_strip = dry_here * smoothstep(0.3, 0.5, water_beside(uv_data)) * smoothstep(0.002, 0.05, cover.a) * (1.0 - peat);
+            }
+        }
+        colour = mix(colour, wet_sand(0.0), land_strip);
+        // a puddle of damp ground, told by the drawing's colour of it: unmeasured as a bog's pool is, but shallow and still
+        // in the grass, grey blue green, its edge going softly over into it (after `docs/sketches/field-kinds-v2.png`)
+        let puddle = unmeasured * (1.0 - fragment.moss) * (1.0 - land_strip)
+            * (1.0 - smoothstep(0.02, 0.04, distance(cover.rgb / max(cover.a, 0.004), PUDDLE_DRAWN)));
+        let water_cover = mix(mix(cover.a, crisp, unmeasured), bank_cover, fresh) * (1.0 - land_strip) * (1.0 - puddle);
+        if (puddle > 0.0 && cover.a > 0.004) {
+            colour = mix(colour, puddled(colour, fragment.world, cover.a, footprint), puddle);
+        }
+        colour = rained_ground(colour, fragment, footprint, deck);
+        // where that leaves the drawing's own water showing (by a stream's mouth, on the sand beside the rock, whose
+        // triangles carry a number mixed between their corners) it is wet sand
+        if (dry_slate > 0.0 && map_has_slate()) {
+            let drawn_water = smoothstep(0.002, 0.05, cover.a)
+                * (1.0 - smoothstep(0.03, 0.12, distance(colour, cover.rgb / max(cover.a, 0.004))));
+            colour = mix(colour, wet_sand(0.0), dry_slate * drawn_water);
+        }
         // a bog's pool, known by the drawing's peat water: the sketch's lighter, warmer brown, darker under its bank
-        var drawn = cover.rgb / max(cover.a, 0.004);
         let under_bank = 1.0 - smoothstep(0.55, 1.0, cover.a + fray);
         drawn = mix(drawn, look_bog_pool_colour() * (1.0 - BOG_POOL_UNDER_BANK * under_bank), peat);
-        let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
+        water_share = select(-1.0, water_cover, (water_cover > 0.004 || tide_out) && in_the_water > 0.0);
+    }
+    // (the one place the living water is worked out: a second made every pixel of the ground dearer)
+    if (water_share >= 0.0) {
+        let water = water_over(fragment, drawn, footprint);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
-        let rained_on = rain_on_water(living.rgb, fragment.world, footprint, rain_here(vec3<f32>(fragment.world, 0.0)));
-        colour = mix(colour, rained_on, max(water_cover, living.a) * in_the_water);
+        colour = mix(colour, water.rgb, max(water_share, water.a) * in_the_water);
     }
     return vec4<f32>(under_the_clouds(colour, fragment.clip), texel.a);
 }

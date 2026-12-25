@@ -29,15 +29,20 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    second: frame-0000.png ...; the scenario's own `weather-at:` day
                                                    unless one is given
   atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>] [--hour <0 to 24>]
+                                                   [--function <name>[,<name>...]] [--from-source]
                                                    what a frame of each costs, and each part of it (plants,
                                                    trees, their shadows, water, the passes over the frame):
-                                                   the median of n frames (15), whole and without the part
+                                                   the median of n frames (15), whole and without the part;
+                                                   or what each function named of the water's or the plants'
+                                                   shader costs, by a frame in which it does nothing. The
+                                                   shaders as built, or as the source folder has them now
   atrium-map --bench-hitch <scenario>|dutch|chalk|cornish [--start <columns>x<rows>] [--hours <from>..<to>]
                                                    [--speed <hours of the day a second>] [--walk] [--day <seed>,<day>]
                                                    [--size <w>x<h>]
                                                    the day's clock run fast over it without a window, and the
                                                    slowest frames of the frame's thread with what ran in them
-  atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
+  atrium-map --bench-check [<scenario>...] [--from-source]
+                                                   draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs
   atrium-map --bench-approve <scenario>|all --reason \"why it is right\"
                                                    keeps the pictures as the approved ones, with the reason";
@@ -84,10 +89,15 @@ pub enum Command {
         frames: usize,
         /// The hour of the light instead of each scenario's (`Scenario::seen`).
         hour: Option<f64>,
+        /// The shader's functions to say the cost of, in place of the frame's parts.
+        functions: Vec<String>,
+        from_source: bool,
     },
     Hitch(Box<Hitch>),
     Check {
         only: Vec<String>,
+        /// With the shaders as the source folder has them now, not as built.
+        from_source: bool,
     },
     Approve {
         /// `None` is every scenario.
@@ -130,6 +140,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         }
         "--bench-profile" => {
             let (mut only, mut size, mut frames, mut hour) = (Vec::new(), (1440, 900), 15, None);
+            let (mut functions, mut from_source) = (Vec::new(), false);
             let mut words = rest.into_iter();
             while let Some(word) = words.next() {
                 match word.as_str() {
@@ -163,6 +174,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             ))
                         })?);
                     }
+                    "--function" => {
+                        let text = words
+                            .next()
+                            .ok_or_else(|| fail("--function needs a value".into()))?;
+                        functions.extend(text.split(',').map(String::from));
+                    }
+                    "--from-source" => from_source = true,
                     other if other.starts_with("--") => {
                         return Err(fail(format!("unknown argument `{other}`")))
                     }
@@ -174,14 +192,23 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 size,
                 frames,
                 hour,
+                functions,
+                from_source,
             })
         }
         "--bench-hitch" => hitch_of(rest).map_err(fail),
         "--bench-check" => {
-            if rest.iter().any(|word| word.starts_with("--")) {
-                return Err(fail("--bench-check takes scenario names only".into()));
+            let (options, only): (Vec<String>, Vec<String>) =
+                rest.into_iter().partition(|word| word.starts_with("--"));
+            if options.iter().any(|option| option != "--from-source") {
+                return Err(fail(
+                    "--bench-check takes scenario names and --from-source only".into(),
+                ));
             }
-            Ok(Command::Check { only: rest })
+            Ok(Command::Check {
+                only,
+                from_source: !options.is_empty(),
+            })
         }
         "--bench-picture" => {
             let mut words = rest.into_iter();
@@ -490,7 +517,7 @@ mod tests {
         );
         assert_eq!(
             parse(words(
-                "--bench-profile a b --size 2880x1800 --frames 9 --hour 19"
+                "--bench-profile a b --size 2880x1800 --frames 9 --hour 19 --function swell,marks --from-source"
             ))
             .unwrap(),
             Command::Profile {
@@ -498,11 +525,16 @@ mod tests {
                 size: (2880, 1800),
                 frames: 9,
                 hour: Some(19.0),
+                functions: vec!["swell".into(), "marks".into()],
+                from_source: true,
             }
         );
         assert_eq!(
             parse(words("--bench-check")).unwrap(),
-            Command::Check { only: vec![] }
+            Command::Check {
+                only: vec![],
+                from_source: false
+            }
         );
         assert_eq!(
             parse(words(

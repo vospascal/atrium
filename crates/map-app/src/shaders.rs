@@ -310,6 +310,49 @@ pub fn joined(parts: &[Part]) -> String {
     texts.join("\n")
 }
 
+/// Empties the function `name` of the parts: it returns the zero of its type and does nothing, so that what a frame
+/// costs without it says what it costs (`bench/profile.rs`). Whether there is such a function.
+pub fn empty_function(parts: &mut [Part], name: &str) -> bool {
+    let begins = format!("fn {name}(");
+    for part in parts {
+        let Some(at) = part.text.find(&begins) else {
+            continue;
+        };
+        let Some(opens) = part.text[at..].find('{').map(|from| at + from) else {
+            continue;
+        };
+        let returned = part.text[at..opens]
+            .split_once("->")
+            .map(|(_, kind)| format!(" return {}(); ", kind.trim()))
+            .unwrap_or_default();
+        let (mut depth, mut closes) = (0, None);
+        let mut from = opens;
+        for line in part.text[opens..].split_inclusive('\n') {
+            let code = line.split("//").next().unwrap_or(line);
+            for (place, letter) in code.char_indices() {
+                match letter {
+                    '{' => depth += 1,
+                    '}' => depth -= 1,
+                    _ => continue,
+                }
+                if depth == 0 {
+                    closes = Some(from + place);
+                    break;
+                }
+            }
+            if closes.is_some() {
+                break;
+            }
+            from += line.len();
+        }
+        if let Some(closes) = closes {
+            part.text.replace_range(opens + 1..closes, &returned);
+            return true;
+        }
+    }
+    false
+}
+
 /// Whether the parts are valid WGSL, without a GPU: the first error is said as the file it is in and
 /// the line of that file (`water.wgsl:123: ...`), not as a line of the joined text.
 pub fn check(parts: &[Part]) -> Result<wgpu::naga::Module, String> {
@@ -465,6 +508,18 @@ mod tests {
                 shader.name
             );
         }
+    }
+
+    #[test]
+    fn an_emptied_function_returns_nothing_and_the_shader_is_still_valid() {
+        let mut parts = ShaderId::Water.shader().compiled_in();
+        for name in ["swell", "carried_foam", "living_water"] {
+            let before = joined(&parts).len();
+            assert!(empty_function(&mut parts, name), "{name}");
+            assert!(joined(&parts).len() < before, "{name}");
+        }
+        assert!(!empty_function(&mut parts, "no_such_function"));
+        check(&parts).unwrap();
     }
 
     #[test]

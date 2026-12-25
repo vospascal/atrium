@@ -55,8 +55,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
 2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
    own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
-3. A round of GPU savings, from the frame table of `claude/smooth-frames`. A mixed-land frame is 13 ms at
-   2560x1720 against 5.4 for a pasture.
+3. GPU savings: the water and the near tufts are done (`claude/gpu-savings-14005e`; a mixed-land frame at 2560x1720 13.2 to
+   10.3 ms, a sea bay 17.0 to 8.8). Open: the far ground mesh from map height on 100x100 ("Left over on smooth frames").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
 
 **Open on what is built (each section has the whole list):**
@@ -1124,7 +1124,8 @@ frame of 300 ms to 8 ms. Still on the frame's thread:
 What would buy most on the GPU, guessed from leaving parts out at 2560x1720 (noisy, the GPU was shared; measure
 again on an idle machine):
 
-- The living water's pixel shader: 6 to 11 ms where water fills much of the view; a cheaper far branch.
+- The living water's pixel shader: done, 5 to 11 ms a frame less where water fills the view (map-app README, "What a pixel
+  of water costs"). It is still 4.5 to 6 ms there; no single part left in it is worth more than 0.6 ms.
 - The grass tufts seen near: 0.5 to 1.1 million, 4 to 13 ms; thin them or draw triangles sooner.
 - The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 

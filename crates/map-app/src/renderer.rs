@@ -136,9 +136,11 @@ struct ViewUniform {
 /// A chunk's mesh on the GPU.
 struct GpuGround {
     vertices: wgpu::Buffer,
-    /// The triangles of a chunk with a cell left out; every other chunk draws
-    /// the shared `complete_indices`.
+    /// The triangles of a chunk with a cell left out or with much even ground (`GroundMesh::own_indices`); every
+    /// other chunk draws the shared ones.
     own_indices: Option<(wgpu::Buffer, u32)>,
+    /// Whether the shared triangles, at any stride, may be drawn for it.
+    complete: bool,
     /// The looks it has, which its pipeline must have.
     looks: Looks,
     bytes: u64,
@@ -2069,11 +2071,14 @@ impl Renderer {
             buffer
         };
         let vertex_bytes: &[u8] = bytemuck::cast_slice(&vertices);
-        let own_indices = mesh.own_indices.as_ref().map(|indices| {
-            let bytes: &[u8] = bytemuck::cast_slice(indices);
+        let own_indices = mesh.own_indices.map(|mut indices| {
+            let count = indices.len() as u32;
+            // (what is written is whole words, and a corner is half of one)
+            indices.resize(indices.len().next_multiple_of(2), 0);
+            let bytes: &[u8] = bytemuck::cast_slice(&indices);
             (
                 buffer("chunk indices", bytes, wgpu::BufferUsages::INDEX),
-                indices.len() as u32,
+                count,
             )
         });
         let bytes = vertex_bytes.len() as u64
@@ -2085,6 +2090,7 @@ impl Renderer {
             GpuGround {
                 vertices: buffer("chunk ground", vertex_bytes, wgpu::BufferUsages::VERTEX),
                 own_indices,
+                complete: mesh.complete,
                 looks,
                 bytes,
             },
@@ -3170,29 +3176,24 @@ impl Renderer {
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
                             pass.set_vertex_buffer(0, ground.vertices.slice(..));
-                            match &ground.own_indices {
-                                Some((indices, count)) => {
-                                    pass.set_index_buffer(
-                                        indices.slice(..),
-                                        wgpu::IndexFormat::Uint16,
-                                    );
-                                    pass.draw_indexed(0..*count, 0, 0..1);
-                                }
-                                None => {
-                                    // the coarsest held that is no coarser than asked
-                                    if let Some((_, indices, count)) = self
-                                        .shared_indices
-                                        .iter()
-                                        .rev()
-                                        .find(|(held, _, _)| held <= stride)
-                                    {
-                                        pass.set_index_buffer(
-                                            indices.slice(..),
-                                            wgpu::IndexFormat::Uint16,
-                                        );
-                                        pass.draw_indexed(0..*count, 0, 0..1);
-                                    }
-                                }
+                            // the coarsest held that is no coarser than asked, or its own if they are fewer
+                            let shared = self
+                                .shared_indices
+                                .iter()
+                                .rev()
+                                .find(|(held, _, _)| ground.complete && held <= stride)
+                                .map(|(_, indices, count)| (indices, *count));
+                            let own = ground
+                                .own_indices
+                                .as_ref()
+                                .map(|(indices, count)| (indices, *count));
+                            let fewest = own
+                                .into_iter()
+                                .chain(shared)
+                                .min_by_key(|(_, count)| *count);
+                            if let Some((indices, count)) = fewest {
+                                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                                pass.draw_indexed(0..count, 0, 0..1);
                             }
                         }
                     }

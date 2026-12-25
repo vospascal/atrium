@@ -2,6 +2,7 @@
 //! and waited for, whole and with one part left out of its draw list at a time. A part's cost is
 //! what leaving it out saves. Nothing is read back, so the time is the frame's alone.
 
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use crate::renderer::Renderer;
@@ -164,6 +165,75 @@ pub fn parts(
     as_in_a_window(renderer, size, draws, |renderer| {
         timed_parts(renderer, size, draws, frames)
     })
+}
+
+/// The median frame of `draws`, as a window draws them.
+pub fn whole(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Duration, String> {
+    as_in_a_window(renderer, size, draws, |renderer| {
+        frame_time(renderer, size, draws, frames)
+    })
+}
+
+/// What each of `functions` of the shaders costs in each scenario: the frame of `scenarios` whole, then with each
+/// function doing nothing (`shaders::empty_function`), row by row. What it feeds is then worked out from nothing,
+/// which may cost more or less than from something: it says where to look, as a part left out does. The whole is
+/// drawn first and again last, and the lesser is its row: the GPU's first frames are its slowest.
+pub fn functions(
+    show: &mut Show,
+    scenarios: &[Scenario],
+    frames: usize,
+    functions: &[String],
+    directory: Option<&Path>,
+) -> Result<Vec<Vec<Duration>>, String> {
+    let mut rows = Vec::with_capacity(functions.len() + 1);
+    let emptied = functions.iter().map(|name| Some(name.as_str()));
+    for emptied in std::iter::once(None).chain(emptied).chain([None]) {
+        show.use_shaders(directory, emptied)?;
+        let mut row = Vec::with_capacity(scenarios.len());
+        for scenario in scenarios {
+            show.load(scenario)?;
+            show.set_clock(scenario.times[0], scenario.wind);
+            let draws = show.draws();
+            let size = show.size();
+            row.push(whole(&mut show.renderer, size, &draws, frames)?);
+        }
+        rows.push(row);
+    }
+    let again = rows.pop().unwrap_or_default();
+    for (first, last) in rows[0].iter_mut().zip(again) {
+        *first = last.min(*first);
+    }
+    Ok(rows)
+}
+
+/// The rows of `functions` as words: a column a scenario, the whole frame first and then what each function costs.
+pub fn says_functions(
+    scenarios: &[Scenario],
+    functions: &[String],
+    rows: &[Vec<Duration>],
+) -> String {
+    let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
+    let mut text = String::new();
+    for (column, scenario) in scenarios.iter().enumerate() {
+        let whole = rows[0][column];
+        text.push_str(&format!(
+            "\n{}: {:.1} ms a frame",
+            scenario.name,
+            milliseconds(whole)
+        ));
+        for (name, row) in functions.iter().zip(&rows[1..]) {
+            text.push_str(&format!(
+                "\n  {name:<24} costs {:>6.1} ms",
+                milliseconds(whole) - milliseconds(row[column])
+            ));
+        }
+    }
+    text
 }
 
 /// Measures with each chunk drawn by its own looks, as a window draws it once its versions of the shaders are built.

@@ -162,6 +162,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `camera.rs` | the camera: perspective projection of the ground, the ray of a pixel, pan, zoom, turn, tilt, limits |
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
 | `terrain.rs` | the ground: a mesh for each chunk from its `Ground`, the height at a point (the same triangles), the ray against the ground |
+| `even_ground.rs` | the few large triangles a chunk is drawn with where its ground is level and the same all over (a sea) |
 | `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
 | `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
@@ -388,7 +389,9 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   129x129 samples, each cell two triangles split from its north-west to its south-east corner. The index
   buffer of those is made once and shared by every chunk with all of its samples (`terrain::complete_indices`);
   a chunk with a sample missing (the generator gives none outside the map) has its own indices without
-  the cells that touch the gap, so there is paper there (height 0) and no sheet pulled down to a hole.
+  the cells that touch the gap, so there is paper there (height 0) and no sheet pulled down to a hole. A chunk
+  that is mostly level, even ground (a sea) has its own too, of far fewer triangles (`even_ground.rs`; "What a
+  pixel of water costs").
   `Terrain::height` (every lookup: pointing, walls, draped hexagons, the camera's idea of the highest
   ground) and the ray's hit use the same rule on the same triangles, so what is pointed at is what is
   drawn; `terrain.rs` tests the lookup against the mesh's own vertices by barycentric coordinates, which does not
@@ -1552,6 +1555,41 @@ and when a wave breaks is as before.
 - **Not yet:** the lines of surf run along the shore, not slantwise; a thin line of
   the drawing's blue stays at the water's last edge.
 
+### What a pixel of water costs (2026-12-25)
+
+Where the sea fills the view its shader was nearly the whole frame. Three things made it dear that no eye sees, and
+leaving them out changes no approved picture (at most a few pixels at a foam edge, by rounding):
+
+- **The ground under open water was painted and then covered.** Where the picture's water covers its ground whole, only the
+  water is worked out (`WATER_WHOLE`). The living water is called in one place, after that branch: called once in an early
+  return and once at the end, the open sea was faster and all land beside water 0.3 to 0.9 ms slower, since the shader
+  held it twice. Measure a change to the water on a land scenario too (`pasture-round-a-pond-tiles`).
+- **The carried foam's trace back up the current ran for every pixel**, twelve steps, though a strand of its lace lies on
+  few. It goes last now: only where the lace has a strand here whiter than the foam already lying there, and no farther
+  back than it can still change it.
+- **Every pixel was shaded nearly twice.** The GPU shades blocks of two by two pixels for each triangle that touches them,
+  and a cell of a metre is two triangles. A level square whose points are all the same ground is drawn as a few large
+  triangles, up to 16 m (`even_ground.rs`); a side keeps every point its neighbour has, so no crack opens. A chunk holds its own
+  triangles only when they are at most half of the full mesh (0.1 MB for the start map).
+
+ms a frame at 2560x1720 (release, M3 Max, `--bench-profile`, before and after in turn, least of five rounds):
+
+| scenario | before | after |
+|---|---|---|
+| `clouds-over-the-sea-tiles` (the sea from afar) | 18.8 | 7.6 |
+| `sea-bay-tiles-8ms` | 17.0 | 8.8 |
+| `storm-estuary-tiles` | 15.9 | 8.3 |
+| `storm-beach-faked` | 10.4 | 5.5 |
+| `clouds-over-mixed-land-tiles` | 13.2 | 10.3 |
+| `pasture-round-a-pond-tiles` | 5.5 | 5.3 |
+
+(The tufts' list, "Only the tufts that are seen are drawn", is in the second number: 0.3 of the bay, 0.8 of the estuary.)
+
+**There is no separate branch for far water, and it is not worth one.** `detail_seen` already fades each detail by its size on
+the screen and skips it when it is gone. Tried on top, each as an upper bound: the fetch a constant 0.3 to 0.6 ms, the
+smoothed depth without its ring 0.2 to 0.4, the ripples always their mean 0.2 to 0.4, one crest height for two 0 to 0.2;
+all change the picture. Crest heights from only the patches that weigh, by a loop with branches, was slower (12.9 against 12.0).
+
 ### Constants and where each came from
 
 | constant | value | source |
@@ -2033,8 +2071,8 @@ for the approved pictures and for the sheet.
 atrium-map --bench [scenario]                      # a window; ] and [ change scenario; saving a .wgsl reloads it
 atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
 atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view] [--hour h] [--camera "view=e,n,m tilt=t turn=r"]
-atrium-map --bench-check [scenario...]             # draw each scenario at each of its times, compare with bench/approved
-atrium-map --bench-profile [scenario...] [--size WxH] [--frames n] [--hour h]   # what a frame costs, and each part of it (below)
+atrium-map --bench-check [scenario...] [--from-source]   # draw each scenario at each of its times, compare with bench/approved
+atrium-map --bench-profile [scenario...] [--size WxH] [--frames n] [--hour h] [--function name,...] [--from-source]   # what a frame costs, and each part of it (below)
 atrium-map --bench-approve <scenario|all> --reason "why it is right"
 cargo test -p atrium-map -- --ignored gpu::        # the same check inside the tests (the GPU tests; the shader list's naga test is in the everyday run)
 ```
@@ -2314,6 +2352,12 @@ samples each. It also says how many chunks, tufts and trees a frame draws, and h
 to make (under 0.05 ms; the first one of a scenario takes about 5, once). Pascal asked for it on 2026-12-13
 ("fps is going down a lot") instead of a guess at what was slow.
 
+**Inside a shader** (2026-12-25): `--function carried_foam,swell` draws the frame again with each named WGSL function
+returning nothing (`shaders::empty_function`), and says what that saves. `--from-source` takes the shaders from
+`src/*.wgsl` as they are on disk, so a changed shader is measured, and checked with `--bench-check --from-source`, without
+a build. Two traps: the first scenario of a run reads up to 2.7 ms too dear while the GPU's clock comes up, so compare
+the least of several runs; and what an emptied function saves is its cost only if nothing else is skipped with it.
+
 What it found at once: **the trees seen near were nearly the whole frame** (16 of 17 ms in a wood with an
 orchard, 26 of 31 in the close tilted view), and the same at a quarter of the pixels and at four times, so the
 time was in the vertex shader, not the pixels. The species' rows of `tree_species.rs` were written as a
@@ -2456,9 +2500,7 @@ already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way
   the young trees in front showed as green balls; raising the step needs a far crown with lumps in its outline
   first, or a test of what is hidden.
 - **The water's fetch is not precomputed, though it reads 16 texels a pixel**: left out, the water cost the same
-  (measured from above and on a view of the sea). The carried foam's trace back along the current is the water's
-  dearest part (1.5 ms from above, 2.3 on the sea), and making it cheaper changes the plume's look: a round of
-  its own.
+  from above, and 0.3 to 0.6 ms less where it fills a 2560x1720 view ("What a pixel of water costs").
 - **The far grass's cost was tufts a pixel wide, not their form.** They were already one triangle each; a million
   triangles of a pixel are each shaded as a block of four. Wider and fewer, the field's grain is the same at 3
   pixels; at 4 the grass at 50 m got coarser, so 3. In the small low-quality bench picture the meadow reads a
