@@ -977,9 +977,9 @@ Rain from drizzle to a downpour: streaks in the walk and a veil from above, ring
 that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
 picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
 In `look-all`; Pascal approved the three rain scenarios and, for now, the four cloud pictures redrawn since
-(2026-12-25). Open: the cloud shadows are fainter in those four than before the baked noise (another place in
-the field, or less contrast: not yet looked at); a drizzle sky in a walk has bright patches; puddles, drips and
-snow are not drawn.
+(2026-12-25). Measured 2026-12-25: the baked noise casts the computed one's shadows (share, darkness and edge; README,
+"Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
+drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
 ## Parked
 

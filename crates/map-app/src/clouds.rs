@@ -366,6 +366,93 @@ mod tests {
         }
     }
 
+    /// The rule of the clouds, worked out in full at a point: the three noises without the picture's repeat.
+    fn computed(point: [f64; 2], drift: [f32; 4]) -> f32 {
+        let [east, north] = point.map(|part| part as f32);
+        // cells enough that nothing comes again
+        let endless = 1 << 30;
+        let part = |metres: f64, west: f32, south: f32, salt| {
+            let at = [
+                (east - west) / metres as f32,
+                (north - south) / metres as f32,
+            ];
+            noise(at, salt, endless)
+        };
+        let [broad, fine, fray] = WEIGHTS.map(|weight| weight as f32);
+        broad * part(BROAD_METRES, drift[0], drift[1], 3001)
+            + fine * part(FINE_METRES, drift[2], drift[3], 3002)
+            + fray * part(100.0, drift[2], drift[3], 3003)
+    }
+
+    /// What the shadows of `field` are at a cover of 0.45, over many places and moments: the share of the sun
+    /// lost, the share of ground in full shadow and at an edge, the width of an edge in metres, and how much
+    /// of a picture's worth of ground (860 by 600 m) is in shadow at its 5th, 50th and 95th of a hundred.
+    fn shadows(field: &dyn Fn([f64; 2], [f32; 4]) -> f32) -> [f64; 7] {
+        let mut values: Vec<f32> = (0..300)
+            .flat_map(|row| (0..300).map(move |column| (column, row)))
+            .map(|(column, row)| {
+                let point = [f64::from(column) * 137.3, f64::from(row) * 141.9];
+                field(point, [0.0; 4])
+            })
+            .collect();
+        values.sort_by(f32::total_cmp);
+        let threshold = values[(0.55 * (values.len() - 1) as f64).round() as usize];
+        let soft = SOFTNESS as f32;
+        let (mut lost, mut full, mut edge, mut count) = (0.0, 0.0, 0.0, 0.0);
+        let mut slopes = Vec::new();
+        let mut windows = Vec::new();
+        for moment in 0..20 {
+            let drift = drift(Wind::default(), f64::from(moment) * 613.0);
+            for (row, column) in (0..30).flat_map(|row| (0..30).map(move |column| (row, column))) {
+                let west = f64::from(column) * 1801.0 - 27000.0;
+                let south = f64::from(row) * 1777.0 - 26000.0;
+                let mut inside = 0.0;
+                for (x, y) in (0..16).flat_map(|x| (0..12).map(move |y| (x, y))) {
+                    let point = [west + f64::from(x) * 54.0, south + f64::from(y) * 50.0];
+                    let value = field(point, drift);
+                    let along = ((value - threshold + soft) / (2.0 * soft)).clamp(0.0, 1.0);
+                    let share = f64::from(along * along * (3.0 - 2.0 * along));
+                    count += 1.0;
+                    lost += share;
+                    inside += share / 192.0;
+                    full += f64::from(share > 0.99);
+                    edge += f64::from(share > 0.0 && share < 1.0);
+                    if (value - threshold).abs() < 0.25 * soft {
+                        let east = field([point[0] + 4.0, point[1]], drift) - value;
+                        let north = field([point[0], point[1] + 4.0], drift) - value;
+                        slopes.push((east * east + north * north).sqrt() / 4.0);
+                    }
+                }
+                windows.push(inside);
+            }
+        }
+        slopes.sort_by(f32::total_cmp);
+        windows.sort_by(f64::total_cmp);
+        let window = |share: f64| windows[(share * (windows.len() - 1) as f64) as usize];
+        [
+            lost / count,
+            full / count,
+            edge / count,
+            f64::from(2.0 * soft / slopes[slopes.len() / 2]),
+            window(0.05),
+            window(0.5),
+            window(0.95),
+        ]
+    }
+
+    #[test]
+    fn the_baked_clouds_cast_the_shadows_the_computed_ones_did() {
+        let old = shadows(&computed);
+        let baked = shadows(&field);
+        let allowed = [0.02, 0.02, 0.015, 8.0, 0.03, 0.03, 0.03];
+        for at in 0..7 {
+            assert!(
+                (old[at] - baked[at]).abs() <= allowed[at],
+                "figure {at}: computed {old:?}, baked {baked:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_clear_sky_and_the_night_cast_nothing_and_an_overcast_one_is_even() {
         let none = CloudWords::of(

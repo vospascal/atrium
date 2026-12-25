@@ -3600,6 +3600,15 @@ changes shape as it goes. A change of wind or cover writes a few numbers: the pi
 kilometre), the drift at 1.5 times the wind at 10 m, the speed they change shape, the softness of a shadow's
 edge (about 40 m), the overcast's cool tint and how dark and how solid the clouds are seen.
 
+**The picture casts the computed noise's shadows** (measured 2026-12-25, after the four cloud pictures looked
+nearly unshadowed). At a cover of 0.45, over 20 moments and 900 places, the picture against the noise worked out
+in full: 44.8 % of the sun lost against 44.6 %, an edge 74 m wide against 70 m (the fray's cells are 110 m and
+were 100), the same spread for a picture's worth of ground (860 by 600 m: a twentieth of them have none, half
+have 42 % or less). In the GPU's own pictures over 192 moments, 47.1 % of the ground is shadowed against 48.1 %
+in a build from before, and the shadow takes the same 24 % of the light (25 % at most). So the four redrawn
+pictures show other places of the same clouds, and with so few clouds in view one picture says little.
+`the_baked_clouds_cast_the_shadows_the_computed_ones_did` keeps it so.
+
 **Cost.** Worked out at every pixel (three noises), the clouds cost 0.4 to 0.9 ms more than a clear sky at
 2560x1720; read from the picture they cost 0.1 to 0.3 ms of that back in a close view or a walk and 0.8 ms in a
 900 m view (this Mac, `--picture --timings`, the two builds run in turn, least of 7). Per vertex was not taken:
@@ -3671,8 +3680,7 @@ light under each rain and the haze's grey.
 least of 9 runs, after the merge with the wind and the storm, 2026-12-25): 30 mm/h against an overcast sky
 without rain costs 0.1 to 0.15 ms in a walk and in 900 m and 30 m views, and against a clear sky 0.2 to 0.35 ms.
 A clear sky costs 0.03 to 0.15 ms more than on the branch without the rain. With no rain nothing of the rain is
-drawn. The approved cloud pictures differ, because the clouds read from a picture are arranged otherwise (the
-size and softness are the same): they wait for a new approval.
+drawn. The clouds read from a picture are arranged otherwise than the computed ones ("Weather and clouds").
 
 **Known gaps.** No puddles on land, no drips from leaves, no splashes on ground, rain does not fall through the
 surface of a roof or a crown any differently (a box of drops is round the eye whatever is over it). Drying takes
