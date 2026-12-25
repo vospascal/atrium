@@ -230,3 +230,26 @@ fn a_check_over_the_channel_gives_the_reason_execute_gives() {
         "{outside}"
     );
 }
+
+/// A capture in steps runs its host before every step, and what the host tells
+/// the engine there is in what is captured.
+#[test]
+fn a_capture_in_steps_hears_what_is_told_on_the_way() {
+    let engine = stepped("scenes/soft-wind-only.yaml");
+    let roots = Roots::new(None, None).expect("roots");
+    let mut steps = 0;
+    let (answer, frames) = engine
+        .capture_in_steps(&roots, &json!({"seconds": 1.0}), 0.1, &mut || {
+            if steps == 5 {
+                run(&engine, Command::OutputVolume { volume: 0.0 });
+            }
+            steps += 1;
+        })
+        .expect("captured");
+    assert_eq!((steps, &answer["seconds"]), (10, &json!(1.0)), "{answer}");
+    let loudest = |frames: &[f32]| frames.iter().fold(0.0_f32, |most, one| most.max(one.abs()));
+    let (before, after) = frames.split_at(frames.len() / 2);
+    let settled = &after[after.len() / 2..];
+    assert!(loudest(before) > 0.0);
+    assert!(loudest(settled) < 0.01 * loudest(before));
+}

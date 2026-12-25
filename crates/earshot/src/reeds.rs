@@ -8,8 +8,9 @@ use atrium_tiles::{Place, TileKind};
 use crate::api::{Air, BedKind, Listener};
 use crate::choice::Candidate;
 use crate::grid;
+use crate::near::RADIUS_METRES;
 use crate::stand::{self, Stand, Tile, Voice};
-use crate::wind::{grass_level, CALM_METRES_PER_SECOND, RADIUS_METRES};
+use crate::wind::{grass_level, CALM_METRES_PER_SECOND};
 
 /// How much louder than pasture grass reed is, in dB. By ear: no measurement of a reed bed was found.
 const REED_OVER_GRASS_DECIBELS: f64 = 3.0;

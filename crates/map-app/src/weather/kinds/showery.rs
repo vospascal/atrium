@@ -37,6 +37,7 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
             dew_point,
             sea_fog: 0.0,
             fog_front: 0.0,
+            ..Air::STORMLESS
         }
     };
     for turn in 0..TURNS {

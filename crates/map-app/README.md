@@ -144,7 +144,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
   scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds"). What a key sets of
-  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time").
+  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time"). `Z` holds a
+  thunderstorm over the map and lets it go again ("The thunderstorm"); with Cmd it is undo, as ever.
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -167,7 +168,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
 | `land.rs` | what comes with a chunk: its ground, its trees and its water field |
-| `sound/` | the map heard: what to tell the engine (`plan.rs`, pure) and the engine told it (`host.rs`); "Sound" |
+| `sound/` | the map heard: the air where one stands (`sky.rs`, pure), what to tell the engine (`plan.rs`, pure) and the engine told it (`host.rs`); "Sound" |
+| `gusts.rs` | how hard the wind blows round a place at a moment, in the gusts that are drawn (pure); "Sound" |
 | `waves.rs` | the water's physics, pure: wavelength, speed and shoaling of a swell over a beach, where it breaks, how long it takes to reach the shore, ripples |
 | `water_field.rs` | a chunk's depth, flow and kind as a texture, gaps filled; where water is in it |
 | `water_picture.rs` | where the shader paints: the generator's water drawing with what is over it taken out |
@@ -3564,30 +3566,45 @@ known, only that it is under 91 ms.
 ### Sound (2026-12-25)
 
 The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side, the wind in
-the grass all round, and the wind in the nearest wood or reed bed and the nearest stream from where they are, as
-`atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`, steps 1 and 3). It is **off
+the grass and the rain all round, and the wind in the nearest wood or reed bed and the nearest stream from where they
+are, as `atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`, steps 1 to 3). It is **off
 unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a sound device; a
 picture, the bench and a headless world never do (a test names the files that can).
 
 Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
-[--seconds <n>]`, and the MCP tool `sound` (the beds where one stands, `nearest`: the bearing and distance of the
-nearest wood, reed bed and running water, heard or not, and with `seconds` or `path` a render with each ear's level).
-Both run the window's own host on a stepped engine.
+[--seconds <n>] [--hours <n>] [--only surf|wind|rain|wood|reeds|stream] [--weather-at <seed>,<day>,<hour>]`, and the MCP
+tool `sound` (the beds where one stands, `nearest`: the bearing and distance of the nearest wood, reed bed and running
+water, heard or not, and with `seconds` or `path` a render with each ear's level). Both run the window's own host on a
+stepped engine, ticked as the window ticks it. With `--hours` that many hours of weather go by in the render, and the
+answer has a row an hour: the forecast, the air at the listener, the level that was said and the level measured.
 
 What is decided, in `src/sound/`:
 
 - **The listener** is the walker, or in the map view the point the camera looks at, at eye height, facing as the camera
-  looks. The air is the running weather's wind; the sea is the wave height the map draws at its shore.
-- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `field-wind` for the wind, `canopy-wind` for a
-  wood, `stream` for a stream), put on its bearing with its width. The map never changes how a preset sounds.
-- **The reeds play `soft-wind`**, wind over grass with grains of brushing stems: the nearest there is, and not a reed's
-  dry rattle. A reed sound is a missing voice. The `river` preset is not used: no water of the map breaks like one.
+  looks. The air is the running weather's (`sky.rs`); the sea is the wave height the map draws at its shore.
+- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `even-wind` for the wind, `synth-rain-v2` for the
+  rain, `even-canopy-wind` for a wood, `stream` for a stream), put on its bearing with its width. The map never changes
+  how a preset sounds.
+- **The reeds play `even-soft-wind`**, wind over grass with grains of brushing stems: the nearest there is, and not a
+  reed's dry rattle. A reed sound is a missing voice. The `river` preset is not used: no water of the map breaks like one.
 - **`plan.rs` is pure**: levels and bearings approach over half a second, a bed fades over about a second, and nothing is
   sent for less than 0.5 dB or 2 degrees. All commands of a walk are one undo step of the engine.
-- **A preset's level is measured, not assumed** (`host.rs`, the `_OFFSETS` tables): `sound.level` is an
-  unweighted level of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured
-  again (`measure_the_offsets`, an ignored test, prints the tables of the wood, the reeds and the stream); the level
-  tests fail until it is.
+- **A preset's level is measured, not assumed** (`host.rs`, the `_OFFSETS` tables): `sound.level` is an unweighted level
+  of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured again
+  (`cargo test --release -p atrium-map measure_the_offsets -- --ignored --nocapture` prints all tables but the surf's);
+  the level tests fail until it is.
+- **A gust is heard as it is drawn** (`gusts.rs`): the same field in the same place at the same moment as the grass bows
+  to, copied from `wind.wgsl` and held to it by a test on the GPU (off by at most 0.00001). What is heard is the wind on
+  the plants from 2 to 100 m round, so a gust comes and goes over seconds and never as sharply as on one stalk. The
+  sound has no gusts of its own: `field-wind` makes some from noise, so `even-wind` is that preset with them taken out,
+  and `even-canopy-wind` and `even-soft-wind` are the wood's and the reeds': one gust is heard in all of them at once.
+- **Heard gusts follow the weather's gustiness, drawn ones do not yet.** The heart of a gust is the mean wind times the
+  gustiness; a lull is 0.55 of the mean at the gustiness that is drawn (1.5) and `0.55^((g - 1) / 0.5)` at another. The
+  power 2.5 that joins the places and the shape of the lull are by choice.
+- **The rain's own rate at the listener is heard, not the hour's**: on a showery day a shower passes over the listener
+  and stops, and its cold air raises the wind before the rain comes.
+- **The engine is not told of less than a hundredth** (its `SETTING_STEP`), so rain that falls is told as at least 0.15 mm
+  an hour; the offset is taken at what was told, so the level is still that of the rain that falls.
 - **A new sound is placed a tick after it is made**: a command sent with it could reach the audio thread before the voice.
 - **The window's sound has its own thread** (adding a sound renders the generator once); the frame only hands it what is
   around the listener and never waits.
@@ -3595,20 +3612,72 @@ What is decided, in `src/sound/`:
 A tick costs 0.05 to 0.2 ms on a 100x100 map (`Earshot::follow`, release; most of it the woods within a kilometre), on the
 sound's own thread; with sound off nothing is made and nothing runs.
 
+**The proof, without ears.** The dutch 30x26 map of seed 1, on the heath at 735,-610, 540 m from the sea, in the
+weather of seed 3. An hour is what goes by from half an hour before it to half an hour after; `there` is the mean of the
+wind heard round the listener and of the rain on them. An hour holds 20 seconds of gusts (54 on the second day), as the
+clock runs ahead and gusts do not, so its wind there is not quite the forecast's.
+
+Day 3, a depression passes, warm front and cold front (`--weather-at 3,3,0 --hours 23 --seconds 460`; the hours between
+are alike):
+
+| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | wood said | all, dB(A): said / measured |
+|---|---|---|---|---|---|---|---|
+| 00:00 | 0.0 / 0.0 | - / - | 3.2, 4 / 3.7 | 38.3 | - | 41.5 | 43.2 / 43.0 |
+| 03:00 | 0.0 / 0.0 | - / - | 7.5, 10 / 7.9 | 45.9 | 40.2 | 51.4 | 52.7 / 52.6 |
+| 05:00 | 0.0 / 0.0 | 11.3 / - | 7.1, 10 / 8.2 | 46.2 | 40.1 | 51.7 | 53.0 / 53.0 |
+| 06:00 | 1.6 / 1.4 | 34.8 / 34.6 | 6.4, 9 / 6.7 | 44.2 | 38.9 | 49.1 | 50.8 / 50.9 |
+| 07:00 | 2.6 / 2.6 | 38.0 / 37.4 | 7.1, 10 / 7.4 | 45.2 | 41.5 | 50.4 | 52.1 / 52.2 |
+| 08:00 | 3.3 / 3.1 | 39.0 / 38.7 | 7.9, 11 / 7.8 | 45.7 | 44.4 | 51.1 | 53.0 / 52.9 |
+| 09:00 | 1.1 / 1.2 | 33.9 / 35.4 | 9.0, 12 / 8.9 | 47.0 | 46.7 | 52.9 | 54.7 / 54.8 |
+| 12:00 | 0.7 / 0.7 | 30.5 / 31.0 | 8.8, 12 / 10.5 | 48.6 | 46.6 | 55.0 | 56.4 / 56.6 |
+| 15:00 | 0.7 / 0.7 | 30.5 / 31.3 | 10.0, 14 / 10.8 | 48.9 | 48.3 | 55.3 | 56.9 / 57.0 |
+| 17:00 | 0.7 / 0.7 | 30.5 / 30.6 | 9.4, 14 / 10.0 | 48.3 | 47.9 | 54.6 | 56.2 / 56.4 |
+| 18:00 | 3.1 / 4.1 | 41.0 / 40.7 | 10.3, 17 / 12.9 | 50.8 | 49.5 | 58.1 | 59.4 / 59.2 |
+| 19:00 | 11.4 / 14.2 | 48.3 / 47.4 | 12.6, 24 / 15.5 | 52.5 | 53.6 | 60.4 | 62.0 / 61.9 |
+| 20:00 | 0.0 / 0.0 | - / - | 10.8, 19 / 12.2 | 50.4 | 53.3 | 57.9 | 59.7 / 59.9 |
+| 23:00 | 0.0 / 0.0 | - / - | 7.5, 12 / 9.7 | 47.9 | 46.9 | 54.3 | 55.8 / 55.7 |
+
+Day 4, a showery westerly (`--weather-at 3,4,8 --hours 11 --seconds 600`):
+
+| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | wood said | all, dB(A): said / measured |
+|---|---|---|---|---|---|---|---|
+| 08:00 | 0.0 / 0.0 | - / - | 4.8, 8 / 4.3 | 40.0 | 38.0 | 43.8 | 46.1 / 46.0 |
+| 09:00 | 6.2 / 0.7 | 33.7 / 31.3 | 5.9, 12 / 7.9 | 46.1 | 39.1 | 52.0 | 53.2 / 53.1 |
+| 10:00 | 0.0 / 0.0 | - / - | 5.3, 8 / 6.7 | 44.3 | 38.2 | 49.6 | 51.0 / 50.9 |
+| 11:00 | 0.0 / 0.0 | - / - | 6.2, 10 / 7.0 | 44.8 | 39.4 | 50.2 | 51.6 / 51.5 |
+| 12:00 | 0.0 / 0.0 | - / - | 6.4, 11 / 6.9 | 44.7 | 41.9 | 50.2 | 51.7 / 51.7 |
+| 13:00 | 2.9 / 1.6 | 37.2 / 36.2 | 7.5, 15 / 8.7 | 47.0 | 44.2 | 53.3 | 54.7 / 54.7 |
+| 14:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.8 | 44.4 | 38.4 | 49.8 | 51.1 / 51.2 |
+| 15:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.0 | 43.1 | 38.9 | 48.0 | 49.6 / 49.8 |
+| 16:00 | 2.5 / 0.4 | 30.7 / 28.7 | 7.6, 15 / 8.7 | 47.1 | 44.8 | 53.4 | 54.8 / 54.9 |
+| 17:00 | 0.0 / 0.0 | - / - | 6.1, 10 / 8.0 | 46.0 | 40.7 | 51.9 | 53.2 / 53.0 |
+| 18:00 | 7.2 / 6.3 | 44.5 / 43.6 | 7.4, 15 / 8.4 | 46.7 | 43.8 | 52.8 | 54.6 / 54.8 |
+| 19:00 | 0.0 / 0.0 | - / - | 4.9, 8 / 4.5 | 40.4 | 39.1 | 44.5 | 46.7 / 47.1 |
+
+All together, the wood beside the heath with its gusts too, the measured level is within 0.4 dB of what was said at
+every hour of both days, and no hour without rain
+has any. The rain alone is within 1.5 dB on the front's day and 1 to 2.5 dB low in the showers: at 65 times the clock a
+shower is over in one to four seconds, and the bed's fade of a second takes the first of them. On open ground the rain
+mostly lies under the wind, and here under the wood.
+
+- **A showery day has to be rendered at 60 times the clock or little faster.** The drawn clouds never go faster than 60
+  seconds a second, so at 180 times the shower that was forecast is over before its cell has come (three of the four
+  showers of day 4 were missed).
+
 **The proof of step 3** (`round_one_wood_...`, `round_one_reed_bed_...`, `a_stream_is_heard_...` in `sound/tests.rs`; 6 m/s
 of wind, 30 s on headphones; a wood or a reed bed of 5 by 5 tiles in silent sand, 130 m from its middle, facing
 north; a stream 10 m to the south, the head turned):
 
 | Place | Bearing expected, said | Width | Left, right dB(A) | Law, played dB(A) |
 |---|---|---|---|---|
-| Wood, south of it (before one) | 0, 1 | 81 | 54.2, 54.2 | 52.5, 54.2 |
-| Wood, north of it (behind one) | 180, 179 | 81 | 52.5, 52.4 | 52.6, 52.5 |
-| Wood, east of it | 270, 270 | 86 | 57.7, 49.0 | 53.0, 55.3 |
-| Wood, west of it | 90, 90 | 74 | 48.9, 57.6 | 52.8, 55.2 |
+| Wood, south of it (before one) | 0, 1 | 81 | 52.2, 52.2 | 52.5, 52.2 |
+| Wood, north of it (behind one) | 180, 179 | 81 | 50.2, 50.2 | 52.6, 50.2 |
+| Wood, east of it | 270, 270 | 86 | 55.8, 46.3 | 53.0, 53.3 |
+| Wood, west of it | 90, 90 | 74 | 46.1, 55.7 | 52.8, 53.2 |
 | Reeds, south of it | 0, 356 | 77 | 31.5, 30.4 | 31.5, 31.0 |
 | Reeds, north of it | 180, 180 | 76 | 30.7, 30.7 | 34.0, 30.7 |
-| Reeds, east of it | 270, 270 | 81 | 37.2, 25.0 | 34.6, 34.4 |
-| Reeds, west of it | 90, 93 | 74 | 22.9, 35.0 | 32.5, 32.2 |
+| Reeds, east of it | 270, 270 | 81 | 37.3, 24.9 | 34.6, 34.5 |
+| Reeds, west of it | 90, 93 | 74 | 22.8, 35.1 | 32.5, 32.3 |
 | Stream, facing it | 180, 183 | 151 | 38.8, 39.2 | 38.7, 39.0 |
 | Stream, facing away | 180, 183 | 151 | 37.5, 36.9 | 38.7, 37.2 |
 | Stream, facing east | 180, 183 | 151 | 32.2, 40.8 | 38.7, 38.4 |
@@ -3618,7 +3687,16 @@ From 1 kHz up the near ear is 7 to 20 dB louder at the sides and the two are wit
 against back**: the same bed is about 2 dB quieter behind the head than before it, and the tests hold that; whether
 a person hears it as behind is not tested. Not told apart for the surf.
 
-Missing: rain, animals and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
+In a gust the wood and the reeds are as much louder as is said, and by themselves they blow evenly (wind of 6 m/s on the
+mean, facing them; the reeds' own ruffles are what moves from second to second):
+
+| Wind of the moment | Wood, dB(A): said / played, second to second | Reeds |
+|---|---|---|
+| 4 m/s | 49.7 / 49.6, 49.5 to 49.7 | 33.9 / 33.8, 32.0 to 34.9 |
+| 6 m/s | 55.0 / 54.9, 54.8 to 55.0 | 37.9 / 37.8, 36.0 to 38.9 |
+| 10 m/s | 61.6 / 61.5, 61.4 to 61.6 | 42.9 / 42.8, 41.0 to 43.9 |
+
+Missing: thunder, animals and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
 (the map has no weir and no fall of water, see the earshot README). The asset folder is the one the app was built from.
 
 ## Known gaps
@@ -3944,11 +4022,12 @@ The weather is one state worked out for a moment: `weather_at(Moment { seed, day
 and without allocating. Wind (speed, direction, gustiness), cloud (cover, base, layered or heaped), rain (and how
 showery), the air's temperature and humidity come from the kind of day; how far one sees, the fog, the dew and the
 wet of the land follow from those, each in its own function. Everything drawn reads that one state. This is step 1 of
-`docs/realistic-weather-plan.md`; fog ("Fog and mist") and dew ("Morning dew") are drawn from it. Gustiness, heaped
-cloud and showers are told and forecast and not yet drawn.
+`docs/realistic-weather-plan.md`; fog ("Fog and mist") and dew ("Morning dew") are drawn from it. Showers are
+drawn ("Showers and wet ground") and gusts are heard as gusty as it says ("Sound"); the drawn gusts do not follow
+the gustiness yet, and heaped cloud is told and forecast and not yet drawn.
 
-- **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
-  westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
+- **Five kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
+  westerly, sea fog, and a hot, humid day ("The thunderstorm"). `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
   window opens on fair weather. Days are joined over the three hours round midnight.
 - **In the window it goes on by itself** with the day's clock, from the map's seed, and stands when the clock stands
   (then only the land dries). A map started again starts its weather again.
@@ -4003,7 +4082,7 @@ other work, 7 to 100).
 
 ### Known gaps
 
-- The seasons do not change it. No snow, frost or thunder.
+- The seasons do not change it. No snow, frost or hail.
 - At an hour a second the clouds go slower than the weather ("Showers and wet ground").
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
@@ -4382,6 +4461,88 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
   leave the ground's part out of the shader as a look of its own (`looks.rs`), to skip the cells where the clouds are whole
   already, or to leave the gust out of trees too far to be seen swaying. Not tried to the end: the cells' two reads for each
   pixel's cloud shade, and the wet of the leaves. A step of the water takes 0.05 ms of CPU, 0.1 at most, on 100 by 100 tiles.
+
+## The thunderstorm (2026-12-25)
+
+Step 5 of `docs/realistic-weather-plan.md`. A thunderstorm is one cell of a heavier kind beside the showers'
+(`weather/thunderstorm.rs`; `Showers` answers for both, `shower.wgsl` is the same arithmetic). It comes on the cold front
+of some depressions and late on most hot, humid days, never on another kind of day.
+
+**It passes in this order** over a place: the cloud closes and darkens from some 5 km ahead; the gust front 3 km ahead,
+4 to 6 minutes before the rain (the wind jumps and veers, the air cools 2 to 8 degrees); the burst, 9.5 km long, 12 to 20
+minutes; 40 to 60 minutes of lighter rain; clearing.
+
+**Lightning** (`weather/lightning.rs`) is a pure function of the seed and a span of time: when and where each flash is,
+whether it reaches the ground, its strokes. A flash that is seen (`Struck`) stays where it was while the storm goes on, and
+so does its thunder: `Flash::thunder_at(listener)` gives when it arrives, from where, and how far off it was. **Nothing
+makes a sound yet**; this is what the sound reads (`docs/map-sound-plan.md`, step 5).
+
+**Drawn** by the last pass over the frame (`passes.wgsl`, "a thunderstorm"): the dark under the cell, one light at the flash
+that fades with the distance, and the channel (`weather/bolt.rs`, midpoint displacement with three branches) laid over the
+picture where nothing is nearer. A flash that stays in the cloud lights the cloud alone.
+
+**Reached** by `Z`, `--pin thunder=1` (with `storm_front`, the metres its rain has still to come, and `storm_from`) and `world
+{"thunder": 1}`; the flashes to come with each one's thunder at the camera by `--lightning <seconds>` and `world {"lightning":
+60}`. The tool `storm` is another thing: the days since a storm on the beach.
+
+| what | figure | source |
+|---|---|---|
+| The way it goes | 8 to 13 m/s here; storms over Belgium 30 km/h in the median | Goudenhoofdt and Delobbe 2013 |
+| Its cold air | 2 to 8 degrees colder, gusts of 3 to 22 m/s; here up to 10 on top of the wind. Measured in West Africa: **no Dutch figure was found** | `docs/realistic-weather-research.md`, "Storms and thunder" |
+| A flash | 3 to 4 strokes as a rule, 40 to 50 ms apart, 0.2 to 0.5 s in all | [Lightning](https://en.wikipedia.org/wiki/Lightning), the same |
+| To the ground | half of them, near 60 degrees north | the same |
+| Flashes a minute | 1 to 10 by the storm's strength. **Not confirmed: no source was found** | |
+| Thunder | the distance over 343 m/s, heard to 16 km | NWS |
+
+**By eye**: the rain of the heaviest burst (50 mm/h, where "violent" begins), the lengths and edges of each part, how
+often a storm comes, where in the cell the flashes are and how high one in the cloud is, how fast a stroke's light dies
+(55 ms), how dark the land gets (`storm_light` 0.62 in `frame.look`, less at night), how far a flash's light carries and its caps,
+the channel's shape, its width in pixels, how far it is seen through rain, the share of the storm's veil shown from above (0.45).
+
+### Decisions that look wrong and are right
+
+- **Its place is a value of the weather, not the clouds' noise.** A shower may be anywhere; a storm that a forecast announces
+  for five o'clock must rain on the map at five. `storm_front` says how far off it is, as `fog_front` does for the fog.
+- **It has its own way** (`storm_from`): its gust front turns the wind at the ground, and a storm that went with that wind
+  would turn round as it came.
+- **Lightning goes by the world's seconds, not the day's clock.** At an hour a second a storm is over in under one, and has a
+  flash or none; a flash that went with the day would flicker as a frame each.
+- **A stroke is up at once and dies away**, sampled at the frame's time: one that falls between two frames shows in the
+  second, and a flash is as long at 60 frames a second as at 120.
+- **A held storm lets go of the cloud and the rain held before it, and a cloud or rain held after it ends it**: it brings its
+  own, and a clear sky with a burst in it is neither.
+- **The dark is laid on by the last pass and not by each surface**, once for a pixel: the cloud takes the sky's light as
+  well as the sun's, so what lay in shade gets darker too.
+- **`lightning = 0` in `frame.look` turns the flashes off** for eyes that cannot bear a flicker. A colour is only mixed towards
+  its own by day and never past 0.8 of the way, so nothing goes white but the channel.
+
+**Cost** (release, this Mac, `--bench-profile --size 2560x1720`, before and after in turn, least of five; the machine was loaded by other
+work, 40 to 90, so a difference under 0.3 ms says nothing), ms a frame:
+
+| view | before | with it |
+|---|---|---|
+| `clouds-over-mixed-land-tiles`, dry | 10.7 | 10.6 |
+| `pasture-round-a-pond-tiles`, dry | 5.3 | 5.3 |
+| `shower-crossing-mixed-land-tiles` | 7.4 | 7.5 |
+| the dusk scenario's view in a shower | 13.9 | 14.2 |
+| the same under the storm, no flash alight | | 14.2 |
+| the walk's view at 13:00 in a shower | 14.5 | 14.8 |
+| the same under the storm, no flash alight | | 14.8 |
+
+A flash alight, against the same storm a moment before (in turn in one run, least of seven and of five): 13.9 and 14.0 from above, 14.6 and
+15.2 in the walk, so nothing that shows. At its own hour the walk takes over 60 ms with or without a storm, and did before: some 50 are the
+trees' shadows under a low sun.
+
+### Known gaps
+
+- Nothing is heard, there is no hail, and no swell stays on the sea after the wind.
+- From above the edge of the rain hardly shows against land that is as dark as it.
+- In a walk in the burst the rain hides the cloud, so a flash inside the cloud lights only a little of the haze.
+- One storm at a time, and always over the map: none is seen passing far off.
+- A flash's light has no shadows. Where two are alight at once the brighter is drawn.
+- A flash may strike just past the map's edge: its channel then ends on the bare paper.
+- `--lightning` and the tool tell the flashes with the storm standing where it is; if the day's clock runs, they move with it.
+- Seen in the bench's pictures and a clip only; nobody has watched a storm in the window.
 
 ## The tide and ripples in sand (2026-12-13)
 
@@ -5111,8 +5272,8 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
 - **Wind and water (2026-12-10).** The fetch per compass point has no source. The ripple fetch ends at the
   chunk (128 m). The river's mouth is a shallow bar because that is the generator's depth, so there is no dark
   channel as in the sketch. The sea's swell is a plane wave along the wind away from a beach, so it does not
-  bend round a headland; behind one it is lower (the shelter map). The wind is one value for the map: no gusts in time or place, and rain, thunder
-  and the sound do not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
+  bend round a headland; behind one it is lower (the shelter map). The wind is one value for the map: no gusts in time or place, and the sound
+  of rain and thunder does not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
 
 - **Input has only been tested as logic.** Nobody has watched the window since the camera: the left-drag
   turn and tilt, the grab of the ground, the wheel's and the pinch's size and sign, the trackpad's two-finger

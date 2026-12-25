@@ -42,6 +42,7 @@ mod gesture;
 mod gpu;
 mod ground;
 mod ground_shadow;
+mod gusts;
 mod headless;
 mod held;
 mod hidden;
@@ -164,6 +165,19 @@ fn main() -> ExitCode {
         }) => sound::render_command(&source, &pins, weather_at, &request),
         Ok(Command::Forecast { from, days, pins }) => {
             print!("{}", weather::forecast(from, 24 * days, &pins));
+            Ok(())
+        }
+        Ok(Command::Lightning {
+            seed,
+            weather,
+            seconds,
+            span,
+            listener,
+        }) => {
+            print!(
+                "{}",
+                weather::lightning_to_come(seed, &weather, seconds, span, listener)
+            );
             Ok(())
         }
         Ok(Command::Remote(remote)) => control::command::run(remote),

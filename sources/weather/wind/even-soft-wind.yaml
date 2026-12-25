@@ -1,0 +1,38 @@
+# The soft wind with its own gusts, swells and lulls taken out.
+#
+# For a place whose weather brings the gusts (the map app), as `even-wind.yaml` is for the open field: it blows at the
+# wind given, evenly, and whoever plays it moves its level. The quick ruffles that all its layers share stay: they are
+# the texture of the stems, half a decibel to two. Everything else is `soft-wind.yaml`'s generator at its own settings.
+name: Even soft wind
+group: Weather
+synth: soft_wind
+
+# With all of its range kept for gusts and gusts of no strength, the wind blows at `min_speed`.
+min_speed: 1.3
+max_speed: 25.0
+turbulence_time_min: 0.05
+turbulence_time_max: 0.40
+turbulence_depth: 0.35
+turbulence_brightness: 0.10
+gust_strength: 1.0
+behaviour:
+  rest: [60, 60]
+  repertoire:
+    - { move: gust, strength: [0, 0], seconds: [3, 3] }
+
+low_gain: 0.12
+body_gain: 0.55
+mid_gain: 1.05
+presence_gain: 2.25
+air_gain: 0.11
+rustle_gain: 0.17
+master_gain: 1.0
+
+reference_spl: 42.0
+width: 360
+spread: 1.0
+
+# The wind's condition is 0 at 2 m/s and 1 at 12 m/s at 10 m (`src/plan/conditions.rs`); among stems 2 m high, over the
+# roughness of a reed bed, that is 0.65 of it.
+follows:
+  - { condition: wind, setting: min_speed, from: 1.3, to: 7.8 }

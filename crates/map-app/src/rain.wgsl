@@ -53,6 +53,11 @@ fn rain_fall(rain: f32) -> f32 {
     return max(9.65 - 10.3 * exp(-0.6 * drop), 1.0);
 }
 
+// The rain whose drops are drawn, mm an hour: the mean, or a thunderstorm's, which may have to come yet.
+fn rain_seen() -> f32 {
+    return max(view.weather.y, STORM_RAIN * view.shower.storm.w);
+}
+
 @vertex
 fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) instance: u32) -> Streak {
     // two triangles of a quad: across (-1 or 1), along (0 or 1)
@@ -76,7 +81,7 @@ fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) insta
         let hash = rain_hash(instance, 0u);
         let extra = rain_hash(instance, 1u);
         // each drop falls a little faster or slower and drifts a little, so no two cycles are alike
-        let speed = rain_fall(view.weather.y) * (0.85 + 0.3 * hash.w);
+        let speed = rain_fall(rain_seen()) * (0.85 + 0.3 * hash.w);
         let velocity = vec3<f32>(wind + (extra.xy - 0.5) * 0.6, -speed);
         let size = vec3<f32>(2.0 * box.x, 2.0 * box.x, box.y);
         let low = eye - vec3<f32>(box.x, box.x, box.y * 0.35);
@@ -109,11 +114,11 @@ fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) insta
         // down the screen and leaning with the wind, as a stroke on the page
         let up = normalize(view.row_y.xyz);
         let right = normalize(view.row_x.xyz);
-        let lean = clamp(dot(vec3<f32>(wind, 0.0), right) / rain_fall(view.weather.y), -0.8, 0.8);
+        let lean = clamp(dot(vec3<f32>(wind, 0.0), right) / rain_fall(rain_seen()), -0.8, 0.8);
         let down = normalize(right * (lean + 0.12) - up);
         let age = fract(cycle);
         head = anchor + down * ((age - 0.5) * RAIN_VEIL_RUN * pixel);
-        let slower = rain_fall(view.weather.y) / 7.0;
+        let slower = rain_fall(rain_seen()) / 7.0;
         tail = head - down * (RAIN_VEIL_LENGTH * (0.5 + 0.5 * slower) * pixel);
         seen = RAIN_VEIL_SEEN * weight * sin(3.14159265 * age);
     }
@@ -126,9 +131,9 @@ fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) insta
         return streak;
     }
     // in a shower a drop is one of its heart's, and falls only as far as the rain here has as many
-    if (view.shower.rain.y > 0.0) {
+    if (uneven(view.shower)) {
         let share = sqrt(shower_rain(vec3<f32>(head.xy, min(head.z, view.shower.rain.w)), view.shower)
-            / min(RAIN_FULL_FROM, view.weather.y * (1.0 + view.shower.rain.y * (CELL_WHOLE - 1.0))));
+            / min(RAIN_FULL_FROM, heaviest_rain(view.shower)));
         if (rain_hash(instance, 7u).x > share) {
             streak.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
             return streak;

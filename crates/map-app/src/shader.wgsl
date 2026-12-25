@@ -122,7 +122,7 @@ fn detail_seen(metres: f32, footprint: f32) -> f32 {
 // (ahead of a shower more than 1: its cold air blows on top of the gust)
 fn gust_at(world: vec2<f32>) -> f32 {
     let gust = gust_in(view.wind, view.carried.shift, world);
-    if (view.shower.way.z == 0.0 || view.wind.x == 0.0) {
+    if ((view.shower.way.z == 0.0 && view.shower.storm.w == 0.0) || view.wind.x == 0.0) {
         return gust;
     }
     return gust + length(shower_outflow(world, view.shower)) / (view.wind.x * (GUST_PEAK - GUST_LULL));

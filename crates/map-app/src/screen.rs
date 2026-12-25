@@ -459,6 +459,24 @@ impl Screen {
         RainOn::of(&showers, [east, north], water, falls_on)
     }
 
+    /// The flash of lightning that is alight at this moment, on this map's ground.
+    fn lightning(&self) -> Option<passes::Lightning> {
+        let (flash, light) = self.weather.flash()?;
+        let [east, north] = flash.place;
+        let ground = self.terrain.height_or_paper(east, north);
+        let base = self.weather().cloud_base();
+        Some(passes::Lightning {
+            place: [east, north, flash.height()],
+            light,
+            channel: flash.channel(base, ground),
+        })
+    }
+
+    /// The weather as the sound asks it: at a place, with its gusts and its showers where they are drawn.
+    pub(crate) fn sky(&self) -> crate::sound::Sky {
+        crate::sound::Sky::new(self.weather.clone(), self.carried, f64::from(self.seconds))
+    }
+
     fn clouds_drift(&self) -> [f32; 4] {
         self.carried.clouds(f64::from(self.seconds))
     }
@@ -510,6 +528,7 @@ impl Screen {
     /// The weather is `running` from here on. The day's hour is its hour from then on, whichever moves.
     pub fn set_running_weather(&mut self, running: Running) {
         self.weather = running;
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -517,6 +536,7 @@ impl Screen {
     /// Holds values of the weather at what `pins` says (`Running::pin`).
     pub fn pin_weather(&mut self, pins: &Pins, keeps_ground: bool) {
         self.weather.pin(pins, keeps_ground);
+        self.weather.strikes_until(f64::from(self.seconds));
         if !keeps_ground {
             self.wet_ground.unsettle();
         }
@@ -526,6 +546,7 @@ impl Screen {
     /// Lets values of the weather go (`Running::release`).
     pub fn release_weather(&mut self, quantities: &[Quantity], keeps_ground: bool) {
         self.weather.release(quantities, keeps_ground);
+        self.weather.strikes_until(f64::from(self.seconds));
         if !keeps_ground {
             self.wet_ground.unsettle();
         }
@@ -540,6 +561,7 @@ impl Screen {
             day,
             ..moment
         });
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -665,6 +687,7 @@ impl Screen {
             hour: hour.unwrap_or(crate::daytime::FROM_DRAWN),
             ..self.weather.moment()
         });
+        self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
@@ -706,6 +729,7 @@ impl Screen {
     /// The living water's time is now `seconds`.
     pub fn set_seconds(&mut self, seconds: f32) {
         self.seconds = seconds;
+        self.weather.strikes_until(f64::from(seconds));
     }
 
     /// These birds fly over the map from now on.
@@ -2125,7 +2149,8 @@ impl Screen {
                     let plan = plan
                         .in_wind(&self.carried, self.seconds)
                         .in_weather(self.weather())
-                        .in_showers(shower);
+                        .in_showers(shower)
+                        .lit_by(self.lightning().as_ref());
                     let plan = if plan.fog {
                         let fall = crate::tide::fall(self.tide) as f32;
                         let air = self.carried.air(f64::from(self.seconds));
@@ -2543,10 +2568,14 @@ pub(crate) mod tests {
         assert!((100..2500).contains(&changes), "{changes}");
         assert!(screen.running_weather().moment().day >= 2);
         // and a clock that stands leaves all of it as it is
-        let stands = screen.running_weather().clone();
+        let stands = |screen: &Screen| {
+            let weather = screen.running_weather();
+            (weather.moment(), *weather.now())
+        };
+        let before = stands(&screen);
         screen.set_seconds(500.0);
         screen.ground_after(1.0);
-        assert_eq!(*screen.running_weather(), stands);
+        assert_eq!(stands(&screen), before);
     }
 
     #[test]

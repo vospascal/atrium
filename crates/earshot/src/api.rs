@@ -9,11 +9,29 @@ pub struct Listener {
     pub height: f64,
 }
 
-/// The wind: its speed at 10 m, and the compass bearing it comes from (clockwise from north).
+/// The air at the listener: its wind and its rain.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Air {
+    /// The mean wind at 10 m, in m/s, and the compass bearing it comes from (clockwise from north).
     pub wind_speed: f64,
     pub wind_from_degrees: f64,
+    /// The wind at 10 m that blows at this moment in what is near, in m/s: more than the mean in a
+    /// gust, less in a lull.
+    pub wind_now: f64,
+    /// The rain that falls, in mm an hour.
+    pub rain: f64,
+}
+
+impl Air {
+    /// A dry wind that neither gusts nor lulls.
+    pub fn steady(wind_speed: f64, wind_from_degrees: f64) -> Air {
+        Air {
+            wind_speed,
+            wind_from_degrees,
+            wind_now: wind_speed,
+            rain: 0.0,
+        }
+    }
 }
 
 /// The sea: the significant wave height at the shore, in metres.
@@ -28,6 +46,8 @@ pub enum BedKind {
     Surf,
     /// The wind in the grass, the crops and the heath round about.
     Wind,
+    /// The rain on what lies round about.
+    Rain,
     /// The wind in the trees of one wood.
     Wood,
     /// The wind in one reed bed.

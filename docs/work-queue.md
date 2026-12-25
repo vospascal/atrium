@@ -51,11 +51,10 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 **Not started:**
 
-1. The thunderstorm, weather step 5 (`docs/realistic-weather-plan.md`, row 5): a dark cell, the gust front,
-   lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
-2. Sound steps 2 and 4 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; birds and animals with the
-   choosing of the sixteen sources; thunder; speakers. Step 3 (woods, reeds and streams as their own beds) is built
-   ("Sound on the map").
+1. What the thunderstorm (built, map-app README) left out on purpose: the sea's swell that stays after the wind, hail, and
+   its sound (sound step 5 reads `Flash::thunder_at`).
+2. Sound steps 4 to 6 (`docs/map-sound-plan.md`): birds and animals with the choosing of the sixteen sources; thunder;
+   speakers. Steps 2 (rain and the weather over time) and 3 (woods, reeds and streams as their own beds) are built.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). Open: the far ground mesh from map height on 100x100 ("Left over on smooth frames").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
@@ -73,7 +72,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
   offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
-  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`.
+  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`; rain on
+  anything but leaves is heard as rain on gravel, the only open ground that was measured.
 - The slate coast ("The rocky foot of the Cornish coast"): see-through gaps and black slivers between slate blocks
   at a walker's height.
 - The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
@@ -1047,7 +1047,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1 to 4 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 to 5 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1062,6 +1062,15 @@ days feel right and how the dew, the fog and the showers look, all partly by eye
 Step 4, showers and wet ground, is built (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
 Its seven scenarios are approved (2026-12-25, by the lead).
+
+Step 5, the thunderstorm, is built (map-app README, "The thunderstorm"): a cell with its gust front, burst and lighter rain
+that some cold fronts and most hot, humid days bring and `Z` holds; lightning that lights the land; thunder as an event with
+its delay and bearing, not heard yet. Its three scenarios are approved by the session that built them, for Pascal to judge: how
+dark it gets, how bright a flash is, how often a storm comes. Open: the flash rate has no source; the edge of its rain hardly
+shows from above; swell after the wind, hail and sound are not made.
+
+Found while measuring it, older than it: in a walk beside a wood under a low sun (19:48) a frame takes over 60 ms at 2560x1720, some 50
+of them the trees' shadows (`thunderstorm-at-dusk-walk-tiles`, the same in a plain shower and without the storm built).
 
 Left over on showers and wet ground:
 
@@ -1131,7 +1140,7 @@ again on an idle machine):
   flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
 - The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 
-## Sound on the map (2026-12-25, steps 1 and 3 of 6 built)
+## Sound on the map (2026-12-25, steps 1 to 3 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
@@ -1139,10 +1148,19 @@ where one stands, on headphones, proved by a measured render).
 
 Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
 app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound").
-Step 3: the wind in one wood or reed bed and one stream at a time, from where they are, with the level at a distance
-from published measurements; the `sound` tool also says where the nearest of each is. For Pascal: a reed sound is
-missing (`soft-wind` plays for it), and whether a sandy lowland stream should be as loud as the stony one its level was
-measured at. No start map lets one hear its reeds, as louder woods stand beside them. Next: the plan's other steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
+
+Built: step 2. The rain is a bed with its level from the rate by a published law; the wind gusts where and when the
+drawn gusts pass, as deep as the weather's gustiness says, and rises ahead of a shower; a day that goes by is heard as
+it is forecast (`--hours`, the tables in the crate README). Open: how the rain sounds is parked; the drawn gusts do not
+follow the gustiness yet, the heard ones do; a bed's fade of a second takes the start of a shower when the clock runs
+fast. Next: the plan's later steps.
+
+Built: step 3. The wind in one wood or reed bed and one stream at a time, from where they are, with the level at a
+distance from published measurements and the gusts of step 2; the `sound` tool also says where the nearest of each is.
+For Pascal: a reed sound is missing (`even-soft-wind` plays for it), and whether a sandy lowland stream should be as loud
+as the stony one its level was measured at. No start map lets one hear its reeds, as louder woods stand beside them.
+
+Not yet judged by ear, and the window's sound thread has never run on a sound device: the
 first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB
 either way); a table of measured offsets stands between a bed's dB(A) and a preset's level and must be measured
 again when a preset's sound changes; front against back is not tested; the sounds are found from the build's

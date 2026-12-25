@@ -25,20 +25,21 @@ fn dutch() -> Arc<TileMap> {
 
 /// A listener of `map` with a calm air and a metre of sea, standing at `at`.
 fn around(map: &Arc<TileMap>, at: (f64, f64), facing: f64) -> Surroundings {
+    let weather = Running::from(Moment::start_of(1), Pins::plain());
     let mut around = Surroundings::new(
         Arc::clone(map),
         0,
         at,
         facing,
-        Wind::new(0.0, 225.0).unwrap(),
-        0.0,
+        &Sky::at_the_start(weather, None),
     );
+    around.air = Air::steady(0.0, 225.0);
     around.wave_height = 1.0;
     around
 }
 
 fn with_wind(mut around: Surroundings, speed: f64) -> Surroundings {
-    around.wind_speed = speed;
+    around.air = Air::steady(speed, 225.0);
     around
 }
 
@@ -67,10 +68,7 @@ fn inland_of_the_beach(map: &Arc<TileMap>) -> (f64, f64) {
                     north: up,
                     height: 1.9,
                 },
-                atrium_earshot::Air {
-                    wind_speed: 0.0,
-                    wind_from_degrees: 0.0,
-                },
+                Air::steady(0.0, 0.0),
                 atrium_earshot::Sea {
                     significant_wave_height: 1.0,
                 },
@@ -106,6 +104,16 @@ impl Ears {
     fn level(&self) -> f64 {
         let power = |level: f64| 10.0_f64.powf(level / 10.0);
         10.0 * ((power(self.left) + power(self.right)) / 2.0).log10()
+    }
+}
+
+/// The beds have come and settled.
+fn settle(host: &mut Host, around: &Surroundings, pause: Duration) {
+    let seconds = TICK.as_secs_f64();
+    for _ in 0..(SETTLE_SECONDS / seconds).round() as usize {
+        host.tick(around, seconds);
+        host.engine().advance(seconds);
+        std::thread::sleep(pause);
     }
 }
 
@@ -231,8 +239,204 @@ fn the_wind_is_all_round_and_rises_with_its_speed() {
 }
 
 #[test]
+fn the_rain_is_all_round_and_plays_at_the_level_of_its_rate() {
+    let map = plain("pa");
+    for rain in [0.3, 1.0, 3.0, 12.0] {
+        let mut around = around(&map, middle(), 0.0);
+        around.wave_height = 0.0;
+        around.air.rain = rain;
+        let bed = heard(&around)[0];
+        assert_eq!(bed.kind, BedKind::Rain);
+        let (_, ears) = played(&around);
+        eprintln!(
+            "{rain} mm an hour: earshot {:.1} dB(A), ears {ears:?}",
+            bed.level_db_spl
+        );
+        assert!((ears.left - ears.right).abs() < 1.5, "{rain}: {ears:?}");
+        assert!((ears.level() - bed.level_db_spl).abs() < 2.0, "{rain}");
+    }
+}
+
+fn plain(code: &str) -> Arc<TileMap> {
+    Arc::new(TileMap::parse(&vec![[code; 12].join(" "); 12].join("\n")).unwrap())
+}
+
+/// The middle of a `plain` map.
+fn middle() -> (f64, f64) {
+    atrium_tiles::Place::new(6, 6).centre()
+}
+
+fn sky_of(seed: u64, day: u32, hour: f64, pins: &str) -> Sky {
+    let pins = if pins.is_empty() {
+        Pins::default()
+    } else {
+        Pins::parse(pins).unwrap()
+    };
+    Sky::at_the_start(Running::from(Moment { seed, day, hour }, pins), None)
+}
+
+fn heard_under(map: &Arc<TileMap>, sky: &Sky) -> (Air, Vec<Bed>) {
+    let mut around = Surroundings::new(Arc::clone(map), 0, middle(), 0.0, sky);
+    around.wave_height = 0.0;
+    (around.air, heard(&around))
+}
+
+fn level_of(beds: &[Bed], kind: BedKind) -> Option<f64> {
+    beds.iter()
+        .find(|bed| bed.kind == kind)
+        .map(|bed| bed.level_db_spl)
+}
+
+/// Many days at the window's middle clock, told as the window tells them: no rain is heard from a dry sky, what is
+/// heard is the law's level of the rain that falls there, and what the engine is told never jumps.
+#[test]
+fn over_many_days_the_rain_is_heard_as_it_falls_and_never_jumps() {
+    let map = plain("pa");
+    let (mut wet, mut dry) = (0, 0);
+    // the largest steps in a tick, in dB: as it comes and goes, and while it is there
+    let (mut fading, mut there) = (0.0_f64, 0.0_f64);
+    for seed in 0..12 {
+        for day in 1..5 {
+            let mut sky = sky_of(seed, day, 0.0, "");
+            let mut plan = plan::Plan::default();
+            let mut told: Option<f64> = None;
+            let mut heard_for = 0;
+            // a minute of the day a tick
+            for _ in 0..24 * 60 {
+                let (air, beds) = heard_under(&map, &sky);
+                let level = level_of(&beds, BedKind::Rain);
+                if sky.weather().now().rain() == 0.0 {
+                    dry += 1;
+                    assert_eq!((air.rain, level), (0.0, None), "seed {seed}, day {day}");
+                }
+                heard_for = if level.is_some() { heard_for + 1 } else { 0 };
+                if let Some(level) = level {
+                    wet += 1;
+                    assert!((level - (32.6 + 12.8 * air.rain.log10())).abs() < 1e-6);
+                } else {
+                    assert!(air.rain < 0.11, "{} mm an hour is not heard", air.rain);
+                }
+                for change in plan.step(&beds, TICK.as_secs_f64()) {
+                    match change {
+                        plan::Change::Add {
+                            kind: BedKind::Rain,
+                            level,
+                            ..
+                        } => {
+                            // a thunderstorm's burst of 50 mm an hour is 54 dB(A) within the minute, and a bed
+                            // begins `FADE_DECIBELS` under its level: far under the wind that blows with it
+                            assert!(level < 20.0, "it comes from under hearing, not at {level}");
+                            told = Some(level);
+                        }
+                        plan::Change::Level(BedKind::Rain, level) => {
+                            let before = told.expect("a level after it came");
+                            let step = (level - before).abs();
+                            if heard_for > 11 {
+                                there = there.max(step);
+                            } else {
+                                fading = fading.max(step);
+                            }
+                            told = Some(level);
+                        }
+                        plan::Change::Remove(BedKind::Rain) => {
+                            assert!(told.expect("it was there") < 25.0);
+                            told = None;
+                        }
+                        _ => {}
+                    }
+                }
+                sky.pass(TICK.as_secs_f64(), 1.0 / 60.0, middle(), None);
+            }
+        }
+    }
+    eprintln!("{wet} minutes with rain heard, {dry} dry, a tick at most {fading:.1} dB as it comes and goes, {there:.1} dB while it is there");
+    assert!(wet > 1_000 && dry > 10_000, "{wet} {dry}");
+    // 4 dB of the fade and a tick's share of the way to a shower that came on within the minute
+    assert!(fading < 9.0 && there < 5.0, "{fading} {there}");
+}
+
+/// How far the wind's level goes up and down in two minutes at an hour, in dB.
+fn swing(map: &Arc<TileMap>, mut sky: Sky) -> f64 {
+    let (mut least, mut most) = (f64::MAX, f64::MIN);
+    for _ in 0..1200 {
+        let (_, beds) = heard_under(map, &sky);
+        let level = level_of(&beds, BedKind::Wind).expect("the wind is heard");
+        (least, most) = (least.min(level), most.max(level));
+        sky.pass(TICK.as_secs_f64(), 0.0, middle(), None);
+    }
+    most - least
+}
+
+/// The gusts are the weather's: none in an even wind, more the gustier it says it is.
+#[test]
+fn the_wind_gusts_as_the_weather_says() {
+    let map = plain("pa");
+    let swings = ["1", "1.3", "1.6", "2"].map(|gustiness| {
+        let pins = format!("wind_speed=8,gustiness={gustiness},rain=0");
+        swing(&map, sky_of(3, 1, 12.0, &pins))
+    });
+    eprintln!("up and down by {swings:.1?} dB at a gustiness of 1, 1.3, 1.6 and 2");
+    assert!(swings[0] < 1e-6);
+    assert!(swings.windows(2).all(|pair| pair[1] > pair[0] + 0.5));
+}
+
+/// A shower's cold air blows ahead of it: before its rain reaches the listener the wind is up.
+#[test]
+fn the_gust_ahead_of_a_shower_is_heard_before_its_rain() {
+    let map = plain("pa");
+    let mut sky = sky_of(3, 1, 12.0, "wind_speed=8,gustiness=1,rain=5,showery=1");
+    let (mut blown, mut showers, mut ahead) = (0.0_f64, 0, 0);
+    let mut rained = true;
+    // four hours of it, a second a step
+    for _ in 0..4 * 3600 {
+        let (air, _) = heard_under(&map, &sky);
+        blown = blown.max(air.wind_now - air.wind_speed);
+        if air.rain > 0.0 && !rained {
+            showers += 1;
+            ahead += u32::from(blown > 0.5);
+        }
+        rained = air.rain > 0.0;
+        if rained {
+            blown = 0.0;
+        }
+        sky.pass(1.0, 0.0, middle(), None);
+    }
+    eprintln!("{showers} showers, {ahead} with a gust ahead");
+    assert!(showers >= 3 && 2 * ahead > showers, "{showers} {ahead}");
+}
+
+/// A day that goes by in a render: what is measured of the file is what was said, hour by hour.
+#[test]
+fn a_day_going_by_is_played_as_it_was_said() {
+    let folder = std::env::temp_dir().join(format!("atrium-map-sound-{}", std::process::id()));
+    let request = RenderRequest {
+        wav: folder.join("hours.wav"),
+        seconds: 24.0,
+        hours: 4,
+        at: middle(),
+        facing_degrees: 0.0,
+        wave_height: Some(0.0),
+        only: None,
+    };
+    let sky = sky_of(1, 1, 8.0, "wind_speed=2,gustiness=1.2,rain=6,showery=0");
+    let answer = render(&plain("pa"), sky, &request);
+    std::fs::remove_dir_all(&folder).unwrap();
+    let answer = answer.unwrap();
+    let hours = answer["by_hour"].as_array().unwrap();
+    assert_eq!(hours.len(), 5, "{answer:#}");
+    for hour in hours {
+        let level = |key: &str| hour[key].as_f64().unwrap();
+        assert_eq!(hour["there"]["rain_mm_h"], 6.0);
+        assert!(
+            (level("measured_db_a") - level("said_together_db_a")).abs() < 2.0,
+            "{hour:#}"
+        );
+    }
+}
+
+#[test]
 fn a_calm_inland_place_holds_no_sound_at_all() {
-    let map = Arc::new(TileMap::parse(&vec![["pa"; 12].join(" "); 12].join("\n")).unwrap());
+    let map = plain("pa");
     let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
     let mut around = around(&map, (100.0, -100.0), 0.0);
     around.wave_height = 0.0;
@@ -244,7 +448,7 @@ fn a_calm_inland_place_holds_no_sound_at_all() {
 }
 
 /// A walk of a thousand ticks along the shore with the wind blowing: the engine's history stays
-/// one step, the five kinds of bed are all there ever are, and a tick costs well under a frame.
+/// one step, the six kinds of bed are all there ever are, and a tick costs well under a frame.
 #[test]
 fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
     let map = dutch();
@@ -254,10 +458,11 @@ fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
     let mut after_the_first_seconds = Duration::ZERO;
     for tick in 0..1_000 {
         let along = f64::from(tick) * 0.14;
-        let around = with_wind(
+        let mut around = with_wind(
             around(&map, (east, north + along), f64::from(tick) % 360.0),
             6.0,
         );
+        around.air.rain = 2.0;
         let began = Instant::now();
         host.tick(&around, 0.1);
         let took = began.elapsed();
@@ -267,7 +472,7 @@ fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
         }
         // enough for the audio thread to take what was sent
         host.engine().advance(0.02);
-        assert!(host.engine().scene().sources.len() <= 5);
+        assert!(host.engine().scene().sources.len() <= 6);
     }
     eprintln!(
         "a tick: {:.3} ms (mean after the beds came: {:.3} ms)",
@@ -349,7 +554,10 @@ fn only(kind: BedKind) -> (Arc<TileMap>, (f64, f64)) {
             field_with(size, "sa", "st", |row, _| row == 15),
             (east, north + 10.0),
         ),
-        BedKind::Surf | BedKind::Wind => unreachable!("measured on the Dutch map"),
+        BedKind::Wind => (plain("pa"), middle()),
+        // in a wood, where the lightest rain is heard
+        BedKind::Rain => (plain("wo"), middle()),
+        BedKind::Surf => unreachable!("measured on the Dutch map"),
     }
 }
 
@@ -498,41 +706,94 @@ fn a_stream_is_heard_from_the_side_it_runs_on() {
 }
 
 /// What has to stand in the tables of offsets (`host.rs`): run it when a preset's sound changes, and write what it
-/// prints there. `cargo test -p atrium-map sound::tests::measure_the_offsets -- --ignored --nocapture`
+/// prints there. `cargo test --release -p atrium-map measure_the_offsets -- --ignored --nocapture`
 #[test]
-#[ignore = "a measurement, not a check"]
+#[ignore = "prints the tables of host.rs; run by hand when a preset changed"]
 fn measure_the_offsets() {
     // the seed does not change what a preset's wind does, so one long run and not several
     const SECONDS: f64 = 120.0;
-    for kind in [BedKind::Wood, BedKind::Reeds, BedKind::Stream] {
+    let speeds = [2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 10.0, 12.0];
+    // either side of 3 and 7 mm an hour too, where the rain's generator goes over to other drops
+    let rates = [
+        0.02, 0.05, 0.1, 0.2, 0.3, 0.5, 0.7, 1.0, 1.5, 2.0, 2.5, 2.95, 3.05, 4.0, 5.0, 6.0, 6.95,
+        7.05, 8.0, 9.0, 10.0, 20.0,
+    ];
+    let mut cases: Vec<(BedKind, Air)> = Vec::new();
+    for kind in [BedKind::Wind, BedKind::Wood, BedKind::Reeds] {
+        cases.extend(speeds.map(|speed| (kind, Air::steady(speed, 225.0))));
+    }
+    cases.extend(rates.map(|rain| {
+        let air = Air {
+            rain,
+            ..Air::steady(0.0, 225.0)
+        };
+        (BedKind::Rain, air)
+    }));
+    cases.push((BedKind::Stream, Air::steady(0.0, 225.0)));
+    let measured = |(kind, air): (BedKind, Air)| {
         let (map, spot) = only(kind);
-        let measured: Vec<(f32, f64)> = std::thread::scope(|scope| {
-            let points: Vec<_> = [0.0f32, 0.2, 0.4, 0.6, 0.8, 1.0]
-                .into_iter()
-                .map(|condition| {
-                    let map = &map;
-                    scope.spawn(move || {
-                        let speed = 2.0 + 10.0 * f64::from(condition);
-                        // before the listener, as the surf was measured: behind the head it is 2 dB less
-                        let mut around = with_wind(around(map, spot, 180.0), speed);
-                        around.wave_height = 0.0;
-                        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
-                        settle(&mut host, &around, PAUSE);
-                        let [bed] = host.beds() else {
-                            panic!("{:?}", host.beds());
-                        };
-                        let played = measured_of(&host.engine().advance(SECONDS)).level();
-                        let wanted =
-                            f64::from(host::offset(kind, condition)) + bed.level_db_spl - played;
-                        (condition, wanted)
-                    })
-                })
+        // before the listener, as the surf was measured: behind the head it is 2 dB less
+        let mut around = around(&map, spot, 180.0);
+        around.air = air;
+        around.wave_height = 0.0;
+        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+        settle(&mut host, &around, PAUSE);
+        let [bed] = host.beds() else {
+            panic!("{kind:?} in {air:?}: {:?}", host.beds());
+        };
+        let played = measured_of(&host.engine().advance(SECONDS)).level();
+        let (wind, rain) =
+            atrium::plan::conditions_of_weather(air.wind_speed as f32, air.rain as f32);
+        let condition = if kind == BedKind::Rain { rain } else { wind };
+        let wanted = f64::from(host::offset(kind, condition)) + bed.level_db_spl - played;
+        format!("{kind:?} ({condition:.3}, {wanted:.1})")
+    };
+    for some in cases.chunks(8) {
+        std::thread::scope(|scope| {
+            let running: Vec<_> = some
+                .iter()
+                .map(|case| scope.spawn(|| measured(*case)))
                 .collect();
-            points
-                .into_iter()
-                .map(|point| point.join().unwrap())
-                .collect()
+            for line in running {
+                println!("{}", line.join().unwrap());
+            }
         });
-        eprintln!("{kind:?}: {measured:.1?}");
+    }
+}
+
+/// The gusts of the wood and the reeds are the weather's too: what plays them blows evenly, and it is as much louder
+/// in a gust as is said.
+#[test]
+fn the_wood_and_the_reeds_gust_with_the_weather_and_not_by_themselves() {
+    for kind in [BedKind::Wood, BedKind::Reeds] {
+        let (map, spot) = only(kind);
+        let mut levels = Vec::new();
+        for wind_now in [4.0, 6.0, 10.0] {
+            let mut around = with_wind(around(&map, spot, 180.0), 6.0);
+            around.wave_height = 0.0;
+            around.air.wind_now = wind_now;
+            let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+            settle(&mut host, &around, PAUSE);
+            let said = host.beds()[0].level_db_spl;
+            let seconds: Vec<f64> = (0..20)
+                .map(|_| measured_of(&host.engine().advance(1.0)).level())
+                .collect();
+            let least = seconds.iter().copied().fold(f64::MAX, f64::min);
+            let most = seconds.iter().copied().fold(f64::MIN, f64::max);
+            let mean = seconds.iter().sum::<f64>() / seconds.len() as f64;
+            eprintln!("{kind:?}, {wind_now} m/s now: said {said:.1}, played {mean:.1}, from second to second {least:.1} to {most:.1}");
+            assert!(
+                most - least < 3.0,
+                "{kind:?} gusts by itself: {seconds:.1?}"
+            );
+            levels.push((said, mean));
+        }
+        for pair in levels.windows(2) {
+            let (said, played) = (pair[1].0 - pair[0].0, pair[1].1 - pair[0].1);
+            assert!(
+                said > 3.0 && (said - played).abs() < 1.0,
+                "{kind:?}: {levels:?}"
+            );
+        }
     }
 }

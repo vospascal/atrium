@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use atrium::config::SceneConfig;
 use atrium::plan::conditions_of_weather;
-use atrium_earshot::{Air, Bed, BedKind, Earshot, Held, Listener, Sea};
+use atrium_earshot::{Bed, BedKind, Earshot, Held, Listener, Sea};
 use atrium_session::{
     setup_for_headphones, Band, Command, Engine, EngineError, Position, SceneKind, Story, Weather,
 };
@@ -25,54 +25,79 @@ const BED_METRES: f64 = 100.0;
 const MOVED_METRES: f64 = 1.0;
 /// The smallest turn of the head that is sent (degrees).
 const TURNED_DEGREES: f64 = 2.0;
-/// The smallest change of a weather condition, 0 to 1, that is sent.
-const WEATHER_STEP: f32 = 0.02;
+/// The smallest changes of the wind's and the rain's conditions, 0 to 1, that are sent. The engine hands a
+/// generator nothing of a hundredth or less, so rain that falls is never told as less than its step either: a
+/// drizzle would be silent.
+const WIND_STEP: f32 = 0.02;
+const RAIN_STEP: f32 = 0.015;
 /// Every move of the map's engine is one step of one gesture, so its undo history does not grow.
 const GESTURE: &str = "map";
 /// The rate and block of a stepped host.
 pub(crate) const SAMPLE_RATE: u32 = 48_000;
 const BLOCK_FRAMES: usize = 512;
 
-/// The preset a bed plays, and how much louder than the bed's level, in dB(A), its `sound.level`
-/// has to be set: a preset's level is unweighted and an [`Bed`]'s is A-weighted. Measured on the
-/// presets as they play on headphones; the tests of this module hold it.
+/// The preset a bed plays and the table of its offsets. The winds are those of the open
+/// field, the canopy and the stems with their own gusts taken out: the gusts are the weather's.
 fn preset(kind: BedKind) -> (&'static str, &'static [(f32, f32)]) {
     match kind {
         BedKind::Surf => ("sources/water/synth-waves.yaml", &SURF_OFFSETS),
-        BedKind::Wind => ("sources/weather/wind/field-wind.yaml", &WIND_OFFSETS),
-        BedKind::Wood => ("sources/weather/wind/canopy-wind.yaml", &WOOD_OFFSETS),
+        BedKind::Wind => ("sources/weather/wind/even-wind.yaml", &WIND_OFFSETS),
+        BedKind::Rain => ("sources/weather/synth-rain-v2.yaml", &RAIN_OFFSETS),
+        BedKind::Wood => ("sources/weather/wind/even-canopy-wind.yaml", &WOOD_OFFSETS),
         // No reed sound: the wind over stems of grass is the nearest there is.
-        BedKind::Reeds => ("sources/weather/wind/soft-wind.yaml", &REED_OFFSETS),
+        BedKind::Reeds => ("sources/weather/wind/even-soft-wind.yaml", &REED_OFFSETS),
         BedKind::Stream => ("sources/water/stream.yaml", &STREAM_OFFSETS),
     }
 }
 
 /// What has to be added to a bed's dB(A) to get the `sound.level` that plays it at that level on
-/// headphones when it is before the listener, at a wind condition of 0 to 1: measured on a stepped render of each preset, since a
-/// preset's `reference_spl` is an unweighted level and its generator follows the wind itself (the
-/// field wind grows with the square of its speed, the waves crash more often). A preset whose
-/// sound changes has to be measured again: the level tests of this module fail then.
+/// headphones when it is before the listener, by the wind's condition of 0 to 1 (the rain's by the rain's).
+/// Measured on a stepped render of each preset (`measure_the_offsets` in the tests), since `sound.level` is
+/// unweighted and a generator's own loudness follows the weather: the field wind grows with the square of its
+/// speed, the waves crash more often. A preset whose sound changes has to be measured again: the level tests of
+/// this module fail then.
 const SURF_OFFSETS: [(f32, f32); 3] = [(0.0, 8.0), (0.4, 7.4), (1.0, 6.1)];
 const WIND_OFFSETS: [(f32, f32); 9] = [
-    (0.0, 15.2),
-    (0.1, 11.6),
-    (0.2, 8.6),
-    (0.3, 6.2),
-    (0.4, 4.4),
-    (0.5, 2.8),
-    (0.6, 1.3),
-    (0.7, -0.3),
-    (1.0, -1.0),
+    (0.0, 3.0),
+    (0.1, -4.2),
+    (0.2, -9.5),
+    (0.3, -13.7),
+    (0.4, -17.1),
+    (0.5, -20.1),
+    (0.6, -22.8),
+    (0.8, -27.4),
+    (1.0, -31.2),
 ];
-const WOOD_OFFSETS: [(f32, f32); 6] = [
-    (0.0, 8.9),
-    (0.2, 6.5),
-    (0.4, 4.5),
-    (0.6, 1.2),
+const RAIN_OFFSETS: [(f32, f32); 16] = [
+    (0.015, 21.6),
+    (0.03, 17.6),
+    (0.05, 14.6),
+    (0.07, 13.0),
+    (0.1, 11.2),
+    (0.15, 9.1),
+    (0.2, 7.7),
+    (0.25, 6.1),
+    (0.3, 3.5),
+    (0.4, 1.9),
+    (0.5, 0.9),
+    (0.6, 0.6),
+    (0.7, 0.0),
     (0.8, 0.4),
-    (1.0, -2.8),
+    (0.9, 1.2),
+    (1.0, 3.1),
 ];
-const REED_OFFSETS: [(f32, f32); 3] = [(0.0, 0.6), (0.4, 0.3), (1.0, -0.5)];
+const WOOD_OFFSETS: [(f32, f32); 9] = [
+    (0.0, 2.4),
+    (0.1, -2.2),
+    (0.2, -5.7),
+    (0.3, -8.3),
+    (0.4, -10.6),
+    (0.5, -12.4),
+    (0.6, -14.1),
+    (0.8, -16.6),
+    (1.0, -18.6),
+];
+const REED_OFFSETS: [(f32, f32); 3] = [(0.0, 0.3), (0.4, -0.6), (1.0, -1.7)];
 /// A recording: no weather moves it.
 const STREAM_OFFSETS: [(f32, f32); 1] = [(0.0, -0.5)];
 
@@ -90,9 +115,9 @@ fn along(table: &[(f32, f32)], at: f32) -> f32 {
     }
 }
 
-/// The offset of `kind` at a wind condition (0 to 1).
-pub(crate) fn offset(kind: BedKind, wind: f32) -> f32 {
-    along(preset(kind).1, wind)
+/// The offset of `kind` at a condition of 0 to 1: the rain's for the rain, the wind's for the rest.
+pub(crate) fn offset(kind: BedKind, condition: f32) -> f32 {
+    along(preset(kind).1, condition)
 }
 
 /// A bed as the engine holds it.
@@ -126,6 +151,8 @@ pub(crate) struct Host {
     playing: Vec<Playing>,
     told: Told,
     beds: Vec<Bed>,
+    /// The one kind of bed that is played, to measure it alone; all of them without.
+    only: Option<BedKind>,
 }
 
 fn scene(assets: &std::path::Path) -> SceneConfig {
@@ -163,7 +190,13 @@ impl Host {
             playing: Vec::new(),
             told: Told::default(),
             beds: Vec::new(),
+            only: None,
         })
+    }
+
+    /// Play beds of `only` that kind, or of all.
+    pub(crate) fn play_only(&mut self, only: Option<BedKind>) {
+        self.only = only;
     }
 
     /// The engine, to measure what it plays.
@@ -190,16 +223,14 @@ impl Host {
             north: around.north,
             height: EYE_HEIGHT_METRES,
         };
-        let air = Air {
-            wind_speed: around.wind_speed,
-            wind_from_degrees: around.wind_from_degrees,
-        };
         let sea = Sea {
             significant_wave_height: around.wave_height,
         };
         self.beds = self.earshot.as_ref().map_or_else(Vec::new, |(_, earshot)| {
-            earshot.follow(listener, air, sea, &mut self.held)
+            earshot.follow(listener, around.air, sea, &mut self.held)
         });
+        self.beds
+            .retain(|bed| self.only.is_none_or(|only| bed.kind == only));
 
         let moved = self.tell_listener(around);
         let weather_changed = self.tell_weather(around);
@@ -253,14 +284,16 @@ impl Host {
 
     /// Whether the weather was told.
     fn tell_weather(&mut self, around: &Surroundings) -> bool {
-        let (wind, rain) = conditions_of_weather(around.wind_speed as f32, around.rain as f32);
-        let from = around.wind_from_degrees;
+        let (wind, rain) =
+            conditions_of_weather(around.air.wind_speed as f32, around.air.rain as f32);
+        let rain = if rain > 0.0 { rain.max(RAIN_STEP) } else { 0.0 };
+        let from = around.air.wind_from_degrees;
         let changed = self
             .told
             .weather
             .is_none_or(|(told_wind, told_rain, told)| {
-                (wind - told_wind).abs() >= WEATHER_STEP
-                    || (rain - told_rain).abs() >= WEATHER_STEP
+                (wind - told_wind).abs() >= WIND_STEP
+                    || (rain - told_rain).abs() >= RAIN_STEP
                     || apart(told, from) >= TURNED_DEGREES
             });
         if !changed {
@@ -335,8 +368,9 @@ impl Host {
 
     /// The `sound.level` that plays a bed of `kind` at `level` dB(A) in the weather last told.
     fn sound_level(&self, kind: BedKind, level: f64) -> f32 {
-        let wind = self.told.weather.map_or(0.0, |(wind, _, _)| wind);
-        level as f32 + offset(kind, wind)
+        let (wind, rain, _) = self.told.weather.unwrap_or_default();
+        let condition = if kind == BedKind::Rain { rain } else { wind };
+        level as f32 + offset(kind, condition)
     }
 
     /// A new ambient sound of the bed's preset. Its level and width are set before it is made

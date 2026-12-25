@@ -6,10 +6,8 @@ use std::collections::{HashMap, HashSet};
 use atrium_tiles::{Place, TileKind};
 
 use crate::api::{Air, Bed, BedKind, Listener};
+use crate::near::tiles_near;
 use crate::reeds::reed_level;
-
-/// The tiles whose centre is this near are what the listener hears the wind in.
-pub(crate) const RADIUS_METRES: f64 = 100.0;
 
 /// Under this wind at 10 m nothing rustles (Beaufort 2, 1.6 m/s and up, is where leaves do).
 pub(crate) const CALM_METRES_PER_SECOND: f64 = 1.0;
@@ -19,7 +17,7 @@ pub(crate) const CALM_METRES_PER_SECOND: f64 = 1.0;
 /// 2 m, the level at 1.5 m (read in secondary quotations, not the paper). The same quotations put
 /// L_Aeq 6 to 13 dB above L_A95; 9 is taken.
 const GRASS_AT_ONE_METRE_PER_SECOND: f64 = 22.7 + 9.0;
-const GRASS_PER_DECADE: f64 = 22.6;
+pub(crate) const GRASS_PER_DECADE: f64 = 22.6;
 
 /// What a kind of tile gives: its plants' height and roughness length (for the logarithmic wind
 /// profile) and its level against the grass law.
@@ -73,7 +71,7 @@ pub(crate) fn grass_level(height: f64, roughness: f64, wind_speed: f64) -> f64 {
 
 /// The wind the listener hears in the tiles round about, if there is any: each cover's intensity
 /// weighted by the share of the tiles near that it is. `reeds` are the tiles of the reed beds,
-/// which are left out when one of them is a bed of its own.
+/// which are left out when one of them is a bed of its own. The level is that of the mean wind.
 pub(crate) fn heard(
     tiles: &HashMap<Place, TileKind>,
     reeds: &HashSet<Place>,
@@ -84,29 +82,18 @@ pub(crate) fn heard(
     if air.wind_speed.is_nan() || air.wind_speed < CALM_METRES_PER_SECOND {
         return None;
     }
-    let here = Place::at(listener.east, listener.north);
-    // Rows are 25.5 m apart and columns 29.4 m: this many reach past the radius.
-    let reach = (RADIUS_METRES / 25.0).ceil() as i32 + 1;
     let (mut near, mut intensity) = (0u32, 0.0);
-    for row in here.row() - reach..=here.row() + reach {
-        for column in here.column() - reach..=here.column() + reach {
-            let place = Place::new(row, column);
-            let Some(kind) = tiles.get(&place) else {
-                continue;
-            };
-            let (east, north) = place.centre();
-            if (east - listener.east).hypot(north - listener.north) > RADIUS_METRES {
-                continue;
-            }
-            near += 1;
-            let level = if reeds.contains(&place) {
-                (!reeds_apart).then(|| reed_level(air.wind_speed))
-            } else {
-                cover(*kind).map(|cover| {
-                    grass_level(cover.height, cover.roughness, air.wind_speed) + cover.offset
-                })
-            };
-            intensity += level.map_or(0.0, |level| 10f64.powf(level / 10.0));
+    for (place, kind) in tiles_near(tiles, listener) {
+        near += 1;
+        let level = if reeds.contains(&place) {
+            (!reeds_apart).then(|| reed_level(air.wind_speed))
+        } else {
+            cover(kind).map(|cover| {
+                grass_level(cover.height, cover.roughness, air.wind_speed) + cover.offset
+            })
+        };
+        if let Some(level) = level {
+            intensity += 10f64.powf(level / 10.0);
         }
     }
     (intensity > 0.0).then(|| Bed {

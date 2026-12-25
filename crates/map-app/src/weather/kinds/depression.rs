@@ -6,20 +6,44 @@
 //! The order and what each front does are published (the README names where); how long each part takes and its
 //! numbers are the research's own timeline, not confirmed: by eye.
 
+use super::super::thunderstorm::Passing;
 use super::{from, track, Air, Day};
 
 /// The hours a cold front takes to pass.
 const PASSES_IN: f64 = 1.2;
+/// The share of the cold fronts that have a thunderstorm on them.
+const STORMS: f64 = 0.4;
+
+/// The warm front's rain, from when to when, and the hour the cold front is over the map.
+fn fronts(day: &Day) -> [f64; 3] {
+    let own = day.own;
+    let begins = own.between(5.0, 8.5, 1);
+    let ends = begins + own.between(3.0, 5.0, 2);
+    [begins, ends, (ends + 3.5).max(own.between(14.5, 19.0, 3))]
+}
+
+/// The thunderstorm on the cold front: its rain is the front's own burst.
+pub(super) fn storm(day: &Day) -> Option<Passing> {
+    let own = day.own;
+    let [_, _, cold] = fronts(day);
+    (own.share(20) < STORMS).then(|| Passing {
+        strength: own.between(0.4, 0.9, 21),
+        metres_per_second: own.between(9.0, 13.0, 22),
+        from_degrees: own.between(235.0, 275.0, 23),
+        hour: cold - 0.3,
+        stays_cool: 0.0,
+    })
+}
 
 pub(super) fn air(day: &Day, hour: f64) -> Air {
     let own = day.own;
-    // the warm front's rain, from when to when, and the hour the cold front is over the map
-    let begins = own.between(5.0, 8.5, 1);
-    let ends = begins + own.between(3.0, 5.0, 2);
-    let cold = (ends + 3.5).max(own.between(14.5, 19.0, 3));
+    let [begins, ends, cold] = fronts(day);
     let strength = own.between(0.75, 1.25, 4);
     let steady = own.between(1.0, 4.0, 5);
-    let burst = own.between(5.0, 18.0, 6);
+    let burst = match storm(day) {
+        Some(_) => 0.0,
+        None => own.between(5.0, 18.0, 6),
+    };
     let drizzle = own.between(0.0, 0.7, 7);
     let mild = own.between(-1.0, 1.5, 8);
     let temperature = mild
@@ -117,5 +141,6 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
         dew_point: temperature - spread,
         sea_fog: 0.0,
         fog_front: 0.0,
+        ..Air::STORMLESS
     }
 }

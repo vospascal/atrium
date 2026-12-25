@@ -6,7 +6,7 @@ use atrium_tiles::{Coast, Place, Start, TileKind, TileMap};
 
 use crate::tests::{angle_between, at, bed, start_maps, wind, CALM, METRE_SEA};
 use crate::wood::trees;
-use crate::{Bed, BedKind, Earshot, Held, Listener, Sea};
+use crate::{Air, Bed, BedKind, Earshot, Held, Listener, Sea};
 
 const NO_SEA: Sea = Sea {
     significant_wave_height: 0.0,
@@ -163,11 +163,14 @@ fn on_every_start_map_what_is_heard_is_there_and_near() {
         for (index, place) in places.iter().step_by(1 + places.len() / 25).enumerate() {
             let (east, north) = place.centre();
             let listener = at(east + 5.0, north - 4.0);
-            let air = wind([0.0, 3.0, 8.0, 16.0][index % 4], 225.0);
+            let air = Air {
+                rain: [0.0, 2.0, 12.0][index % 3],
+                ..wind([0.0, 3.0, 8.0, 16.0][index % 4], 225.0)
+            };
             let beds = earshot.heard(listener, air, METRE_SEA);
             let near: Vec<&Bed> = beds
                 .iter()
-                .filter(|bed| !matches!(bed.kind, BedKind::Surf | BedKind::Wind))
+                .filter(|bed| !matches!(bed.kind, BedKind::Surf | BedKind::Wind | BedKind::Rain))
                 .collect();
             assert!(beds.len() <= 6 && near.len() <= 2, "{name}: {beds:?}");
             for bed in near {
@@ -191,6 +194,98 @@ fn on_every_start_map_what_is_heard_is_there_and_near() {
             "{heard:?}"
         );
     }
+}
+
+/// The sea's shore, grass, a wood, reeds and a stream round the listener, in the rain: all six there can be at once.
+#[test]
+fn with_all_there_can_be_the_beds_are_one_of_each_and_at_most_six() {
+    // from the west: the sea and its beach, grass with a stream through it, reeds to the north and a wood to the south
+    let text = |row: i32, column: i32| match (row, column) {
+        (_, ..=-5) => "se",
+        (_, -4) => "sa",
+        (2, _) => "st",
+        (..=-3, 4..) => "ma",
+        (6.., _) => "wo",
+        _ => "pa",
+    };
+    let rows: Vec<String> = (-20..=20)
+        .map(|row| {
+            (-20..=20)
+                .map(|column| text(row, column))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    let earshot = Earshot::new(&TileMap::parse(&rows.join("\n")).unwrap());
+    // ten metres north of the stream
+    let (east, north) = Place::new(22, 20).centre();
+    let north = north + 10.0;
+    let kinds = |rain: f64, waves: f64, wind_speed: f64| {
+        let air = Air {
+            rain,
+            ..wind(wind_speed, 225.0)
+        };
+        let sea = Sea {
+            significant_wave_height: waves,
+        };
+        let beds = earshot.heard(at(east, north), air, sea);
+        println!("rain {rain}, waves {waves}, wind {wind_speed}: {beds:.0?}");
+        beds.iter().map(|bed| bed.kind).collect::<Vec<_>>()
+    };
+    let all = kinds(1.0, 0.3, 2.5);
+    for kind in [
+        BedKind::Surf,
+        BedKind::Wind,
+        BedKind::Rain,
+        BedKind::Wood,
+        BedKind::Stream,
+    ] {
+        assert!(all.contains(&kind), "{kind:?} of {all:?}");
+    }
+    assert_eq!(all.len(), 5, "one of the wood and the reeds: {all:?}");
+    // a cloudburst covers the stream, and a dry sky gives it back
+    assert!(!kinds(40.0, 0.3, 2.5).contains(&BedKind::Stream));
+    assert!(kinds(0.0, 0.3, 2.5).contains(&BedKind::Stream));
+}
+
+/// A gust is heard in the wood and in the reeds as in the open, by each one's own law, and takes nothing away and
+/// brings nothing: what is heard is chosen in the mean wind.
+#[test]
+fn a_gust_moves_the_plants_and_never_what_is_heard() {
+    for (code, kind, per_decade) in [
+        ("wo", BedKind::Wood, 30.0),
+        ("ma", BedKind::Reeds, 22.6),
+        ("pa", BedKind::Wind, 22.6),
+    ] {
+        let earshot = Earshot::new(&field_with(41, code, code, |_, _| true));
+        let (east, north) = Place::new(20, 20).centre();
+        let level = |wind_now: f64| {
+            let air = Air {
+                wind_now,
+                ..wind(6.0, 225.0)
+            };
+            bed(&earshot.heard(at(east, north), air, NO_SEA), kind)
+                .expect("it is heard")
+                .level_db_spl
+        };
+        let gust = level(9.0) - level(6.0);
+        let lull = level(6.0) - level(3.0);
+        assert!((gust - per_decade * 1.5f64.log10()).abs() < 1e-9, "{code}");
+        assert!((lull - per_decade * 2.0f64.log10()).abs() < 1e-9, "{code}");
+    }
+    // a stream that the wind in the grass nearly covers
+    let (earshot, middle) = stream_in("pa", "st");
+    let mut held = Held::default();
+    let mut heard = Vec::new();
+    for tick in 0..600 {
+        let air = Air {
+            wind_now: 5.0 * (1.0 + 0.6 * (f64::from(tick) / 12.0).sin()),
+            ..wind(5.0, 90.0)
+        };
+        let beds = earshot.follow(at(middle.0, middle.1 + 30.0), air, NO_SEA, &mut held);
+        heard.push(bed(&beds, BedKind::Stream).is_some());
+    }
+    assert!(heard.windows(2).all(|pair| pair[0] == pair[1]));
 }
 
 /// The start maps have few reed marshes, at the heads of the Cornish creeks; the Dutch and the chalk marshes are

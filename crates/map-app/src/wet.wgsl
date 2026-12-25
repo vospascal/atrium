@@ -25,7 +25,7 @@ fn wet_colour(colour: vec3<f32>, share: f32, clip: vec4<f32>) -> vec3<f32> {
 
 // The rain at a point of the world now, mm an hour.
 fn rain_here(world: vec3<f32>) -> f32 {
-    if (view.shower.rain.y == 0.0) {
+    if (!uneven(view.shower)) {
         return view.weather.y;
     }
     return shower_rain(world, view.shower);

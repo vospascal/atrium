@@ -3890,7 +3890,7 @@ mod tests {
             assert_eq!(laid_out(&module, "Carried"), carried);
             let air = laid_out_in_rust!(AirWords: visibility, fog_depth, fog_extinction, dew, temperature);
             assert_eq!(laid_out(&module, "Air"), air);
-            let shower = laid_out_in_rust!(ShowerWords: rain, way, drift, ground);
+            let shower = laid_out_in_rust!(ShowerWords: rain, way, drift, ground, storm);
             assert_eq!(laid_out(&module, "Shower"), shower);
         }
     }

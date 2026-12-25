@@ -14,7 +14,7 @@ use crate::control::world::World;
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
-use crate::weather::{Quantity, LAST_DAY};
+use crate::weather::{Quantity, LAST_DAY, MOST_TOLD_SECONDS};
 use atrium_tiles::WayKind;
 
 pub(super) fn call(
@@ -124,7 +124,7 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
         Tool::World => "Get, and set, the weather, the time of \
-            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the birds that come into the view while the map is seen from afar, by what is under it: gulls at the coast, buzzards over wood and fields, crows over fields and pasture, a stork now and then over wet meadow (one out of the view is gone, and nearer than afar those in sight fly off and none come). `animals` switches the sheep, cows, ducks, swans and geese that live on the map (where they are follows from the map and its seed, what they do from the time). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. The weather is worked out for a seed, a day and the hour (weather_seed, weather_day, hour): wind, cloud, rain, the air's warmth and damp, fog, dew and the wet of the land, which agree and go on with the day. A value given by its name (wind_speed in m/s at 10 m, wind_from in compass degrees, cloud_cover, rain, temperature and the others) is held at that until `release` (its name, a list or all) lets it go; a headless world begins with a clear dry day held whole, a window with nothing held. `forecast` answers with the weather of so many hours to come, an hour a line, as text. `debug` replaces the water's look with what the shader is \
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the birds that come into the view while the map is seen from afar, by what is under it: gulls at the coast, buzzards over wood and fields, crows over fields and pasture, a stork now and then over wet meadow (one out of the view is gone, and nearer than afar those in sight fly off and none come). `animals` switches the sheep, cows, ducks, swans and geese that live on the map (where they are follows from the map and its seed, what they do from the time). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. The weather is worked out for a seed, a day and the hour (weather_seed, weather_day, hour): wind, cloud, rain, the air's warmth and damp, fog, dew and the wet of the land, which agree and go on with the day. A value given by its name (wind_speed in m/s at 10 m, wind_from in compass degrees, cloud_cover, rain, temperature and the others) is held at that until `release` (its name, a list or all) lets it go; a headless world begins with a clear dry day held whole, a window with nothing held. `forecast` answers with the weather of so many hours to come, an hour a line, as text. `thunder` holds a thunderstorm (0 none to 1 the heaviest) over the map with its own cloud, rain and lightning until it is released, and `storm_front` says how far its rain still has to come; without them the days bring their own at cold fronts and after hot, damp days. `lightning` answers with the flashes of so many seconds of the world's time to come: when and where each is, whether it reaches the ground, and when its thunder comes to where the camera looks or the person stands, after those whose thunder is still on its way. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
             without touching the file; the answer has every key and its value, which `{}` returns too. `layer` picks what the map shows as the window's layers' panel does: look, drawing or a debug view. `quality` (low, medium, high; \
@@ -193,11 +193,13 @@ pub fn description(tool: Tool) -> &'static str {
             the window stands for a second or two. `panel` shows or hides the panel in the window. `says` is the \
             panel's lines.",
         Tool::Sound => "What is heard where the listener is (the walker, or the point the camera looks at, at ear height, \
-            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, wood, reeds, \
-            stream), compass bearing, width, distance and A-weighted level; and `nearest`, where the nearest wood, reed \
-            bed and running water are from there, heard or not. With `seconds` or `path` it also plays them on headphones with no sound device \
+            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, rain, wood, reeds, \
+            stream), compass bearing, width, distance and A-weighted level; `nearest`, where the nearest wood, reed \
+            bed and running water are from there, heard or not; and `air`: the mean wind, the wind of the moment (its \
+            gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
             into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
-            louder the right is than the left in each octave. It never opens a device and never plays aloud; the person \
+            louder the right is than the left in each octave; with `hours` so much of the day goes by in it, and `by_hour` \
+            has each hour's forecast beside the level said and measured. It never opens a device and never plays aloud; the person \
             hears the window only with `world`'s `sound` true (or the Y key, or --sound).",
         Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
             under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
@@ -274,7 +276,9 @@ pub fn schema(tool: Tool) -> Value {
                 "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[east, north] in metres: where the listener is; the point the camera looks at if not said"},
                 "facing": {"type": "number", "description": "the compass bearing the listener faces; the camera's turn if not said"},
                 "waves": {"type": "number", "minimum": 0, "maximum": 10, "description": "the sea's significant wave height at the shore in metres, in place of what the wind raises"},
-                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::sound::MOST_RENDER_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
+                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": sound::MOST_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
+                "hours": {"type": "integer", "minimum": 1, "maximum": crate::sound::MOST_RENDER_HOURS, "description": "the hours of the day that go by, evenly, in a render; the day stands still if not said"},
+                "only": {"type": "string", "enum": crate::sound::KIND_NAMES, "description": "render this kind of bed alone"},
                 "path": {"type": "string", "description": "the .wav to write, under the write root"},
             },
             "additionalProperties": false,
@@ -350,6 +354,7 @@ pub fn schema(tool: Tool) -> Value {
                 "weather_seed": {"type": "integer", "minimum": 0, "description": "the seed the weather is worked out from (the map's own as it starts)"},
                 "weather_day": {"type": "integer", "minimum": 0, "maximum": LAST_DAY, "description": "the day of that seed's weather, from 0, a calm and fair one"},
                 "forecast": {"type": "integer", "minimum": 1, "maximum": world_state::MOST_FORECAST_HOURS, "description": "answer with the weather of so many hours to come (24 is a day), an hour a line"},
+                "lightning": {"type": "number", "minimum": 1, "maximum": MOST_TOLD_SECONDS, "description": "answer with a thunderstorm's flashes of so many seconds to come, each with its thunder at the camera, a flash a line"},
                 "time": {"type": "number", "minimum": 0},
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},

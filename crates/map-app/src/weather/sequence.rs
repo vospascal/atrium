@@ -13,17 +13,24 @@ fn lasts(kind: Kind) -> [i64; 2] {
         Kind::Depression => [1, 1],
         Kind::Showery => [1, 2],
         Kind::SeaFog => [1, 2],
+        Kind::HotAndHumid => [1, 1],
     }
 }
 
 /// What can come after a spell of a kind, with the share of the times it does. A front is always followed by
-/// showery air. A high ends in fog off the sea, when its last warm air comes over the cold water, or in a front.
+/// showery air. A high ends in fog off the sea, when its last warm air comes over the cold water, in a front, or in a
+/// hot damp day with thunder, after which the air is cooler.
 pub(super) fn followed_by(kind: Kind) -> &'static [(Kind, f64)] {
     match kind {
-        Kind::CalmHigh => &[(Kind::Depression, 0.7), (Kind::SeaFog, 0.3)],
+        Kind::CalmHigh => &[
+            (Kind::Depression, 0.4),
+            (Kind::HotAndHumid, 0.3),
+            (Kind::SeaFog, 0.3),
+        ],
         Kind::Depression => &[(Kind::Showery, 1.0)],
         Kind::Showery => &[(Kind::CalmHigh, 0.6), (Kind::Depression, 0.4)],
         Kind::SeaFog => &[(Kind::Depression, 0.6), (Kind::CalmHigh, 0.4)],
+        Kind::HotAndHumid => &[(Kind::Showery, 0.5), (Kind::CalmHigh, 0.5)],
     }
 }
 

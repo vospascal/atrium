@@ -10,7 +10,7 @@ use crate::choice::{choose, Held};
 use crate::line::Segment;
 use crate::stand::{self, Stand};
 use crate::stream::{self, Stream};
-use crate::{reeds, shore, surf, wind, wood};
+use crate::{gust, rain, reeds, shore, surf, wind, wood};
 
 /// A bed quieter than this at the listener is not worth playing: a quiet countryside is 25 to
 /// 35 dB(A).
@@ -57,13 +57,18 @@ impl Earshot {
     /// The same for a listener who moves: `held` is what was heard at the asking before, so that two woods about
     /// as loud do not take turns.
     pub fn follow(&self, listener: Listener, air: Air, sea: Sea, held: &mut Held) -> Vec<Bed> {
+        // Which beds there are is asked in the mean wind: in that of the moment a gust in the grass would cover a
+        // stream and the lull after it bring it back.
         let wind =
             |reeds_apart| wind::heard(&self.tiles, &self.reed_places, reeds_apart, listener, air);
-        let mut beds: Vec<Bed> = [surf::heard(&self.shore, listener, air, sea), wind(true)]
-            .into_iter()
-            .flatten()
-            .filter(|bed| bed.level_db_spl >= LEAST_LEVEL_DECIBELS)
-            .collect();
+        let mut beds: Vec<Bed> = [
+            surf::heard(&self.shore, listener, air, sea),
+            wind(true),
+            rain::heard(&self.tiles, listener, air),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         // One wood or reed bed and one water, each if what sounds besides does not cover it.
         let plants = wood::heard(&self.woods, &self.tiles, listener, air).chain(reeds::heard(
             &self.reeds,
@@ -74,12 +79,16 @@ impl Earshot {
         // The reeds that are not a bed of their own are part of the wind all round.
         if !self.reeds.is_empty() && plants.is_none_or(|bed| bed.kind != BedKind::Reeds) {
             beds.retain(|bed| bed.kind != BedKind::Wind);
-            beds.extend(wind(false).filter(|bed| bed.level_db_spl >= LEAST_LEVEL_DECIBELS));
+            beds.extend(wind(false));
         }
         beds.extend(plants);
         let water = stream::heard(&self.streams, listener, air);
         let water = choose(&mut held.water, water, &beds);
         beds.extend(water);
+        for bed in &mut beds {
+            bed.level_db_spl += gust::over_the_mean_decibels(bed.kind, air);
+        }
+        beds.retain(|bed| bed.level_db_spl >= LEAST_LEVEL_DECIBELS);
         beds.sort_by(|first, second| second.level_db_spl.total_cmp(&first.level_db_spl));
         beds
     }

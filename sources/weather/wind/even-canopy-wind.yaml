@@ -1,0 +1,34 @@
+# The canopy wind with its own gusts, swells and lulls taken out.
+#
+# For a place whose weather brings the gusts (the map app), as `even-wind.yaml` is for the open field: it blows at the
+# wind given, evenly, and whoever plays it moves its level. Everything else is `canopy-wind.yaml`'s generator at its
+# own settings, but for `rustle_gain`.
+name: Even canopy wind
+group: Weather
+synth: canopy_wind
+
+# With all of its range kept for gusts and gusts of no strength, the wind blows at `min_speed`.
+min_speed: 2.0
+max_speed: 25.0
+gust_strength: 1.0
+behaviour:
+  rest: [60, 60]
+  repertoire:
+    - { move: gust, strength: [0, 0], seconds: [3, 3] }
+
+foliage_density: 0.75
+leaf_dryness: 0.25
+branch_level: 0.12
+
+body_gain: 0.80
+# 0.90 there: a wind that never leaves the bottom of its range moves the leaves 0.42 of the way, not 0.59.
+rustle_gain: 1.27
+contact_gain: 0.75
+master_gain: 1.0
+
+reference_spl: 48.0
+spread: 1.0
+
+# The wind's condition is 0 at 2 m/s and 1 at 12 m/s (`src/plan/conditions.rs`), at 10 m, which is where the crowns are.
+follows:
+  - { condition: wind, setting: min_speed, from: 2, to: 12 }

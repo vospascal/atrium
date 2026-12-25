@@ -17,7 +17,7 @@ use crate::wind::CALM_METRES_PER_SECOND;
 const POWER_AT_FIVE_METRES_PER_SECOND: f64 = 60.4;
 /// Vegetation noise grows with 20 χ log10(v), χ from 1.5 to 2.7 by species (Fégeant 1999, as
 /// Bolin quotes it); measured sites fit 23 to 35 log10(v).
-const PER_DECADE: f64 = 30.0;
+pub(crate) const PER_DECADE: f64 = 30.0;
 
 /// The height the leaves sound from, in metres. By choice.
 const CROWN_HEIGHT_METRES: f64 = 10.0;
