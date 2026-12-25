@@ -32,9 +32,10 @@ each other, and nothing happens by itself:
 3. **Fog, dew, puddles and the storm's light are consequences**, never settings of their own: fog where the air is
    within reach of its dew point and the wind is light, dew on a clear calm night, puddles where rain beats what
    the soil takes in. A debug value may force them for the bench.
-4. **The state's place in the shaders is laid out once**, in step 1, with room for what steps 2 to 5 need
-   (visibility, fog depth and top, dew amount, the rain cells, a lightning flash), so later steps do not each move
-   the uniform that every shader reads.
+4. **What fog and dew read is in the shaders from step 1** (visibility, the fog's depth and thickness, the dew on
+   the grass, the air's temperature): the model works them out there, so steps 2 and 3 can run side by side
+   without either moving the uniform every shader reads. Showers and lightning add theirs in their own steps,
+   which follow each other.
 5. **Real sizes, from published figures** (`docs/realistic-weather-research.md` has them with their sources, and
    says which are not confirmed). A number by eye is named as one.
 6. **Cost is part of done.** A clear dry day costs nothing more than today. Budgets at 2560x1720: fog 0.3 ms,
