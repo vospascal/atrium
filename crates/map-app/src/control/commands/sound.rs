@@ -60,6 +60,7 @@ pub(super) fn run(
     let mut answer = if arguments.seconds.is_none() && arguments.path.is_none() {
         json!({
             "beds": sound::beds_said(&sound::heard(&around)),
+            "nearest": sound::nearest_said(&around),
             "facing_degrees": around.facing_degrees,
             "wave_height_metres": around.wave_height,
         })

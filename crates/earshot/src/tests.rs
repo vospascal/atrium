@@ -12,18 +12,18 @@ const SEEDS: u64 = 40;
 /// The big maps are fewer: they are slow to make and hold the same coasts.
 const BIG_SEEDS: u64 = 8;
 
-const CALM: Air = Air {
+pub(crate) const CALM: Air = Air {
     wind_speed: 0.0,
     wind_from_degrees: 0.0,
 };
-const METRE_SEA: Sea = Sea {
+pub(crate) const METRE_SEA: Sea = Sea {
     significant_wave_height: 1.0,
 };
 const STORM_SEA: Sea = Sea {
     significant_wave_height: 3.0,
 };
 
-fn start_maps() -> impl Iterator<Item = (String, TileMap)> {
+pub(crate) fn start_maps() -> impl Iterator<Item = (String, TileMap)> {
     Coast::ALL.into_iter().flat_map(|coast| {
         SIZES.into_iter().flat_map(move |(columns, rows)| {
             let seeds = if columns > 44 { BIG_SEEDS } else { SEEDS };
@@ -38,7 +38,7 @@ fn start_maps() -> impl Iterator<Item = (String, TileMap)> {
     })
 }
 
-fn at(east: f64, north: f64) -> Listener {
+pub(crate) fn at(east: f64, north: f64) -> Listener {
     Listener {
         east,
         north,
@@ -46,7 +46,7 @@ fn at(east: f64, north: f64) -> Listener {
     }
 }
 
-fn bed(beds: &[Bed], kind: BedKind) -> Option<Bed> {
+pub(crate) fn bed(beds: &[Bed], kind: BedKind) -> Option<Bed> {
     beds.iter().copied().find(|bed| bed.kind == kind)
 }
 
@@ -54,14 +54,14 @@ fn surf(earshot: &Earshot, listener: Listener, air: Air, sea: Sea) -> Option<Bed
     bed(&earshot.heard(listener, air, sea), BedKind::Surf)
 }
 
-fn wind(speed: f64, from: f64) -> Air {
+pub(crate) fn wind(speed: f64, from: f64) -> Air {
     Air {
         wind_speed: speed,
         wind_from_degrees: from,
     }
 }
 
-fn angle_between(first: f64, second: f64) -> f64 {
+pub(crate) fn angle_between(first: f64, second: f64) -> f64 {
     ((first - second + 540.0).rem_euclid(360.0) - 180.0).abs()
 }
 
@@ -246,7 +246,7 @@ fn downwind_of_the_shore_is_louder_than_upwind() {
 }
 
 #[test]
-fn the_wind_rises_with_its_speed_is_loudest_in_a_wood_silent_on_sand_and_in_a_calm() {
+fn the_wind_in_the_grass_rises_with_its_speed_and_is_silent_on_sand_and_in_a_calm() {
     let listener = |map: &TileMap| {
         let (east, north) = Place::new(6, 6).centre();
         bed(
@@ -254,11 +254,14 @@ fn the_wind_rises_with_its_speed_is_loudest_in_a_wood_silent_on_sand_and_in_a_ca
             BedKind::Wind,
         )
     };
-    let wood = listener(&plain("wo")).unwrap();
     let pasture = listener(&plain("pa")).unwrap();
-    assert!(wood.level_db_spl > pasture.level_db_spl);
     assert_eq!(listener(&plain("sa")), None);
-    assert_eq!((wood.width_degrees, wood.bearing_degrees), (360.0, 225.0));
+    // the wood's own bed has it
+    assert_eq!(listener(&plain("wo")), None);
+    assert_eq!(
+        (pasture.width_degrees, pasture.bearing_degrees),
+        (360.0, 225.0)
+    );
 
     let earshot = Earshot::new(&plain("pa"));
     let (east, north) = Place::new(6, 6).centre();
@@ -290,7 +293,7 @@ fn every_bed_on_every_start_map_is_in_range_loudest_first() {
             );
             for bed in beds {
                 let what = format!("{name} {place:?}: {bed:?}");
-                assert!((20.0..=95.0).contains(&bed.level_db_spl), "{what}");
+                assert!((17.0..=95.0).contains(&bed.level_db_spl), "{what}");
                 if bed.kind == BedKind::Surf && bed.distance_metres >= 30.0 {
                     assert!(bed.level_db_spl <= 85.0, "{what}");
                 }

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use atrium::config::SceneConfig;
 use atrium_analysis::{analyse, Settings, Signal};
 use atrium_session::{Document, SceneKind};
-use atrium_tiles::{Coast, Start, TileMap};
+use atrium_tiles::{Coast, Place, Start, TileMap};
 
 use super::*;
 use host::SAMPLE_RATE;
@@ -207,8 +207,9 @@ fn wind_at(map: &Arc<TileMap>, spot: (f64, f64), speed: f64) -> (Surroundings, f
 
 #[test]
 fn the_wind_is_all_round_and_rises_with_its_speed() {
-    let map = dutch();
-    let spot = inland_of_the_beach(&map);
+    // no wood, whose wind has a side
+    let map = field_with((13, 13), "pa", "pa", |_, _| true);
+    let spot = Place::new(6, 6).centre();
     let mut said = Vec::new();
     for speed in [2.0, 6.0, 12.0] {
         let (around, level) = wind_at(&map, spot, speed);
@@ -243,7 +244,7 @@ fn a_calm_inland_place_holds_no_sound_at_all() {
 }
 
 /// A walk of a thousand ticks along the shore with the wind blowing: the engine's history stays
-/// one step, two sounds are all there ever are, and a tick costs well under a frame.
+/// one step, the five kinds of bed are all there ever are, and a tick costs well under a frame.
 #[test]
 fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
     let map = dutch();
@@ -266,7 +267,7 @@ fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
         }
         // enough for the audio thread to take what was sent
         host.engine().advance(0.02);
-        assert!(host.engine().scene().sources.len() <= 2);
+        assert!(host.engine().scene().sources.len() <= 5);
     }
     eprintln!(
         "a tick: {:.3} ms (mean after the beds came: {:.3} ms)",
@@ -311,4 +312,227 @@ fn only_the_window_can_open_a_sound_device() {
         ["app.rs", "app/world.rs", "sound/mod.rs"]
     );
     assert_eq!(holding("on_device("), ["sound/host.rs", "sound/mod.rs"]);
+}
+
+/// `rows` by `columns` tiles of `ground`, with `code` where `holds` says so.
+fn field_with(
+    (rows, columns): (usize, usize),
+    ground: &str,
+    code: &str,
+    holds: impl Fn(usize, usize) -> bool,
+) -> Arc<TileMap> {
+    let text: Vec<String> = (0..rows)
+        .map(|row| {
+            (0..columns)
+                .map(|column| if holds(row, column) { code } else { ground })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    Arc::new(TileMap::parse(&text.join("\n")).unwrap())
+}
+
+/// A map where only the bed of `kind` is heard, and a place in it.
+fn only(kind: BedKind) -> (Arc<TileMap>, (f64, f64)) {
+    let size = (31, 31);
+    let (east, north) = Place::new(15, 15).centre();
+    match kind {
+        BedKind::Wood => (
+            field_with(size, "sa", "wo", |row, _| row > 17),
+            (east, north),
+        ),
+        BedKind::Reeds => (
+            field_with(size, "sa", "ma", |row, _| row > 17),
+            (east, north),
+        ),
+        BedKind::Stream => (
+            field_with(size, "sa", "st", |row, _| row == 15),
+            (east, north + 10.0),
+        ),
+        BedKind::Surf | BedKind::Wind => unreachable!("measured on the Dutch map"),
+    }
+}
+
+/// One place of a proof: what it is called, where the listener stands and faces, and on which side of the head the
+/// bed is: -1 left, 1 right, 0 before or behind.
+struct Stand {
+    called: &'static str,
+    at: (f64, f64),
+    facing: f64,
+    side: i32,
+}
+
+/// Plays each place, prints the row of the table and holds it: the bearing, the ear it is louder in, the level.
+/// The first is before the listener and the second behind: a head takes some 2 dB more from what is behind it,
+/// which is how the two are told apart.
+fn prove(
+    map: &Arc<TileMap>,
+    kind: BedKind,
+    middle: impl Fn((f64, f64)) -> f64 + Sync,
+    stands: &[Stand],
+) {
+    eprintln!("{kind:?}: place | bearing expected, said | width | left, right dB(A) | right - left from 1 kHz | law, played");
+    let over_the_law = std::thread::scope(|scope| {
+        let mut played_at = Vec::new();
+        for stand in stands {
+            let middle = &middle;
+            played_at.push(scope.spawn(move || {
+                let mut around = with_wind(around(map, stand.at, stand.facing), 6.0);
+                around.wave_height = 0.0;
+                let (host, ears) = played(&around);
+                let [bed] = host.beds() else {
+                    panic!("{}: {:?}", stand.called, host.beds());
+                };
+                assert_eq!(bed.kind, kind);
+                let expected = middle(stand.at);
+                let differences: Vec<f64> =
+                    ears.right_minus_left.iter().map(|(_, difference)| *difference).collect();
+                eprintln!(
+                    "{} | {expected:.0}, {:.0} | {:.0} | {:.1}, {:.1} | {differences:.1?} | {:.1}, {:.1}",
+                    stand.called,
+                    bed.bearing_degrees,
+                    bed.width_degrees,
+                    ears.left,
+                    ears.right,
+                    bed.level_db_spl,
+                    ears.level(),
+                );
+                let off = (bed.bearing_degrees - expected + 540.0).rem_euclid(360.0) - 180.0;
+                assert!(off.abs() < 10.0, "{}: {off} degrees off", stand.called);
+                for difference in differences {
+                    if stand.side == 0 {
+                        // the bed's middle is up to 4 degrees off the head's
+                        assert!(difference.abs() < 2.0, "{}: {difference}", stand.called);
+                    } else {
+                        assert!(
+                            difference * f64::from(stand.side) > 1.0,
+                            "{}: {difference}",
+                            stand.called
+                        );
+                    }
+                }
+                // the levels are set for a bed before the listener
+                assert!(
+                    (ears.level() - bed.level_db_spl).abs() < 3.5,
+                    "{}: {} said, {} played",
+                    stand.called,
+                    bed.level_db_spl,
+                    ears.level()
+                );
+                ears.level() - bed.level_db_spl
+            }));
+        }
+        played_at
+            .into_iter()
+            .map(|place| place.join().unwrap())
+            .collect::<Vec<f64>>()
+    });
+    assert!(
+        over_the_law[0] > over_the_law[1] + 1.0,
+        "before against behind: {over_the_law:?}"
+    );
+}
+
+/// The four sides of one stand of 5 by 5 tiles in silent sand, 130 m from its middle, facing north.
+fn prove_round_a_stand(code: &str, kind: BedKind) {
+    let map = field_with((31, 31), "sa", code, |row, column| {
+        (13..=17).contains(&row) && (13..=17).contains(&column)
+    });
+    // every other row, and this one, lies half a tile further east
+    let (east, north) = Place::new(15, 15).centre();
+    let middle = (east - 5.9, north);
+    let stand = |called, east: f64, north: f64, side| Stand {
+        called,
+        at: (middle.0 + east * 130.0, middle.1 + north * 130.0),
+        facing: 0.0,
+        side,
+    };
+    prove(
+        &map,
+        kind,
+        |at| {
+            (middle.0 - at.0)
+                .atan2(middle.1 - at.1)
+                .to_degrees()
+                .rem_euclid(360.0)
+        },
+        &[
+            stand("south of it", 0.0, -1.0, 0),
+            stand("north of it", 0.0, 1.0, 0),
+            stand("east of it", 1.0, 0.0, -1),
+            stand("west of it", -1.0, 0.0, 1),
+        ],
+    );
+}
+
+#[test]
+fn round_one_wood_it_is_heard_from_where_it_is() {
+    prove_round_a_stand("wo", BedKind::Wood);
+}
+
+#[test]
+fn round_one_reed_bed_it_is_heard_from_where_it_is() {
+    prove_round_a_stand("ma", BedKind::Reeds);
+}
+
+#[test]
+fn a_stream_is_heard_from_the_side_it_runs_on() {
+    let (map, spot) = only(BedKind::Stream);
+    let stand = |called, facing, side| Stand {
+        called,
+        at: spot,
+        facing,
+        side,
+    };
+    prove(
+        &map,
+        BedKind::Stream,
+        |_| 180.0,
+        &[
+            stand("north of it, facing it", 180.0, 0),
+            stand("north of it, facing away", 0.0, 0),
+            stand("north of it, facing east", 90.0, 1),
+            stand("north of it, facing west", 270.0, -1),
+        ],
+    );
+}
+
+/// What has to stand in the tables of offsets (`host.rs`): run it when a preset's sound changes, and write what it
+/// prints there. `cargo test -p atrium-map sound::tests::measure_the_offsets -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, not a check"]
+fn measure_the_offsets() {
+    // the seed does not change what a preset's wind does, so one long run and not several
+    const SECONDS: f64 = 120.0;
+    for kind in [BedKind::Wood, BedKind::Reeds, BedKind::Stream] {
+        let (map, spot) = only(kind);
+        let measured: Vec<(f32, f64)> = std::thread::scope(|scope| {
+            let points: Vec<_> = [0.0f32, 0.2, 0.4, 0.6, 0.8, 1.0]
+                .into_iter()
+                .map(|condition| {
+                    let map = &map;
+                    scope.spawn(move || {
+                        let speed = 2.0 + 10.0 * f64::from(condition);
+                        // before the listener, as the surf was measured: behind the head it is 2 dB less
+                        let mut around = with_wind(around(map, spot, 180.0), speed);
+                        around.wave_height = 0.0;
+                        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+                        settle(&mut host, &around, PAUSE);
+                        let [bed] = host.beds() else {
+                            panic!("{:?}", host.beds());
+                        };
+                        let played = measured_of(&host.engine().advance(SECONDS)).level();
+                        let wanted =
+                            f64::from(host::offset(kind, condition)) + bed.level_db_spl - played;
+                        (condition, wanted)
+                    })
+                })
+                .collect();
+            points
+                .into_iter()
+                .map(|point| point.join().unwrap())
+                .collect()
+        });
+        eprintln!("{kind:?}: {measured:.1?}");
+    }
 }

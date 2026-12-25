@@ -1,11 +1,10 @@
 //! What the air and the ground take away from a sound on its way to the listener.
 
+use crate::api::Air;
+
 /// Atmospheric absorption at 1 kHz, 10 °C, 80 % relative humidity, 101.325 kPa, computed from the
 /// formula of ISO 9613-1:1993 (which gives 3.66 at 70 %, the 3.7 of ISO 9613-2's table 2).
 const ABSORPTION_DECIBELS_PER_METRE: f64 = 3.57 / 1000.0;
-
-/// The height above ground that a breaking wave's sound starts at. By eye.
-const SURF_SOURCE_HEIGHT_METRES: f64 = 0.5;
 
 /// ISO 9613-2's ground effect is faded in between these distances: the surf's level at the
 /// reference distance was measured over the ground near the waterline, so the effect counts from
@@ -32,8 +31,8 @@ fn ramp(from: f64, to: f64, value: f64) -> f64 {
 
 /// ISO 9613-2:1996, 7.3.2, the simple method over mostly porous ground:
 /// `4.8 - (2 h_m / d) (17 + 300 / d)`, not below 0.
-fn ground_decibels(distance: f64, listener_height: f64) -> f64 {
-    let mean_height = (SURF_SOURCE_HEIGHT_METRES + listener_height.max(0.0)) / 2.0;
+fn ground_decibels(distance: f64, source_height: f64, listener_height: f64) -> f64 {
+    let mean_height = (source_height + listener_height.max(0.0)) / 2.0;
     let full = (4.8 - (2.0 * mean_height / distance) * (17.0 + 300.0 / distance)).max(0.0);
     full * ramp(
         GROUND_EFFECT_BEGINS_METRES,
@@ -46,36 +45,36 @@ fn ground_decibels(distance: f64, listener_height: f64) -> f64 {
 /// listener (east, north), `wind_from_degrees` as in `Air`.
 fn shadow_decibels(
     distance: f64,
+    source_height: f64,
     listener_height: f64,
     toward_listener: (f64, f64),
-    wind_speed: f64,
-    wind_from_degrees: f64,
+    air: Air,
 ) -> f64 {
     // Where the wind comes from, as a unit vector: a sound travels upwind when it goes that way.
-    let (east, north) = wind_from_degrees.to_radians().sin_cos();
+    let (east, north) = air.wind_from_degrees.to_radians().sin_cos();
     let upwind = (toward_listener.0 * east + toward_listener.1 * north).max(0.0);
-    let begins = SHADOW_BEGINS_HEIGHTS * (SURF_SOURCE_HEIGHT_METRES + listener_height.max(0.0));
+    let begins = SHADOW_BEGINS_HEIGHTS * (source_height + listener_height.max(0.0));
     UPWIND_SHADOW_MOST_DECIBELS
         * upwind
-        * ramp(0.0, SHADOW_FULL_WIND_METRES_PER_SECOND, wind_speed)
+        * ramp(0.0, SHADOW_FULL_WIND_METRES_PER_SECOND, air.wind_speed)
         * ramp(begins, 10.0 * begins, distance)
 }
 
-/// Everything the path takes from the level, in dB.
+/// Everything the path takes from the level, in dB, for a sound that starts `source_height` metres above the ground.
 pub(crate) fn path_loss_decibels(
     distance: f64,
+    source_height: f64,
     listener_height: f64,
     toward_listener: (f64, f64),
-    wind_speed: f64,
-    wind_from_degrees: f64,
+    air: Air,
 ) -> f64 {
     ABSORPTION_DECIBELS_PER_METRE * distance
-        + ground_decibels(distance, listener_height)
+        + ground_decibels(distance, source_height, listener_height)
         + shadow_decibels(
             distance,
+            source_height,
             listener_height,
             toward_listener,
-            wind_speed,
-            wind_from_degrees,
+            air,
         )
 }

@@ -53,8 +53,9 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 1. The thunderstorm, weather step 5 (`docs/realistic-weather-plan.md`, row 5): a dark cell, the gust front,
    lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
-2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
-   own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
+2. Sound steps 2 and 4 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; birds and animals with the
+   choosing of the sixteen sources; thunder; speakers. Step 3 (woods, reeds and streams as their own beds) is built
+   ("Sound on the map").
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). Open: the far ground mesh from map height on 100x100 ("Left over on smooth frames").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
@@ -1130,15 +1131,18 @@ again on an idle machine):
   flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
 - The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 
-## Sound on the map (2026-12-25, step 1 of 6 built)
+## Sound on the map (2026-12-25, steps 1 and 3 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
 where one stands, on headphones, proved by a measured render).
 
 Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
-app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound"). Next: the
-plan's later steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
+app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound").
+Step 3: the wind in one wood or reed bed and one stream at a time, from where they are, with the level at a distance
+from published measurements; the `sound` tool also says where the nearest of each is. For Pascal: a reed sound is
+missing (`soft-wind` plays for it), and whether a sandy lowland stream should be as loud as the stony one its level was
+measured at. No start map lets one hear its reeds, as louder woods stand beside them. Next: the plan's other steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
 first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB
 either way); a table of measured offsets stands between a bed's dB(A) and a preset's level and must be measured
 again when a preset's sound changes; front against back is not tested; the sounds are found from the build's

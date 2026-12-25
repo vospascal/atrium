@@ -119,6 +119,18 @@ impl TileKind {
             .find(|kind| rules(*kind).name == name)
     }
 
+    /// How fast the water of a line of the kind runs in the middle of its channel, in metres a second: a stream's
+    /// 0.4, a ditch's 0.02. `None` for a kind that lays no line of water.
+    pub fn flow_speed(self) -> Option<f64> {
+        match rules(self).role {
+            Role::Line(line) => match line.family {
+                LineFamily::Water(channel) => Some(channel.speed),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The colour of the kind in the drawing, as red, green and blue: what a
     /// consumer fills a tile with before the layout has drawn it.
     pub fn colour(self) -> [u8; 3] {

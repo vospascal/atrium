@@ -3563,34 +3563,63 @@ known, only that it is under 91 ms.
 
 ### Sound (2026-12-25)
 
-The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side and the
-wind in the plants all round, as `atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`,
-step 1). It is **off unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a
-sound device; a picture, the bench and a headless world never do (a test names the files that can).
+The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side, the wind in
+the grass all round, and the wind in the nearest wood or reed bed and the nearest stream from where they are, as
+`atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`, steps 1 and 3). It is **off
+unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a sound device; a
+picture, the bench and a headless world never do (a test names the files that can).
 
 Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
-[--seconds <n>]`, and the MCP tool `sound` (the beds where one stands, and with `seconds` or `path` a render with each
-ear's level). Both run the window's own host on a stepped engine.
+[--seconds <n>]`, and the MCP tool `sound` (the beds where one stands, `nearest`: the bearing and distance of the
+nearest wood, reed bed and running water, heard or not, and with `seconds` or `path` a render with each ear's level).
+Both run the window's own host on a stepped engine.
 
 What is decided, in `src/sound/`:
 
 - **The listener** is the walker, or in the map view the point the camera looks at, at eye height, facing as the camera
   looks. The air is the running weather's wind; the sea is the wave height the map draws at its shore.
-- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `field-wind` for the wind), put on its bearing
-  with its width. The map never changes how a preset sounds.
+- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `field-wind` for the wind, `canopy-wind` for a
+  wood, `stream` for a stream), put on its bearing with its width. The map never changes how a preset sounds.
+- **The reeds play `soft-wind`**, wind over grass with grains of brushing stems: the nearest there is, and not a reed's
+  dry rattle. A reed sound is a missing voice. The `river` preset is not used: no water of the map breaks like one.
 - **`plan.rs` is pure**: levels and bearings approach over half a second, a bed fades over about a second, and nothing is
   sent for less than 0.5 dB or 2 degrees. All commands of a walk are one undo step of the engine.
-- **A preset's level is measured, not assumed** (`host.rs`, `SURF_OFFSETS`, `WIND_OFFSETS`): `sound.level` is an
+- **A preset's level is measured, not assumed** (`host.rs`, the `_OFFSETS` tables): `sound.level` is an
   unweighted level of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured
-  again; the level tests fail until it is.
+  again (`measure_the_offsets`, an ignored test, prints the tables of the wood, the reeds and the stream); the level
+  tests fail until it is.
 - **A new sound is placed a tick after it is made**: a command sent with it could reach the audio thread before the voice.
 - **The window's sound has its own thread** (adding a sound renders the generator once); the frame only hands it what is
   around the listener and never waits.
 
-A tick costs about 0.01 ms once the beds play; with sound off nothing is made and nothing runs.
+A tick costs 0.05 to 0.2 ms on a 100x100 map (`Earshot::follow`, release; most of it the woods within a kilometre), on the
+sound's own thread; with sound off nothing is made and nothing runs.
 
-Missing: rain, water other than the sea, animals and everything else of the plan's later steps. Front and back of an
-arc on headphones are not tested. The asset folder is the one the app was built from.
+**The proof of step 3** (`round_one_wood_...`, `round_one_reed_bed_...`, `a_stream_is_heard_...` in `sound/tests.rs`; 6 m/s
+of wind, 30 s on headphones; a wood or a reed bed of 5 by 5 tiles in silent sand, 130 m from its middle, facing
+north; a stream 10 m to the south, the head turned):
+
+| Place | Bearing expected, said | Width | Left, right dB(A) | Law, played dB(A) |
+|---|---|---|---|---|
+| Wood, south of it (before one) | 0, 1 | 81 | 54.2, 54.2 | 52.5, 54.2 |
+| Wood, north of it (behind one) | 180, 179 | 81 | 52.5, 52.4 | 52.6, 52.5 |
+| Wood, east of it | 270, 270 | 86 | 57.7, 49.0 | 53.0, 55.3 |
+| Wood, west of it | 90, 90 | 74 | 48.9, 57.6 | 52.8, 55.2 |
+| Reeds, south of it | 0, 356 | 77 | 31.5, 30.4 | 31.5, 31.0 |
+| Reeds, north of it | 180, 180 | 76 | 30.7, 30.7 | 34.0, 30.7 |
+| Reeds, east of it | 270, 270 | 81 | 37.2, 25.0 | 34.6, 34.4 |
+| Reeds, west of it | 90, 93 | 74 | 22.9, 35.0 | 32.5, 32.2 |
+| Stream, facing it | 180, 183 | 151 | 38.8, 39.2 | 38.7, 39.0 |
+| Stream, facing away | 180, 183 | 151 | 37.5, 36.9 | 38.7, 37.2 |
+| Stream, facing east | 180, 183 | 151 | 32.2, 40.8 | 38.7, 38.4 |
+| Stream, facing west | 180, 183 | 151 | 41.0, 32.3 | 38.7, 38.5 |
+
+From 1 kHz up the near ear is 7 to 20 dB louder at the sides and the two are within 2 dB before and behind. **Front
+against back**: the same bed is about 2 dB quieter behind the head than before it, and the tests hold that; whether
+a person hears it as behind is not tested. Not told apart for the surf.
+
+Missing: rain, animals and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
+(the map has no weir and no fall of water, see the earshot README). The asset folder is the one the app was built from.
 
 ## Known gaps
 

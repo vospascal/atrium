@@ -4,12 +4,23 @@
 
 mod air;
 mod api;
+mod bearings;
+mod choice;
 mod earshot;
+mod grid;
+mod line;
+mod reeds;
 mod shore;
+mod stand;
+mod stream;
 mod surf;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_near;
 mod wind;
+mod wood;
 
-pub use api::{Air, Bed, BedKind, Listener, Sea};
+pub use api::{Air, Bed, BedKind, Listener, Nearest, Sea};
+pub use choice::Held;
 pub use earshot::Earshot;

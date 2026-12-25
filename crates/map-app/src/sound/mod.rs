@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use atrium_earshot::{Bed, BedKind};
+use atrium_earshot::{Bed, BedKind, Earshot};
 use atrium_session::Roots;
 use atrium_tiles::TileMap;
 use serde_json::{json, Value};
@@ -177,6 +177,9 @@ fn kind_name(kind: BedKind) -> &'static str {
     match kind {
         BedKind::Surf => "surf",
         BedKind::Wind => "wind",
+        BedKind::Wood => "wood",
+        BedKind::Reeds => "reeds",
+        BedKind::Stream => "stream",
     }
 }
 
@@ -196,9 +199,24 @@ pub(crate) fn beds_said(beds: &[Bed]) -> Value {
         .collect()
 }
 
+/// Where the nearest wood, reed bed and running water are, heard or not, as the tools say them.
+pub(crate) fn nearest_said(around: &Surroundings) -> Value {
+    Earshot::new(&around.map)
+        .nearest(around.east, around.north)
+        .iter()
+        .map(|near| {
+            json!({
+                "kind": kind_name(near.kind),
+                "bearing_degrees": near.bearing_degrees.round(),
+                "distance_metres": near.distance_metres.round(),
+            })
+        })
+        .collect()
+}
+
 /// What is heard at `around` now, with no engine.
 pub(crate) fn heard(around: &Surroundings) -> Vec<Bed> {
-    atrium_earshot::Earshot::new(&around.map).heard(
+    Earshot::new(&around.map).heard(
         atrium_earshot::Listener {
             east: around.east,
             north: around.north,
@@ -286,6 +304,7 @@ pub(crate) fn render(around: &Surroundings, seconds: f64, wav: &Path) -> Result<
         .map_err(|failure| failure.message)?;
     Ok(json!({
         "beds": beds_said(host.beds()),
+        "nearest": nearest_said(around),
         "facing_degrees": around.facing_degrees,
         "wave_height_metres": around.wave_height,
         "capture": capture,

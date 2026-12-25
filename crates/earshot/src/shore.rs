@@ -5,36 +5,13 @@ use std::collections::HashMap;
 
 use atrium_tiles::{Place, TileKind};
 
+use crate::line::Segment;
+
 /// How far apart the steps of a ray over the water are. A tile is nearly 30 m across.
 const RAY_STEP_METRES: f64 = 10.0;
 
 /// The turns from the edge's seaward direction, in degrees, in which the open sea is looked for.
 const RAY_TURNS_DEGREES: [f64; 3] = [-40.0, 0.0, 40.0];
-
-/// One edge of the shore: its two ends, east and north in metres.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Segment {
-    pub(crate) start: (f64, f64),
-    pub(crate) end: (f64, f64),
-}
-
-impl Segment {
-    pub(crate) fn middle(&self) -> (f64, f64) {
-        (
-            (self.start.0 + self.end.0) / 2.0,
-            (self.start.1 + self.end.1) / 2.0,
-        )
-    }
-
-    /// The distance from a point to the nearest point of the edge.
-    pub(crate) fn distance(&self, east: f64, north: f64) -> f64 {
-        let along = (self.end.0 - self.start.0, self.end.1 - self.start.1);
-        let fraction = (((east - self.start.0) * along.0 + (north - self.start.1) * along.1)
-            / (along.0 * along.0 + along.1 * along.1))
-            .clamp(0.0, 1.0);
-        (self.start.0 + along.0 * fraction - east).hypot(self.start.1 + along.1 * fraction - north)
-    }
-}
 
 /// Whether waves break on land of this kind: every ground but the salt marsh, whose plants take
 /// the waves' energy before they break.
