@@ -262,6 +262,8 @@ enum Run {
     Modelled {
         kind: Pictured,
     },
+    /// The animals of the map, drawn by their painter (`animals`).
+    Animals,
     Shadows {
         piece: Piece,
         vertices: u32,
@@ -324,6 +326,7 @@ pub struct Renderer {
     modelled: Vec<(Pictured, Arc<[ModelledVertex]>, wgpu::Buffer, u32)>,
     /// The pictures of the models, by `Pictured::place`.
     model_pictures: Vec<GpuImage>,
+    animals: crate::animals::Painter,
     /// Trees seen near, far crowns and trunks (`trees.wgsl`), replaced as a whole when the shader's
     /// text is.
     tree_pipelines: TreePipelines,
@@ -1485,6 +1488,22 @@ impl Renderer {
             }
         };
         let trunk_shape = shape("trunk", trees::trunk());
+        let animals_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("animals shader"),
+            source: wgpu::ShaderSource::Wgsl(
+                shaders::joined(&shaders::ShaderId::Animals.shader().compiled_in()).into(),
+            ),
+        });
+        let animals = crate::animals::Painter::new(
+            device,
+            &view_layout,
+            &animals_shader,
+            crate::animals::Target {
+                format: target_format,
+                depth_format: DEPTH_FORMAT,
+                samples: SAMPLES,
+            },
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pictures"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1653,6 +1672,7 @@ impl Renderer {
             modelled_pipeline,
             modelled: Vec::new(),
             model_pictures,
+            animals,
             tree_pipelines,
             tree_pipeline_layout: world_flat_layout,
             trunk_shape,
@@ -1714,6 +1734,7 @@ impl Renderer {
             Plants(LookPipelines<PlantPipelines>),
             Trees(TreePipelines),
             Rain(wgpu::RenderPipeline),
+            Animals((wgpu::RenderPipeline, wgpu::RenderPipeline)),
         }
         let rebuilt = match id {
             shaders::ShaderId::Water => Rebuilt::Water(GroundPipelines::by_looks(
@@ -1741,6 +1762,7 @@ impl Renderer {
                 &self.tree_pipeline_layout,
                 self.target_format,
             )),
+            shaders::ShaderId::Animals => Rebuilt::Animals(self.animals.rebuilt(device, &module)),
         };
         if let Some(why) = pollster::block_on(scope.pop()) {
             return Err(why.to_string());
@@ -1750,6 +1772,7 @@ impl Renderer {
             Rebuilt::Plants(pipelines) => self.plants_pipelines.replace(pipelines),
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
             Rebuilt::Rain(pipeline) => self.rain_pipeline = pipeline,
+            Rebuilt::Animals(pipelines) => self.animals.keep(pipelines),
         }
         Ok(())
     }
@@ -2422,6 +2445,7 @@ impl Renderer {
         });
         vec![
             ("the chunks' pictures", pictures(&self.chunks)),
+            ("the animals", self.animals.bytes()),
             ("their sharper pictures", pictures(&self.details)),
             ("the meshes", self.ground_bytes()),
             ("the trees", self.tree_bytes().0),
@@ -2530,6 +2554,14 @@ impl Renderer {
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
         self.keep_modelled(draws);
+        self.animals.prepare(
+            &self.gpu.device,
+            &self.gpu.queue,
+            draws.iter().find_map(|draw| match draw {
+                Draw::Animals(animals) => Some(&**animals),
+                _ => None,
+            }),
+        );
         if self.by_looks {
             self.take_versions(draws);
         }
@@ -3104,6 +3136,7 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
+                    Run::Animals => self.animals.draw(&mut pass, &self.view_group),
                     Run::Rain(layers) => {
                         pass.set_pipeline(&self.rain_pipeline);
                         pass.set_bind_group(1, &self.view_group, &[]);
@@ -3422,6 +3455,7 @@ impl Renderer {
                     piece: *piece,
                     vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
                 }),
+                Draw::Animals(_) => runs.push(Run::Animals),
                 Draw::Casters(casters) => {
                     let first = trees.len() as u32;
                     trees.extend(casters.iter().copied());

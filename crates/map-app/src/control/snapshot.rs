@@ -112,6 +112,9 @@ pub fn redraw_command(
     if !state.trees {
         command.push_str(" --no-trees");
     }
+    if !state.animals {
+        command.push_str(" --no-animals");
+    }
     if !state.birds {
         command.push_str(" --no-birds");
     }
@@ -244,6 +247,7 @@ mod tests {
             plants: false,
             trees: false,
             birds: false,
+            animals: false,
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
@@ -307,7 +311,7 @@ mod tests {
             "and the weather"
         );
         assert!(
-            !picture.plants && !picture.trees && !picture.birds,
+            !picture.plants && !picture.trees && !picture.birds && !picture.animals,
             "and what was off is off"
         );
         assert_eq!(

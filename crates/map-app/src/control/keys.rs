@@ -94,6 +94,16 @@ pub fn toggle_birds(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `A`: the animals of the map on and off. Returns whether they are drawn now.
+pub fn toggle_animals(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().animals;
+    world.change_state(&StateChange {
+        animals: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
 /// `N`: the next of the things that can come to life comes now, in the middle of the view (`turn` counts the
 /// times the key was pressed, so with more than one thing they come in turn). Returns its name and for how
 /// many seconds it stays.

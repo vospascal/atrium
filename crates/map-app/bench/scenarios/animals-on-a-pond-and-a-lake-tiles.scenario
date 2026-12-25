@@ -1,0 +1,13 @@
+shows:  Mallards in pairs and small groups and a pair of swans on a lake and a pond among pasture
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa pa
+   pa la la pa po pa
+  pa la la la pa pa
+   pa la la pa pa pa
+  pa pa pa pa pa pa
+camera: view=72,-55,80 tilt=45 turn=0
+wind:   4,225
+hour:   15
+times:  20

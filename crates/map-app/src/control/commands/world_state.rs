@@ -37,6 +37,7 @@ pub(super) struct Arguments {
     plants: Option<bool>,
     trees: Option<bool>,
     birds: Option<bool>,
+    animals: Option<bool>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
     hour: Option<Value>,
     /// Hours after high water, from 0 up to a tide's 12.42.
@@ -194,6 +195,7 @@ pub(super) fn change_of(
         plants: arguments.plants.or(layer.plants),
         trees: arguments.trees.or(layer.trees),
         birds: arguments.birds.or(layer.birds),
+        animals: arguments.animals.or(layer.animals),
         hour,
         tide: arguments.tide,
         advance: arguments.advance,

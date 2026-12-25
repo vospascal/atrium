@@ -1,0 +1,24 @@
+//! Sheep: a Texel-sized ewe, 0.68 m at the back. A flock grazes a pasture field, 8 to 12 ewes a hectare
+//! (lowland ewes, README). Speeds and spacing by eye.
+
+use super::species::{Home, Species};
+
+pub const SPECIES: Species = Species {
+    name: "sheep",
+    near: include_bytes!("../../../../art/map/animals/sheep.glb"),
+    far: include_bytes!("../../../../art/map/animals/sheep-far.glb"),
+    length: 1.15,
+    shadow: [0.55, 0.28],
+    walk_speed: 0.9,
+    graze_speed: 0.12,
+    swim_speed: 0.0,
+    turn_rate: 70.0,
+    spacing: 4.5,
+    wander: 1.1,
+    size_spread: 0.06,
+    home: Home::Pasture {
+        per_hectare: [8.0, 12.0],
+        least_hectares: 0.2,
+        share: 0.55,
+    },
+};

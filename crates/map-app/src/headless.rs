@@ -312,6 +312,7 @@ impl World for Headless {
             plants: self.screen.plants(),
             trees: self.screen.trees(),
             birds: self.screen.sky_birds(),
+            animals: self.screen.animals_on(),
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -390,6 +391,9 @@ impl World for Headless {
         }
         if let Some(birds) = change.birds {
             self.screen.set_sky_birds(birds);
+        }
+        if let Some(animals) = change.animals {
+            self.screen.set_animals(animals);
         }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
@@ -528,6 +532,12 @@ impl World for Headless {
 
     fn show_stats(&mut self, _on: bool) -> Result<(), String> {
         Err("a headless world has no window to show the stats panel in".to_string())
+    }
+
+    fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found> {
+        self.lay_out();
+        self.screen.set_seconds(self.clock.seconds(0.0) as f32);
+        self.screen.animal_at(east, north)
     }
 
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {

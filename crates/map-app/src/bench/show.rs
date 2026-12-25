@@ -139,6 +139,12 @@ impl Show {
             .set_weather(scenario.weather.unwrap_or(self.weather));
         self.screen.set_birds(scenario.birds.clone());
         self.screen.set_sky_birds(scenario.sky_birds);
+        self.screen
+            .set_animals(scenario.animals || !scenario.placed_animals.is_empty());
+        self.screen.clear_placed_animals();
+        for placed in &scenario.placed_animals {
+            self.screen.place_animal(placed);
+        }
         self.screen.set_debug(debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);
@@ -209,6 +215,13 @@ impl Show {
     pub fn birds_toggled(&mut self) -> bool {
         let on = !self.screen.sky_birds();
         self.screen.set_sky_birds(on);
+        on
+    }
+
+    /// `A`: the animals of the map on and off. Returns whether they are drawn now.
+    pub fn animals_toggled(&mut self) -> bool {
+        let on = !self.screen.animals_on();
+        self.screen.set_animals(on);
         on
     }
 

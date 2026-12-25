@@ -63,6 +63,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
             "points": way.points(),
         })).collect::<Vec<_>>(),
     });
+    answer["animals"] = json!(crate::animals::census(world.pieces()?.pieces()));
     if arguments.water_features {
         let pieces = world.pieces()?;
         let features = water_features(pieces.pieces());

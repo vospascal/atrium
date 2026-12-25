@@ -138,6 +138,7 @@ impl World for App {
             plants: self.screen.plants(),
             trees: self.screen.trees(),
             birds: self.screen.sky_birds(),
+            animals: self.screen.animals_on(),
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -218,6 +219,9 @@ impl World for App {
         }
         if let Some(birds) = change.birds {
             self.screen.set_sky_birds(birds);
+        }
+        if let Some(animals) = change.animals {
+            self.screen.set_animals(animals);
         }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
@@ -384,6 +388,10 @@ impl World for App {
             self.needs_redraw = true;
         }
         Ok(self.current_stats())
+    }
+
+    fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found> {
+        self.screen.animal_at(east, north)
     }
 
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {

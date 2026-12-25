@@ -1,0 +1,684 @@
+//! Which animals live where: from the habitats of the map's pieces, the herds of each piece. Pure, and the same
+//! every time for the same ground.
+//!
+//! A field or a water that runs over several pieces is one (`join`): which species a field holds, and whether a
+//! water has swans, is picked for the whole of it, by the name it keeps (`habitat::Part::key`). Each piece holds
+//! its own share of the animals on its own part, so a painted piece changes only its herds and those of fields
+//! that run into it.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+
+use atrium_tiles::Piece;
+
+use super::behaviour::Kept;
+use super::habitat::{mix, Habitat, Part, ACROSS, GRAZE, SWIM};
+use super::species::{Clip, Home, Species, ALL};
+
+/// Square metres a field's part needs before anything lives on it.
+const LEAST_FIELD: u32 = 1500;
+/// A part of a field smaller than this many square metres (three or four sheep's ground, two cows') keeps no
+/// animals of its own: its share goes to the field's largest part, so that no sliver over a piece's side has a
+/// lone sheep standing apart from its flock.
+const LEAST_SHARE: u32 = 3500;
+/// Square metres of water a group of water birds needs.
+const LEAST_WATER: u32 = 40;
+/// How near two of a group stand at the nearest, as a share of the species' spacing.
+const NEAREST: f64 = 0.75;
+/// How much room two herds' disks keep between them, in metres.
+const APART: f32 = 0.6;
+
+/// What one field or water is, over all the pieces it runs over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Whole {
+    pub samples: u32,
+    pub key: u64,
+    /// The part with the most of it: what lives once in the whole lives there.
+    pub largest: (Piece, u16),
+    /// For a field: the samples of the largest water beside it.
+    pub water_beside: u32,
+    /// The samples of the other parts too small to keep animals of their own (`LEAST_SHARE`).
+    pub lent: u32,
+}
+
+/// The fields and waters of the map, each part's whole.
+#[derive(Debug, Default)]
+pub struct Joined {
+    fields: HashMap<(Piece, u16), Whole>,
+    waters: HashMap<(Piece, u16), Whole>,
+}
+
+impl Joined {
+    pub fn field(&self, piece: Piece, label: u16) -> Option<Whole> {
+        self.fields.get(&(piece, label)).copied()
+    }
+
+    pub fn water(&self, piece: Piece, label: u16) -> Option<Whole> {
+        self.waters.get(&(piece, label)).copied()
+    }
+
+    /// What the herds of `piece` are made from, beside its own habitat: a change of it remakes them.
+    pub fn signature(&self, piece: Piece, habitat: &Habitat) -> u64 {
+        let mut signature = 0;
+        let mut take = |whole: Option<Whole>| {
+            if let Some(whole) = whole {
+                for part in [
+                    whole.key,
+                    u64::from(whole.samples),
+                    u64::from(whole.water_beside),
+                    u64::from(whole.lent),
+                    u64::from(whole.largest.0 == piece),
+                ] {
+                    signature = mix(signature ^ part);
+                }
+            }
+        };
+        for label in 1..=habitat.fields.parts.len() {
+            take(self.field(piece, label as u16));
+        }
+        for label in 1..=habitat.waters.parts.len() {
+            take(self.water(piece, label as u16));
+        }
+        signature
+    }
+}
+
+/// The parts of every piece joined where they meet across a side.
+pub fn join(habitats: &BTreeMap<Piece, Arc<Habitat>>) -> Joined {
+    let waters = join_parts(habitats, |habitat| &habitat.waters);
+    let fields = join_parts(habitats, |habitat| &habitat.fields);
+    let mut joined = Joined { fields, waters };
+    // the water beside a field, over every part of the field
+    let mut beside: HashMap<u64, u32> = HashMap::new();
+    for (&piece, habitat) in habitats {
+        for (index, part) in habitat.fields.parts.iter().enumerate() {
+            let Some(whole) = joined.field(piece, index as u16 + 1) else {
+                continue;
+            };
+            let most = part
+                .beside
+                .iter()
+                .filter_map(|&label| joined.water(piece, label))
+                .map(|water| water.samples)
+                .max()
+                .unwrap_or(0);
+            let held = beside.entry(whole.key).or_default();
+            *held = (*held).max(most);
+        }
+    }
+    for whole in joined.fields.values_mut() {
+        whole.water_beside = beside.get(&whole.key).copied().unwrap_or(0);
+    }
+    joined
+}
+
+fn join_parts(
+    habitats: &BTreeMap<Piece, Arc<Habitat>>,
+    parts_of: impl Fn(&Habitat) -> &super::habitat::Parts,
+) -> HashMap<(Piece, u16), Whole> {
+    // every part of every piece, then those that share a sample of a side made one
+    let mut number: HashMap<(Piece, u16), usize> = HashMap::new();
+    let mut keys = Vec::new();
+    for (&piece, habitat) in habitats {
+        for (index, _) in parts_of(habitat).parts.iter().enumerate() {
+            number.insert((piece, index as u16 + 1), keys.len());
+            keys.push((piece, index as u16 + 1));
+        }
+    }
+    let mut parent: Vec<usize> = (0..keys.len()).collect();
+    fn root(parent: &mut [usize], mut at: usize) -> usize {
+        while parent[at] != at {
+            parent[at] = parent[parent[at]];
+            at = parent[at];
+        }
+        at
+    }
+    for (&piece, habitat) in habitats {
+        let parts = parts_of(habitat);
+        for (column_step, row_step) in [(1, 0), (0, 1)] {
+            let next = Piece::new(piece.column() + column_step, piece.row() + row_step);
+            let Some(other) = habitats.get(&next) else {
+                continue;
+            };
+            let other = parts_of(other);
+            for along in 0..ACROSS {
+                let (here, there) = if column_step == 1 {
+                    (parts.label(ACROSS - 1, along), other.label(0, along))
+                } else {
+                    (parts.label(along, ACROSS - 1), other.label(along, 0))
+                };
+                if here != 0 && there != 0 {
+                    let a = root(&mut parent, number[&(piece, here)]);
+                    let b = root(&mut parent, number[&(next, there)]);
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+    }
+    let part_of = |key: &(Piece, u16)| -> &Part {
+        &parts_of(&habitats[&key.0]).parts[usize::from(key.1) - 1]
+    };
+    let mut wholes: HashMap<usize, (Whole, u32)> = HashMap::new();
+    for (index, key) in keys.iter().enumerate() {
+        let part = part_of(key);
+        let top = root(&mut parent, index);
+        let (whole, most) = wholes.entry(top).or_insert((
+            Whole {
+                samples: 0,
+                key: u64::MAX,
+                largest: *key,
+                water_beside: 0,
+                lent: 0,
+            },
+            0,
+        ));
+        whole.samples += part.samples;
+        whole.key = whole.key.min(part.key);
+        if part.samples > *most {
+            *most = part.samples;
+            whole.largest = *key;
+        }
+    }
+    for (index, key) in keys.iter().enumerate() {
+        let samples = part_of(key).samples;
+        let top = root(&mut parent, index);
+        if let Some((whole, _)) = wholes.get_mut(&top) {
+            if samples < LEAST_SHARE && whole.largest != *key {
+                whole.lent += samples;
+            }
+        }
+    }
+    keys.iter()
+        .enumerate()
+        .map(|(index, key)| (*key, wholes[&root(&mut parent, index)].0))
+        .collect()
+}
+
+/// An animal of a herd.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Member {
+    /// Its index in `species::ALL`.
+    pub species: usize,
+    /// Its place in the group, from the herd's origin, in metres east and north.
+    pub home: (f64, f64),
+    pub seed: u64,
+    /// How large it is, about 1.
+    pub size: f32,
+    /// How light its coat is, -1 to 1.
+    pub tint: f32,
+}
+
+/// Somewhere the whole group goes: how far from its home, and whether that is on the water.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Station {
+    pub shift: (f64, f64),
+    pub water: bool,
+}
+
+/// A flock, a herd, or a few birds on a water.
+#[derive(Debug, Clone)]
+pub struct Herd {
+    /// What its animals are doing this round, worked out once (`behaviour.rs`).
+    pub(super) kept: Kept,
+    pub habitat: Option<Arc<Habitat>>,
+    pub origin: (f64, f64),
+    pub members: Vec<Member>,
+    /// Home first.
+    pub stations: Vec<Station>,
+    pub seed: u64,
+    /// How far from the origin any of it gets.
+    pub reach: f32,
+    /// What it does instead of living: one loop, facing one way (an `animal:` line of a scenario).
+    pub fixed: Option<(Clip, f32)>,
+}
+
+impl Herd {
+    /// One animal put down somewhere to do one thing.
+    pub fn placed(species: usize, at: (f64, f64), heading: f32, clip: Clip, seed: u64) -> Herd {
+        Herd {
+            kept: Kept::default(),
+            habitat: None,
+            origin: at,
+            members: vec![Member {
+                species,
+                home: (0.0, 0.0),
+                seed,
+                size: 1.0,
+                tint: 0.0,
+            }],
+            stations: vec![Station {
+                shift: (0.0, 0.0),
+                water: matches!(clip, Clip::Swim | Clip::Float | Clip::Dabble | Clip::Sleep)
+                    && ALL[species].swims(),
+            }],
+            seed,
+            reach: 1.0,
+            fixed: Some((clip, heading)),
+        }
+    }
+
+    /// Whether it lives on the water only.
+    pub fn swimmers(&self) -> bool {
+        self.stations.iter().all(|station| station.water)
+    }
+}
+
+/// A source of numbers for one herd's making.
+pub(super) struct Random(pub u64);
+
+impl Random {
+    pub(super) fn unit(&mut self) -> f64 {
+        self.0 = mix(self.0);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    fn between(&mut self, low: f64, high: f64) -> f64 {
+        low + (high - low) * self.unit()
+    }
+}
+
+/// A number in [0, 1) of a name and what it is asked for.
+pub(super) fn unit(key: u64, salt: u64) -> f64 {
+    Random(key ^ salt.wrapping_mul(0xD6E8_FEB8_6659_FD93)).unit()
+}
+
+/// `value` rounded down or up, up as often as its part over the whole says.
+fn rounded(value: f64, chance: f64) -> usize {
+    value.floor() as usize + usize::from(chance < value.fract())
+}
+
+/// A disk some animal of the piece goes in, which others keep out of.
+type Taken = Vec<((f64, f64), f32)>;
+
+fn keeps_off(taken: &Taken, from: (f64, f64), to: (f64, f64), radius: f32) -> bool {
+    taken.iter().all(|&(centre, other)| {
+        let (along, to_centre) = (
+            (to.0 - from.0, to.1 - from.1),
+            (centre.0 - from.0, centre.1 - from.1),
+        );
+        let length = along.0 * along.0 + along.1 * along.1;
+        let share = if length > 0.0 {
+            ((to_centre.0 * along.0 + to_centre.1 * along.1) / length).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let off = (to_centre.0 - along.0 * share).hypot(to_centre.1 - along.1 * share);
+        off >= f64::from(radius + other + APART)
+    })
+}
+
+/// How far round an animal's own place must be clear: what it strays, and half its length on land, where
+/// a head over a path or a fence would show; on water its head may reach over the bank.
+fn clear_radius(species: &Species, water: bool) -> f32 {
+    species.wander + if water { 0.1 } else { species.length * 0.45 }
+}
+
+/// Up to `count` places in one part, loosely `spacing` apart round one of its samples.
+#[allow(clippy::too_many_arguments)]
+fn gather(
+    habitat: &Habitat,
+    labels: &super::habitat::Parts,
+    label: u16,
+    count: usize,
+    species: &Species,
+    mask: u8,
+    taken: &Taken,
+    random: &mut Random,
+) -> Vec<(f64, f64)> {
+    let cells = &labels.parts[usize::from(label) - 1].cells;
+    let corner = habitat.corner();
+    let radius = clear_radius(species, mask == SWIM);
+    let spacing = f64::from(species.spacing);
+    let mut best: Vec<(f64, f64)> = Vec::new();
+    // a flock that grazes beside water settles near its edge, if it finds room there
+    let waterside = matches!(species.home, Home::Waterside { .. });
+    for attempt in 0..80 {
+        let cell = cells[(random.unit() * cells.len() as f64) as usize % cells.len()] as usize;
+        let anchor = (
+            corner.0 + (cell % ACROSS) as f64,
+            corner.1 - (cell / ACROSS) as f64,
+        );
+        if waterside && attempt < 60 && !by_water(habitat, anchor) {
+            continue;
+        }
+        // thrown down round the anchor one by one, each kept if it has its own room: a flock stands loosely,
+        // not in rows
+        let across = spacing * (count as f64).sqrt() * 0.68;
+        let mut found: Vec<(f64, f64)> = Vec::with_capacity(count);
+        for _ in 0..count * 24 {
+            if found.len() == count {
+                break;
+            }
+            let way = random.between(0.0, std::f64::consts::TAU);
+            let far = random.unit().sqrt() * across;
+            let at = (anchor.0 + way.cos() * far, anchor.1 + way.sin() * far);
+            let column = (at.0 - corner.0).round();
+            let row = (corner.1 - at.1).round();
+            let on_it = (0.0..ACROSS as f64).contains(&column)
+                && (0.0..ACROSS as f64).contains(&row)
+                && labels.label(column as usize, row as usize) == label;
+            if on_it
+                && found
+                    .iter()
+                    .all(|other| (at.0 - other.0).hypot(at.1 - other.1) >= spacing * NEAREST)
+                && habitat.clear(at.0, at.1, radius, mask)
+                && keeps_off(taken, at, at, radius)
+            {
+                found.push(at);
+            }
+        }
+        if found.len() > best.len() {
+            best = found;
+        }
+        if best.len() == count {
+            break;
+        }
+    }
+    best
+}
+
+/// Whether there is water to swim on within a short walk of a point.
+fn by_water(habitat: &Habitat, at: (f64, f64)) -> bool {
+    [6.0, 11.0, 16.0].iter().any(|&far| {
+        (0..12).any(|turn| {
+            let way = f64::from(turn) * std::f64::consts::TAU / 12.0;
+            habitat.at(at.0 + way.cos() * far, at.1 + way.sin() * far, SWIM)
+        })
+    })
+}
+
+/// The herd of `homes`, with the places the whole group can go to, and what it takes of the piece.
+fn herd_of(
+    habitat: &Arc<Habitat>,
+    species: &[usize],
+    homes: &[(f64, f64)],
+    own_mask: u8,
+    taken: &mut Taken,
+    random: &mut Random,
+) -> Herd {
+    let main = ALL[species[0]];
+    let amphibious = main.swims() && main.grazes();
+    let origin = (
+        homes.iter().map(|home| home.0).sum::<f64>() / homes.len() as f64,
+        homes.iter().map(|home| home.1).sum::<f64>() / homes.len() as f64,
+    );
+    let water = own_mask == SWIM;
+    let mut stations = vec![Station {
+        shift: (0.0, 0.0),
+        water,
+    }];
+    let radius = clear_radius(main, water);
+    let (shortest, longest) = if water {
+        (f64::from(main.spacing) * 2.0, f64::from(main.spacing) * 7.0)
+    } else {
+        (f64::from(main.spacing) * 1.5, f64::from(main.spacing) * 4.5)
+    };
+    let fits = |shift: (f64, f64), mask_at_end: u8, travel: u8| {
+        homes.iter().all(|home| {
+            let to = (home.0 + shift.0, home.1 + shift.1);
+            let radius = clear_radius(main, mask_at_end == SWIM);
+            habitat.clear(to.0, to.1, radius, mask_at_end)
+                && habitat.corridor(*home, to, radius.min(main.wander * 0.5 + 0.2), travel)
+                && keeps_off(taken, *home, to, radius)
+        })
+    };
+    let mask_travel = if amphibious { GRAZE | SWIM } else { own_mask };
+    let tries = if amphibious { 96 } else { 24 };
+    for _ in 0..tries {
+        if stations.len() >= 3 {
+            break;
+        }
+        let way = random.between(0.0, std::f64::consts::TAU);
+        let far = random.between(shortest, longest);
+        let shift = (way.cos() * far, way.sin() * far);
+        // a flock that swims looks for water to go to, one of them at least
+        let wants_water = amphibious && !stations.iter().any(|station| station.water);
+        let ends: &[u8] = if amphibious {
+            if wants_water {
+                &[SWIM]
+            } else {
+                &[GRAZE]
+            }
+        } else {
+            &[0]
+        };
+        let end = if ends[0] == 0 { own_mask } else { ends[0] };
+        if fits(shift, end, mask_travel) {
+            stations.push(Station {
+                shift,
+                water: end == SWIM,
+            });
+        }
+    }
+    let mut reach = 0.0f64;
+    for home in homes {
+        for station in &stations {
+            let at = (home.0 + station.shift.0, home.1 + station.shift.1);
+            reach = reach.max((at.0 - origin.0).hypot(at.1 - origin.1));
+            taken.push((at, radius));
+        }
+    }
+    let members = homes
+        .iter()
+        .zip(species)
+        .map(|(&home, &species)| {
+            let seed = mix(random.0 ^ (home.0.to_bits() ^ home.1.to_bits().rotate_left(17)));
+            let spread = ALL[species].size_spread;
+            Member {
+                species,
+                home: (home.0 - origin.0, home.1 - origin.1),
+                seed,
+                size: 1.0 + spread * (unit(seed, 11) as f32 * 2.0 - 1.0),
+                tint: unit(seed, 12) as f32 * 2.0 - 1.0,
+            }
+        })
+        .collect();
+    Herd {
+        kept: Kept::default(),
+        habitat: Some(Arc::clone(habitat)),
+        origin,
+        members,
+        stations,
+        seed: mix(random.0),
+        reach: reach as f32 + main.length + main.wander,
+        fixed: None,
+    }
+}
+
+/// The species a field holds, if any.
+fn field_species(whole: Whole) -> Option<usize> {
+    if whole.samples < LEAST_FIELD {
+        return None;
+    }
+    let hectares = whole.samples as f32 / 10_000.0;
+    for (index, species) in ALL.iter().enumerate() {
+        if let Home::Waterside {
+            least_hectares,
+            water_square_metres,
+            share,
+            ..
+        } = species.home
+        {
+            if hectares >= least_hectares
+                && whole.water_beside as f32 >= water_square_metres
+                && unit(whole.key, 1 + index as u64) < f64::from(share)
+            {
+                return Some(index);
+            }
+        }
+    }
+    let large_enough = |species: &Species| match species.home {
+        Home::Pasture {
+            least_hectares,
+            share,
+            ..
+        } if hectares >= least_hectares => Some(share),
+        _ => None,
+    };
+    let total: f32 = ALL.iter().filter_map(|species| large_enough(species)).sum();
+    let mut at = unit(whole.key, 20) as f32 * total;
+    for (index, species) in ALL.iter().enumerate() {
+        if let Some(share) = large_enough(species) {
+            if at < share {
+                return Some(index);
+            }
+            at -= share;
+        }
+    }
+    None
+}
+
+/// How many of a field's species a part of it holds, `largest` for the field's largest part.
+fn head_count(species: &Species, whole: Whole, part: &Part, largest: bool) -> usize {
+    let (Home::Pasture { per_hectare, .. } | Home::Waterside { per_hectare, .. }) = species.home
+    else {
+        return 0;
+    };
+    let rate = f64::from(per_hectare[0])
+        + f64::from(per_hectare[1] - per_hectare[0]) * unit(whole.key, 30);
+    let samples = match largest {
+        true => part.samples + whole.lent,
+        false if part.samples < LEAST_SHARE => 0,
+        false => part.samples,
+    };
+    rounded(f64::from(samples) / 10_000.0 * rate, unit(part.key, 31))
+}
+
+/// The herds of a piece.
+pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<Herd> {
+    let mut herds = Vec::new();
+    let mut taken = Taken::new();
+    // the fields: those of the waterside flocks first, which take water too
+    let mut fields: Vec<(usize, Whole, u16)> = (1..=habitat.fields.parts.len() as u16)
+        .filter_map(|label| {
+            let whole = joined.field(piece, label)?;
+            Some((field_species(whole)?, whole, label))
+        })
+        .collect();
+    fields.sort_by_key(|(species, _, label)| (!ALL[*species].swims(), *label));
+    for (species, whole, label) in fields {
+        let part = &habitat.fields.parts[usize::from(label) - 1];
+        let count = head_count(ALL[species], whole, part, whole.largest == (piece, label));
+        if count == 0 {
+            continue;
+        }
+        let mut random = Random(part.key);
+        // a large field holds several flocks
+        let most = if ALL[species].swims() { 24 } else { 16 };
+        let groups = count.div_ceil(most);
+        for group in 0..groups {
+            let size = count / groups + usize::from(group < count % groups);
+            let homes = gather(
+                habitat,
+                &habitat.fields,
+                label,
+                size,
+                ALL[species],
+                GRAZE,
+                &taken,
+                &mut random,
+            );
+            if !homes.is_empty() {
+                let kinds = vec![species; homes.len()];
+                herds.push(herd_of(
+                    habitat,
+                    &kinds,
+                    &homes,
+                    GRAZE,
+                    &mut taken,
+                    &mut random,
+                ));
+            }
+        }
+    }
+    // the waters: pairs of the large ones first, then the small groups
+    for label in 1..=habitat.waters.parts.len() as u16 {
+        let Some(whole) = joined.water(piece, label) else {
+            continue;
+        };
+        let part = &habitat.waters.parts[usize::from(label) - 1];
+        let mut random = Random(mix(part.key ^ 0x7777));
+        for (species, pair) in ALL.iter().enumerate() {
+            let Home::Pairs {
+                least_square_metres,
+                square_metres_a_pair,
+                share,
+            } = pair.home
+            else {
+                continue;
+            };
+            if whole.largest != (piece, label) || (whole.samples as f32) < least_square_metres {
+                continue;
+            }
+            let pairs = usize::from(unit(whole.key, 5) < f64::from(share))
+                + ((whole.samples as f32 - least_square_metres) / square_metres_a_pair) as usize;
+            for _ in 0..pairs {
+                let homes = gather(
+                    habitat,
+                    &habitat.waters,
+                    label,
+                    2,
+                    pair,
+                    SWIM,
+                    &taken,
+                    &mut random,
+                );
+                if homes.len() == 2 {
+                    herds.push(herd_of(
+                        habitat,
+                        &[species; 2],
+                        &homes,
+                        SWIM,
+                        &mut taken,
+                        &mut random,
+                    ));
+                }
+            }
+        }
+        if part.samples < LEAST_WATER {
+            continue;
+        }
+        for (species, flock) in ALL.iter().enumerate() {
+            let Home::Flocks {
+                square_metres_a_group,
+                most,
+                mate,
+            } = flock.home
+            else {
+                continue;
+            };
+            let groups = rounded(
+                f64::from(part.samples) / f64::from(square_metres_a_group),
+                unit(part.key, 6),
+            );
+            for _ in 0..groups {
+                // mostly a pair
+                let size = 2 + (unit(mix(random.0), 7).powi(3) * f64::from(most - 1)) as usize;
+                let homes = gather(
+                    habitat,
+                    &habitat.waters,
+                    label,
+                    size,
+                    flock,
+                    SWIM,
+                    &taken,
+                    &mut random,
+                );
+                if !homes.is_empty() {
+                    let kinds: Vec<usize> = (0..homes.len())
+                        .map(|at| if at % 2 == 1 { mate } else { species })
+                        .collect();
+                    herds.push(herd_of(
+                        habitat,
+                        &kinds,
+                        &homes,
+                        SWIM,
+                        &mut taken,
+                        &mut random,
+                    ));
+                }
+            }
+        }
+    }
+    herds
+}

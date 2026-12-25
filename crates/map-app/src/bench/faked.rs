@@ -216,6 +216,7 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
             landmarks: Arc::from([]),
             water: field.map(Arc::new),
             plants: None,
+            habitat: None,
         },
     }
 }

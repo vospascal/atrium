@@ -1,0 +1,122 @@
+// The animals: each instance's points are blended from the baked poses of its species (`animals/pose.rs`), turned
+// to its heading and put where it stands, and lit as the landmarks are. An animal too small to see fades out
+// through the frame's samples (alpha to coverage) with grain, as a model does.
+
+// A row of texels a pose: for each point of the model its place and then its normal, in the animal's own right,
+// forward and up.
+@group(0) @binding(2) var animal_poses: texture_2d<f32>;
+
+struct AnimalInput {
+    @builtin(vertex_index) point: u32,
+    @location(0) uv: vec2<f32>,
+    // where its feet are
+    @location(1) position: vec3<f32>,
+    // radians counter-clockwise from east
+    @location(2) heading: f32,
+    // the two poses it comes from and the two it goes to
+    @location(3) keys: vec4<u32>,
+    // how far between each two, how far from the first pair to the second, how much of it is drawn
+    @location(4) mixing: vec4<f32>,
+    // its size, 0.8 to 1.2 over 0 to 1, and how light its coat is, 0 to 1
+    @location(5) look: vec4<f32>,
+}
+
+struct AnimalFragment {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    // how much of its colour is kept, how much white it has, its coat's lightness and how much is drawn
+    @location(1) tone: vec4<f32>,
+}
+
+fn posed(point: u32, key: u32, part: u32) -> vec3<f32> {
+    return textureLoad(animal_poses, vec2<u32>(point * 2u + part, key), 0).xyz;
+}
+
+fn blended(input: AnimalInput, part: u32) -> vec3<f32> {
+    let from_pose = mix(posed(input.point, input.keys.x, part), posed(input.point, input.keys.y, part), input.mixing.x);
+    let to_pose = mix(posed(input.point, input.keys.z, part), posed(input.point, input.keys.w, part), input.mixing.y);
+    return mix(from_pose, to_pose, input.mixing.z);
+}
+
+// Right, forward and up of the animal turned to `heading`, in the world.
+fn turned(local: vec3<f32>, heading: f32) -> vec3<f32> {
+    let forward = vec2<f32>(cos(heading), sin(heading));
+    let right = vec2<f32>(forward.y, -forward.x);
+    return vec3<f32>(right * local.x + forward * local.y, local.z);
+}
+
+@vertex
+fn vertex_animal(input: AnimalInput) -> AnimalFragment {
+    let place = blended(input, 0u) * (0.8 + 0.4 * input.look.x);
+    let normal = normalize(turned(blended(input, 1u), input.heading));
+    let facing = dot(normal, view.light.xyz);
+    let lean = max(length(view.light.xy), 1.0e-4);
+    var share = clamp(facing / lean + 0.5, 0.0, 1.0);
+    share = share * share * (3.0 - 2.0 * share);
+
+    var fragment: AnimalFragment;
+    fragment.clip = project(input.position + turned(place, input.heading));
+    fragment.uv = input.uv;
+    fragment.tone = vec4<f32>(
+        view.tones.y + (1.0 - view.tones.y) * share,
+        view.tones.x * share,
+        input.look.y,
+        input.mixing.w,
+    );
+    return fragment;
+}
+
+@fragment
+fn animal_main(fragment: AnimalFragment) -> @location(0) vec4<f32> {
+    let painted = textureSample(picture, picture_sampler, fragment.uv).rgb;
+    let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
+    let seen = select(fragment.tone.w + (grain - 0.5) * 0.25, 1.0, fragment.tone.w >= 1.0);
+    // coats differ by a few parts in a hundred, lighter or darker
+    let coat = painted * (1.0 + (fragment.tone.z - 0.5) * 0.14);
+    let lit = mix(coat * fragment.tone.x, vec3<f32>(1.0), fragment.tone.y);
+    return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
+}
+
+// ---- the soft shadow under each ----
+// Its colour is the trees' (`trees.rs`), and how dark at the middle, by eye.
+const ANIMAL_SHADOW: vec3<f32> = vec3<f32>(0.114, 0.157, 0.078);
+const ANIMAL_SHADOW_OPACITY: f32 = 0.34;
+
+struct ShadowInput {
+    @builtin(vertex_index) corner: u32,
+    @location(0) position: vec3<f32>,
+    @location(1) heading: f32,
+    // half its length and half its width
+    @location(2) size: vec2<f32>,
+    @location(3) strength: f32,
+}
+
+struct ShadowFragment {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) across: vec2<f32>,
+    @location(1) strength: f32,
+}
+
+@vertex
+fn vertex_animal_shadow(input: ShadowInput) -> ShadowFragment {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(-1.0, 1.0),
+    );
+    let corner = corners[input.corner];
+    // cast a little away from the light, as a tree's is
+    let away = -view.light.xy / max(length(view.light.xy), 1.0e-4) * input.size.y * 0.7;
+    let place = turned(vec3<f32>(corner.x * input.size.y, corner.y * input.size.x, 0.0), input.heading);
+
+    var fragment: ShadowFragment;
+    fragment.clip = project(input.position + place + vec3<f32>(away, 0.05));
+    fragment.across = corner;
+    fragment.strength = input.strength;
+    return fragment;
+}
+
+@fragment
+fn animal_shadow_main(fragment: ShadowFragment) -> @location(0) vec4<f32> {
+    let alpha = fragment.strength * ANIMAL_SHADOW_OPACITY * (1.0 - smoothstep(0.55, 1.0, length(fragment.across)));
+    return vec4<f32>(ANIMAL_SHADOW * alpha, alpha);
+}

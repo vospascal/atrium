@@ -372,6 +372,12 @@ impl ApplicationHandler<Event> for App {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
                     }
+                    // `A`: the animals of the map on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("a") {
+                        if let Ok(on) = keys::toggle_animals(self) {
+                            println!("animals: {}", if on { "on" } else { "off" });
+                        }
+                    }
                     // `N`: one of the things that can come to life comes now, in the middle of the view
                     if !command && !event.repeat && character.eq_ignore_ascii_case("n") {
                         let turn = self.spawned;

@@ -205,6 +205,8 @@ pub enum Draw {
     /// Opaque triangles of the models of a kind of landmark or of bird, painted with its picture (`landmarks`,
     /// `birds`).
     Modelled(Pictured, Arc<[ModelledVertex]>),
+    /// The animals of the map in view (`animals`), their instances and their shadows.
+    Animals(Arc<crate::animals::Drawing>),
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
     Shadows { piece: Piece, cast: Cast },
     /// The shadows by the sun of the landmarks (`landmarks::casters_on`), cast in the trees' pass.
@@ -298,6 +300,8 @@ pub struct Frame<'a> {
     pub casters: &'a Arc<[TreeInstance]>,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
+    /// The animals in view at this frame's moment (`animals::Animals::frame`), if any is.
+    pub animals: Option<&'a Arc<crate::animals::Drawing>>,
     /// The ground the camera sees up to its far end, which decides whose trees are drawn (a tree is
     /// hundreds of triangles) and how coarse a chunk's mesh is. `None` draws every chunk's trees, in full.
     pub sight: Option<&'a Sight>,
@@ -499,6 +503,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             draws.extend(frame.birds.iter().map(|(species, triangles)| {
                 Draw::Modelled(Pictured::Bird(*species), triangles.clone())
             }));
+            draws.extend(
+                frame
+                    .animals
+                    .map(|animals| Draw::Animals(Arc::clone(animals))),
+            );
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
@@ -1162,6 +1171,7 @@ mod tests {
             landmarks: &[],
             casters: &NO_CASTERS,
             birds: &[],
+            animals: None,
             walls: &[],
             sight: None,
             ground_sight: None,
@@ -1224,7 +1234,7 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) | Draw::Modelled(..) => Thing::Wall,
+                Draw::Solid(_) | Draw::Modelled(..) | Draw::Animals(_) => Thing::Wall,
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
                 Draw::Shadows { .. } | Draw::Casters(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,

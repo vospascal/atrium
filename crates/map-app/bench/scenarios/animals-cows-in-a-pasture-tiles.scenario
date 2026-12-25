@@ -1,0 +1,13 @@
+shows:  A herd of cows on a pasture from the usual height of the map
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+camera: view=55,-42,70 tilt=45 turn=0
+wind:   4,225
+hour:   15
+times:  20

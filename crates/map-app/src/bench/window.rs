@@ -380,6 +380,11 @@ impl Bench {
                         let on = show.plants_toggled();
                         eprintln!("grass and flowers: {}", if on { "on" } else { "off" });
                     }
+                } else if text.eq_ignore_ascii_case("a") {
+                    if let Some(show) = &mut self.show {
+                        let on = show.animals_toggled();
+                        eprintln!("animals: {}", if on { "on" } else { "off" });
+                    }
                 } else if text.eq_ignore_ascii_case("b") {
                     if let Some(show) = &mut self.show {
                         let on = show.birds_toggled();

@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 use atrium_tiles::{Growth, Species, StandingTree};
 
+use crate::animals::Placed;
 use crate::bench::shape::Shape;
 use crate::birds::Bird;
 use crate::by_size::Quality;
@@ -87,6 +88,10 @@ pub struct Scenario {
     /// Whether the birds of the sky come into its view (`birds: on`, `birds/sky.rs`), as they do in the map's
     /// window; a scenario that does not say has none.
     pub sky_birds: bool,
+    /// Whether the map's animals are drawn (`animals: on`, `animals`); a scenario that does not say has none.
+    pub animals: bool,
+    /// The animals put down by hand (`animal:` lines).
+    pub placed_animals: Vec<Placed>,
     pub sketch: Option<Sketch>,
     /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
     pub passes: Passes,
@@ -109,6 +114,8 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut area = None;
     let mut birds = Vec::new();
     let mut sky_birds = false;
+    let mut animals = false;
+    let mut placed_animals = Vec::new();
     let mut shapes = Vec::new();
     let mut trees = Vec::new();
     let mut camera = None;
@@ -191,6 +198,22 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                     }
                 };
             }
+            "animals" => {
+                animals = match value {
+                    "on" => true,
+                    "off" => false,
+                    other => {
+                        return Err(fail(
+                            line_number,
+                            format!("animals is on or off, not `{other}`"),
+                        ))
+                    }
+                };
+            }
+            "animal" => {
+                placed_animals
+                    .push(Placed::parse(value).map_err(|why| fail(line_number, why))?);
+            }
             "bird" => {
                 birds.push(Bird::parse(value).map_err(|why| fail(line_number, why))?);
             }
@@ -257,7 +280,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, camera, wind, weather, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, animal, animals, camera, wind, weather, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -314,6 +337,8 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         times,
         birds,
         sky_birds,
+        animals,
+        placed_animals,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),

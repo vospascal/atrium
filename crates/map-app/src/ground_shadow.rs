@@ -841,6 +841,7 @@ mod tests {
             landmarks: Arc::from([]),
             water: None,
             plants: None,
+            habitat: None,
         }
     }
 
