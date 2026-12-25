@@ -3611,7 +3611,8 @@ pictures show other places of the same clouds, and with so few clouds in view on
 
 **Cost.** Worked out at every pixel (three noises), the clouds cost 0.4 to 0.9 ms more than a clear sky at
 2560x1720; read from the picture they cost 0.1 to 0.3 ms of that back in a close view or a walk and 0.8 ms in a
-900 m view (this Mac, `--picture --timings`, the two builds run in turn, least of 7). Per vertex was not taken:
+900 m view (this Mac, `--picture --timings`, the two builds run in turn, least of 7). Against a clear sky in the same build they
+cost 0.2 ms at 900 m, 0.06 ms close and 0.17 ms in a walk (2026-12-25, a cover of 0.45, least of 9). Per vertex was not taken:
 the trees, plants, ground and water have each their own vertices, and a crown's or a far chunk's are too far
 apart for a shadow's edge.
 

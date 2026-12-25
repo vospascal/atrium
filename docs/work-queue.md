@@ -969,7 +969,7 @@ For Pascal to decide, nothing approved or blessed:
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
 thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
-(2026-12-24). Open: clouds cost 0.6 to 0.9 ms against 0.5 aimed at.
+(2026-12-24). Read from a baked picture since, they cost 0.06 to 0.2 ms over a clear sky (0.5 aimed at).
 
 ## Rain (2026-12-24, on top of the clouds)
 
