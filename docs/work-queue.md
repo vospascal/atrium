@@ -1012,7 +1012,7 @@ eye.
 
 Step 4, showers and wet ground, is built on `claude/weather-showers` (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
-Its six scenarios wait for the lead's eye. Open: a bridge keeps no ground dry; shade does not slow the drying.
+Its seven scenarios wait for the lead's eye. Open: a bridge keeps no ground dry; shade does not slow the drying.
 
 Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
 lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering

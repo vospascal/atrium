@@ -4088,7 +4088,8 @@ much comes through leaves (`weather::RainOn`, for the sound).
 | A crown holds | measured canopies 1 to 3.3 mm; 1 mm here, **no figure for an oak was found** | Link and others 2004 |
 | Splashes | drops over 2 mm: some 150 a square metre a second at 10 mm/h | Marshall and Palmer 1948 |
 
-**By eye**: how much of the land is in a cell, the edges' widths and fray, the share of the veil shown from above, the most water that
+**By eye**: how much of the land is in a cell, the edges' widths and fray, the share of the veil shown from above, how dark its
+heart is, the most water that
 stands (4 mm, 8 where it is trodden), how much slower a hollow dries, how long a crown drips, the puddles' share of the
 ground, sizes and colours, the splashes' size and light, the shower cloud's darkness, how little grass darkens.
 
@@ -4108,6 +4109,8 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
 - One shade for the drying: a wood's edge or a hollow dries no slower than its field (a hollow's puddle does).
 - Water does not run: it soaks away, dries or is gone over the most a place holds.
 - Bridges keep no ground dry under them; what lies there is water.
+- A shower some kilometres off is a soft-sided block under its cloud: the grid of the veil is too coarse for a slant or
+  a ragged edge there, and the veil fades out from 3.5 to 9 km.
 
 ## The tide and ripples in sand (2026-12-13)
 

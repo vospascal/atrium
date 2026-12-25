@@ -16,7 +16,7 @@ const PUDDLE_RIM: f32 = 0.035;
 const PUDDLE_RIM_DARK: f32 = 0.89;
 // The sky in a puddle, under a clear and a grey one, and how much of the ground it leaves to be seen. By eye.
 const PUDDLE_CLEAR: vec3<f32> = vec3<f32>(0.73, 0.78, 0.79);
-const PUDDLE_GREY: vec3<f32> = vec3<f32>(0.68, 0.71, 0.72);
+const PUDDLE_GREY: vec3<f32> = vec3<f32>(0.72, 0.74, 0.74);
 const PUDDLE_COVERS: f32 = 0.80;
 // in a field the grass stands in it. By eye.
 const PUDDLE_COVERS_GRASS: f32 = 0.55;

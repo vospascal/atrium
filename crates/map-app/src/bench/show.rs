@@ -3,7 +3,6 @@
 //! a picture; both with the renderer's own `draw`, so what is judged is what the app draws.
 
 use std::collections::BTreeSet;
-use std::ops::Range;
 use std::time::{Duration, Instant};
 
 use atrium_tiles::Piece;
@@ -24,6 +23,7 @@ use crate::wind::{Wind, WindStep};
 /// The most of the clouds' drift, in seconds, from one picture of a passing day to the next: further, and a cloud
 /// would be somewhere else each time.
 const CLOUDS_A_PICTURE: f64 = 15.0;
+const PICTURES_A_SECOND: f32 = 25.0;
 
 /// How long a scenario took to be put on the screen: made (by the generator or from shapes) and
 /// given to the renderer.
@@ -234,30 +234,27 @@ impl Show {
         Ok(())
     }
 
-    /// The shown scenario through `hours` of the day of `day`, in `frames` pictures given to `each`: the
-    /// weather and the light go on with the day, as in the map's window while the day's clock runs, and the world's
-    /// own time `rate` pictures a second.
+    /// The shown scenario from `start` to the hour `until` of that day, in `frames` pictures given to `each`: the
+    /// weather (but for `pins`) and the light go on with the day, as in the map's window while the day's clock runs,
+    /// and the world's own time goes on from `seconds`, `PICTURES_A_SECOND`.
     pub fn day(
         &mut self,
-        day: Moment,
+        start: Moment,
         pins: &Pins,
-        hours: Range<f64>,
+        until: f64,
+        seconds: f32,
         frames: u32,
-        rate: f32,
         mut each: impl FnMut(u32, crate::image::Image) -> Result<(), String>,
     ) -> Result<(), String> {
-        let start = Moment {
-            hour: hours.start,
-            ..day
-        };
-        self.screen.set_seconds(0.0);
+        self.screen.set_seconds(seconds);
         self.screen.set_hour(Some(start.hour));
         self.screen.set_running_weather(Running::from(start, *pins));
         self.screen.settle_the_ground();
-        let step = (hours.end - hours.start) / f64::from(frames);
+        let step = (until - start.hour) / f64::from(frames);
         let (width, height) = self.size;
         for frame in 0..frames {
-            self.screen.set_seconds(frame as f32 / rate);
+            self.screen
+                .set_seconds(seconds + frame as f32 / PICTURES_A_SECOND);
             if frame > 0 {
                 self.screen
                     .advance_day(step, (3600.0 * step).min(CLOUDS_A_PICTURE));
