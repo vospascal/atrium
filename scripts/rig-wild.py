@@ -769,29 +769,45 @@ def quadruped_clips():
         front_under = LEGS[("front", "L")]["hip"][1] - shape["front"]["ankle"][1]
         wheelbase = shape["front"]["hip"][0] - shape["hind"]["hip"][0]
         if species == "fox":
-            front, hind = 0.0, smooth(share)
-            sunk_front, sunk_hind = 0.0, hind * hind_under * 0.62
+            # on its haunches, the forelegs straight under a raised chest
+            sunk_front, sunk_hind = 0.0, smooth(share) * hind_under * 0.86
         elif hare:
             sunk_front, sunk_hind = smooth(share) * front_under * 0.55, smooth(share) * hind_under * 0.3
         else:
             sunk_front = smooth(share / 0.65) * front_under * 0.62
             sunk_hind = smooth((share - 0.35) / 0.65) * hind_under * 0.62
-        pitch = math.atan((sunk_hind - sunk_front) / wheelbase)
-        down = (sunk_front + sunk_hind) / 2
+        if species == "fox":
+            pitch = math.asin(min(0.85, sunk_hind / wheelbase))
+            # as low as keeps the shoulders at their standing height, the forelegs straight under them
+            dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
+            dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
+            down = dy * math.sin(pitch) + dz * (math.cos(pitch) - 1.0)
+        else:
+            pitch = math.atan((sunk_hind - sunk_front) / wheelbase)
+            down = (sunk_front + sunk_hind) / 2
         pose.move("Body", Vector((0.0, 0.0, -down + 0.003 * math.sin(TAU * seconds / 3.0))))
         pose.turn("Body", pitch=pitch)
         for pair, side in LEGS:
             y, z = stands(pair, side)
             sunk = sunk_front if pair == "front" else sunk_hind
             under = front_under if pair == "front" else hind_under
-            tuck = ((0.0 if pair == "front" else 0.22) if species == "fox" else -0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
-            leg_ik(pose, pair, side, down, pitch, y + tuck, z)
+            if species == "fox":
+                # the forefeet come back under the shoulders as the chest rises; the hind feet go forward beside them
+                dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
+                dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
+                tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch) if pair == "front" else 0.3 * smooth(share) * wheelbase
+                leg_ik(pose, pair, side, down, pitch, y + tuck, z, -0.0 if pair == "front" else 0.0)
+            else:
+                tuck = (-0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
+                leg_ik(pose, pair, side, down, pitch, y + tuck, z)
         side = held(phase, 0.2, 0.3, 0.45, 0.55) - held(phase, 0.62, 0.7, 0.86, 0.95)
-        pose.turn("Neck", pitch=-pitch * 0.7 + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
+        level = 0.85 if species == "fox" else 0.7
+        pose.turn("Neck", pitch=-pitch * level + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
         pose.turn("Head", pitch=-pitch * 0.2, yaw=degrees(22.0) * side * rest_)
         if species == "fox":
             # the brush laid along the ground and round
-            pose.turn("Tail", pitch=-pitch - degrees(34.0) * smooth(share), yaw=degrees(55.0) * smooth(share))
+            # down to the ground behind it and round to the feet
+            pose.turn("Tail", pitch=-pitch + degrees(58.0) * smooth(share), yaw=degrees(130.0) * smooth(share))
         ears(pose, phase, back=degrees(38.0) * smooth(share) if hare else 0.0, when=(0.16, 0.66))
         return pose
 

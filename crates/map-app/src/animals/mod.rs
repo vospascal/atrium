@@ -18,6 +18,7 @@ mod heron;
 mod mallard;
 mod pose;
 mod roe_deer;
+mod route;
 mod seal;
 mod sheep;
 mod species;
