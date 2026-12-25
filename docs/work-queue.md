@@ -1069,8 +1069,9 @@ its delay and bearing, not heard yet. Its three scenarios are approved by the se
 dark it gets, how bright a flash is, how often a storm comes. Open: the flash rate has no source; the edge of its rain hardly
 shows from above; swell after the wind, hail and sound are not made.
 
-Found while measuring it, older than it: in a walk beside a wood under a low sun (19:48) a frame takes over 60 ms at 2560x1720, some 50
-of them the trees' shadows (`thunderstorm-at-dusk-walk-tiles`, the same in a plain shower and without the storm built).
+Found while measuring it, older than it, and done on 2026-12-25: the trees' shadows took 47 ms of a frame in a walk beside a wood under a
+low sun (19:48, 2560x1720). A pixel now asks only the trees in line with the sun (map-app README, "The trees' shadows by the
+sun"): 4.3 ms there on wet ground, 1.5 on dry, and no more than before at noon and from above; a test bounds the count.
 
 Left over on showers and wet ground:
 

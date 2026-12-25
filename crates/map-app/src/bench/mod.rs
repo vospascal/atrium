@@ -175,7 +175,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 let draws = show.draws();
                 let passes = profile::pass_times(&mut show.renderer, size, &draws, frames)?;
                 println!(
-                    "\n{} ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls; the draw list made in {:.1} ms): {}",
+                    "\n{} ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls, {:.1} casters asked a pixel for its shadow; the draw list made in {:.1} ms): {}",
                     scenario.name,
                     counts.chunks,
                     counts.tufts,
@@ -184,6 +184,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
                     counts.trees_in_full,
                     counts.trees_with_few_leaves,
                     counts.trees_as_balls,
+                    counts.casters_asked,
                     milliseconds(listed),
                     profile::says(&lines)
                 );

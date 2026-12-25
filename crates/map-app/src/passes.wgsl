@@ -11,9 +11,11 @@
 //   fs_compose  the blurred occlusion, brought to each pixel against its depth, and the trees' shadows laid over the
 //               colour (or the occlusion shown alone)
 //   fs_blur     the depth of field (or its circle of confusion shown alone)
-// and one drawn for each tree, a box round where its shadow can fall:
-//   vs_shadow, fs_shadow  how much of a pixel's point is in the shadow of the tree's crown or trunk, R8Unorm, the
-//               greatest of all the trees' (a point in two shadows is in one)
+// the trees' shadows, in the grid of `sun_grid.rs`:
+//   count_casters, give_places, list_casters  the three compute steps that list what casts in the grid's cells
+//   fs_shadow   how much of a pixel's point is in the shadow of a crown or a trunk, the greatest of all those its cell
+//               lists (a point in two shadows is in one), and how much of it is under a crown; Rg8Unorm
+//   fs_shadow_count  the same, counting the casters asked (`shadow_count.rs`)
 // and one full-screen triangle into the same mask:
 //   fs_ground_shadow  how much of a pixel's point is in the shadow of the ground (a cliff, a dune, a dike)
 //
@@ -100,6 +102,42 @@ struct Params {
 @group(0) @binding(10) var fog_field: texture_2d<f32>;
 // the water on the ground (`shower.wgsl`)
 @group(0) @binding(11) var wet_map: texture_2d<f32>;
+
+// What casts a shadow, and the grid it is listed in (`sun_grid.rs`): the grid lies across the sun's way, so a shadow has
+// no length in it, and a cell lists the casters whose shadow passes through it, however far off they stand.
+struct Caster {
+    // the foot (east, north, up) and the crown's radius
+    foot: vec4<f32>,
+    // the crown's middle over the foot, its half height, the trunk's radius and height
+    sizes: vec4<f32>,
+    // how far the wind has the crown's middle now, east and north (`list_lean`); how it grows; how far a shadow is
+    // looked for aside of the crown's middle
+    lean: vec2<f32>,
+    growth: f32,
+    aside: f32,
+    // how far it is looked for behind the middle and before it, along the sun's way, and under it and over it, across that
+    along: vec2<f32>,
+    upwards: vec2<f32>,
+}
+
+struct Casters {
+    // the grid's least corner, aside and upwards in metres, and the side of a cell
+    corner: vec2<f32>,
+    cell: f32,
+    count: u32,
+    columns: u32,
+    rows: u32,
+    padding: vec2<u32>,
+    list: array<Caster>,
+}
+
+@group(0) @binding(12) var<storage, read_write> casters_made: Casters;
+@group(0) @binding(12) var<storage, read> casters: Casters;
+// how many places of `listed` are given out; then two words a cell: where its list begins, and how many are in it
+@group(0) @binding(13) var<storage, read_write> cells_made: array<atomic<u32>>;
+@group(0) @binding(13) var<storage, read> cells: array<u32>;
+@group(0) @binding(14) var<storage, read_write> listed_made: array<u32>;
+@group(0) @binding(14) var<storage, read> listed: array<u32>;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached
@@ -739,16 +777,6 @@ const OWN_CROWN: f32 = 1.15;
 // and one this near the trunk's axis, as a share of its radius, is the trunk.
 const OWN_TRUNK: f32 = 1.5;
 
-struct ShadowOut {
-    @builtin(position) clip: vec4<f32>,
-    // the foot (east, north, up) and the crown's radius
-    @location(0) @interpolate(flat) foot: vec4<f32>,
-    // the crown's middle over the foot, its half height, the trunk's radius and height
-    @location(1) @interpolate(flat) sizes: vec4<f32>,
-    // how far the wind has the crown's middle now, east and north
-    @location(2) @interpolate(flat) lean: vec2<f32>,
-}
-
 // A point of the world in clip space, the pixel's coordinates times the distance along the way the camera looks, so
 // that what is behind the camera is clipped.
 fn clip_of(point: vec3<f32>) -> vec4<f32> {
@@ -761,66 +789,85 @@ fn clip_of(point: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(x, y, 0.5 * z, z);
 }
 
-// A slanted box round all that a tree's shadow can fall on: its long sides run away from the sun, from behind the crown
-// to past where the shadow of its top meets the height of `BELOW_THE_FOOT`; across, it is as wide as the crown, and in
-// the other way across as deep as the crown seen from the sun, down to the foot so that the trunk is in it. Twelve
-// triangles, of which only the far sides are drawn: each pixel once, and the box is drawn when the camera is in it.
-@vertex
-fn vs_shadow(
-    @builtin(vertex_index) index: u32,
-    @location(0) foot: vec4<f32>,
-    @location(1) sizes: vec4<f32>,
-    @location(2) growth: f32,
-) -> ShadowOut {
-    // corner bits: 1 along the way, 2 aside, 4 upwards; each side's two triangles turn about its outward normal
-    var corners = array<u32, 36>(
-        0u, 4u, 6u, 0u, 6u, 2u, 1u, 3u, 7u, 1u, 7u, 5u,
-        0u, 1u, 5u, 0u, 5u, 4u, 2u, 6u, 7u, 2u, 7u, 3u,
-        0u, 2u, 3u, 0u, 3u, 1u, 4u, 5u, 7u, 4u, 7u, 6u,
-    );
-    let corner = corners[index];
+// Which trees a point asks: the grid across the sun's way lists for each cell the casters whose shadow passes through it
+// (`sun_grid.rs`), so a point asks those between it and the sun, and those in line behind it, and no others.
+
+// The two ways across the sun's: level, and upwards.
+struct Across {
+    aside: vec3<f32>,
+    upwards: vec3<f32>,
+}
+
+fn across_the_sun() -> Across {
     let towards = params.sun.xyz;
     let level = length(towards.xy);
-    let high = max(towards.z, 1.0e-3);
     var away = vec2<f32>(1.0, 0.0);
     if (level > 1.0e-4) {
         away = -towards.xy / level;
     }
-    // away from the sun; across it, level; and across both, upwards
-    let way = -towards;
-    let aside = vec3<f32>(-away.y, away.x, 0.0);
-    let upwards = vec3<f32>(away * towards.z, level);
-    let radius = foot.w;
-    let half_height = sizes.y;
-    // the crown goes as far as the tree shader has its middle go (its limbs' own moving is left out)
-    var lean = vec2<f32>(0.0);
-    let bend = tree_bend(growth);
-    if (params.wind.x > 0.0 && bend.x > 0.0) {
-        let height = max(sizes.x + sizes.y, 0.5);
-        let sway = tree_sway(params.wind, params.carried.shift, params.seconds.x, foot.xy, height, bend.x,
-            shower_outflow(foot.xy, params.shower));
-        lean = sway.offset * pow(clamp(sizes.x / height, 0.0001, 1.1), bend.y);
+    return Across(vec3<f32>(-away.y, away.x, 0.0), vec3<f32>(away * towards.z, level));
+}
+
+// The cells from the least corner to the greatest that a caster's shadow passes through, the grid's own at its sides.
+fn cells_of(caster: Caster, across: Across, corner: vec2<f32>, cell: f32, last: vec2<f32>) -> vec4<u32> {
+    let middle = caster.foot.xyz + vec3<f32>(caster.lean, caster.sizes.x);
+    let at = vec2<f32>(dot(middle, across.aside), dot(middle, across.upwards)) - corner;
+    let least = clamp(floor((at + vec2<f32>(-caster.aside, caster.upwards.x)) / cell), vec2<f32>(0.0), last);
+    let most = clamp(floor((at + vec2<f32>(caster.aside, caster.upwards.y)) / cell), vec2<f32>(0.0), last);
+    return vec4<u32>(vec2<u32>(least), vec2<u32>(most));
+}
+
+fn last_cell() -> vec2<f32> {
+    return vec2<f32>(f32(casters_made.columns), f32(casters_made.rows)) - 1.0;
+}
+
+// First: where the wind has each caster now, and how many casters each cell has.
+@compute @workgroup_size(64)
+fn count_casters(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= casters_made.count) {
+        return;
     }
-    let middle = foot.xyz + vec3<f32>(lean, sizes.x);
-    let top = middle.z + half_height;
-    let lowest = min(min(foot.z, 0.0), middle.z - half_height) - BELOW_THE_FOOT;
-    let slant = (top - lowest) / high;
-    let soft = slant * SUN_SPREAD + 0.1 * radius;
-    // how far the crown reaches along the way, and upwards across it
-    let deep = sqrt(radius * radius * level * level + half_height * half_height * towards.z * towards.z);
-    let tall = sqrt(radius * radius * towards.z * towards.z + half_height * half_height * level * level);
-    let along = select(-deep - soft, deep + slant + soft, (corner & 1u) != 0u);
-    // (on wet ground the box holds what is under the crown too, which the sun's shadow may lie beside)
-    let covers = select(0.0, 1.15 * radius, params.seconds.y > 0.5);
-    let wide = max(radius + soft, covers);
-    let across = select(-wide, wide, (corner & 2u) != 0u);
-    let up = select(-max(tall, sizes.x * level + max(sizes.z, covers * towards.z)) - soft, tall + soft, (corner & 4u) != 0u);
-    var out: ShadowOut;
-    out.clip = clip_of(middle + way * along + aside * across + upwards * up);
-    out.foot = foot;
-    out.sizes = sizes;
-    out.lean = lean;
-    return out;
+    var caster = casters_made.list[id.x];
+    // the crown goes as far as the tree shader has its middle go (its limbs' own moving is left out)
+    let bend = tree_bend(caster.growth);
+    if (params.wind.x > 0.0 && bend.x > 0.0) {
+        let height = max(caster.sizes.x + caster.sizes.y, 0.5);
+        let sway = tree_sway(params.wind, params.carried.shift, params.seconds.x, caster.foot.xy, height, bend.x,
+            shower_outflow(caster.foot.xy, params.shower));
+        caster.lean = sway.offset * pow(clamp(caster.sizes.x / height, 0.0001, 1.1), bend.y);
+        casters_made.list[id.x].lean = caster.lean;
+    }
+    let within = cells_of(caster, across_the_sun(), casters_made.corner, casters_made.cell, last_cell());
+    for (var row = within.y; row <= within.w; row = row + 1u) {
+        for (var column = within.x; column <= within.z; column = column + 1u) {
+            atomicAdd(&cells_made[2u + 2u * (row * casters_made.columns + column)], 1u);
+        }
+    }
+}
+
+// Second: each cell is given its places in the list. It keeps where they end, and the third counts down from there.
+@compute @workgroup_size(64)
+fn give_places(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= casters_made.columns * casters_made.rows) {
+        return;
+    }
+    let count = atomicLoad(&cells_made[2u + 2u * id.x]);
+    atomicStore(&cells_made[1u + 2u * id.x], atomicAdd(&cells_made[0], count) + count);
+}
+
+// Third: each caster is put in the lists of its cells.
+@compute @workgroup_size(64)
+fn list_casters(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x >= casters_made.count) {
+        return;
+    }
+    let within = cells_of(casters_made.list[id.x], across_the_sun(), casters_made.corner, casters_made.cell, last_cell());
+    for (var row = within.y; row <= within.w; row = row + 1u) {
+        for (var column = within.x; column <= within.z; column = column + 1u) {
+            let place = atomicSub(&cells_made[1u + 2u * (row * casters_made.columns + column)], 1u) - 1u;
+            listed_made[place] = id.x;
+        }
+    }
 }
 
 // How much of `point` is in the shadow of a crown round `middle`.
@@ -862,32 +909,84 @@ fn trunk_shadow(point: vec3<f32>, foot: vec3<f32>, trunk_radius: f32, trunk_heig
     return beside * within;
 }
 
-@fragment
-fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(in.clip.xy);
+// What a pixel is given of the trees, and how many casters it asked for it.
+struct TreesShade {
+    // how much of its point is in a shadow, and how much of it is under a crown
+    mask: vec2<f32>,
+    asked: u32,
+}
+
+fn trees_shade(at: vec2<i32>) -> TreesShade {
+    var found = TreesShade(vec2<f32>(0.0), 0u);
     let z = depth_at(at);
     if (z > FAR_FROM || !inside_area_i(at)) {
-        return vec4<f32>(0.0);
+        return found;
     }
     let point = world_at(at, z);
     let towards = params.sun.xyz;
     let pixel = z * length(params.right.xyz);
-    let middle = in.foot.xyz + vec3<f32>(in.lean, in.sizes.x);
-    let crown = crown_shadow(point, middle, in.foot.w, in.sizes.y, towards, pixel);
-    let trunk = trunk_shadow(point, in.foot.xyz, in.sizes.z, in.sizes.w, towards, pixel);
-    // on a crown or under it the sky is hidden, and no dew falls there
-    let radius = max(in.foot.w, 0.01);
-    // (a crown's leaves reach a little past its ball)
-    // (dew falls from the whole sky and wants more of it than rain does)
-    let reaches = select(vec2<f32>(1.1, 1.35), vec2<f32>(0.75, 1.15), params.seconds.y > 0.5) * radius;
-    let under = (1.0 - smoothstep(reaches.x, reaches.y, distance(point.xy, middle.xy)))
-        * step(point.z, middle.z + 1.3 * in.sizes.y + 0.3);
-    if (params.seconds.y > 0.5) {
-        // where the ground is wet the crown itself is told from what it covers (`composed`): it is up to a half
-        let covers = step(point.z, in.foot.z + max(0.8, 0.6 * (in.sizes.x - in.sizes.y)));
-        return vec4<f32>(max(crown, trunk), select(0.5 * under, 0.5 + 0.5 * under, covers > 0.5 && under > 0.0), 0.0, 0.0);
+    let across = across_the_sun();
+    let wet = params.seconds.y > 0.5;
+    // what is under a crown is asked by wet ground and by dew alone
+    let covers = wet || params.dew_tint.w > 0.5;
+    let place = (vec2<f32>(dot(point, across.aside), dot(point, across.upwards)) - casters.corner) / casters.cell;
+    let last = vec2<f32>(f32(casters.columns), f32(casters.rows)) - 1.0;
+    let cell = vec2<u32>(clamp(floor(place), vec2<f32>(0.0), last));
+    let words = 1u + 2u * (cell.y * casters.columns + cell.x);
+    let first = cells[words];
+    let end = first + cells[words + 1u];
+    for (var next = first; next < end; next = next + 1u) {
+        found.asked = found.asked + 1u;
+        let caster = &casters.list[listed[next]];
+        let foot = (*caster).foot;
+        let sizes = (*caster).sizes;
+        let middle = foot.xyz + vec3<f32>((*caster).lean, sizes.x);
+        let from_middle = point - middle;
+        let along = -dot(from_middle, towards);
+        let upwards = dot(from_middle, across.upwards);
+        if (along < (*caster).along.x || along > (*caster).along.y || upwards < (*caster).upwards.x
+            || upwards > (*caster).upwards.y || abs(dot(from_middle, across.aside)) > (*caster).aside) {
+            continue;
+        }
+        // (a point wholly in one shadow is in no more of another)
+        if (found.mask.x < 1.0) {
+            found.mask.x = max(found.mask.x, crown_shadow(point, middle, foot.w, sizes.y, towards, pixel));
+        }
+        if (found.mask.x < 1.0) {
+            found.mask.x = max(found.mask.x, trunk_shadow(point, foot.xyz, sizes.z, sizes.w, towards, pixel));
+        }
+        if (!covers) {
+            if (found.mask.x >= 1.0) {
+                break;
+            }
+            continue;
+        }
+        // on a crown or under it the sky is hidden, and no dew falls there
+        let radius = max(foot.w, 0.01);
+        // (a crown's leaves reach a little past its ball)
+        // (dew falls from the whole sky and wants more of it than rain does)
+        let reaches = select(vec2<f32>(1.1, 1.35), vec2<f32>(0.75, 1.15), wet) * radius;
+        var under = (1.0 - smoothstep(reaches.x, reaches.y, distance(point.xy, middle.xy)))
+            * step(point.z, middle.z + 1.3 * sizes.y + 0.3);
+        if (wet) {
+            // where the ground is wet the crown itself is told from what it covers (`composed`): it is up to a half
+            let below = step(point.z, foot.z + max(0.8, 0.6 * (sizes.x - sizes.y)));
+            under = select(0.5 * under, 0.5 + 0.5 * under, below > 0.5 && under > 0.0);
+        }
+        found.mask.y = max(found.mask.y, under);
     }
-    return vec4<f32>(max(crown, trunk), under, 0.0, 0.0);
+    return found;
+}
+
+@fragment
+fn fs_shadow(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(trees_shade(vec2<i32>(frag.xy)).mask, 0.0, 0.0);
+}
+
+// The same, counted (`shadow_count.rs`): how many casters the pixel asked.
+@fragment
+fn fs_shadow_count(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(f32(trees_shade(vec2<i32>(frag.xy)).asked), 0.0, 0.0, 0.0);
 }
 
 // ---- the animals' shadows ----

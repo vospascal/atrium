@@ -268,7 +268,7 @@ pub fn run(
             15,
         )?;
         eprintln!(
-            "the frame, not read back ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls), the median of 15: {}",
+            "the frame, not read back ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls, {:.1} casters asked a pixel for its shadow), the median of 15: {}",
             counts.chunks,
             counts.tufts,
             counts.tufts_seen,
@@ -276,6 +276,7 @@ pub fn run(
             counts.trees_in_full,
             counts.trees_with_few_leaves,
             counts.trees_as_balls,
+            counts.casters_asked,
             crate::bench::profile::says(&lines)
         );
         let passes = crate::bench::profile::pass_times(

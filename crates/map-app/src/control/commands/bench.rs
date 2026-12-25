@@ -203,6 +203,7 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                     "draw_list_ms": milliseconds(listed),
                     "chunks": counts.chunks, "tufts": counts.tufts, "tufts_seen": counts.tufts_seen, "tufts_as_triangles": counts.tufts_as_triangles,
                     "trees_in_full": counts.trees_in_full, "trees_with_few_leaves": counts.trees_with_few_leaves, "trees_as_balls": counts.trees_as_balls,
+                    "shadow_casters_asked_a_pixel": counts.casters_asked,
                     "parts": lines[1..].iter().map(|line| json!({
                         "part": line.left_out.map(profile::Part::name),
                         "frame_without_ms": milliseconds(line.frame),
