@@ -102,7 +102,7 @@ impl SunGridGpu {
         let head = std::mem::size_of::<Grid>() as u64;
         let needed = [
             head + std::mem::size_of_val(listing.casters.as_slice()) as u64,
-            word * (1 + 2 * u64::from(listing.grid.columns * listing.grid.rows)),
+            word * (1 + 2 * u64::from(listing.grid.cells())),
             word * u64::from(listing.places),
         ];
         let held = self.buffers.as_ref().map_or([0; 3], Buffers::sizes);
@@ -167,7 +167,7 @@ impl SunGridGpu {
         pass.set_bind_group(0, group, &[]);
         for (step, invocations) in [
             (&self.count, grid.casters),
-            (&self.give, grid.columns * grid.rows),
+            (&self.give, grid.cells()),
             (&self.list, grid.casters),
         ] {
             pass.set_pipeline(step);

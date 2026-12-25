@@ -25,9 +25,10 @@ use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
 use crate::renderer::CloudMap;
 use crate::shadow_count::{self, ShadowCount};
-use crate::sun_grid::{Listing, Sought};
+use crate::sun_grid::{self, Listing, Sought};
 use crate::sun_grid_gpu::{self, SunGridGpu};
 use crate::trees::TreeInstance;
+use crate::veil_gpu::VeilGpu;
 
 /// The textures that depend on the target's size.
 struct Textures {
@@ -81,8 +82,9 @@ pub struct PassGpu {
     occlusion_across_pipeline: wgpu::RenderPipeline,
     occlusion_down_pipeline: wgpu::RenderPipeline,
     compose_pipeline: wgpu::RenderPipeline,
-    /// The same with the veils of showers, over a grid.
+    /// The same with the veils of showers, and those.
     compose_showers_pipeline: wgpu::RenderPipeline,
+    veils: VeilGpu,
     /// The channel of a flash of lightning, over the composed picture.
     bolt_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
@@ -210,15 +212,17 @@ fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 impl PassGpu {
+    /// The passes of `shader` (`passes::shader_text`, or its files as they are on disk now).
     pub fn new(
         device: &wgpu::Device,
+        shader: &str,
         format: wgpu::TextureFormat,
         clouds: &CloudMap,
         wet_ground: &wgpu::Texture,
     ) -> PassGpu {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("passes"),
-            source: wgpu::ShaderSource::Wgsl(passes::shader_text().into()),
+            source: wgpu::ShaderSource::Wgsl(shader.into()),
         });
         let layout = |label: &str, entries: &[wgpu::BindGroupLayoutEntry]| {
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -252,6 +256,7 @@ impl PassGpu {
                 smooth_entry(9, wgpu::ShaderStages::FRAGMENT),
                 // the water on the ground
                 smooth_entry(11, wgpu::ShaderStages::FRAGMENT),
+                VeilGpu::read_entry(),
                 sampler_entry(8),
             ],
         );
@@ -267,24 +272,21 @@ impl PassGpu {
                 listed,
             ],
         );
-        let grid_layout = {
-            let compute = wgpu::ShaderStages::COMPUTE;
-            let [casters, cells, listed] = sun_grid_gpu::entries(compute);
-            let made = |entry| wgpu::BindGroupLayoutEntry {
+        // what a compute step is given: the uniform, and the clouds' noise that a shower's cells are read from
+        let compute = wgpu::ShaderStages::COMPUTE;
+        let given = [uniform_entry(0), smooth_entry(7, compute), sampler_entry(8)].map(|entry| {
+            wgpu::BindGroupLayoutEntry {
                 visibility: compute,
                 ..entry
-            };
+            }
+        });
+        let grid_layout = {
+            let [casters, cells, listed] = sun_grid_gpu::entries(compute);
+            // (a tree sways in the gust ahead of a shower)
+            let [uniform, clouds, sampler] = given;
             layout(
                 "pass sun grid",
-                &[
-                    made(uniform_entry(0)),
-                    // (a tree sways in the gust ahead of a shower, whose cell is read from the clouds' noise)
-                    smooth_entry(7, compute),
-                    made(sampler_entry(8)),
-                    casters,
-                    cells,
-                    listed,
-                ],
+                &[uniform, clouds, sampler, casters, cells, listed],
             )
         };
         let ground_layout = layout(
@@ -481,10 +483,11 @@ impl PassGpu {
             compose_showers_pipeline: pipeline(
                 "pass compose with showers",
                 &compose_layout,
-                ["vs_veil", "fs_compose_showers"],
+                ["vs_full", "fs_compose_showers"],
                 format,
                 None,
             ),
+            veils: VeilGpu::new(device, &module, given),
             bolt_pipeline: pipeline(
                 "pass bolt",
                 &compose_layout,
@@ -602,7 +605,7 @@ impl PassGpu {
             .as_ref()
             .map_or(0, |(map, _)| map.share.len() as u64);
         let fog = u64::from(self.fog.size.0) * u64::from(self.fog.size.1) * 16;
-        frame + ground + fog + shade + self.sun_grid.bytes()
+        frame + ground + fog + shade + self.sun_grid.bytes() + self.veils.bytes()
     }
 
     fn shade_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
@@ -882,11 +885,17 @@ impl PassGpu {
         casters: &[TreeInstance],
     ) {
         let place = |[east, north, up, _]: [f32; 4]| [east, north, up];
+        // (as `cover_reach` in `passes.wgsl` has it)
+        let covers = if plan.uniform.seconds[1] > 0.5 {
+            Some(sun_grid::WET_COVERS)
+        } else {
+            plan.dew.then_some(sun_grid::DEW_COVERS)
+        };
         let listing = Listing::of(
             casters,
             &Sought {
                 towards: place(plan.uniform.sun),
-                wet: plan.uniform.seconds[1] > 0.5,
+                covers: covers.map(|[_, none]| none),
                 eye: place(plan.uniform.position),
                 forward: place(plan.uniform.forward),
                 pixel: place(plan.uniform.right)
@@ -932,18 +941,13 @@ impl PassGpu {
                 .bound()
                 .filter(|_| self.sun_grid.any())
                 .map(|[casters, cells, listed]| {
+                    let [uniform_given, clouds, sampler] = self.given();
                     let making = group(
                         &self.grid_layout,
                         &[
-                            uniform.clone(),
-                            wgpu::BindGroupEntry {
-                                binding: 7,
-                                resource: wgpu::BindingResource::TextureView(&self.cloud_map),
-                            },
-                            wgpu::BindGroupEntry {
-                                binding: 8,
-                                resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
-                            },
+                            uniform_given,
+                            clouds,
+                            sampler,
                             casters.clone(),
                             cells.clone(),
                             listed.clone(),
@@ -1080,10 +1084,12 @@ impl PassGpu {
             } else {
                 target
             };
-            let (pipeline, vertices) = if plan.veils {
-                (&self.compose_showers_pipeline, passes::VEIL_VERTICES)
+            let pipeline = if plan.veils {
+                self.veils
+                    .make(device, encoder, self.given(), timer.as_deref_mut());
+                &self.compose_showers_pipeline
             } else {
-                (&self.compose_pipeline, 3)
+                &self.compose_pipeline
             };
             over_the_frame(
                 encoder,
@@ -1101,7 +1107,6 @@ impl PassGpu {
                     },
                 ),
                 into,
-                vertices,
                 plan.bolt
                     .then_some((&self.bolt_pipeline, passes::BOLT_VERTICES)),
             );
@@ -1121,6 +1126,24 @@ impl PassGpu {
                 target,
             );
         }
+    }
+
+    /// What a compute step is given: the uniform and the clouds' noise.
+    fn given(&self) -> [wgpu::BindGroupEntry<'_>; 3] {
+        [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: self.uniform.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(&self.cloud_map),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+            },
+        ]
     }
 
     /// The compose pass's: the frame's textures and the clouds' noise.
@@ -1152,6 +1175,7 @@ impl PassGpu {
                 view(2, samples),
                 view(7, &self.cloud_map),
                 view(11, &self.wet_map),
+                self.veils.read(),
                 view(
                     9,
                     self.dew_shade
@@ -1198,7 +1222,7 @@ fn full_screen(
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
 ) {
-    over_the_frame(encoder, timer, label, pipeline, bind, into, 3, None);
+    over_the_frame(encoder, timer, label, pipeline, bind, into, None);
 }
 
 /// One pass over the whole of `into`, of so many `vertices`, and what is drawn `over` it with the same things bound.
@@ -1210,7 +1234,6 @@ fn over_the_frame(
     pipeline: &wgpu::RenderPipeline,
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
-    vertices: u32,
     over: Option<(&wgpu::RenderPipeline, u32)>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1229,7 +1252,7 @@ fn over_the_frame(
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind, &[]);
-    pass.draw(0..vertices, 0..1);
+    pass.draw(0..3, 0..1);
     if let Some((pipeline, vertices)) = over {
         pass.set_pipeline(pipeline);
         pass.draw(0..vertices, 0..1);

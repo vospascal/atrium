@@ -103,8 +103,10 @@ struct GroundFragment {
     @location(2) bare_sand: vec3<f32>,
     // how much of it is grown over with grass the drawing does not have (`Ground::grass`)
     @location(3) grass: f32,
-    // how much of it is a landmark's concrete footing (`Ground::footing`)
-    @location(4) footing: f32,
+    // how much of it is a landmark's concrete footing (`Ground::footing`), and the rain on it, in mm an hour
+    // (`rain_here`) and in large drops (`large_drops`): it changes over tens of metres, so the corners of the mesh ask
+    // for it and not each pixel
+    @location(4) footing_and_rain: vec3<f32>,
     // how far a crop's nearest tramline is, signed, from -`TRAMLINE_TOLD` at 0 to `TRAMLINE_TOLD` at 1
     // (`Ground::tramline`)
     @location(5) tramline: f32,
@@ -679,7 +681,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     let tracked = mix(grown, SOIL, in_the_track);
     // ground with no bulb field at or round it: nothing below would change it, and its noises are not free
     if (!has(LOOK_BULBS) || fragment.bulbs <= 0.0) {
-        return mix(tracked, FOOTING, fragment.footing);
+        return mix(tracked, FOOTING, fragment.footing_and_rain.x);
     }
     // a bulb field (Pascal 2026-12-18, his sketch: the beds, a strip of bare soil, the grass of the bank, the
     // ditch). The tiles say where its bank, its headland and its planted beds are and which way the beds lie
@@ -733,7 +735,7 @@ fn grown_and_built(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, 
     }
     let path = BED_LINE * (1.0 + 2.0 * grain * BED_LINE_GRAIN) * mix(vec3<f32>(1.0), view.ground.yzw, in_the_shadow);
     let with_paths = mix(headland, mix(bed, path, on_a_path), planted);
-    return mix(with_paths, FOOTING, fragment.footing);
+    return mix(with_paths, FOOTING, fragment.footing_and_rain.x);
 }
 
 // Sphagnum colour and fine relief over the bog's continuous ground mesh. The colour uses larger patches.
@@ -1098,7 +1100,8 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
         select(0.0, 1.0, vertex.colour.r > 0.2 && vertex.colour.r < 0.3));
     fragment.moss = select(0.0, 1.0, vertex.colour.r > 0.4 && vertex.colour.r < 0.6);
     fragment.grass = vertex.colour.g;
-    fragment.footing = vertex.colour.b;
+    let rain = rain_here(vertex.position);
+    fragment.footing_and_rain = vec3<f32>(vertex.colour.b, rain, large_drops(rain));
     fragment.tramline = vertex.colour.a;
     fragment.rock = round(vertex.rock.x * 255.0);
     fragment.cliff = vec3<f32>(rock_gradient(vertex.rock.z), rock_gradient(vertex.rock.w), vertex.rock.y);
@@ -3829,7 +3832,7 @@ fn puddled(ground: vec3<f32>, world: vec2<f32>, cover: f32, footprint: f32) -> v
 // The living water over the fragment, `drawn` its colour in the picture, with the rain on it (`living_water`).
 fn water_over(fragment: GroundFragment, drawn: vec3<f32>, footprint: f32) -> vec4<f32> {
     let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
-    return vec4<f32>(rain_on_water(living.rgb, fragment.world, footprint, rain_here(vec3<f32>(fragment.world, 0.0))), living.a);
+    return vec4<f32>(rain_on_water(living.rgb, fragment.world, footprint, fragment.footing_and_rain.y), living.a);
 }
 
 // How much of the picture's water covers its ground whole: all of it, but for the rounding of a sample.

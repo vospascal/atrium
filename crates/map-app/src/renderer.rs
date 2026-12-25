@@ -23,6 +23,7 @@ use crate::look::Look;
 use crate::look_pipelines::LookPipelines;
 use crate::looks::{self, Looks};
 use crate::pass_timer::PassTimer;
+use crate::passes;
 use crate::passes_gpu::PassGpu;
 use crate::plants::{self, PlantField};
 use crate::rain;
@@ -388,6 +389,8 @@ pub struct Renderer {
     samples: Option<Samples>,
     /// The passes over the finished frame, made when the first is asked for (`passes_gpu.rs`).
     passes: Option<PassGpu>,
+    /// The text they are made of, if it is not the one built in (`replace_passes`).
+    passes_shader: Option<String>,
     /// The world drawn at fewer pixels than the window's (`Draw::WorldScale`), before it is stretched over it.
     world_target: Option<WorldTarget>,
     /// The GPU's time for each pass of a frame, while profiling (`time_passes`).
@@ -1754,6 +1757,7 @@ impl Renderer {
             water_slate: false,
             water_tides: None,
             passes: None,
+            passes_shader: None,
             timer: None,
             water_look: None,
             shelter_texture,
@@ -1771,6 +1775,12 @@ impl Renderer {
             target_format,
             gpu,
         }
+    }
+
+    /// Has the passes over the frame made again of `text`, which the caller has checked (`shaders::check`).
+    pub fn replace_passes(&mut self, text: String) {
+        self.passes_shader = Some(text);
+        self.passes = None;
     }
 
     /// Puts a new text of a shader in place of the one it has, which is kept if the new one does
@@ -1929,7 +1939,7 @@ impl Renderer {
     /// The GPU's time for each pass of the last frame drawn, when they are timed.
     pub fn pass_times(&mut self) -> Result<Vec<(&'static str, std::time::Duration)>, String> {
         match &mut self.timer {
-            Some(timer) => timer.read(&self.gpu.device),
+            Some(timer) => timer.read(&self.gpu.device, &self.gpu.queue),
             None => Ok(Vec::new()),
         }
     }
@@ -2868,6 +2878,10 @@ impl Renderer {
             let passes = self.passes.get_or_insert_with(|| {
                 PassGpu::new(
                     &self.gpu.device,
+                    &self
+                        .passes_shader
+                        .clone()
+                        .unwrap_or_else(passes::shader_text),
                     self.target_format,
                     &self.cloud_map,
                     &self.wet_texture,

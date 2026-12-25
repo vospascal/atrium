@@ -28,6 +28,7 @@ use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::rain;
+use crate::shaders::{self, File, Part};
 use crate::sun::Light;
 use crate::weather::{AirWords, Bolt, ShowerWords, Weather, BOLT_POINTS};
 
@@ -125,11 +126,9 @@ pub fn dof_strength(tilt_degrees: f64, metres_across: f64) -> f64 {
 /// ditches and canals lie under the paper, and a shadow on water falls on its bed.
 pub const SHADOW_BELOW_THE_FOOT: f64 = 3.0;
 
-/// The grid over the frame that the showers' veils are worked out on (`vs_veil`).
-const VEIL_ACROSS: u32 = 128;
-const VEIL_DOWN: u32 = 80;
-/// The vertices that draw it.
-pub const VEIL_VERTICES: u32 = 6 * VEIL_ACROSS * VEIL_DOWN;
+/// The corners of the grid over the frame that the showers' veils are worked out on (`make_veils`), across and down,
+/// and the distances from the eye with the eye itself.
+pub const VEIL_CORNERS: [u32; 3] = [129, 81, 9];
 /// How much of a shower's veil is shown over the map from above, where all of it would hide the land under a shower's
 /// heart. By eye.
 const VEIL_FROM_ABOVE: f32 = 0.6;
@@ -269,7 +268,7 @@ pub struct PassPlan {
     pub clouds: bool,
     /// Dew is drawn (`dew.wgsl`): the shadows' mask is made for it, under a sun or not.
     pub dew: bool,
-    /// It rains in showers, whose veils are seen (`vs_veil`).
+    /// It rains in showers, whose veils are seen (`make_veils`).
     pub veils: bool,
     /// The ground is wet place by place: what is under a crown is told from the rest by the trees' mask.
     pub covers: bool,
@@ -643,8 +642,28 @@ pub fn plan(
     })
 }
 
-/// The shader's text: the constants and the look's functions in front of `passes.wgsl`.
+/// The passes' own files; the clouds', the showers', the wind's and the air's are the map's shaders' too.
+const DEW: File = File {
+    name: "dew.wgsl",
+    compiled_in: include_str!("dew.wgsl"),
+};
+const FOG: File = File {
+    name: "fog.wgsl",
+    compiled_in: include_str!("fog.wgsl"),
+};
+const PASSES: File = File {
+    name: "passes.wgsl",
+    compiled_in: include_str!("passes.wgsl"),
+};
+
+/// The shader's text as the program was built with it.
 pub fn shader_text() -> String {
+    let parts = parts(&|file| Ok(file.compiled_in.to_string()));
+    shaders::joined(&parts.unwrap_or_else(|_| unreachable!("a compiled-in file reads")))
+}
+
+/// The shader in its parts, each file read by `read`: the constants and the look's functions in front of `passes.wgsl`.
+pub fn parts(read: &dyn Fn(&File) -> Result<String, String>) -> Result<Vec<Part>, String> {
     let mut text = String::new();
     text.push_str(&format!(
         "// the points of a flash's channel (`weather/bolt.rs`)\nconst BOLT_POINTS: u32 = {BOLT_POINTS};\n"
@@ -679,6 +698,12 @@ pub fn shader_text() -> String {
         "// the tangent of the sun's angular radius (`sun::ANGULAR_RADIUS_DEGREES`): the penumbra's spread\nconst SUN_SPREAD: f32 = {:?};\n",
         crate::sun_grid::sun_spread()
     ));
+    let covers = |name: &str, [whole, none]: [f32; 2]| {
+        format!("const {name}: vec2<f32> = vec2<f32>({whole:?}, {none:?});\n")
+    };
+    text.push_str("// how far out a crown covers the ground under it, whole and not at all, in its radii (`sun_grid.rs`)\n");
+    text.push_str(&covers("WET_COVERS", crate::sun_grid::WET_COVERS));
+    text.push_str(&covers("DEW_COVERS", crate::sun_grid::DEW_COVERS));
     text.push_str(&format!(
         "// the ground's shadow's field (`ground_shadow.rs`): the least distance from what casts it and its codes a doubling, the metres a unit of the water's surface, and the surface where there is no water\nconst GROUND_AWAY_LEAST: f32 = {:?};\nconst GROUND_AWAY_STEPS: f32 = {:?};\nconst GROUND_WATER_UNIT: f32 = {:?};\nconst GROUND_DRY: i32 = {};\n",
         ground_shadow::AWAY_LEAST as f32,
@@ -686,21 +711,33 @@ pub fn shader_text() -> String {
         ground_shadow::WATER_UNIT as f32,
         ground_shadow::DRY,
     ));
+    text.push_str(&format!(
+        "// the grid the showers' veils are worked out on\nconst VEIL_CORNERS: vec3<u32> = vec3<u32>({}u, {}u, {}u);\n",
+        VEIL_CORNERS[0], VEIL_CORNERS[1], VEIL_CORNERS[2]
+    ));
     text.push_str(&look::FRAME.wgsl());
     text.push_str(&clouds::constants());
-    text.push_str(include_str!("cloud.wgsl"));
     text.push_str(&crate::weather::shower_constants());
-    text.push_str(include_str!("shower.wgsl"));
-    text.push_str(&format!(
-        "// the grid the showers' veils are worked out on\nconst VEIL_ACROSS: u32 = {VEIL_ACROSS}u;\nconst VEIL_DOWN: u32 = {VEIL_DOWN}u;\n"
-    ));
     text.push_str(&crate::tree_species::wgsl());
-    text.push_str(include_str!("wind.wgsl"));
-    text.push_str(include_str!("air.wgsl"));
-    text.push_str(include_str!("dew.wgsl"));
-    text.push_str(include_str!("fog.wgsl"));
-    text.push_str(include_str!("passes.wgsl"));
-    text
+    let mut parts = vec![Part {
+        name: "constants written from Rust".into(),
+        text,
+    }];
+    for file in [
+        &shaders::CLOUDS,
+        &shaders::SHOWER,
+        &shaders::WIND,
+        &shaders::AIR,
+        &DEW,
+        &FOG,
+        &PASSES,
+    ] {
+        parts.push(Part {
+            name: file.name.into(),
+            text: read(file)?,
+        });
+    }
+    Ok(parts)
 }
 
 /// The `vec4`s of the look in the uniform after the `PassUniform`.
