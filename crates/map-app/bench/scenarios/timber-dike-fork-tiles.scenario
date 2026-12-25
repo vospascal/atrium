@@ -1,0 +1,14 @@
+shows:  Where a dike forks in a pasture: the fences at its feet meet on one post in each corner, and none runs over the dike or across another
+scene:  tiles
+seed:   1
+map:
+  pa pa dk pa pa pa
+   pa pa dk pa pa pa
+  pa pa dk dk pa pa
+   pa dk pa dk pa pa
+  pa pa dk pa dk pa
+   pa pa dk pa dk pa
+camera: view=72,-32,34 tilt=35 turn=0
+wind:   4,225
+hour:   14
+times:  0

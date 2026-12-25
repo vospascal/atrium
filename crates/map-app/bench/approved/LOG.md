@@ -797,3 +797,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-swans-walk-ashore-tiles@130.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
 - 2026-12-25 `animals-swans-walk-ashore-tiles@142.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
 - 2026-12-25 `animals-swans-walk-ashore-tiles@279.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
+- 2026-12-25 `timber-dike-fork-tiles@0.png`: Where a dike forks the fences at its feet meet on one post in each corner; before, they ran on over the dike and crossed
+- 2026-12-25 `wheat-by-a-dike-tiles@0.png`: The same fence at the dike's foot with its posts spaced anew: the foot line no longer folds in the dike's bends

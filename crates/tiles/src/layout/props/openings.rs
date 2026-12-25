@@ -2,7 +2,9 @@
 //! dam where a path comes off its bridge into a polder's field, one where a path comes into such a field
 //! through its ditch line, and a post where two paths meet.
 
-use super::runs::{bay_stands, Built, Opening};
+use super::built::Built;
+use super::line::crossing;
+use super::runs::{bay_stands, Opening};
 use super::site::{grazed, Site};
 use crate::layout::CrossingKind;
 use crate::point::Point;
@@ -34,7 +36,10 @@ fn path_at(site: &Site, point: Point) -> Option<WayKind> {
 fn across(site: &Site, opening: Opening, at: Point, way: Point, built: &mut Built) -> bool {
     let out = Point::new(-way.y, way.x) * (opening.length() / 2.0);
     let (from, to) = (at + out, at - out);
-    if site.wet(from) || site.wet(to) || site.wet(at) || built.opening_near(at, 3.0) {
+    if [from, to, at].iter().any(|place| site.wet(*place))
+        || built.opening_near(at, 3.0)
+        || built.crossed(from, to)
+    {
         return false;
     }
     opening.stand(built, from, to);
@@ -103,7 +108,7 @@ pub(super) fn field_gates(site: &Site, built: &mut Built) {
     }
 }
 
-/// A post beside every place two paths meet or cross.
+/// A post beside every place two paths meet or cross, but where a fence stands there already.
 pub(super) fn junction_posts(site: &Site, built: &mut Built) {
     let paths = &site.layout.paths;
     let mut forks: Vec<(Point, Point, f64)> = Vec::new();
@@ -119,15 +124,9 @@ pub(super) fn junction_posts(site: &Site, built: &mut Built) {
                 let along = pair[1] - pair[0];
                 let way = along * (1.0 / along.length().max(1e-9));
                 for stretch in other.line.windows(2) {
-                    let second = stretch[1] - stretch[0];
-                    let denominator = along.x * second.y - along.y * second.x;
-                    if denominator == 0.0 {
-                        continue;
-                    }
-                    let between = stretch[0] - pair[0];
-                    let on_first = (between.x * second.y - between.y * second.x) / denominator;
-                    let on_second = (between.x * along.y - between.y * along.x) / denominator;
-                    if (0.0..=1.0).contains(&on_first) && (0.0..=1.0).contains(&on_second) {
+                    if let Some((on_first, _)) =
+                        crossing((pair[0], pair[1]), (stretch[0], stretch[1]))
+                    {
                         meet(pair[0] + along * on_first, way);
                     }
                 }
@@ -145,9 +144,11 @@ pub(super) fn junction_posts(site: &Site, built: &mut Built) {
     }
     for (at, way, widest) in forks {
         let out = Point::new(-way.y, way.x) * (widest / 2.0 + BESIDE_FORK);
-        let spot = [at + out, at - out]
-            .into_iter()
-            .find(|spot| !site.wet(*spot) && site.path_edge(*spot, 1.0) > 0.2);
+        let spot = [at + out, at - out].into_iter().find(|spot| {
+            !site.wet(*spot)
+                && site.path_edge(*spot, 1.0) > 0.2
+                && !built.fenced(*spot, BESIDE_FORK)
+        });
         if let Some(spot) = spot {
             built.post(spot);
         }
