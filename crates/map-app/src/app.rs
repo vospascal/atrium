@@ -38,7 +38,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Region, Screen};
 use crate::session::Session;
 use crate::shortcut::{shortcut, wind_key, Shortcut};
-use crate::sound::{Sound, Surroundings};
+use crate::sound::{Output, Sound, Surroundings};
 use crate::weather::{Moment, Pins, Running};
 use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, PaletteWorker};
 
@@ -58,6 +58,7 @@ pub fn run(
     pins: Pins,
     control: ControlOptions,
     sound: bool,
+    sound_on: Output,
 ) -> Result<(), String> {
     let map = map_file::load(&source)?;
     let roots = Roots::new(control.read_root.as_deref(), control.write_root.as_deref())?;
@@ -102,9 +103,10 @@ pub fn run(
         }
         None => None,
     };
-    let sound = sound.then(Sound::start).transpose()?;
+    let sound = sound.then(|| Sound::start(sound_on)).transpose()?;
     let mut app = App {
         sound,
+        sound_on,
         sound_map: None,
         sound_behind: false,
         roots,
@@ -201,6 +203,8 @@ impl Window3d {
 struct App {
     /// The sound of the map, while it is on (`--sound`, the `Y` key).
     sound: Option<Sound>,
+    /// What the map is heard on, now or once it is (`--sound-on`, `Shift+Y`).
+    sound_on: Output,
     /// The map the sound was last handed, and its revision.
     sound_map: Option<(u64, Arc<atrium_tiles::TileMap>)>,
     /// The sound thread had not taken the last surroundings, so they are handed again soon.
@@ -413,10 +417,15 @@ impl ApplicationHandler<Event> for App {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
                     }
-                    // `Y`: the sound of the map on and off
+                    // `Y`: the sound of the map on and off; with shift, on headphones or on the 5.1
                     if !command && !event.repeat && character.eq_ignore_ascii_case("y") {
-                        match keys::toggle_sound(self) {
-                            Ok(on) => println!("sound: {}", if on { "on" } else { "off" }),
+                        let said = if self.modifiers.shift_key() {
+                            keys::next_sound_output(self).map(|output| output.name())
+                        } else {
+                            keys::toggle_sound(self).map(|on| if on { "on" } else { "off" })
+                        };
+                        match said {
+                            Ok(said) => println!("sound: {said}"),
                             Err(why) => eprintln!("atrium-map: {why}"),
                         }
                     }

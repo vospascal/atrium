@@ -38,7 +38,13 @@ This list is the hand-over: each line names the section or the document that hol
 
 - Watch the weather, the animals, the dew and the fog in the live window. All of it was judged from bench pictures
   and clips only.
-- Run `atrium-map --sound` once, on headphones: the window's sound thread has never played on a sound device.
+- Run `atrium-map --sound` once, on headphones: the window's sound thread has never played on a sound device. Then
+  `atrium-map --sound --sound-on 5.1` on a device with six channels, or play a six-channel `--sound-render`: does the sea
+  lie on its side, is there a hole behind between the surrounds, and is what the walker faces the right front?
+- Decide: whether the map app takes the room set up in the sound app (its speakers' places and calibration; now a default
+  room), and whether it plays on a receiver, which the 5.1 needs where the Mac has two channels.
+- Hear: the map's sound is 6 dB softer at the same volume than it was, on headphones too, so that a gale's surf does not clip
+  (map-app README, "On the speakers"). Turn it up, or say it should be less.
 - Decide: the voices that are missing (buzzard, crow, stork and every animal; only gull, four songbirds, frog and
   crickets have recordings), how thunder and rain sound (parked), and whether a dike or a wood should shadow sound.
 
@@ -53,8 +59,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 1. What the thunderstorm (built, map-app README) left out on purpose: the sea's swell that stays after the wind, hail, and
    its sound (sound step 5 reads `Flash::thunder_at`).
-2. Sound steps 5 and 6 (`docs/map-sound-plan.md`; step 4, birds and animals, is built): thunder;
-   speakers. Steps 2 (rain and the weather over time) and 3 (woods, reeds and streams as their own beds) are built.
+2. Sound step 5 (`docs/map-sound-plan.md`): thunder. Steps 1 to 4 and 6 are built; 6 is the 5.1, `--sound-on 5.1`, front
+   is what the walker faces (map-app README, "On the speakers").
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built too:
    100x100 from map height, the frame's pass 10.4 to 8.0 ms, the ground's meshes 357 to 36 MB (map-app README,
@@ -77,7 +83,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 - The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 ms against a budget of 0.1;
   ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
-  offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
+  offsets stands between a bed's level and a preset's; front against back is measured (a head takes 1 to 3 dB from behind,
+  the speakers nothing) but not heard; the sounds are found from
   the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`; rain on
   anything but leaves is heard as rain on gravel, the only open ground that was measured.
 - The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once

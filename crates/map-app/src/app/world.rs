@@ -143,6 +143,7 @@ impl World for App {
             birds: self.screen.sky_birds(),
             animals: self.screen.animals_on(),
             sound: self.sound.is_some(),
+            sound_on: self.sound_on,
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -188,11 +189,17 @@ impl World for App {
             })
             .transpose()?;
         // a device that will not open refuses the change before anything else does
+        let sound_on = change.sound_on.unwrap_or(self.sound_on);
         match change.sound {
-            Some(true) if self.sound.is_none() => self.sound = Some(Sound::start()?),
             Some(false) => self.sound = None,
+            Some(true) if self.sound.is_none() => self.sound = Some(Sound::start(sound_on)?),
+            // what plays goes on until the other output does
+            _ if self.sound.is_some() && sound_on != self.sound_on => {
+                self.sound = Some(Sound::start(sound_on)?);
+            }
             _ => {}
         }
+        self.sound_on = sound_on;
         let now = self.now();
         self.clock
             .change(now, change.time, change.paused, change.rate)?;

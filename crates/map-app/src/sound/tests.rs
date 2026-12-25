@@ -1,14 +1,15 @@
 //! The proofs without ears: the host stepped, a few seconds each, no device; what it plays is
 //! measured by the analysis crate.
 
+mod speakers;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atrium::config::SceneConfig;
 use atrium_analysis::{analyse, Settings, Signal};
 use atrium_earshot::{BedKind, VoiceKind};
-use atrium_session::{Command, Document, SceneKind};
+use atrium_session::{Command, Document};
 use atrium_tiles::{Coast, Place, Start, TileMap};
 
 use super::*;
@@ -124,10 +125,13 @@ fn measure(host: &mut Host) -> Ears {
     measured_of(&host.engine().advance(MEASURED_SECONDS))
 }
 
+/// The level of full scale in the map's scene.
+fn full_scale_db_spl() -> f64 {
+    host::scene(&assets()).normalization.full_scale_db_spl()
+}
+
 fn measured_of(samples: &[f32]) -> Ears {
-    let full_scale = SceneConfig::empty(SceneKind::Nature.into())
-        .normalization
-        .full_scale_db_spl();
+    let full_scale = full_scale_db_spl();
     let report = analyse(
         &Signal {
             interleaved: samples,
@@ -153,7 +157,8 @@ fn measured_of(samples: &[f32]) -> Ears {
 }
 
 fn played(around: &Surroundings) -> (Host, Ears) {
-    let mut host = Host::stepped(&assets(), RENDER_SEED).expect("a stepped host");
+    let mut host =
+        Host::stepped(&assets(), Output::Headphones, RENDER_SEED).expect("a stepped host");
     settle(&mut host, around, PAUSE);
     let ears = measure(&mut host);
     (host, ears)
@@ -428,6 +433,7 @@ fn a_day_going_by_is_played_as_it_was_said() {
         facing_degrees: 0.0,
         wave_height: Some(0.0),
         only: None,
+        output: Output::Headphones,
     };
     let sky = sky_of(1, 1, 8.0, "wind_speed=2,gustiness=1.2,rain=6,showery=0");
     let answer = render(&plain("pa"), sky, &Creatures::default(), &request);
@@ -448,7 +454,7 @@ fn a_day_going_by_is_played_as_it_was_said() {
 #[test]
 fn a_calm_inland_place_holds_no_sound_at_all() {
     let map = plain("pa");
-    let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+    let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
     let mut around = around(&map, (100.0, -100.0), 0.0);
     around.wave_height = 0.0;
     settle(&mut host, &around, Duration::ZERO);
@@ -464,7 +470,7 @@ fn a_calm_inland_place_holds_no_sound_at_all() {
 fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
     let map = dutch();
     let (east, north) = inland_of_the_beach(&map);
-    let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+    let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
     let mut spent = Duration::ZERO;
     let mut after_the_first_seconds = Duration::ZERO;
     for tick in 0..1_000 {
@@ -747,7 +753,7 @@ fn measure_the_offsets() {
         let mut around = around(&map, spot, 180.0);
         around.air = air;
         around.wave_height = 0.0;
-        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+        let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
         settle(&mut host, &around, PAUSE);
         let [bed] = host.beds() else {
             panic!("{kind:?} in {air:?}: {:?}", host.beds());
@@ -783,7 +789,7 @@ fn the_wood_and_the_reeds_gust_with_the_weather_and_not_by_themselves() {
             let mut around = with_wind(around(&map, spot, 180.0), 6.0);
             around.wave_height = 0.0;
             around.air.wind_now = wind_now;
-            let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+            let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
             settle(&mut host, &around, PAUSE);
             let said = host.beds()[0].level_db_spl;
             let seconds: Vec<f64> = (0..20)
@@ -868,7 +874,7 @@ fn a_gulls_call_comes_from_where_it_flies() {
         ..Creatures::default()
     };
     let mut sky = sky_of(1, 1, 12.0, "wind_speed=1,gustiness=1,rain=0");
-    let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+    let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
     let mut rows = Vec::new();
     for second in 0..32 {
         let mut samples = Vec::new();
@@ -965,7 +971,7 @@ fn a_voice_is_played_at_the_level_that_is_said() {
                 ..around
             };
             around.air = Air::steady(0.0, 0.0);
-            let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+            let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
             host.play_only(Some(Kind::Voice(kind)));
             settle(&mut host, &around, Duration::ZERO);
             without_rests(&host);
@@ -1028,7 +1034,7 @@ fn songbirds_are_as_loud_as_their_kind_on_the_mean() {
         let mut around =
             Surroundings::new(Arc::clone(&map), 0, at, 0.0, &sky, &Creatures::default());
         around.air = Air::steady(0.0, 0.0);
-        let mut host = Host::stepped(&assets(), seed).unwrap();
+        let mut host = Host::stepped(&assets(), Output::Headphones, seed).unwrap();
         host.play_only(Some(Kind::Voice(kind)));
         settle(&mut host, &around, Duration::ZERO);
         without_rests(&host);
@@ -1065,7 +1071,7 @@ fn a_voice_against_the_wind_is_played_softer_from_the_start() {
             Surroundings::new(Arc::clone(&map), 0, at, 0.0, &sky, &Creatures::default());
         around.wave_height = 0.0;
         around.air = Air::steady(6.0, degrees);
-        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+        let mut host = Host::stepped(&assets(), Output::Headphones, RENDER_SEED).unwrap();
         host.play_only(Some(Kind::Voice(VoiceKind::Frog)));
         settle(&mut host, &around, Duration::ZERO);
         without_rests(&host);
@@ -1098,7 +1104,7 @@ fn a_gull_that_stays_the_shortest_visit_is_heard_in_it() {
     around.wave_height = 0.0;
     around.air = Air::steady(0.0, 0.0);
     let calls = |seed: u64| {
-        let mut host = Host::stepped(&assets(), seed).unwrap();
+        let mut host = Host::stepped(&assets(), Output::Headphones, seed).unwrap();
         host.tick(&around, 0.1);
         (0..20).position(|_| measured_of(&host.engine().advance(1.0)).level() > 25.0)
     };

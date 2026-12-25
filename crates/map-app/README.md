@@ -138,7 +138,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
   `H` moves the day's clock to the next whole hour, the sun and the tide together, from noon, and shift-`H`
   gives the drawing's own light back; `T` runs or stands the clock and shift-`T` steps its speed ("The day's
-  clock", below). `Y` turns the sound of the map on and off ("Sound", below), `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  clock", below). `Y` turns the sound of the map on and off, with shift it goes from headphones to the 5.1 and back ("Sound", below), `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -3790,23 +3790,26 @@ known, only that it is under 91 ms.
 
 ### Sound (2026-12-25)
 
-The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side, the wind in
+The map is heard through Atrium's engine, in this process, on headphones or on 5.1 speakers: the sea from the shore's side, the wind in
 the grass and the rain all round, and the wind in the nearest wood or reed bed and the nearest stream from where they
 are, as `atrium-earshot` says they are heard where the listener is; and over them the gulls, the songbirds, the frogs and the
-crickets (`docs/map-sound-plan.md`, steps 1 to 4). It is **off
+crickets (`docs/map-sound-plan.md`, steps 1 to 4 and 6). It is **off
 unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a sound device; a
 picture, the bench and a headless world never do (a test names the files that can).
 
 Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
-[--seconds <n>] [--hours <n>] [--only <a bed or a voice>] [--weather-at <seed>,<day>,<hour>]
+[--seconds <n>] [--hours <n>] [--only <a bed or a voice>] [--sound-on headphones|5.1] [--weather-at <seed>,<day>,<hour>]
 [--bird '<species> at=<east>,<north> up=<metres> radius=<metres>']...`, and the MCP tool `sound` (the beds and the `voices`
 where one stands, `silent`: the birds and animals within 300 m that have no recording, `nearest`: the bearing and distance of the nearest wood, reed bed and running
-water, heard or not, and with `seconds` or `path` a render with each ear's level). Both run the window's own host on a
+water, heard or not, and with `seconds` or `path` a render, `on` headphones or the 5.1, with each channel's level and `level_db_a`, the level where the
+listener is). Both run the window's own host on a
 stepped engine, ticked as the window ticks it. With `--hours` that many hours of weather go by in the render, and the
 answer has a row an hour: the forecast, the air at the listener, the level that was said and the level measured.
 
 What is decided, in `src/sound/`:
 
+- **What it is heard on is the app's choice** (`output.rs`; `--sound-on`, `Shift+Y`, `world {"sound_on": "5.1"}`): headphones
+  unless said. See "On the speakers" below.
 - **The listener** is the walker, or in the map view the point the camera looks at, at eye height, facing as the camera
   looks. The air is the running weather's (`sky.rs`); the sea is the wave height the map draws at its shore.
 - **A bed is one ambient sound** of one preset (`synth-waves` for surf, `even-wind` for the wind, `synth-rain-v2` for the
@@ -3911,8 +3914,8 @@ north; a stream 10 m to the south, the head turned):
 | Stream, facing west | 180, 183 | 151 | 41.0, 32.3 | 38.7, 38.5 |
 
 From 1 kHz up the near ear is 7 to 20 dB louder at the sides and the two are within 2 dB before and behind. **Front
-against back**: the same bed is about 2 dB quieter behind the head than before it, and the tests hold that; whether
-a person hears it as behind is not tested. Not told apart for the surf.
+against back**: on headphones the same bed is about 2 dB quieter behind the head than before it, and the tests hold that
+(every bed and four calls: the table under "On the speakers"); whether a person hears it as behind is not tested.
 
 In a gust the wood and the reeds are as much louder as is said, and by themselves they blow evenly (wind of 6 m/s on the
 mean, facing them; the reeds' own ruffles are what moves from second to second):
@@ -3995,12 +3998,90 @@ At every tenth step whoever is left out is covered by the beds, one with a loude
 
 The great tit has a recording (`assets/birds/koolmees`) and no preset, so no measured level: it is not heard yet.
 
+**On the speakers (step 6).** One decision of what is heard, where and how loud; two outputs. `output.rs` is all that
+differs: `Frame` says where a place of the map is in the engine.
+
+- **Front is what the walker faces** (in the map view, the way the camera looks). The plan left open whether it is that or the
+  map's north; facing it is, as the screen before the listener shows what they face. Nobody's head turns it: there is no
+  head tracking on speakers.
+- **The engine's listener stays on the seat and the map goes round it.** So the speakers' sound depends on where the walker
+  is in the map and on nobody's place in the room, and the speakers stay where the engine's room has them, however many
+  kilometres the walker goes. (On headphones the engine's listener walks.)
+- **The mode is VBAP**, the session's own choice for a 5.1, though it is the mode that follows a listener: the seat does
+  not move, so there is nothing to follow. The two that need no listener were measured and are worse here. DBAP takes a
+  call down 12 dB for each doubling of distance outside the ring of speakers: a gull 40 m off plays 17 dB too soft.
+  World-locked plays each call from all five speakers.
+- **The room is the session's default**: 5 by 6 m, speakers at 0, 30 and 110 degrees (ITU-R BS.775) round one seat. The map
+  app does not know the rooms that were set up in the sound app.
+- **A file has six channels: L, R, C, LFE, Ls, Rs**, said in the sidecar and tested. The LFE has what the engine's bass
+  management takes from the five under 120 Hz, and nothing else.
+- **A device with fewer than six channels is refused**, with its name and how many it has: played on two, the surrounds would
+  be lost without a word.
+- **The level at the listener is a mean of two ears and a sum of speakers**, and the beds' offsets, measured on headphones,
+  hold for both.
+
+The sea to the west, 158 degrees wide, a walker 100 m from it who turns right round
+(`sound/tests/speakers.rs`, 30 s for each row; dB(A), a dash is silence):
+
+| Facing | Sea from the front | L | R | C | LFE | Ls | Rs | Speakers together | Ears: left, right |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | -90 | 50.9 | - | 40.5 | 35.1 | 52.9 | 44.5 | 55.6 | 58.1, 51.9 |
+| 45 | -135 | 45.6 | - | - | 33.8 | 53.7 | 49.4 | 55.6 | 57.2, 53.2 |
+| 90 | 180 | 22.7 | 22.4 | - | 32.0 | 52.5 | 52.5 | 55.6 | 55.3, 55.3 |
+| 135 | 135 | - | 45.6 | - | 32.8 | 49.4 | 53.7 | 55.6 | 53.1, 57.2 |
+| 180 | 90 | - | 50.9 | 40.3 | 33.3 | 44.5 | 52.9 | 55.6 | 51.8, 58.2 |
+| 225 | 45 | 46.3 | 51.0 | 48.3 | 33.9 | 30.2 | 50.9 | 55.6 | 53.9, 57.7 |
+| 270 | 0 | 50.7 | 50.7 | 48.3 | 34.1 | 44.4 | 44.5 | 55.6 | 56.3, 56.2 |
+| 315 | -45 | 51.0 | 46.4 | 48.3 | 34.5 | 50.8 | 30.0 | 55.6 | 57.7, 54.0 |
+
+An even wind and the rain are in all five main channels at the same level (39.1 and 34.5 dB(A) each; within 0.1 dB, the test
+allows 1). A gull that circles is loudest in C, R, Rs, Ls, L and C in turn, always the speaker nearest to its bearing
+(halfway between two, either).
+
+Before the listener and behind them, all channels together, dB(A) (calls 40 m off, 20 s with their pauses):
+
+| | said | Before: ears | speakers | Behind: ears | speakers |
+|---|---|---|---|---|---|
+| Surf | 56.4 | 56.3 | 55.6 | 55.3 | 55.6 |
+| Wood | 55.0 | 54.9 | 54.3 | 53.2 | 54.3 |
+| Reeds | 37.9 | 37.7 | 37.2 | 35.2 | 37.2 |
+| Stream | 38.7 | 39.0 | 38.5 | 37.2 | 38.5 |
+| Wind | 46.1 | 46.1 | 46.1 | 46.1 | 46.1 |
+| Rain | 51.3 | 51.3 | 51.3 | 51.3 | 51.3 |
+| Gull | | 35.5 | 35.4 | 33.1 | 35.4 |
+| Blackbird | | 50.1 | 49.5 | 48.0 | 49.5 |
+| Robin | | 48.2 | 46.6 | 45.2 | 46.6 |
+| Blue tit | | 38.3 | 39.6 | 35.4 | 39.6 |
+
+So the speakers are within 0.7 dB of the headphones for a bed before the listener (the tests allow 1.5) and within 1.6 dB for
+a call (allowed 2). Turning changes nothing in their sum, where a head takes 1 to 3 dB from what is behind it. Unweighted, bass
+and all, the wind and the rain agree within 0.3 dB.
+
+**Nothing clips in a gale, since the map's scene has 6 dB of headroom** (`HEADROOM_DECIBELS`): full scale is 120 dB SPL where the
+engine's empty scene has 114, on both outputs, so everything plays 6 dB softer at the same volume and every level that is said
+still holds. Without it the surf at the water's edge ran into the soft clip (it begins at 0.9), on headphones too. The true peaks
+there, in a burst of 60 mm an hour with the sea the wind raises and gusts of 1.6 times the wind:
+
+| Wind, sea | Surf, dB(A) | Headphones, before / with the headroom | 5.1, its LFE | 5.1, the loudest of the five |
+|---|---|---|---|---|
+| 12 m/s, 3.4 m | 82.9 | 0.51 / 0.26 | 0.56 / 0.28 | 0.19 / 0.10 |
+| 17.2 m/s, 5.2 m | 87.7 | 0.88 / 0.44 | 0.98 / 0.49 | 0.32 / 0.16 |
+| 20.7 m/s, 6.6 m (the top of a gale) | 90.2 | 1.18 / 0.59 | 1.31 / 0.66 | 0.43 / 0.22 |
+| 25 m/s, 8.3 m | 92.7 | 1.57 / 0.79 | 1.74 / 0.87 | 0.57 / 0.29 |
+| 30 m/s, 10.4 m | 95.1 | 2.07 / 1.04 | 2.30 / 1.15 | 0.76 / 0.38 |
+
+At 30 m/s the loudest waves are still rounded off. The surf over 2 m of sea is an extrapolation (earshot README).
+
+Not judged: how it sounds in a room, and whether the 140 degrees between the two surrounds leave a hole behind. Without a
+calibration of the speakers the level in the room is the amplifier's.
+
 Known gaps of the voices: birds of the sky come only while the map is seen from afar, so **a walker hears no gull** unless one
 was called with `spawn`; a kind that comes again in one world begins with the same phrases in the same order; the herring
 gull's, frog's and crickets' levels have no published source; nobody hears thunder and falls silent; and whether it sounds
 like a wood at dawn has not been judged by ear.
 
-Missing: thunder and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
+Missing: thunder (the plan's step 5); the speakers as they stand in the listener's own room, their calibration, and a receiver
+(AirPlay) to play on; a reed's own sound; a river, a weir and a mouth
 (the map has no weir and no fall of water, see the earshot README). The asset folder is the one the app was built from.
 
 ## Known gaps

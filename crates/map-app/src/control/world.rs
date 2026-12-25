@@ -96,6 +96,9 @@ pub struct WorldState {
     pub animals: bool,
     /// Whether the map is heard (`sound`), which only a window can be.
     pub sound: bool,
+    /// What it is heard on, once it is.
+    #[serde(serialize_with = "output_name")]
+    pub sound_on: crate::sound::Output,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
@@ -120,6 +123,13 @@ pub struct WorldState {
 
 fn dof_name<S: serde::Serializer>(mode: &DepthOfField, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.serialize_str(mode.name())
+}
+
+fn output_name<S: serde::Serializer>(
+    output: &crate::sound::Output,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(output.name())
 }
 
 fn debug_name<S: serde::Serializer>(view: &DebugView, serializer: S) -> Result<S::Ok, S::Error> {
@@ -152,6 +162,8 @@ pub struct StateChange {
     pub animals: Option<bool>,
     /// The sound on or off; a headless world has no device and refuses to turn it on.
     pub sound: Option<bool>,
+    /// What the sound is heard on; refused headless as `sound` is.
+    pub sound_on: Option<crate::sound::Output>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
     /// The tide in hours after high water.

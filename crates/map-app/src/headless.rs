@@ -320,6 +320,7 @@ impl World for Headless {
             birds: self.screen.sky_birds(),
             animals: self.screen.animals_on(),
             sound: false,
+            sound_on: crate::sound::Output::Headphones,
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -353,9 +354,10 @@ impl World for Headless {
         {
             return Err(why);
         }
-        if change.sound == Some(true) {
+        if change.sound == Some(true) || change.sound_on.is_some() {
             return Err(
-                "headless there is no sound device: the `sound` tool renders what would be heard to a file"
+                "headless there is no sound device: the `sound` tool renders what would be heard to a file, `on` \
+                 headphones or 5.1"
                     .to_string(),
             );
         }

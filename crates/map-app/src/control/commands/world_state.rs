@@ -44,6 +44,7 @@ pub(super) struct Arguments {
     animals: Option<bool>,
     /// Whether the map is heard, in a window.
     sound: Option<bool>,
+    sound_on: Option<String>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
     hour: Option<Value>,
     /// Hours after high water, from 0 up to a tide's 12.42.
@@ -127,6 +128,11 @@ fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateCha
         })
         .transpose()?;
     let steps = quality.map_or(steps, Quality::steps);
+    let sound_on = arguments
+        .sound_on
+        .as_deref()
+        .map(super::sound::output_named)
+        .transpose()?;
     let sizes = arguments
         .sizes
         .as_ref()
@@ -226,6 +232,7 @@ fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateCha
         timber: arguments.timber,
         birds: arguments.birds.or(layer.birds),
         sound: arguments.sound,
+        sound_on,
         animals: arguments.animals.or(layer.animals),
         hour,
         tide: arguments.tide,

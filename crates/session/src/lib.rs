@@ -49,6 +49,7 @@ pub use listening_setup::{
     automatic_renderer, renderer_refusal, setup_bearings, setup_check, setup_default_speakers,
     setup_for_headphones, setup_for_speakers, setup_speakers, ListeningSetup, OutputMode,
     PlacedSpeaker, Renderer, Room, RoomPoint, SpeakerBearing, SpeakerChannel, SpeakerPlacement,
+    LIVING_ROOM,
 };
 pub use output::{ChannelMode, Output, RenderMode};
 pub use query::Query;

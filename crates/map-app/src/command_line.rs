@@ -18,7 +18,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                    [--file <path.map>]
                    [--timings] [--threads <n>] [--no-water]
                    [--control <port|0>] [--read-root <dir>] [--write-root <dir>] [--sound]
+                   [--sound-on headphones|5.1]
        atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>] [--hours <n>]
+                   [--sound-on headphones|5.1]
                    [--only surf|wind|rain|wood|reeds|stream|gull|blackbird|robin|blue-tit|dunnock|frog|crickets]
                    [--bird '<species> at=<east>,<north> up=<metres> radius=<metres>']...
                   [--waves <metres>] [--start ...] [--coast ...] [--seed ...] [--file ...] [--wind ...]
@@ -50,11 +52,15 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                frame rate every half second, a frame over 12 ms (its list and its recording; the rest is
                waiting for the display or the GPU) and an event that held the window's thread over 4 ms
   --threads    how many threads draw chunks side by side (default: the cores but one)
-  --sound      with the window: hear the map, the sea, the wind and the rain where the listener is, on headphones (the Y
-               key turns it off and on). Off unless asked for: without it no sound device is opened
+  --sound      with the window: hear the map, the sea, the wind and the rain where the listener is, on headphones or on
+               what --sound-on says (the Y key turns it off and on). Off unless asked for: without it no sound device
+               is opened
+  --sound-on   what it is heard on: headphones (the default) or 5.1, five speakers and a subwoofer round one seat,
+               where what the walker faces is at the front. Shift+Y goes to the other one in the window. With
+               --sound-render the file has six channels: L, R, C, LFE, Ls, Rs
   --sound-render  no window and no sound device: play what is heard at --at, facing --facing (a compass bearing,
-               default 0, north), to a WAV file for headphones, --seconds long (default 20, at most 600), with its
-               sidecar; prints the beds and the levels of each ear. --waves sets the sea's significant wave height
+               default 0, north), to a WAV file for --sound-on, --seconds long (default 20, at most 600), with its
+               sidecar; prints the beds and the levels of each channel. --waves sets the sea's significant wave height
                at the shore in metres, in place of what the wind raises. With --hours so many hours of the day go
                by in it from --weather-at on, and each hour's forecast is printed beside the level said and
                measured; --only plays one kind of bed or voice alone. --bird flies a bird over the place, as a
@@ -231,6 +237,8 @@ pub enum Command {
         control: ControlOptions,
         /// `--sound`: the map is heard. Off unless asked for.
         sound: bool,
+        /// `--sound-on`: what on, once it is.
+        sound_on: crate::sound::Output,
     },
     /// `--sound-render`: what is heard at a point, to a file, with no window and no device.
     SoundRender {
@@ -321,6 +329,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut sound_at = None;
     let mut sound_hours = 0;
     let mut sound_only = None;
+    let mut sound_on = None;
     let mut sound_birds = Vec::new();
     let mut sound_facing = 0.0;
     let mut wave_height = None;
@@ -490,6 +499,15 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--sound" => {
                 window_option_seen = Some("--sound");
                 sound = true;
+            }
+            "--sound-on" => {
+                let text = value("--sound-on")?;
+                sound_on = Some(crate::sound::Output::named(&text).ok_or_else(|| {
+                    format!(
+                        "--sound-on wants {}, not `{text}`",
+                        crate::sound::Output::names().join(" or ")
+                    )
+                })?);
             }
             "--sound-render" => sound_render = Some(PathBuf::from(value("--sound-render")?)),
             "--seconds" => {
@@ -836,6 +854,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 seconds: sound_seconds,
                 hours: sound_hours,
                 only: sound_only,
+                output: sound_on.unwrap_or_default(),
                 at,
                 facing_degrees: sound_facing,
                 wave_height,
@@ -844,6 +863,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     }
     if let Some(option) = sound_option_seen {
         return Err(format!("{option} goes with --sound-render\n\n{USAGE}"));
+    }
+    if sound_on.is_some() && output.is_some() {
+        return Err(format!(
+            "--sound-on goes with the window or --sound-render\n\n{USAGE}"
+        ));
     }
     if let Some(days) = forecast_days {
         let from = weather_at.unwrap_or(Moment {
@@ -918,6 +942,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 pins,
                 control,
                 sound,
+                sound_on: sound_on.unwrap_or_default(),
             }),
         },
     }
@@ -1244,6 +1269,7 @@ mod tests {
             pins,
             control,
             sound: _,
+            sound_on: _,
         }) = parse_words(&[])
         else {
             panic!("a window");
@@ -1546,6 +1572,8 @@ mod tests {
             "24",
             "--only",
             "rain",
+            "--sound-on",
+            "5.1",
         ]) else {
             panic!("a render");
         };
@@ -1565,6 +1593,13 @@ mod tests {
                 Some(crate::sound::Kind::Bed(atrium_earshot::BedKind::Rain))
             )
         );
+        assert_eq!(request.output, crate::sound::Output::Surround51);
+        let Ok(Command::Window { sound_on, .. }) = parse_words(&["--sound"]) else {
+            panic!("a window");
+        };
+        assert_eq!(sound_on, crate::sound::Output::Headphones);
+        assert!(parse_words(&["--sound", "--sound-on", "7.1"]).is_err());
+        assert!(parse_words(&["--sound-on", "5.1", "--picture", "a.png"]).is_err());
         assert!(parse_words(&["--sound-render", "out.wav"]).is_err());
         assert!(parse_words(&["--at", "1,2"]).is_err());
         assert!(parse_words(&["--sound", "--picture", "a.png"]).is_err());

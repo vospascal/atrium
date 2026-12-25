@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use super::advance;
 use super::dispatch::RequestFailure;
 use super::roots::Roots;
-use crate::engine::{lock, Engine};
+use crate::engine::{lock, played_on, Engine};
 
 /// The longest capture a request may ask for (s). It is held in memory: ten
 /// minutes of 5.1 at 48 kHz is 690 MB.
@@ -309,7 +309,12 @@ struct SessionFacts {
 fn facts_of(engine: &Engine) -> SessionFacts {
     let seed = engine.planner().seed();
     let scene = lock(&engine.scene);
-    let document = &scene.document;
+    // the listener's setup decides the speakers, not the scene file
+    let document = &played_on(
+        &scene.document,
+        lock(&engine.setup).as_ref(),
+        lock(&engine.receiver).as_ref(),
+    );
     let render_mode = scene.output.map_or_else(
         || {
             RenderMode::ALL
@@ -319,7 +324,7 @@ fn facts_of(engine: &Engine) -> SessionFacts {
         },
         |output| output.render_mode.into(),
     );
-    let text = document.to_file_text().unwrap_or_default();
+    let text = scene.document.to_file_text().unwrap_or_default();
     SessionFacts {
         seed,
         render: RenderFacts {

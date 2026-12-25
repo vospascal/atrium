@@ -1,18 +1,17 @@
 //! The engine the map plays through, and what one tick tells it.
 //!
-//! The engine's listener stands where the map's does, at ear height, and faces the same way. A bed
-//! is an ambient sound placed [`BED_METRES`] out on its bearing: its level does not fall with
-//! distance, so `sound.level` is what is heard.
+//! On headphones the engine's listener stands where the map's does, at ear height, and faces the same way; on
+//! speakers it stays on the seat and the map is put round it ([`Frame`]). A bed is an ambient sound placed
+//! [`BED_METRES`] out on its bearing: its level does not fall with distance, so `sound.level` is what is heard.
 
 use std::sync::Arc;
 
 use atrium::config::SceneConfig;
 use atrium::plan::conditions_of_weather;
 use atrium_earshot::{Bed, BedKind, Earshot, Held, HeldVoices, Voice, VoiceKind};
-use atrium_session::{
-    setup_for_headphones, Band, Command, Engine, EngineError, Position, SceneKind, Story, Weather,
-};
+use atrium_session::{Band, Command, Engine, EngineError, Position, SceneKind, Story, Weather};
 
+use super::output::{Frame, Output};
 use super::plan::{Change, Plan};
 use super::voices::{Name, VoiceChange, VoicePlan};
 use super::{Kind, Surroundings};
@@ -27,6 +26,9 @@ const MOVED_METRES: f64 = 1.0;
 const STEPPED_METRES: f64 = 0.25;
 /// How far the engine lets a call fall by its law, in metres: past where the last of them is heard.
 const FARTHEST_METRES: f32 = 2_000.0;
+/// How much more full scale is than in the engine's own empty scene, in dB: the surf of a gale at the water's edge is over
+/// 90 dB(A), and its bass reached the soft clip without it. Everything plays so much softer at the same volume.
+const HEADROOM_DECIBELS: f32 = 6.0;
 /// The smallest turn of the head that is sent (degrees).
 const TURNED_DEGREES: f64 = 2.0;
 /// The smallest changes of the wind's and the rain's conditions, 0 to 1, that are sent. The engine hands a
@@ -166,6 +168,8 @@ struct Playing {
 struct Calling {
     name: Name,
     sound: String,
+    /// Where it was last said to be: metres east, north and over the ground.
+    place: [f64; 3],
 }
 
 /// What the engine was last told of the listener and the weather.
@@ -175,12 +179,15 @@ struct Told {
     /// Where the listener was when the beds were last placed.
     beds_round: Option<(f64, f64)>,
     facing: Option<f64>,
-    /// Wind, rain and daylight conditions, and the bearing the wind comes from.
+    /// Wind, rain and daylight conditions, and the bearing the wind comes from, as the engine has it.
     weather: Option<(f32, f32, f32, f64)>,
 }
 
 pub(crate) struct Host {
     engine: Arc<Engine>,
+    output: Output,
+    /// Where the engine's listener is before it is moved: on speakers, always.
+    seat: (f64, f64),
     /// What can be heard of the map at a revision.
     earshot: Option<(u64, Earshot)>,
     /// Which wood, reeds and water were heard at the last tick.
@@ -197,37 +204,56 @@ pub(crate) struct Host {
     only: Option<Kind>,
 }
 
-fn scene(assets: &std::path::Path) -> SceneConfig {
+pub(super) fn scene(assets: &std::path::Path) -> SceneConfig {
     let mut scene = SceneConfig::empty(SceneKind::Nature.into()).with_assets(assets);
     scene.distance_model.max_distance = FARTHEST_METRES;
+    scene.normalization.spl_reference += HEADROOM_DECIBELS;
+    scene.listener.position[2] = EYE_HEIGHT_METRES as f32;
     scene
 }
 
 impl Host {
     /// On the sound device. The only place the map app opens one.
-    pub(crate) fn on_device(assets: &std::path::Path) -> Result<Host, String> {
-        Host::new(Engine::on_device(scene(assets)))
+    pub(crate) fn on_device(assets: &std::path::Path, output: Output) -> Result<Host, String> {
+        let host = Host::new(Engine::on_device(scene(assets)), output)?;
+        let device = host.engine.output_device();
+        if device.channels < output.channels() {
+            return Err(format!(
+                "no sound: {} plays {} channels, and {} needs {}",
+                device.name,
+                device.channels,
+                output.name(),
+                output.channels()
+            ));
+        }
+        Ok(host)
     }
 
     /// With no device: time moves only as the engine is advanced. What the generators draw
     /// follows from `seed`, so a render can be made again.
-    pub(crate) fn stepped(assets: &std::path::Path, seed: u64) -> Result<Host, String> {
+    pub(crate) fn stepped(
+        assets: &std::path::Path,
+        output: Output,
+        seed: u64,
+    ) -> Result<Host, String> {
         let mut document = scene(assets);
         document.seed = Some(seed);
-        Host::new(Engine::stepped(document, SAMPLE_RATE, BLOCK_FRAMES))
+        Host::new(Engine::stepped(document, SAMPLE_RATE, BLOCK_FRAMES), output)
     }
 
-    fn new(engine: Result<Arc<Engine>, EngineError>) -> Result<Host, String> {
+    fn new(engine: Result<Arc<Engine>, EngineError>, output: Output) -> Result<Host, String> {
         let engine = engine.map_err(said)?;
-        let headphones = setup_for_headphones("map".into());
         engine
             .execute(Command::OutputListen {
-                setup: Some(headphones),
+                setup: Some(output.setup()),
                 play_on: None,
             })
             .map_err(said)?;
+        let seat = engine.scene().listener;
         Ok(Host {
             engine,
+            output,
+            seat: (f64::from(seat.x), f64::from(seat.y)),
             earshot: None,
             held: Held::default(),
             held_voices: HeldVoices::default(),
@@ -289,12 +315,12 @@ impl Host {
                 .retain(|voice| Kind::Voice(voice.caller.kind) == only);
         }
 
-        let moved = self.tell_listener(around);
+        let beds_moved = self.tell_listener(around);
         let weather_changed = self.tell_weather(around);
         // A new sound is put at its bearing a tick after it is made: the audio thread takes a new
         // sound and a command apart, and a command sent with it could reach the voice before it.
         for index in 0..self.playing.len() {
-            if moved || self.playing[index].unplaced {
+            if beds_moved || self.playing[index].unplaced {
                 self.playing[index].unplaced = false;
                 self.place(index);
             }
@@ -313,7 +339,20 @@ impl Host {
         }
     }
 
-    /// Where the listener stands and faces. Whether it moved so far that the beds are placed again.
+    /// How the map lies in the engine now.
+    fn frame(&self) -> Frame {
+        match self.output {
+            Output::Headphones => Frame::MAP,
+            Output::Surround51 => Frame::round_a_seat(
+                self.seat,
+                self.told.stands.unwrap_or_default(),
+                self.told.facing.unwrap_or_default(),
+            ),
+        }
+    }
+
+    /// Where the listener stands and faces: on headphones the engine's listener is told, on speakers the calls are
+    /// put round the seat again. Whether the beds have to be placed again.
     fn tell_listener(&mut self, around: &Surroundings) -> bool {
         let from = |told: Option<(f64, f64)>| {
             told.map_or(f64::INFINITY, |(east, north)| {
@@ -324,11 +363,9 @@ impl Host {
         if moved {
             self.told.beds_round = Some((around.east, around.north));
         }
-        if moved || from(self.told.stands) >= STEPPED_METRES {
+        let stepped = moved || from(self.told.stands) >= STEPPED_METRES;
+        if stepped {
             self.told.stands = Some((around.east, around.north));
-            self.execute(Command::ListenerPosition {
-                position: point(around.east, around.north),
-            });
         }
         let turned = self
             .told
@@ -336,16 +373,39 @@ impl Host {
             .is_none_or(|facing| apart(facing, around.facing_degrees) >= TURNED_DEGREES);
         if turned {
             self.told.facing = Some(around.facing_degrees);
-            let (sine, cosine) = around.facing_degrees.to_radians().sin_cos();
-            self.execute(Command::ListenerFacing {
-                facing: Position {
-                    x: sine as f32,
-                    y: cosine as f32,
-                    z: 0.0,
-                },
-            });
         }
-        moved
+        match self.output {
+            Output::Headphones => {
+                if stepped {
+                    self.execute(Command::ListenerPosition {
+                        position: point(around.east, around.north),
+                    });
+                }
+                if turned {
+                    let (sine, cosine) = around.facing_degrees.to_radians().sin_cos();
+                    self.execute(Command::ListenerFacing {
+                        facing: Position {
+                            x: sine as f32,
+                            y: cosine as f32,
+                            z: 0.0,
+                        },
+                    });
+                }
+                moved
+            }
+            Output::Surround51 => {
+                if stepped || turned {
+                    for calling in &self.calling {
+                        self.execute(Command::SoundPosition {
+                            sound: calling.sound.clone(),
+                            position: self.frame().place(calling.place),
+                        });
+                    }
+                }
+                // a bed is told by its bearing alone, which a step does not change
+                turned
+            }
+        }
     }
 
     /// Whether the weather was told.
@@ -353,7 +413,7 @@ impl Host {
         let (wind, rain) =
             conditions_of_weather(around.air.wind_speed as f32, around.air.rain as f32);
         let rain = if rain > 0.0 { rain.max(RAIN_STEP) } else { 0.0 };
-        let from = around.air.wind_from_degrees;
+        let from = self.frame().bearing(around.air.wind_from_degrees);
         let daylight = ((around.sun_degrees - DARK_DEGREES) / (LIGHT_DEGREES - DARK_DEGREES))
             .clamp(0.0, 1.0) as f32;
         let changed =
@@ -424,17 +484,11 @@ impl Host {
     }
 
     fn apply_to_a_voice(&mut self, change: VoiceChange) {
-        let sound_of = |calling: &[Calling], name: Name| {
-            calling
-                .iter()
-                .find(|one| one.name == name)
-                .map(|one| one.sound.clone())
-        };
         match change {
             VoiceChange::Add { name, level, place } => {
                 let added = self.execute(Command::SoundAdd {
                     preset: voice_preset(name.0).0.into(),
-                    position: Some(over_the_ground(place)),
+                    position: Some(self.frame().place(place)),
                 });
                 if let Some(sound) = added {
                     if name.0 == VoiceKind::Gull {
@@ -444,7 +498,7 @@ impl Host {
                             longest: GULL_RESTS.1,
                         });
                     }
-                    self.calling.push(Calling { name, sound });
+                    self.calling.push(Calling { name, sound, place });
                     self.tell_voice_level(name, level);
                 }
             }
@@ -456,11 +510,11 @@ impl Host {
             }
             VoiceChange::Level(name, level) => self.tell_voice_level(name, level),
             VoiceChange::Move(name, place) => {
-                if let Some(sound) = sound_of(&self.calling, name) {
-                    self.execute(Command::SoundPosition {
-                        sound,
-                        position: over_the_ground(place),
-                    });
+                let position = self.frame().place(place);
+                if let Some(calling) = self.calling.iter_mut().find(|one| one.name == name) {
+                    calling.place = place;
+                    let sound = calling.sound.clone();
+                    self.execute(Command::SoundPosition { sound, position });
                 }
             }
         }
@@ -535,7 +589,11 @@ impl Host {
         let (sine, cosine) = playing.bearing.to_radians().sin_cos();
         let command = Command::SoundPosition {
             sound: playing.sound.clone(),
-            position: point(east + BED_METRES * sine, north + BED_METRES * cosine),
+            position: self.frame().place([
+                east + BED_METRES * sine,
+                north + BED_METRES * cosine,
+                EYE_HEIGHT_METRES,
+            ]),
         };
         self.execute(command);
     }
@@ -557,22 +615,9 @@ fn apart(one: f64, other: f64) -> f64 {
     ((other - one + 180.0).rem_euclid(360.0) - 180.0).abs()
 }
 
-/// A place over the listener's ground as the engine takes it.
-fn over_the_ground([east, north, height]: [f64; 3]) -> Position {
-    Position {
-        x: east as f32,
-        y: north as f32,
-        z: height as f32,
-    }
-}
-
 /// A point of the map as the engine takes it: metres east and north, at ear height.
 fn point(east: f64, north: f64) -> Position {
-    Position {
-        x: east as f32,
-        y: north as f32,
-        z: EYE_HEIGHT_METRES as f32,
-    }
+    Frame::MAP.place([east, north, EYE_HEIGHT_METRES])
 }
 
 fn said(error: EngineError) -> String {

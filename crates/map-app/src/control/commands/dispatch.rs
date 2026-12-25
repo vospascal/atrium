@@ -198,8 +198,9 @@ pub fn description(tool: Tool) -> &'static str {
             there, at most ten, with the level of a call; `silent`, the birds and animals within 300 m that have no \
             recording; `nearest`, where the nearest wood, reed \
             bed and running water are from there, heard or not; and `air`: the mean wind, the wind of the moment (its \
-            gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
-            into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
+            gusts) and the rain there. With `seconds` or `path` it also plays them with no sound device, for headphones or `on` the 5.1 \
+            (L, R, C, LFE, Ls, Rs round one seat, what the listener faces at the front), \
+            into a WAV file under the write root and answers with what the capture measured: each channel's level, `level_db_a` where the listener is, and on headphones how much \
             louder the right is than the left in each octave; with `hours` so much of the day goes by in it, and `by_hour` \
             has each hour's forecast beside the level said and measured. It never opens a device and never plays aloud; the person \
             hears the window only with `world`'s `sound` true (or the Y key, or --sound).",
@@ -281,6 +282,7 @@ pub fn schema(tool: Tool) -> Value {
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": sound::MOST_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
                 "hours": {"type": "integer", "minimum": 1, "maximum": crate::sound::MOST_RENDER_HOURS, "description": "the hours of the day that go by, evenly, in a render; the day stands still if not said"},
                 "only": {"type": "string", "enum": crate::sound::Kind::names(), "description": "render this kind of bed or voice alone"},
+                "on": {"type": "string", "enum": crate::sound::Output::names(), "description": "what to render for (headphones if not said)"},
                 "path": {"type": "string", "description": "the .wav to write, under the write root"},
             },
             "additionalProperties": false,
@@ -368,7 +370,8 @@ pub fn schema(tool: Tool) -> Value {
                 "timber": {"type": "boolean", "description": "the fences, gates, stiles and bridges (the J key); `map` lists them and `probe` names the one under a point"},
                 "birds": {"type": "boolean", "description": "the birds that come into the view while the map is seen from afar"},
                 "animals": {"type": "boolean", "description": "the animals that live on the map: sheep, cows, ducks, swans and geese"},
-                "sound": {"type": "boolean", "description": "the map is heard on headphones (the Y key); off unless asked for. Only a window can be heard: refused headless, where the `sound` tool renders to a file instead"},
+                "sound": {"type": "boolean", "description": "the map is heard (the Y key) on what `sound_on` says; off unless asked for. Only a window can be heard: refused headless, where the `sound` tool renders to a file instead"},
+                "sound_on": {"type": "string", "enum": crate::sound::Output::names(), "description": "what the map is heard on (Shift+Y): headphones, or the 5.1 round one seat, where what the walker faces is at the front; refused headless"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},
                 "advance": {"type": "number", "minimum": -48, "maximum": 48, "description": "hours to move the day's clock: the hour of the day and the tide move together by them (after hour and tide, if given), so high water comes about 50 minutes later each day; from the drawing's own light the clock starts at noon"},

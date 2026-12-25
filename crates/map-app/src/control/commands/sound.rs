@@ -1,5 +1,5 @@
 //! `sound`: what is heard where the listener is, as a list, and with `seconds` or `path` what would
-//! be played there, rendered on headphones with no sound device and measured.
+//! be played there, rendered for headphones or the 5.1 with no sound device and measured.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::{read, ToolError};
 use crate::control::roots::Roots;
 use crate::control::world::World;
-use crate::sound::{self, Kind, RenderRequest, Surroundings};
+use crate::sound::{self, Kind, Output, RenderRequest, Surroundings};
 
 /// How long a render is when only its file is asked for.
 const RENDER_SECONDS: f64 = 10.0;
@@ -31,8 +31,20 @@ pub(super) struct Arguments {
     hours: Option<u32>,
     /// The one kind of bed or voice to play.
     only: Option<String>,
+    /// What it is rendered for: headphones, or the 5.1.
+    on: Option<String>,
     /// The WAV file to write, under the write root.
     path: Option<String>,
+}
+
+/// The output called `name`, or which there are.
+pub(super) fn output_named(name: &str) -> Result<Output, String> {
+    Output::named(name).ok_or_else(|| {
+        format!(
+            "the sound is on one of {}, not `{name}`",
+            Output::names().join(", ")
+        )
+    })
 }
 
 pub(super) fn run(
@@ -62,13 +74,19 @@ pub(super) fn run(
             })
         })
         .transpose()?;
+    let output = arguments
+        .on
+        .as_deref()
+        .map(output_named)
+        .transpose()
+        .map_err(ToolError::failed)?;
     let sky = world.sky();
     let creatures = world.creatures(at.0, at.1);
     let map = Arc::new(world.map().clone());
     let plays = arguments.seconds.is_some() || arguments.path.is_some();
-    if !plays && (arguments.hours.is_some() || only.is_some()) {
+    if !plays && (arguments.hours.is_some() || only.is_some() || output.is_some()) {
         return Err(ToolError::failed(
-            "hours and only are of a render: say seconds or path too",
+            "hours, only and on are of a render: say seconds or path too",
         ));
     }
     let mut answer = if plays {
@@ -90,6 +108,7 @@ pub(super) fn run(
             facing_degrees,
             wave_height: arguments.waves,
             only,
+            output: output.unwrap_or_default(),
         };
         sound::render(&map, sky, &creatures, &request)?
     } else {

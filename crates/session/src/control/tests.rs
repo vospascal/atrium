@@ -231,6 +231,54 @@ fn a_check_over_the_channel_gives_the_reason_execute_gives() {
     );
 }
 
+/// The file says what it was played on, which is the listener's setup and not the scene file's speakers, and a 5.1
+/// has its six channels in the file's order.
+#[test]
+fn a_capture_says_the_output_of_the_listeners_setup() {
+    let engine = stepped("scenes/soft-wind-only.yaml");
+    let folder = std::env::temp_dir().join(format!("atrium-capture-output-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let roots = Roots::new(None, Some(folder.to_string_lossy().into_owned())).expect("roots");
+    let surround = crate::setup_for_speakers(
+        "room".into(),
+        crate::OutputMode::Surround51,
+        crate::LIVING_ROOM,
+    );
+    let cases = [
+        (
+            crate::setup_for_headphones("head".into()),
+            "stereo",
+            "hrtf",
+            json!(["L", "R"]),
+        ),
+        (
+            surround,
+            "5.1",
+            "vbap",
+            json!(["L", "R", "C", "LFE", "Ls", "Rs"]),
+        ),
+    ];
+    for (setup, layout, mode, channels) in cases {
+        run(
+            &engine,
+            Command::OutputListen {
+                setup: Some(setup),
+                play_on: None,
+            },
+        );
+        let (answer, _) = engine
+            .capture_in_steps(&roots, &json!({"seconds": 0.1}), 0.1, &mut || {})
+            .expect("captured");
+        assert_eq!(answer["channels"], channels);
+        let sidecar = std::fs::read_to_string(answer["sidecar"].as_str().expect("a sidecar"));
+        let sidecar: Value = serde_json::from_str(&sidecar.expect("it reads")).expect("JSON");
+        let said = sidecar.to_string();
+        assert!(said.contains(&format!("\"layout\":\"{layout}\"")), "{said}");
+        assert!(said.contains(&format!("\"mode\":\"{mode}\"")), "{said}");
+    }
+    std::fs::remove_dir_all(&folder).expect("removed");
+}
+
 /// A capture in steps runs its host before every step, and what the host tells
 /// the engine there is in what is captured.
 #[test]

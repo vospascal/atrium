@@ -1,5 +1,5 @@
 //! Sound on the map: what `atrium-earshot` says is heard where the listener is, played by Atrium's
-//! engine on headphones. Off unless it is asked for; only [`Sound::start`] opens a sound device.
+//! engine on headphones or on 5.1 speakers. Off unless it is asked for; only [`Sound::start`] opens a sound device.
 //!
 //! [`Sound`] is the window's: a thread of its own holds the engine, and a frame only hands it what
 //! is around the listener. [`render`] is what an agent has instead of ears: the same host, stepped,
@@ -8,6 +8,7 @@
 mod creatures;
 mod host;
 mod kind;
+mod output;
 mod plan;
 mod sky;
 #[cfg(test)]
@@ -37,6 +38,7 @@ use crate::wind::Wind;
 pub(crate) use creatures::{Creatures, REACH_METRES};
 use host::Host;
 pub(crate) use kind::Kind;
+pub(crate) use output::Output;
 pub(crate) use sky::Sky;
 
 /// How often the engine is told what is heard.
@@ -146,13 +148,13 @@ pub(crate) struct Sound {
 
 impl Sound {
     /// Open the sound device. Nothing is heard before the first [`Sound::hear`].
-    pub(crate) fn start() -> Result<Sound, String> {
+    pub(crate) fn start(output: Output) -> Result<Sound, String> {
         let (sender, receiver) = sync_channel::<Surroundings>(1);
         let (started, start) = sync_channel(1);
         let thread = std::thread::Builder::new()
             .name("atrium-map-sound".into())
             .spawn(move || {
-                let mut host = match Host::on_device(&assets()) {
+                let mut host = match Host::on_device(&assets(), output) {
                     Ok(host) => host,
                     Err(why) => {
                         let _ = started.send(Err(why));
@@ -328,6 +330,8 @@ pub(crate) struct RenderRequest {
     pub wave_height: Option<f64>,
     /// The one kind of bed or voice to play, to measure it alone.
     pub only: Option<Kind>,
+    /// What it is rendered for.
+    pub output: Output,
 }
 
 /// `--sound-render`: the map of `source` under its weather, rendered at a point, and what was
@@ -386,7 +390,7 @@ impl Standing<'_> {
     }
 }
 
-/// Play what `request` asks of `map` under `sky` on headphones with no device, and write it to its file with a
+/// Play what `request` asks of `map` under `sky` on its output with no device, and write it to its file with a
 /// sidecar. Returns the beds at the end, what the session's capture measured of the file, and where the day goes
 /// by each hour of it beside the forecast's.
 pub(crate) fn render(
@@ -426,7 +430,7 @@ pub(crate) fn render(
     )
     .map_err(|why| why.to_string())?;
 
-    let mut host = Host::stepped(&assets(), RENDER_SEED)?;
+    let mut host = Host::stepped(&assets(), request.output, RENDER_SEED)?;
     host.play_only(request.only);
     let from = sky.weather().clone();
     let mut standing = Standing {
@@ -457,7 +461,12 @@ pub(crate) fn render(
         )
         .map_err(|failure| failure.message)?;
     let around = standing.around();
+    let level = request
+        .output
+        .level_there(levels_measured(&capture).into_iter());
     let mut answer = json!({
+        "output": request.output.name(),
+        "level_db_a": level.map(rounded),
         "beds": beds_said(host.beds()),
         "voices": voices.said(),
         "silent": silent_said(&around),
@@ -469,9 +478,23 @@ pub(crate) fn render(
     });
     if request.hours > 0 {
         let full_scale = answer["capture"]["full_scale_db_spl"].as_f64();
-        answer["by_hour"] = by_hour(&from, &ticks, &frames, hours_a_tick, full_scale);
+        answer["by_hour"] = by_hour(
+            &from,
+            &ticks,
+            (&frames, request.output),
+            hours_a_tick,
+            full_scale,
+        );
     }
     Ok(answer)
+}
+
+/// The A-weighted level of each channel of a capture; a silent one has none.
+fn levels_measured(capture: &Value) -> Vec<f64> {
+    let levels = capture["levels"].as_array().into_iter().flatten();
+    levels
+        .filter_map(|level| level["laeq_db_spl"].as_f64())
+        .collect()
 }
 
 /// Who was heard in a render, in the order they came.
@@ -525,15 +548,16 @@ fn power(level: f64) -> f64 {
 
 /// What was heard about each hour of a render, from half an hour before it to half an hour after: the forecast's
 /// wind, gusts and rain at the hour, the mean wind and rain where the listener stood, each bed's level as
-/// `atrium-earshot` said it, all of them together, and the A-weighted level measured of the file.
+/// `atrium-earshot` said it, all of them together, and the A-weighted level measured of the `frames` on their
+/// output.
 fn by_hour(
     from: &Running,
     ticks: &[(Air, Vec<Bed>)],
-    frames: &[f32],
+    (frames, output): (&[f32], Output),
     hours_a_tick: f64,
     full_scale_db_spl: Option<f64>,
 ) -> Value {
-    const CHANNELS: usize = 2;
+    let channels = output.channels();
     let frames_a_tick = (TICK.as_secs_f64() * f64::from(host::SAMPLE_RATE)).round() as usize;
     let hour_of = |tick: usize| (tick as f64 * hours_a_tick).round() as usize;
     let mut hours = Vec::new();
@@ -544,7 +568,7 @@ fn by_hour(
             .take_while(|tick| hour_of(*tick) == hour)
             .count();
         let heard = &ticks[first..first + count];
-        let samples = |tick: usize| (tick * frames_a_tick * CHANNELS).min(frames.len());
+        let samples = |tick: usize| (tick * frames_a_tick * channels).min(frames.len());
         let played = &frames[samples(first)..samples(first + count)];
         first += count;
 
@@ -568,13 +592,13 @@ fn by_hour(
         let report = analyse(
             &Signal {
                 interleaved: played,
-                channels: CHANNELS,
+                channels,
                 sample_rate: host::SAMPLE_RATE,
                 channel_names: Vec::new(),
             },
             &Settings { full_scale_db_spl },
         );
-        let ears = report.level.channels.iter().map(|ear| power(ear.laeq));
+        let measured = output.level_there(report.level.channels.iter().map(|one| one.laeq));
         hours.push(json!({
             "day": moment.day,
             "time": clock_words(moment.hour),
@@ -589,7 +613,7 @@ fn by_hour(
             },
             "said_db_a": said,
             "said_together_db_a": mean_level(all.map(|bed| power(bed.level_db_spl)), count),
-            "measured_db_a": mean_level(ears, CHANNELS),
+            "measured_db_a": measured.map(rounded),
         }));
     }
     hours.into()

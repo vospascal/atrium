@@ -137,6 +137,16 @@ pub fn toggle_sound(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `Shift+Y`: the sound on the other output. Returns which it is now.
+pub fn next_sound_output(world: &mut dyn World) -> Result<crate::sound::Output, String> {
+    let output = world.state().sound_on.next();
+    world.change_state(&StateChange {
+        sound_on: Some(output),
+        ..StateChange::default()
+    })?;
+    Ok(output)
+}
+
 /// `A`: the animals of the map on and off. Returns whether they are drawn now.
 pub fn toggle_animals(world: &mut dyn World) -> Result<bool, String> {
     let on = !world.state().animals;

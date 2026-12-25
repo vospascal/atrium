@@ -155,6 +155,7 @@ fn main() -> ExitCode {
             pins,
             control,
             sound,
+            sound_on,
         }) => app::run(
             source,
             timings,
@@ -164,6 +165,7 @@ fn main() -> ExitCode {
             pins,
             control,
             sound,
+            sound_on,
         ),
         Ok(Command::SoundRender {
             source,

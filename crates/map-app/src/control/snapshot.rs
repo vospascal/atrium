@@ -258,6 +258,7 @@ mod tests {
             birds: false,
             animals: false,
             sound: false,
+            sound_on: crate::sound::Output::Headphones,
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),
