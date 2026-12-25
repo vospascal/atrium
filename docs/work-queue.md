@@ -1049,14 +1049,14 @@ Pascal approved the look and its bench pictures on 2026-12-24. Still in the sket
 the map: fences and gates, swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
 chose weeping ones for the lanes).
 
-## Birds over the map (2026-12-17, the herring gull built)
+## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 
 Pascal: rig the birds (`zeemeeuw`, `crow`, `stork-fly`, `buizerd` in `docs/sketches/`), "starting with zeemeeuw",
 seen only from above, "First you need top optimize the poly count more"; then "Seagull first". Done for the
 gull: `art/map/birds/zeemeeuw-overhead.glb` is 600 triangles (was 8,243, the scan 466,404) with five bones and
 two loops, `Glide` and `Flap`, made by `scripts/optimize-model.py` and the new `scripts/rig-bird.py`; the map app
 reads its skeleton and clips, poses it every frame and flies it as a gull flies (`crates/map-app/src/birds/`,
-README "Birds: the herring gull"). The gulls belong to the view (Pascal: "Like fly for 15 sec or so only
+README "Birds"). The gulls belong to the view (Pascal: "Like fly for 15 sec or so only
 from a far if moving out of screen it's gone and if zooming it flys out of screen"; before that "It can go
 either way", "the bird it self can fade in and out and pop up"): seen from afar one comes into the window
 every twenty-four seconds or so, fading in as it circles to the left or the right on still wings, holding
@@ -1073,8 +1073,15 @@ is fine as well just change sizes up bit once a while"): 30 to 75 pixels wide fr
 looked at. From an eye over 183 m up they fly at half its height ("i think they should fly halve the
 height") and are flown and drawn as many times larger as keeps them the same in the window. The `spawn` tool and the `N` key bring one
 on demand, by name, at a place and a size (made for any thing that lives in the world later, not only a
-bird). Not done: a shadow on the ground, where on the map
-a gull comes and where it flies to, the other three birds, the wingbeat's rate from Pennycuick's tables.
+bird).
+
+The buzzard, the carrion crow and the white stork (2026-12-25) fly each its own way (soaring circles and a
+glide; straight beating passes in ones to threes; a wider, slower circle and a glide with deep beats), and which
+of the four comes is by what is under the window; figures and sources in the README. Scenarios
+`buzzard-soaring-close-tiles`, `crow-passing-close-tiles`, `stork-soaring-close-tiles` and `birds-from-afar-tiles`
+have no approved pictures yet, and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
+the ground, where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
+before the turn stops), Pennycuick's tables.
 
 The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not
 changed (`choose {"choice": "none"}` from a tool). The scale's panel also says how far over the ground the

@@ -1,0 +1,14 @@
+shows:  Two carrion crows passing over pasture on real tiles, seen from above them under an afternoon sun: all black, the second a little behind and to a side of the first, their wings in a deep beat and each in its own time
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+bird:   carrion-crow at=43,-41 up=12 heading=90
+bird:   carrion-crow at=46,-46 up=12 heading=90
+camera: view=44.5,-39.1,28 tilt=20 turn=0
+wind:   0,225
+hour:   15
+times:  6
