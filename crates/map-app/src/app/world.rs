@@ -23,6 +23,7 @@ use crate::palette::Choice;
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Region;
+use crate::sound::Sound;
 use crate::tree_forms::Counted;
 
 impl App {
@@ -140,6 +141,7 @@ impl World for App {
             timber: self.screen.timber(),
             birds: self.screen.sky_birds(),
             animals: self.screen.animals_on(),
+            sound: self.sound.is_some(),
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -184,6 +186,12 @@ impl World for App {
                 )
             })
             .transpose()?;
+        // a device that will not open refuses the change before anything else does
+        match change.sound {
+            Some(true) if self.sound.is_none() => self.sound = Some(Sound::start()?),
+            Some(false) => self.sound = None,
+            _ => {}
+        }
         let now = self.now();
         self.clock
             .change(now, change.time, change.paused, change.rate)?;

@@ -402,7 +402,7 @@ impl Playing {
         receiver: Option<&atrium_stream::Receiver>,
     ) -> Result<Self, EngineError> {
         let (telemetry_publisher, telemetry) = newest_value(TelemetryFrame::default());
-        built.scene.speaker_test = speaker_test::speaker_test();
+        built.scene.speaker_test = speaker_test::speaker_test(&document.assets);
         built.scene.telemetry_out = Some(telemetry_publisher);
         let (mut commands, command_consumer) = rtrb::RingBuffer::new(COMMAND_CAPACITY);
         for command in first {

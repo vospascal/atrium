@@ -4,8 +4,8 @@
 use serde_json::{json, Value};
 
 use super::{
-    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, spawn, start, stats,
-    storm, view, way, world_state,
+    bench, choose, drag, erase_way, map, paint, pointer, probe, screenshot, sound, spawn, start,
+    stats, storm, view, way, world_state,
 };
 use super::{Tool, ToolError};
 use crate::by_size::Quality;
@@ -46,6 +46,7 @@ pub(super) fn call(
         Tool::Drag => drag::run(world, arguments),
         Tool::Stats => stats::run(world, arguments),
         Tool::Spawn => spawn::run(world, arguments),
+        Tool::Sound => sound::run(world, roots, arguments),
         Tool::Bench => unreachable!("handled above"),
     }
 }
@@ -69,6 +70,7 @@ impl Tool {
             Tool::Drag => "drag",
             Tool::Stats => "stats",
             Tool::Spawn => "spawn",
+            Tool::Sound => "sound",
             Tool::Bench => "bench",
         }
     }
@@ -92,6 +94,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Drag => "Drag the pointer",
         Tool::Stats => "What a frame costs",
         Tool::Spawn => "Bring something to life",
+        Tool::Sound => "What is heard",
         Tool::Bench => "The shader bench",
     }
 }
@@ -189,6 +192,12 @@ pub fn description(tool: Tool) -> &'static str {
             water, landmarks, the passes over the frame) by drawing the frame 15 times without it, at the window's size; \
             the window stands for a second or two. `panel` shows or hides the panel in the window. `says` is the \
             panel's lines.",
+        Tool::Sound => "What is heard where the listener is (the walker, or the point the camera looks at, at ear height, \
+            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind), compass bearing, width, \
+            distance and A-weighted level. With `seconds` or `path` it also plays them on headphones with no sound device \
+            into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
+            louder the right is than the left in each octave. It never opens a device and never plays aloud; the person \
+            hears the window only with `world`'s `sound` true (or the Y key, or --sound).",
         Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
             under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
             (the sheet of scenarios as pictures). Approving a picture is a deliberate command-line act with a reason, \
@@ -256,6 +265,17 @@ pub fn schema(tool: Tool) -> Value {
                 "size": {"type": "number", "exclusiveMinimum": 0, "maximum": spawn::LARGEST, "description": "how many times life size it is drawn (its own size if not said)"},
             },
             "required": ["what"],
+            "additionalProperties": false,
+        }),
+        Tool::Sound => json!({
+            "type": "object",
+            "properties": {
+                "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[east, north] in metres: where the listener is; the point the camera looks at if not said"},
+                "facing": {"type": "number", "description": "the compass bearing the listener faces; the camera's turn if not said"},
+                "waves": {"type": "number", "minimum": 0, "maximum": 10, "description": "the sea's significant wave height at the shore in metres, in place of what the wind raises"},
+                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::sound::MOST_RENDER_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
+                "path": {"type": "string", "description": "the .wav to write, under the write root"},
+            },
             "additionalProperties": false,
         }),
         Tool::Stats => json!({
@@ -340,6 +360,7 @@ pub fn schema(tool: Tool) -> Value {
                 "timber": {"type": "boolean", "description": "the fences, gates, stiles and bridges (the J key); `map` lists them and `probe` names the one under a point"},
                 "birds": {"type": "boolean", "description": "the birds that come into the view while the map is seen from afar"},
                 "animals": {"type": "boolean", "description": "the animals that live on the map: sheep, cows, ducks, swans and geese"},
+                "sound": {"type": "boolean", "description": "the map is heard on headphones (the Y key); off unless asked for. Only a window can be heard: refused headless, where the `sound` tool renders to a file instead"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},
                 "advance": {"type": "number", "minimum": -48, "maximum": 48, "description": "hours to move the day's clock: the hour of the day and the tide move together by them (after hour and tide, if given), so high water comes about 50 minutes later each day; from the drawing's own light the clock starts at noon"},
@@ -443,6 +464,7 @@ pub fn example(tool: Tool) -> Value {
         Tool::Drag => json!({"button": "left", "pixels": [[400, 300], [460, 320], [520, 310]]}),
         Tool::Stats => json!({"parts": true}),
         Tool::Spawn => json!({"what": "herring-gull", "at": [334, -345], "size": 3}),
+        Tool::Sound => json!({"at": [120, -80], "facing": 270, "waves": 1}),
         Tool::Bench => json!({"action": "draw", "scenario": "pond-tiles", "time": 0}),
     }
 }

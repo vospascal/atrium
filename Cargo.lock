@@ -281,6 +281,10 @@ dependencies = [
 name = "atrium-map"
 version = "0.1.0"
 dependencies = [
+ "atrium",
+ "atrium-analysis",
+ "atrium-earshot",
+ "atrium-session",
  "atrium-tiles",
  "bytemuck",
  "png",

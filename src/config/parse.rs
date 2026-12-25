@@ -9,11 +9,21 @@ use atrium_core::types::Vec3;
 pub(super) fn load_yaml<T: serde::de::DeserializeOwned>(
     path: &str,
 ) -> Result<T, Box<dyn std::error::Error>> {
+    load_yaml_in(std::path::Path::new(""), path)
+}
+
+/// [`load_yaml`] for a file a scene names, found under `assets`
+/// (`SceneConfig::assets`).
+pub(super) fn load_yaml_in<T: serde::de::DeserializeOwned>(
+    assets: &std::path::Path,
+    path: &str,
+) -> Result<T, Box<dyn std::error::Error>> {
     // Warn about absolute or parent-traversing paths (not sandboxed, but logged)
     if std::path::Path::new(path).is_absolute() || path.contains("..") {
         eprintln!("warning: loading file from non-relative path: {path}");
     }
-    let contents = std::fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))?;
+    let contents =
+        std::fs::read_to_string(assets.join(path)).map_err(|e| format!("{}: {}", path, e))?;
     serde_yaml::from_str(&contents).map_err(|e| format!("{}: {}", path, e).into())
 }
 

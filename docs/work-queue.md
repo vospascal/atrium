@@ -1021,10 +1021,9 @@ The map app plays through Atrium's engine in-process: the listener is the walker
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
 where one stands, on headphones, proved by a measured render).
 
-Built: the first half of step 1, `crates/earshot` (`Earshot::new(&map)` then `heard`): surf along the shore and the
-wind in the plants round one, with bearing, width, distance and level, tested over the start maps; see its README
-for what is confirmed and what is by ear. Not built: the engine's weather in real units and asset root, the map
-app's `sound/` module and `sound` tool.
+Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
+app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound"). Next: the
+plan's later steps. Not yet judged by ear.
 
 ## Parked
 
@@ -1032,7 +1031,6 @@ app's `sound/` module and `sound` tool.
 - A share code for a map started from one tile.
 - The remaining 0.45 s wait after placing a tile (whole-map `Layout::new` and `pieces()`).
 - Modelled assets for trees, reeds, bridges and fences.
-- Sounds on the map: stand somewhere and listen.
 
 ## Done (2026-12-10)
 

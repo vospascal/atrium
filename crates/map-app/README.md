@@ -3,7 +3,7 @@
 A desktop app (macOS first) that shows the hex-tile landscape of `atrium-tiles` in a window, seen at an
 angle with real perspective over ground that really rises (the generator's heights, in metres, no
 exaggeration) and trees that stand on it, and lets a person lay tiles on it by hand, starting from one tile if they like. It is the first two steps of `docs/map-creation-plan.md`: the blueprint in a window, and placing by
-hand. No audio, no game engine, no UI toolkit: winit for the window, wgpu for the
+hand. Sound is off unless asked for ("Sound"). No game engine, no UI toolkit: winit for the window, wgpu for the
 drawing, resvg to turn the generator's SVG into a picture. ("Blueprint" is the page's picture of the map,
 the generator's drawing as the window shows it; the session and the worker still say so.)
 
@@ -138,7 +138,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
   `H` moves the day's clock to the next whole hour, the sun and the tide together, from noon, and shift-`H`
   gives the drawing's own light back; `T` runs or stands the clock and shift-`T` steps its speed ("The day's
-  clock", below). `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
+  clock", below). `Y` turns the sound of the map on and off ("Sound", below), `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
   of the world (below) has four keys: `+` (or `=`) and `-` step its speed along the Beaufort scale, to the
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
@@ -166,6 +166,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
 | `land.rs` | what comes with a chunk: its ground, its trees and its water field |
+| `sound/` | the map heard: what to tell the engine (`plan.rs`, pure) and the engine told it (`host.rs`); "Sound" |
 | `waves.rs` | the water's physics, pure: wavelength, speed and shoaling of a swell over a beach, where it breaks, how long it takes to reach the shore, ripples |
 | `water_field.rs` | a chunk's depth, flow and kind as a texture, gaps filled; where water is in it |
 | `water_picture.rs` | where the shader paints: the generator's water drawing with what is over it taken out |
@@ -3465,7 +3466,38 @@ The generator's step that writes the pieces, now with the kind of ground at ever
 718 ms of pieces at 70x70. What that step took before is not measured, so what the grounds add is not
 known, only that it is under 91 ms.
 
-### Known gaps
+### Sound (2026-12-25)
+
+The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side and the
+wind in the plants all round, as `atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`,
+step 1). It is **off unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a
+sound device; a picture, the bench and a headless world never do (a test names the files that can).
+
+Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
+[--seconds <n>]`, and the MCP tool `sound` (the beds where one stands, and with `seconds` or `path` a render with each
+ear's level). Both run the window's own host on a stepped engine.
+
+What is decided, in `src/sound/`:
+
+- **The listener** is the walker, or in the map view the point the camera looks at, at eye height, facing as the camera
+  looks. The air is the running weather's wind; the sea is the wave height the map draws at its shore.
+- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `field-wind` for the wind), put on its bearing
+  with its width. The map never changes how a preset sounds.
+- **`plan.rs` is pure**: levels and bearings approach over half a second, a bed fades over about a second, and nothing is
+  sent for less than 0.5 dB or 2 degrees. All commands of a walk are one undo step of the engine.
+- **A preset's level is measured, not assumed** (`host.rs`, `SURF_OFFSETS`, `WIND_OFFSETS`): `sound.level` is an
+  unweighted level of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured
+  again; the level tests fail until it is.
+- **A new sound is placed a tick after it is made**: a command sent with it could reach the audio thread before the voice.
+- **The window's sound has its own thread** (adding a sound renders the generator once); the frame only hands it what is
+  around the listener and never waits.
+
+A tick costs about 0.01 ms once the beds play; with sound off nothing is made and nothing runs.
+
+Missing: rain, water other than the sea, animals and everything else of the plan's later steps. Front and back of an
+arc on headphones are not tested. The asset folder is the one the app was built from.
+
+## Known gaps
 
 - **A bog:** the cotton heads are white diamonds. Only trees have a shadow. Pascal wants shadows on posts,
   bales, lighthouses and tussocks as well.
@@ -4575,7 +4607,7 @@ crate would need").
 
 ### The tools, and one implementation each
 
-`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `storm`, `start`, `bench` (`commands/`). A tool is
+`view`, `screenshot`, `probe`, `pointer`, `world`, `map`, `paint`, `undo`, `way`, `erase_way`, `storm`, `start`, `sound` ("Sound"), `bench` (`commands/`). A tool is
 written once against `World` (`world.rs`), which the window (`app/world.rs`) and the headless world
 (`headless.rs`, the same offscreen renderer `--picture` uses) implement; the channel carries the tool's name and
 its arguments and the window runs the tool on its own thread, so the bridged and the headless answer are one

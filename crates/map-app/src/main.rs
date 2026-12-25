@@ -93,6 +93,7 @@ mod shown_page;
 mod sight;
 mod skeleton;
 mod sky;
+mod sound;
 mod spots;
 mod stats;
 mod stats_svg;
@@ -137,6 +138,7 @@ fn main() -> ExitCode {
             weather_at,
             pins,
             control,
+            sound,
         }) => app::run(
             source,
             timings,
@@ -145,7 +147,14 @@ fn main() -> ExitCode {
             weather_at,
             pins,
             control,
+            sound,
         ),
+        Ok(Command::SoundRender {
+            source,
+            pins,
+            weather_at,
+            request,
+        }) => sound::render_command(&source, &pins, weather_at, &request),
         Ok(Command::Forecast { from, days, pins }) => {
             print!("{}", weather::forecast(from, 24 * days, &pins));
             Ok(())

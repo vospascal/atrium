@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use atrium::offline::{
     write_capture_files, CaptureFacts, Output, Provenance, RenderFacts, RenderSettings, Rendered,
 };
-use atrium_analysis::{analyse, summary, Settings, Signal};
+use atrium_analysis::{analyse, summary, Report, Settings, Signal};
 use atrium_core::speaker::RenderMode;
 use serde_json::{json, Value};
 
@@ -153,9 +153,12 @@ pub(super) fn capture(
         .channel_names()
         .iter()
         .zip(rendered.statistics())
-        .map(|(name, statistics)| {
+        .zip(&report.level.channels)
+        .map(|((name, statistics), measured)| {
             json!({
                 "channel": name,
+                "leq_db_spl": measured.leq,
+                "laeq_db_spl": measured.laeq,
                 "peak": statistics.peak,
                 "rms": statistics.rms,
                 "peak_dbfs": decibels(f64::from(statistics.peak)),
@@ -175,8 +178,21 @@ pub(super) fn capture(
         "full_scale_db_spl": full_scale_db_spl,
         "dropped_frames": recorded.dropped_frames,
         "levels": levels,
+        "right_minus_left_db_by_octave": right_minus_left(&report),
         "summary": summary(&heading, &report),
     }))
+}
+
+/// How much louder the right of a pair is than the left in each octave band
+/// (dB); none for more than two channels or a silent band.
+fn right_minus_left(report: &Report) -> Vec<Value> {
+    let pair = report.space.as_ref().and_then(|space| space.pair.as_ref());
+    pair.map_or_else(Vec::new, |pair| {
+        pair.octave_bands
+            .iter()
+            .map(|band| json!({"hertz": band.centre_hertz, "db": band.ild_mean_decibels}))
+            .collect()
+    })
 }
 
 /// Advance a stepped session until recording `id` holds `frames`. A scene

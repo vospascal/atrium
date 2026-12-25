@@ -6,6 +6,10 @@ description = "A desktop app that shows the hex-tile landscape map and lets a pe
 
 [dependencies]
 atrium-tiles = { path = "../tiles" }
+# Sound: the beds heard at a place, and the engine that plays them.
+atrium-earshot = { path = "../earshot" }
+atrium-session = { path = "../session" }
+atrium = { path = "../..", default-features = false }
 bytemuck = { version = "1", features = ["derive"] }
 png = "0.18"
 pollster = "1"
@@ -14,3 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "31"
 winit = "0.30"
+
+[dev-dependencies]
+# Measures what the sound tests render.
+atrium-analysis = { path = "../analysis" }

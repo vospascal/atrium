@@ -109,6 +109,16 @@ pub fn toggle_birds(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `Y`: the sound of the map on and off. Returns whether it is heard now.
+pub fn toggle_sound(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().sound;
+    world.change_state(&StateChange {
+        sound: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
 /// `A`: the animals of the map on and off. Returns whether they are drawn now.
 pub fn toggle_animals(world: &mut dyn World) -> Result<bool, String> {
     let on = !world.state().animals;
