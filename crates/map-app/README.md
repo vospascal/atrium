@@ -1373,7 +1373,8 @@ measurement. The program of each animal's round is worked out once and kept: wit
 0.44 ms on behaviour alone. With no animal in view the frame's list takes 0.005 ms longer at most. A chunk's ground for animals is read where the chunk is made, 0.2 to 0.5 ms each; after a
 paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remakes a chunk's herds in 0.03 ms.
 The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
-that have been seen.
+that have been seen. With their shadows in the trees' mask and their own courses on the water (2026-12-25, best of
+five, load 99 to 136): 7.9 ms a frame with the 590 animals and 7.7 without, 0.2 ms.
 
 Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
 night.
