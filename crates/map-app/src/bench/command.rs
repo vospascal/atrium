@@ -20,7 +20,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
                                                    one scenario as a picture of any size, at another hour or
                                                    from another camera if asked
-  atrium-map --bench-day <scenario> <folder> [--day <seed>,<day>] [--frames <n>] [--size <w>x<h>]
+  atrium-map --bench-day <scenario> <folder> [--day <seed>,<day>] [--hours <from>,<to>] [--frames <n>] [--size <w>x<h>]
                                                    the whole day passing over a scenario, its weather and light worked
                                                    out as the map's window does, as n pictures (300) to be shown 25 a
                                                    second: frame-0000.png ...; the scenario's own `weather-at:` day
@@ -63,6 +63,8 @@ pub enum Command {
         folder: PathBuf,
         /// The seed and the day; the scenario's own `weather-at:` without.
         at: Option<Moment>,
+        /// From which hour of the day to which.
+        hours: [f64; 2],
         frames: u32,
         size: (u32, u32),
     },
@@ -283,11 +285,23 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             let scenario = name("a scenario")?;
             let folder = PathBuf::from(name("a folder to write in")?);
             let (mut at, mut frames, mut size) = (None, 300, (1280, 800));
+            let mut hours = [0.0, 24.0];
             while let Some(word) = words.next() {
                 let text = words
                     .next()
                     .ok_or_else(|| fail(format!("{word} needs a value")))?;
                 match word.as_str() {
+                    "--hours" => {
+                        hours = text
+                            .split_once(',')
+                            .and_then(|(from, to)| Some([from.parse().ok()?, to.parse().ok()?]))
+                            .filter(|[from, to]| 0.0 <= *from && from < to && *to <= 24.0)
+                            .ok_or_else(|| {
+                                fail(format!(
+                                    "--hours wants <from>,<to> within 0 to 24, not `{text}`"
+                                ))
+                            })?;
+                    }
                     "--day" => {
                         at = Some(Moment::parse(&format!("{text},0")).map_err(|_| {
                             fail(format!("--day wants <seed>,<day from 0>, not `{text}`"))
@@ -316,6 +330,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 scenario,
                 folder,
                 at,
+                hours,
                 frames,
                 size,
             })
@@ -436,7 +451,7 @@ mod tests {
             panic!("a picture");
         };
         assert_eq!(debug, DebugView::Flow);
-        assert!(parse(words("--bench-picture sea o.png --debug fog")).is_err());
+        assert!(parse(words("--bench-picture sea o.png --debug smoke")).is_err());
     }
 
     #[test]

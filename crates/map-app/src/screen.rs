@@ -17,6 +17,7 @@ use crate::chunks;
 use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
 use crate::detail::{Detail, Next};
+use crate::fog_field::FogGrounds;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::ground_shadow::GroundShadows;
@@ -219,6 +220,7 @@ pub struct Screen {
     dew_shade: std::sync::Mutex<Option<(i64, Option<Arc<crate::dew_shade::ShadeMap>>)>>,
     /// The ground's shadow by the sun, from the chunks that have arrived (`ground_shadow.rs`).
     ground_shadows: GroundShadows,
+    fog_grounds: FogGrounds,
     /// Whether the water is painted over the drawing and moves (the `W` key).
     living: bool,
     /// Whether the small plants are drawn.
@@ -345,6 +347,7 @@ impl Screen {
             sheltered: Sheltered::default(),
             dew_shade: std::sync::Mutex::new(None),
             ground_shadows: GroundShadows::default(),
+            fog_grounds: FogGrounds::default(),
             living: true,
             plants: true,
             trees: true,
@@ -1192,6 +1195,7 @@ impl Screen {
             self.waters.remove(piece);
             self.sheltered.remove(*piece);
             self.ground_shadows.remove(*piece);
+            self.fog_grounds.remove(*piece);
         }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
@@ -1241,6 +1245,7 @@ impl Screen {
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
             self.ground_shadows.insert(piece, land);
+            self.fog_grounds.insert(piece, land);
             match &land.water {
                 Some(field) => {
                     self.waters.insert(piece, field.wet_bounds());
@@ -1982,12 +1987,20 @@ impl Screen {
                             detail: [full, gone],
                         }
                     }),
+                    self.weather(),
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     let plan = plan
                         .in_wind(&self.carried, self.seconds)
                         .in_weather(self.weather());
+                    let plan = if plan.fog {
+                        let fall = crate::tide::fall(self.tide) as f32;
+                        let air = self.carried.air(f64::from(self.seconds));
+                        plan.with_fog_ground(self.fog_grounds.under(fall), air)
+                    } else {
+                        plan
+                    };
                     plan.with_ground_shadow(towards.and_then(|towards| {
                         self.ground_shadows
                             .under(towards, crate::tide::fall(self.tide) as f32)

@@ -57,6 +57,9 @@ pub(super) struct Air {
     pub showery: f64,
     pub temperature: f64,
     pub dew_point: f64,
+    /// 0 fog that forms over the land, 1 a bank off the sea; and how far in from the coast its front stands, m.
+    pub sea_fog: f64,
+    pub fog_front: f64,
 }
 
 impl Air {
@@ -74,6 +77,8 @@ impl Air {
             showery: mix(self.showery, other.showery),
             temperature: mix(self.temperature, other.temperature),
             dew_point: mix(self.dew_point, other.dew_point),
+            sea_fog: mix(self.sea_fog, other.sea_fog),
+            fog_front: mix(self.fog_front, other.fog_front),
         }
     }
 }

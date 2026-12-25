@@ -1002,18 +1002,19 @@ the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
 hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
-its four scenarios approved. Dew goes by how long the trees' shade has kept the sun off a place. Open on the dew: it
-costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays nothing); the shade since
-sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once a quarter of an hour of
-the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike is not counted; some
-glints run together into short dashes; the walker's glow has no shadow of the head in its middle. Next: fog
-(step 2). For Pascal to judge: whether the days feel right and whether the dew's look is right; both are partly by
-eye.
+its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"): on
+`claude/weather-fog`, seven new scenarios (one with fog and dew together) whose pictures wait for approval. For
+Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
 
-Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
-lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering
-front on a fast clock pays in most frames. Before sunrise at the start of June the crowns are drawn orange-brown,
-dew or not.
+Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
+nothing); the shade since sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once
+a quarter of an hour of the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike
+is not counted; some glints run together into short dashes; the walker's glow has no shadow of the head in its
+middle.
+
+Found reading a week's forecast, still open: each degree the wind turns makes the shelter of the map again (4.5 ms),
+which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
+orange-brown, dew or not.
 
 ## Sound on the map (2026-12-25, the first half of step 1 built)
 

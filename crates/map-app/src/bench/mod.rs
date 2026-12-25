@@ -101,6 +101,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
             scenario,
             folder,
             at,
+            hours,
             frames,
             size,
         } => {
@@ -112,7 +113,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 .map_err(|why| format!("{} is not made: {why}", folder.display()))?;
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
-            show.day(day, frames, 25.0, |frame, image| {
+            show.day(day, hours, frames, 25.0, |frame, image| {
                 image.write_png(&folder.join(format!("frame-{frame:04}.png")))
             })
         }

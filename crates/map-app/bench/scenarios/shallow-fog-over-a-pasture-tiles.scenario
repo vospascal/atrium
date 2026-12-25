@@ -1,0 +1,14 @@
+shows:  Ground fog a couple of metres deep over a pasture just after sunrise on a calm morning, the trees standing out of it
+scene:  tiles
+seed:   3
+map:
+  pa pa pa wo wo
+   pa pa pa pa wo
+  wo pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa wo wo
+camera: view=90,-60,150 tilt=62 turn=15
+wind:   0.8,100
+pins:   visibility=60,fog_depth=3,humidity=0.98,temperature=9
+hour:   4.8
+times:  0

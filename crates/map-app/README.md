@@ -3786,9 +3786,8 @@ The weather is one state worked out for a moment: `weather_at(Moment { seed, day
 and without allocating. Wind (speed, direction, gustiness), cloud (cover, base, layered or heaped), rain (and how
 showery), the air's temperature and humidity come from the kind of day; how far one sees, the fog, the dew and the
 wet of the land follow from those, each in its own function. Everything drawn reads that one state. This is step 1 of
-`docs/realistic-weather-plan.md`: **it drew nothing new**. Fog, gustiness, heaped cloud and showers are told
-and forecast; dew is drawn ("Morning dew"). What fog needs is in the uniform (`air.wgsl`: visibility, fog depth and
-extinction, temperature).
+`docs/realistic-weather-plan.md`; fog ("Fog and mist") and dew ("Morning dew") are drawn from it. Gustiness, heaped
+cloud and showers are told and forecast and not yet drawn.
 
 - **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
   westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
@@ -3923,7 +3922,8 @@ test for grass, how long the drying takes (1 to 3 hours is what was asked for).
 - No crown mask without an hour (the drawing's own light), so crowns take the sheen in a picture with pinned dew and no
   `hour`.
 - Not built: tracks where dew was brushed off, drops on webs. The sheen is the same at any angle.
-- Fog does not yet lie over it; a dawn with both waits for step 2.
+- A fog lies over it (`dew-and-ground-fog-at-sunrise-tiles`): the sheen and glints are dimmed by the fog in front of
+  them and the glints by the sun the fog takes as well. The ditch does not show as a ribbon of its own in that view.
 
 ## Weather and clouds (2026-12-24)
 
@@ -3978,6 +3978,81 @@ apart for a shadow's edge.
 tile just painted is flat and unclouded until its chunk is redrawn. The walk's sky has no bench scenario
 (a scenario's camera cannot walk). The clouds seen are one flat layer: toward the horizon they are streaks, not
 heaps.
+
+## Fog and mist (2026-12-25)
+
+Step 2 of `docs/realistic-weather-plan.md`. A fog is a layer that lies on the ground, drawn for every pixel in the
+pass that composes the frame, so it is the same for land, water, trees, models and birds, from above and in a walk.
+The damp's haze (humid air that is not a fog) goes the same way; the walk's clear haze (`haze_visibility`) is as
+it was, and rain's haze in a walk too.
+
+- **One rule** (`fog.rs`, `fog.wgsl`): what is seen through air of optical depth `τ` keeps `exp(-τ)` of its own
+  colour and is the air's colour for the rest; air in which one sees `V` metres takes `3.912 / V` a metre.
+- **The layer**: density `exp(-height / depth)` over the ground, `depth` being the weather's fog depth. The integral
+  along a straight way is closed, so nothing is marched; one bank is taken for a whole way, where it is nearest the
+  ground.
+  Seen down through 15 m of fog of 200 m, about a quarter of the contrast is lost.
+- **The ground it lies on** (`fog_field.rs`): the ground and the water's surface smoothed over some tens of metres,
+  every 4 m, so a ditch and a hollow are in it and a dike or a dune's top stands out of a shallow one. Where the cold
+  air collects (water, a ditch, ground under what lies round it) a fog of the land is denser (`fog_low`). Made when there
+  is a fog, again when a chunk or the tide changes: 0.7 ms for 9 chunks, 1.8 ms for 17.
+- **Not even**: banks and thin places from the clouds' noise, drifting by the distance the air has gone
+  (`carried.rs`). A thin fog and a shallow one are all patches, in smaller ones.
+- **Sea fog** is a wall the wind brings in: behind its front there is fog, ahead of it none. The front lies across
+  the wind, `fog_front` metres downwind past the middle of the map's coast; the weather's `sea_fog` says it is one.
+  The share of a way behind the front is worked out, so it stands as a wall without steps along the way.
+- **The sun** loses the share the fog above a surface takes, so shadows soften with it.
+- **The colour** is pale by day and in the twilight, whatever lies under it: fog scatters light. It takes a little of
+  the hour's colour, warm towards a low sun and cool away, and not its dimness; only in the night is it as dark as
+  the land.
+- **When** (`weather/fog.rs`): a radiation fog is thickest just after sunrise and lifts over some hours, faster under a
+  higher sun; a sea fog stays while its air keeps coming. A radiation fog begins on the ground, 0.8 m high, and is
+  twice as high after each hour and a half, until it is as high as the breeze would have it.
+- **To see the cause**: `--debug fog`, or `world {"debug": "fog"}`, draws the optical depth in false colour (black
+  none, blue 0.1, green 0.3, yellow 1, red 3).
+
+| what | figure | rests on |
+|---|---|---|
+| Extinction from visibility | 3.912 / V | Koschmieder, `docs/realistic-weather-research.md` |
+| Fog, and its densest | under 1000 m seen (the meteorological meaning); 100 m here | the research file |
+| Ground fog from tens of centimetres deep | `FIRST_DEPTH` 0.8 m | [Fog](https://en.wikipedia.org/wiki/Fog); no source found for how fast it deepens |
+| How fast it deepens, how deep it gets, when it lifts, how much denser over low ground and water | `DOUBLES_HOURS`, `depth`, `BURNS_OFF_HOURS`, `fog_low` | by eye |
+| Sun's height for low and high colours, the colours, tint, share in patches, height of the damp's haze | `frame.look`, `LOW_SUN` | by eye |
+| Sizes of banks and patches, the softness and waver of the front, the reach of the smoothing | `fog.wgsl`, `fog_field.rs` | by eye |
+
+### Decisions that look wrong and are right
+
+- **The air is measured to the plants, the other passes are not** (`air_depth` in `passes.wgsl`). They take a tuft
+  for its ground; with a fog that drew a reed against the sky in the sky's colour, so the whole near field vanished
+  into the fog. The samples' depth is kept after the plants only walking in a fog: from above a tuft is
+  as far off as its ground to within a metre or two.
+- **The sky through the fog is mixed with a third of the bank it looks into**: along the long way up the banks even
+  out, and with the whole of the noise the sky had streaks.
+- **A shallow fog is in smaller patches** than a deep one, a little more of them.
+- **A metre or two of fog hardly shows from straight above**, and it is not made to: the picture of it
+  (`ground-fog-on-a-polder-before-sunrise-tiles`) looks across the fields, as a photograph does.
+- **One bank and one share behind the front for a whole way**, at the middle of its part near the ground, and no
+  noise is read where the depth could not be seen.
+- **The fog's ground is filtered from a 16 bit texture and its water widened by a cell**, one sample instead of four
+  loads, and no dry value leaks into the surface at a shore.
+
+### Cost
+
+2560x1720, `--bench-profile --frames 60`, old (look-all 606d92e7, with the dew) and new in turn, best of seven, load
+average falling from 220 to 45: `fog-on-a-polder-at-sunrise-tiles` 5.7 and 5.9 ms a frame,
+`dew-on-a-pasture-at-sunrise-tiles` 5.9 and 6.1, `pasture-round-a-pond-tiles` (a clear day) 5.3 and 5.3. So 0.2 ms;
+the aim was 0.3. Walking in fog also pays for the depth after the plants, which was not timed on its own.
+
+### Known gaps
+
+- The paper round the map and the slab's sides are fogged only as far as the ground is: the paper is not.
+- The fog's banks do not rise or tear as it lifts; they thin and deepen.
+- From high above, the sea bank's front is soft over some 100 m, not tens.
+- Fence lines were not looked at in fog: the polder's scenarios have none.
+- At 2 km (a misty morning) a walk near trees shows little, as it should: 150 m loses a fifth.
+- Lamps and the lighthouse's beams do not light the fog more than they did the haze.
+- Birds are in the depth and so are fogged; rain's falling drops are as far off as what is behind them.
+- Nobody has watched it lift or a sea bank come in, in the window.
 
 ## Rain (2026-12-24)
 

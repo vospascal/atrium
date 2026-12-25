@@ -2873,6 +2873,9 @@ impl Renderer {
                 passes.hold_ground(&self.gpu.device, &self.gpu.queue, field);
             }
             passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref());
+            if let Some(field) = &plan.fog_ground {
+                passes.hold_fog(&self.gpu.device, &self.gpu.queue, field);
+            }
         }
         let samples = self
             .samples
@@ -2985,8 +2988,11 @@ impl Renderer {
                         } else {
                             wgpu::LoadOp::Load
                         },
-                        // kept only for a pass over the frame to read, which it does after the first part
-                        store: if plan.is_some() && first {
+                        // kept only for a pass over the frame to read, which it does after the first part, and, for
+                        // a fog, once more when all is drawn
+                        store: if plan.is_some() && first
+                            || plan.is_some_and(|plan| plan.air_to_plants)
+                        {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -3279,6 +3285,7 @@ impl Renderer {
                 &self.gpu.device,
                 &mut encoder,
                 target,
+                &samples.depth,
                 plan,
                 self.timer.as_mut(),
             );

@@ -35,6 +35,8 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
             showery: 1.0,
             temperature,
             dew_point,
+            sea_fog: 0.0,
+            fog_front: 0.0,
         }
     };
     for turn in 0..TURNS {

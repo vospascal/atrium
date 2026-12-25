@@ -19,6 +19,7 @@
 
 use std::sync::Arc;
 
+use crate::fog_field::FogField;
 use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
@@ -49,6 +50,8 @@ pub struct PassGpu {
     compose_layout: wgpu::BindGroupLayout,
     cloud_map: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
+    /// What the compose pass is given in the samples' depth's place when it does not read it.
+    no_depth: wgpu::TextureView,
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
@@ -59,6 +62,8 @@ pub struct PassGpu {
     /// The crowns' shade on the dew as it is held, by the map it was made from; and a texel of none.
     dew_shade: Option<(Arc<crate::dew_shade::ShadeMap>, wgpu::TextureView)>,
     no_dew_shade: wgpu::TextureView,
+    /// The ground the fog lies on, its revision and size; one texel of nothing until there is a fog.
+    fog: FogTexture,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
     occlusion_across_pipeline: wgpu::RenderPipeline,
@@ -75,6 +80,43 @@ const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 /// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
 const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+
+/// The fog's ground (`fog_field.rs`): four numbers a texel.
+const FOG_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+struct FogTexture {
+    revision: u64,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl FogTexture {
+    fn new(device: &wgpu::Device, size: (u32, u32)) -> FogTexture {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pass fog's ground"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FOG_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        FogTexture {
+            revision: 0,
+            size,
+            texture,
+            view,
+        }
+    }
+}
 
 /// The field of the ground's shadow on the GPU.
 struct GroundTexture {
@@ -157,6 +199,17 @@ impl PassGpu {
                 texture_entry(3, false),
                 texture_entry(4, false),
                 texture_entry(5, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 10,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                texture_entry(2, true),
                 // the clouds' noise (`cloud.wgsl`), read between its texels
                 wgpu::BindGroupLayoutEntry {
                     binding: 7,
@@ -369,10 +422,29 @@ impl PassGpu {
             dew_shade: None,
             no_dew_shade: Self::shade_texture(device, (1, 1))
                 .create_view(&wgpu::TextureViewDescriptor::default()),
+            fog: FogTexture::new(device, (1, 1)),
             depth_layout,
             occlusion_layout,
             occlusion_blur_layout,
             compose_layout,
+            no_depth: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("pass no depth"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 4,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Depth32Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default()),
             cloud_map: clouds.view.clone(),
             cloud_sampler: clouds.sampler.clone(),
             blur_layout,
@@ -419,7 +491,8 @@ impl PassGpu {
             .dew_shade
             .as_ref()
             .map_or(0, |(map, _)| map.share.len() as u64);
-        frame + ground + shade
+        let fog = u64::from(self.fog.size.0) * u64::from(self.fog.size.1) * 16;
+        frame + ground + fog + shade
     }
 
     fn shade_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
@@ -546,6 +619,32 @@ impl PassGpu {
             );
         }
         held.revision = field.revision();
+    }
+
+    /// Makes the GPU hold `field`: nothing if it does.
+    pub fn hold_fog(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, field: &FogField) {
+        if self.fog.revision == field.revision() {
+            return;
+        }
+        let size = field.size();
+        if self.fog.size != size {
+            self.fog = FogTexture::new(device, size);
+        }
+        queue.write_texture(
+            self.fog.texture.as_image_copy(),
+            field.bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 8),
+                rows_per_image: Some(size.1),
+            },
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.fog.revision = field.revision();
     }
 
     /// The texture the frame's colour is resolved into for a pass to read, made (or made again) for `size`.
@@ -688,6 +787,7 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
         plan: &PassPlan,
         mut timer: Option<&mut PassTimer>,
     ) {
@@ -730,7 +830,7 @@ impl PassGpu {
                 &textures.occlusion,
             );
         }
-        if plan.occlusion || plan.shadows || plan.haze || plan.lamps || plan.dew {
+        if plan.occlusion || plan.shadows || plan.haze || plan.fog || plan.lamps || plan.dew {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {
@@ -741,7 +841,16 @@ impl PassGpu {
                 timer.as_deref_mut(),
                 "pass compose",
                 &self.compose_pipeline,
-                &self.compose_group(device, textures),
+                &self.compose_group(
+                    device,
+                    textures,
+                    // the plants' depth is kept only where the air is measured to it
+                    if plan.air_to_plants {
+                        depth
+                    } else {
+                        &self.no_depth
+                    },
+                ),
                 into,
             );
             colour = &textures.shaded_view;
@@ -763,7 +872,12 @@ impl PassGpu {
     }
 
     /// The compose pass's: the frame's textures and the clouds' noise.
-    fn compose_group(&self, device: &wgpu::Device, textures: &Textures) -> wgpu::BindGroup {
+    fn compose_group(
+        &self,
+        device: &wgpu::Device,
+        textures: &Textures,
+        samples: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
                 binding,
@@ -782,6 +896,8 @@ impl PassGpu {
                 view(3, &textures.view_depth),
                 view(4, &textures.occlusion),
                 view(5, &textures.shadow_mask),
+                view(10, &self.fog.view),
+                view(2, samples),
                 view(7, &self.cloud_map),
                 view(
                     9,

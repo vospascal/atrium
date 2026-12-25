@@ -55,5 +55,7 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
         showery: 0.0,
         temperature,
         dew_point,
+        sea_fog: 0.0,
+        fog_front: 0.0,
     }
 }

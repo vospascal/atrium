@@ -16,13 +16,15 @@ pub enum Quantity {
     Humidity,
     Visibility,
     FogDepth,
+    SeaFog,
+    FogFront,
     Dew,
     ShadeDew,
     Wetness,
 }
 
 impl Quantity {
-    pub const COUNT: usize = 15;
+    pub const COUNT: usize = 17;
 
     pub const ALL: [Quantity; Quantity::COUNT] = [
         Quantity::WindSpeed,
@@ -37,6 +39,8 @@ impl Quantity {
         Quantity::Humidity,
         Quantity::Visibility,
         Quantity::FogDepth,
+        Quantity::SeaFog,
+        Quantity::FogFront,
         Quantity::Dew,
         Quantity::ShadeDew,
         Quantity::Wetness,
@@ -65,6 +69,8 @@ impl Quantity {
             Quantity::Humidity => "humidity",
             Quantity::Visibility => "visibility",
             Quantity::FogDepth => "fog_depth",
+            Quantity::SeaFog => "sea_fog",
+            Quantity::FogFront => "fog_front",
             Quantity::Dew => "dew",
             Quantity::ShadeDew => "shade_dew",
             Quantity::Wetness => "wetness",
@@ -107,6 +113,12 @@ impl Quantity {
                 "how far one sees near the ground, in metres; held low it is a fog as thick as that wherever fog_depth is more than 0"
             }
             Quantity::FogDepth => "how high the fog stands over the ground, in metres",
+            Quantity::SeaFog => {
+                "0 fog that forms over the land to 1 a bank that comes in off the sea, with a front (fog_front)"
+            }
+            Quantity::FogFront => {
+                "how many metres in from the coast the front of the bank off the sea stands (sea_fog)"
+            }
             Quantity::Dew => "the dew on the grass in the sun, in mm of water (held, it is held in shade too)",
             Quantity::ShadeDew => "the dew on grass in shadow, in mm of water, which stays longer in the morning",
             Quantity::Wetness => {
@@ -125,6 +137,7 @@ impl Quantity {
             | Quantity::CloudHeaped
             | Quantity::Showery
             | Quantity::Humidity
+            | Quantity::SeaFog
             | Quantity::Wetness => [0.0, 1.0],
             Quantity::CloudBase => [30.0, 6000.0],
             // twice what counts as a violent shower (the WMO's limit of one is 50 mm an hour)
@@ -132,6 +145,8 @@ impl Quantity {
             Quantity::Temperature => [-20.0, 45.0],
             Quantity::Visibility => [20.0, 100_000.0],
             Quantity::FogDepth => [0.0, 500.0],
+            // the Met Office: a fret comes several miles inland
+            Quantity::FogFront => [0.0, 100_000.0],
             // the most a night can give is about 0.8 mm
             Quantity::Dew | Quantity::ShadeDew => [0.0, 0.8],
         }
@@ -171,6 +186,8 @@ impl Quantity {
             | Quantity::Rain
             | Quantity::Showery
             | Quantity::FogDepth
+            | Quantity::SeaFog
+            | Quantity::FogFront
             | Quantity::Dew
             | Quantity::ShadeDew
             | Quantity::Wetness => 0.0,

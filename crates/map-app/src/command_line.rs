@@ -863,7 +863,7 @@ mod tests {
             parse_words(&["--debug", "depth"]).is_err(),
             "it goes with --picture"
         );
-        let why = parse_words(&["--picture", "a.png", "--debug", "fog"]).unwrap_err();
+        let why = parse_words(&["--picture", "a.png", "--debug", "smoke"]).unwrap_err();
         assert!(why.contains("depth, flow, kind"), "{why}");
     }
 

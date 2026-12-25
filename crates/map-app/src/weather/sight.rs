@@ -32,6 +32,17 @@ pub(super) fn visibility(humidity: f64, rain: f64, fog_extinction: f64) -> f64 {
     LOST_AT / (without_fog(humidity, rain) + fog_extinction)
 }
 
+/// What of the extinction at `visibility` is the air's damp's: what neither the rain nor the fog of
+/// `fog_extinction` explains.
+pub(super) fn of_the_haze(visibility: f64, rain: f64, fog_extinction: f64) -> f64 {
+    let rain = if rain > 0.0 {
+        extinction(crate::rain::visibility_metres(rain))
+    } else {
+        0.0
+    };
+    (extinction(visibility) - rain - fog_extinction).max(0.0)
+}
+
 /// What of the extinction at `visibility` is the fog's own, a metre: what the damp and the rain do not explain.
 pub(super) fn of_the_fog(visibility: f64, humidity: f64, rain: f64) -> f64 {
     (extinction(visibility) - without_fog(humidity, rain)).max(0.0)

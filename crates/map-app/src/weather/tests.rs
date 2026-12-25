@@ -151,7 +151,7 @@ fn shade_keeps_at_least_the_dew_the_sun_has_left() {
 }
 
 /// The most a value changes from one hour to the next, each named with what makes it.
-const MOST_AN_HOUR: [(Quantity, f64); 12] = [
+const MOST_AN_HOUR: [(Quantity, f64); 14] = [
     // a cold front's squall, and a shower's gust
     (Quantity::WindSpeed, 7.0),
     (Quantity::Gustiness, 0.6),
@@ -166,6 +166,9 @@ const MOST_AN_HOUR: [(Quantity, f64); 12] = [
     // behind a cold front
     (Quantity::Temperature, 5.0),
     (Quantity::Humidity, 0.3),
+    // the day of sea fog joined to another, and the bank coming in or going out
+    (Quantity::SeaFog, 0.6),
+    (Quantity::FogFront, 4000.0),
     (Quantity::Dew, 0.25),
     (Quantity::ShadeDew, 0.25),
     (Quantity::Wetness, 1.0),
@@ -349,4 +352,59 @@ fn fog_is_there_at_dawn_and_the_morning_burns_it_off_under_a_high() {
     }
     println!("{foggy} mornings with fog under a high");
     assert!(foggy > 20);
+}
+
+#[test]
+fn radiation_fog_is_thickest_after_sunrise_and_mostly_gone_within_hours_of_it() {
+    // a June sun rises at 3:50 solar time
+    let (mut mornings, mut at_sunrise, mut two_hours_on, mut four_hours_on) = (0, 0.0, 0.0, 0.0);
+    for seed in 0..SEEDS {
+        for day in (0..DAYS)
+            .filter(|day| sequence::around(seed, i64::from(*day))[1].kind == Kind::CalmHigh)
+        {
+            let seen = |hour: f64| at(seed, day, hour).fog_extinction();
+            let most = seen(4.5).max(seen(4.0));
+            if most < 0.01 {
+                continue;
+            }
+            mornings += 1;
+            at_sunrise += most;
+            two_hours_on += seen(6.0);
+            four_hours_on += seen(8.0);
+        }
+    }
+    let [sunrise, two, four] =
+        [at_sunrise, two_hours_on, four_hours_on].map(|sum| sum / f64::from(mornings));
+    println!("{mornings} foggy mornings: {sunrise:.4}, {two:.4} two hours on, {four:.4} four on");
+    assert!(mornings > 20);
+    assert!(
+        two < 0.8 * sunrise && four < 0.15 * sunrise,
+        "{sunrise} {two} {four}"
+    );
+}
+
+#[test]
+fn a_bank_off_the_sea_stays_into_the_morning_and_stands_off_the_coast_by_afternoon() {
+    let mut days = 0;
+    let mut morning = 0;
+    for seed in 0..SEEDS {
+        for day in
+            (1..DAYS).filter(|day| sequence::around(seed, i64::from(*day))[1].kind == Kind::SeaFog)
+        {
+            let at_eight = at(seed, day, 8.0);
+            let at_three = at(seed, day, 15.0);
+            assert_eq!(
+                (
+                    at_eight.value(Quantity::SeaFog),
+                    at_three.value(Quantity::SeaFog)
+                ),
+                (1.0, 1.0)
+            );
+            assert!(at_eight.value(Quantity::FogFront) > at_three.value(Quantity::FogFront));
+            days += 1;
+            morning += usize::from(at_eight.visibility() < 1000.0);
+        }
+    }
+    println!("{days} days of fog off the sea, {morning} still foggy at 8");
+    assert!(days > 30 && morning * 2 > days);
 }
