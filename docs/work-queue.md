@@ -56,7 +56,9 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 2. Sound steps 3 to 6 (`docs/map-sound-plan.md`): woods, reeds and water as their own beds; birds and animals with
    the choosing of the sixteen sources; thunder; speakers. Step 2, the rain and the weather over time, is built.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
-   2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). Open: the far ground mesh from map height on 100x100 ("Left over on smooth frames").
+   2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built (`claude/far-ground-mesh-d70cb7`, not
+   merged): 100x100 from map height, the frame's pass 10.4 to 8.0 ms, the ground's meshes 357 to 36 MB (map-app README,
+   "Far ground, far grass and far trees drawn as far as they are").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
 
 **Open on what is built (each section has the whole list):**
@@ -1122,8 +1124,9 @@ frame of 300 ms to 8 ms. Still on the frame's thread:
 - The draw list, every frame: 3 ms, up to 9 ms. Recording and submitting it: 5 ms, up to 15 ms. Together they are
   the 0 to 11 frames over 16.7 ms left in a day of 1440.
 - Animals posed, every frame they are seen: 0.2 ms, up to 0.6 ms (2 ms once).
-- After an edit, each chunk that arrives is given to the GPU: about 2 ms a chunk (meshes 1.3 ms); landmarks, walls
-  and surroundings are placed again. Not measured by `--bench-hitch`, which paints nothing.
+- After an edit, each chunk that arrives is given to the GPU: about 2 ms a chunk, of which the 1.3 of its meshes
+  are a worker's since the far ground mesh (what is left is not measured again); landmarks, walls and surroundings are
+  placed again. Not measured by `--bench-hitch`, which paints nothing.
 - Timber props are built for the whole map on every layout (`layout/props`, tiles): 40 ms on the layout's thread,
   not the frame's. Per piece it needs fence runs that do not cross pieces.
 - A window's `screenshot` makes the derived maps on the window's thread, to be exact: a few hundred ms, once.
@@ -1138,7 +1141,9 @@ again on an idle machine):
   of water costs"). It is still 4.5 to 6 ms there; no single part left in it is worth more than 0.6 ms.
 - The grass tufts seen near: done, only those that are seen are drawn (30 to 70 % of those asked; map-app README, "Grass and
   flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
-- The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
+- The ground from map height on 100x100: done, 2.4 ms of the frame's pass less and 36 MB of meshes for 357 (map-app
+  README, "Far ground, far grass and far trees drawn as far as they are"). The about 9 ms left are pixels: the ground's
+  shader, not its triangles.
 
 ## Sound on the map (2026-12-25, steps 1 and 2 of 6 built)
 

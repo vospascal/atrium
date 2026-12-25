@@ -164,6 +164,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `sight.rs` | the part of the ground the screen sees, as a convex polygon (the hull of the screen's corners on the paper and on the highest ground); which chunks it touches |
 | `terrain.rs` | the ground: a mesh for each chunk from its `Ground`, the height at a point (the same triangles), the ray against the ground |
 | `even_ground.rs` | the few large triangles a chunk is drawn with where its ground is level and the same all over (a sea) |
+| `far_ground.rs` | a far chunk's ground as few triangles: which samples are its points at a level, the triangles, and which of them lie at a side beside each neighbour |
+| `grounds_gpu.rs` | the chunks' ground on the GPU: the one mesh each chunk holds, at the level it is drawn at, made on worker threads when that changes |
 | `trees.rs` | the trees: an instance for each, the shadows, the shapes every tree is an instance of, the light |
 | `trees.wgsl`, `trees_shader.rs` | how a tree is drawn: its trunk, its crown as a ball in three flat tones, and seen near as the sketches' trees are, clumps of leaf rosettes on a branching trunk, as a pine, flat pads high on a bare trunk, as an apple tree, a crown with apples on a thick trunk, as a birch, small clumps along a slim white trunk, as an alder, clumps along upright limbs on a trunk with spreading roots, or as one of the 27 trees of Pascal's reference sheets and pictures, the general tree drawn from its species' row (`tree_species.rs`: a leader or limbs, the crown's outline, clump size, how ragged, how dark inside, tiers for a conifer, leaves hanging in strands for a weeping willow, bark); every trunk one smooth curve flaring at its foot, in three tones with bark lines (`docs/plant-and-tree-shaders.md`); the constants written in front of it |
 | `ground.rs` | a chunk's heights as the app holds them (`Ground`), made from the generator's `Heights` or from a function, so that a scene written by hand has a ground too |
@@ -397,8 +399,8 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
   `Terrain::height` (every lookup: pointing, walls, draped hexagons, the camera's idea of the highest
   ground) and the ray's hit use the same rule on the same triangles, so what is pointed at is what is
   drawn; `terrain.rs` tests the lookup against the mesh's own vertices by barycentric coordinates, which does not
-  go through the lookup. Full resolution was measured and is cheap (below); no coarser mesh exists, and
-  none should be added unless a measurement asks for it.
+  go through the lookup. A far chunk's mesh is coarser ("Far ground, far grass and far trees drawn as far as they
+  are"), and only the drawing knows it: the lookup, the ray, the ground's shadow and the water read the `Ground`.
 - **The ground picture is not drawn over the mesh's gutter.** The mesh's uv runs over the chunk's inside
   (`INNER_UV`), as the flat chunks did, so a seam is two chunks sharing the same edge vertices.
 - **Ground fragments are alpha-to-coverage, not blended and not cut off.** The generator's picture is
@@ -1593,7 +1595,7 @@ leaving them out changes no approved picture (at most a few pixels at a foam edg
   back than it can still change it.
 - **Every pixel was shaded nearly twice.** The GPU shades blocks of two by two pixels for each triangle that touches them,
   and a cell of a metre is two triangles. A level square whose points are all the same ground is drawn as a few large
-  triangles, up to 16 m (`even_ground.rs`); a side keeps every point its neighbour has, so no crack opens. A chunk holds its own
+  triangles, up to 16 m (`even_ground.rs`); a side keeps every point its neighbour has, so no crack opens. A near chunk holds its own
   triangles only when they are at most half of the full mesh (0.1 MB for the start map).
 
 ms a frame at 2560x1720 (release, M3 Max, `--bench-profile`, before and after in turn, least of five rounds):
@@ -2469,12 +2471,39 @@ worst frame 17 to 26 ms in the seconds after the move, while the sharper picture
 Pascal, from the stats panel: "far ground first", on the 70 by 70 start map seen whole from above, where a frame
 took 18 to 22 ms.
 
-**A far chunk's ground has a cell every 2, 4 or 8 metres** (`terrain::stride_indices`, `mesh_stride`). The same
-vertices, a coarser index list: a quad every `stride` inside, and round it a band joining the chunk's full row of
-side points to the coarse ring, so every stride meets a neighbour on the same line and no crack opens (a test
-counts the area and the side edges). A chunk takes the coarsest whose cells are at most `GROUND_CELL_PIXELS` (6)
-where it is nearest; with everything in full (`L`) the full mesh. Measured at 2880x1800 from above: the ground
-13.2 ms to 6.0, its water 7.4 to 3.8, the frame about 21 to 14; in the window 52 fps to 81.
+**A far chunk's ground has a cell every 2, 4 or 8 metres** (`terrain::mesh_stride`): the coarsest whose cells are at
+most `GROUND_CELL_PIXELS` (6) where the chunk is nearest; with everything in full (`L`) the full mesh. From 2026-12-16
+that was a coarser index list over the chunk's full points; since 2026-12-25 it is a mesh of its own with only the points
+it uses (`far_ground.rs`), and the chunk holds no other. The chunk is cut in four again and again until a square may be
+one: a cell of its level always; a larger one where all its ground is the same and lies within a quarter pixel of the
+square (`Steps::curve`). At the map's rim, where cells are left out, only the second holds, and the outline keeps every metre.
+
+- **No crack:** a side's points follow from the samples on that side alone, which both its chunks hold, and from a level:
+  a point every cell, and every metre where the side bends or its ground changes (a cliff, a dike, a shore). A mesh has
+  each side's triangles for every level that may lie beside it, and draws the finer's of the two. An ignored test holds it
+  over a whole map, for chunks at the same level and at two.
+- **One mesh a chunk** (`grounds_gpu.rs`), made by four worker threads when the level it is drawn at changes. The old one
+  is drawn until the new one is there. Chunks out of sight are asked for too, sooner than they need it, so a turn of the
+  head finds them. With no worker (pictures, the bench) each is made on the spot, at exactly its level.
+
+From map height on a 100x100 start map (524 chunks, all at 8 m; release, M3 Max, 2560x1720, before and after in turn, the
+least of eight rounds, the machine's load 23 to 369 from other work):
+
+| | before | after |
+|---|---|---|
+| the GPU's time for the frame's pass | 10.4 ms | 8.0 |
+| a frame, each waited for | 18.0 ms | 15.5 |
+| of it the ground | 11.3 ms | 9.0 |
+| the ground's meshes | 357 MB | 36 |
+| the same, walking (a window, all 524 held) | 357 MB | 73 |
+| `pasture-round-a-pond-tiles`, a frame | 5.4 ms | 5.4 |
+| `slate-headland-tiles` | 9.2 ms | 9.0 |
+| `sea-bay-tiles-8ms` | 8.6 ms | 8.6 |
+
+The map drawn from there differs from before by more than 6 of 255 in 0.05 % of its pixels: dots of foam, and the edges of
+ditches and tulip fields.
+**What is left is pixels, not triangles**: with two triangles a chunk the ground still takes about 7.5 ms, so a coarser level
+for a larger map would save memory, not time.
 
 **A far crown is one quad turned to the camera** (`vertex_far_crown`, `far_crown_main` in `trees.wgsl`): its
 fragment shader works out the crown's ellipsoid, its normal for the three tones, the line round it and the depth
@@ -2536,8 +2565,16 @@ already cheap (0.6 ms). Pascal: "tufts/grass all that should probably have a way
   Raising the step under which a shader's detail is averaged changed nothing (7.5 to 6.8 to 7.3 ms); a cell of a
   metre is under a pixel there, and the GPU shades blocks of two by two pixels, so each tiny triangle ran the
   ground's and the water's shaders for pixels it did not cover. Coarser cells halved both.
-- **The side of a coarse chunk stays at every point.** A coarse side would meet a neighbour drawn finer with a crack
-  along it; the band costs a few hundred triangles a chunk.
+- **Two chunks do not have quite the same marks on the side they share** (of 20,253 samples a rock's or a dike's edge at 12,
+  a bulb field's at 286, a slope at 130; the heights never differ), so their sides' points could differ and open a crack.
+  Each mesh says which points it has, and where the two do not say the same, both draw every metre (`Runs::beside`). An
+  edit that one of them has and the other has not yet is caught by the same.
+- **A cell of the level is one square whatever is in it, though cutting it at a cliff's edge would be truer.** Tried: it
+  costs little, but the approved chalk and slate pictures have the blunter edge, and their cliffs change.
+- **A larger square's ground must have the same slope to the byte, not nearly.** Two bytes of slope let through saved
+  10 MB of 36 and 0.4 ms, and moved the wet edge of a beach by a few pixels (`chalk-cliff-end-tiles`).
+- **A triangle's first corner is chosen**, not whichever comes first: the shader takes a rock's kind and a bed's direction
+  from it unmixed, so a fan begun elsewhere puts another rock on the cliff.
 - **The marks a mesh carries blur on a far chunk** (moss, tramlines, bare sand are a vertex each metre): at 6 pixels
   a cell they are under what the eye takes apart; the far tramlines of `harvested-fields-wide` are a little fainter.
 - **A tree's size on the screen is its crown's, its being in view its whole ball's.** The whole tree's ball (trunk
@@ -4118,9 +4155,12 @@ degrees while one field is swept, so the shadows step rather than glide; only th
 field of the ground's shadow is another 40 MB or so of texture and another read a pixel.
 
 **Measuring.** `atrium-map --bench-hitch <scenario>|dutch|chalk|cornish [--start 100x100] [--hours 0..24] [--speed 1]
-[--walk] [--day <seed>,<day>]` runs the day's clock over it without a window, 60 frames a second in real time, and
-says each frame's time on the frame's thread, what ran in it (`frame_spans.rs`: name a new part there) and the
-slowest frames.
+[--walk | --zoom] [--day <seed>,<day>]` runs the day's clock over it without a window, 60 frames a second in real time, and
+says each frame's time on the frame's thread, what ran in it (`frame_spans.rs`: name a new part there), the
+slowest frames, and how often a chunk in sight had coarser ground than asked, its mesh still being made. `--zoom` goes from
+where the camera opens down to the ground and up again: from map height on 100x100 in six seconds the ground's meshes take
+0.05 ms a frame, a chunk is at most one level too coarse (cells of 12 pixels for 6), for at most 2 frames, and the slowest
+frames are what they were.
 
 ## Morning dew (2026-12-25)
 

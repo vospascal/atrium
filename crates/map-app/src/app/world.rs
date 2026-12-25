@@ -461,7 +461,15 @@ impl World for App {
         let state = self.state();
         let drawn = match &mut self.window {
             Some(window) => {
-                offscreen::draw_to_image(&mut window.renderer, width as u32, height as u32, &draws)
+                let workers = window.renderer.make_grounds_on(Vec::new());
+                let drawn = offscreen::draw_to_image(
+                    &mut window.renderer,
+                    width as u32,
+                    height as u32,
+                    &draws,
+                );
+                window.renderer.make_grounds_on(workers);
+                drawn
             }
             None => Err("the window is not open yet".into()),
         };

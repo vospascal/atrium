@@ -5,7 +5,8 @@
 //! every triangle's side a block is shaded for each of the two triangles it lies in.
 //!
 //! No crack opens: a square's side keeps every point that a smaller square or a cell beside it has a corner on, and
-//! a chunk's side keeps all of its points, as at every stride (`terrain::stride_indices`).
+//! a chunk's side keeps all of its points. A far chunk is cut in squares the same way, by more than that
+//! (`far_ground.rs`).
 
 use atrium_tiles::Heights;
 
@@ -73,7 +74,7 @@ pub fn indices(
     let squares = || {
         (0..CELLS * CELLS).filter_map(|cell| {
             let (column, row, size) = (cell % CELLS, cell / CELLS, square[cell]);
-            (size > 0 && corner_of(column, row, size)).then_some((column, row, size))
+            (size > 0 && corner_of(column, row, size)).then_some(Square { column, row, size })
         })
     };
     // the points a square's side must keep
@@ -83,35 +84,82 @@ pub fn indices(
             kept[vertex(column, row)] = true;
         }
     }
-    for (column, row, size) in squares() {
-        for (across, down) in [(0, 0), (size, 0), (0, size), (size, size)] {
-            kept[vertex(column + across, row + down)] = true;
+    for square in squares() {
+        for (across, down) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+            kept[square.point(across * square.size, down * square.size)] = true;
         }
     }
 
-    let mut indices = Vec::new();
-    let mut triangle =
-        |a: usize, b: usize, c: usize| indices.extend([a as u16, b as u16, c as u16]);
+    let mut corners = Vec::new();
     let mut round = Vec::new();
-    for (column, row, size) in squares() {
-        // round it from the north-west corner by the south-west, the south-east and the north-east
-        round.clear();
-        round.extend((0..size).map(|step| vertex(column, row + step)));
-        round.extend((0..size).map(|step| vertex(column + step, row + size)));
-        round.extend((0..size).map(|step| vertex(column + size, row + size - step)));
-        round.extend((0..size).map(|step| vertex(column + size - step, row)));
-        round.retain(|point| kept[*point]);
-        if let [north_west, south_west, south_east, north_east] = round[..] {
-            triangle(north_west, south_west, south_east);
-            triangle(north_west, south_east, north_east);
-        } else {
-            let middle = vertex(column + size / 2, row + size / 2);
-            for (at, point) in round.iter().enumerate() {
-                triangle(middle, *point, round[(at + 1) % round.len()]);
-            }
+    for square in squares() {
+        triangles(square, |point| kept[point], &mut round, &mut corners);
+    }
+    (corners.len() <= most).then(|| corners.into_iter().map(|point| point as u16).collect())
+}
+
+/// A square of a chunk's cells: the column and the row of its north-west corner, and how many cells a side it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Square {
+    pub column: usize,
+    pub row: usize,
+    pub size: usize,
+}
+
+impl Square {
+    /// The number of the sample so many metres east and south of its corner.
+    pub fn point(self, across: usize, down: usize) -> usize {
+        (self.row + down) * ACROSS + self.column + across
+    }
+
+    /// The samples of each of its edges, round it from the north-west corner by the south-west, the south-east and the
+    /// north-east, as a cell's triangles turn; each has both its corners.
+    pub fn edges(self) -> [Vec<usize>; 4] {
+        let size = self.size;
+        [
+            (0..=size).map(|step| self.point(0, step)).collect(),
+            (0..=size).map(|step| self.point(step, size)).collect(),
+            (0..=size)
+                .map(|step| self.point(size, size - step))
+                .collect(),
+            (0..=size).map(|step| self.point(size - step, 0)).collect(),
+        ]
+    }
+}
+
+/// The triangles between a square's `middle` and the points of one of its edges that are `kept`.
+pub fn fan(middle: usize, edge: &[usize], kept: impl Fn(usize) -> bool, corners: &mut Vec<usize>) {
+    let mut from = edge[0];
+    for point in edge[1..].iter().copied().filter(|point| kept(*point)) {
+        corners.extend([middle, from, point]);
+        from = point;
+    }
+}
+
+/// The triangles of a square whose edges keep the points that are `kept`, its corners among them: two where it has no
+/// others, else a fan round its middle. `round` is room to work in.
+pub fn triangles(
+    square: Square,
+    kept: impl Fn(usize) -> bool,
+    round: &mut Vec<usize>,
+    corners: &mut Vec<usize>,
+) {
+    let size = square.size;
+    round.clear();
+    round.extend((0..size).map(|step| square.point(0, step)));
+    round.extend((0..size).map(|step| square.point(step, size)));
+    round.extend((0..size).map(|step| square.point(size, size - step)));
+    round.extend((0..size).map(|step| square.point(size - step, 0)));
+    round.retain(|point| kept(*point));
+    if let [north_west, south_west, south_east, north_east] = round[..] {
+        corners.extend([north_west, south_west, south_east]);
+        corners.extend([north_west, south_east, north_east]);
+    } else {
+        let middle = square.point(size / 2, size / 2);
+        for (at, point) in round.iter().enumerate() {
+            corners.extend([middle, *point, round[(at + 1) % round.len()]]);
         }
     }
-    (indices.len() <= most).then_some(indices)
 }
 
 #[cfg(test)]

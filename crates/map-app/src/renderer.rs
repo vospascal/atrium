@@ -13,9 +13,11 @@ use bytemuck::{Pod, Zeroable};
 use crate::carried::CarriedWords;
 use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
+use crate::derived::Worker;
 use crate::geometry::PixelRect;
 use crate::gpu::Gpu;
 use crate::ground::Ground;
+use crate::grounds_gpu::GroundsGpu;
 use crate::image::Image;
 use crate::look::Look;
 use crate::look_pipelines::LookPipelines;
@@ -28,7 +30,7 @@ use crate::scene::{Cast, Corner, Draw, Pictured, Slot, Surface, Vertex, BACKGROU
 use crate::shaders;
 use crate::shelter::{self, Shelter};
 use crate::steep_shore::SpraySite;
-use crate::terrain::{GroundMesh, WorldVertex};
+use crate::terrain::WorldVertex;
 use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, Stand, TreeInstance};
 use crate::trees_shader;
@@ -64,33 +66,33 @@ struct ScreenVertex {
 
 /// The byte of `WorldGpuVertex::shore`'s blue that says damp grassland; `vertex_ground` reads it apart from
 /// pasture's 255 (and gives the fragment -1 for it).
-const DAMP_CODE: u8 = 128;
+pub const DAMP_CODE: u8 = 128;
 
 /// A vertex in the world, in metres east, north and up.
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct WorldGpuVertex {
-    position: [f32; 3],
-    uv: [f32; 2],
-    colour: [u8; 4],
+pub struct WorldGpuVertex {
+    pub position: [f32; 3],
+    pub uv: [f32; 2],
+    pub colour: [u8; 4],
     /// More of what the ground is, apart from `colour` so it never blends into its codes: in red whether it is a
     /// wood's floor (`Ground::floor`), where a wood meets a bog or a dune; in green how far into a bulb field
     /// the ground round it is (`Ground::bulbs`); in blue and alpha which way across that field's beds lie
     /// (`Ground::bed_direction`), its high and its low eight bits.
-    kind: [u8; 4],
+    pub kind: [u8; 4],
     /// The ground's rock (`Ground::rock`, `rock.rs`): in red its number (0 for none, read whole, not blended), in
     /// green whether it is a cliff's foot, in blue and alpha its slope east and north (`rock::gradient_byte`).
     /// Nothing but the ground has one: zero.
-    rock: [u8; 4],
+    pub rock: [u8; 4],
     /// What the shore is: in red how much of the ground is a strand (`Ground::strand`), in green how much of the
     /// sea's bed is mud (`Ground::sea_mud`), in blue whether it is plain pasture (`Ground::pasture`, 255) or damp
     /// grassland (`Ground::damp`, `DAMP_CODE`), in alpha how much it is a path of earth through grass or over sand
     /// (`Ground::earth_path`). Nothing but the ground has one: zero.
-    shore: [u8; 4],
+    pub shore: [u8; 4],
     /// What a field or a wild ground is: in red whether it is a cut hay meadow (`Ground::hay`), in green how much of it
     /// is an alder carr's (`Ground::carr`), in blue how far into a reed marsh (`Ground::reed_marsh`) and in alpha what it
     /// is of an orchard (`Ground::orchard`). Nothing but the ground has one: zero.
-    field: [u8; 4],
+    pub field: [u8; 4],
 }
 
 /// What the world's vertex shader needs of the camera: `Camera::view_rows`.
@@ -131,19 +133,6 @@ struct ViewUniform {
     ground: [f32; 4],
     /// The showers and the water on the ground (`shower.wgsl`).
     shower: ShowerWords,
-}
-
-/// A chunk's mesh on the GPU.
-struct GpuGround {
-    vertices: wgpu::Buffer,
-    /// The triangles of a chunk with a cell left out or with much even ground (`GroundMesh::own_indices`); every
-    /// other chunk draws the shared ones.
-    own_indices: Option<(wgpu::Buffer, u32)>,
-    /// Whether the shared triangles, at any stride, may be drawn for it.
-    complete: bool,
-    /// The looks it has, which its pipeline must have.
-    looks: Looks,
-    bytes: u64,
 }
 
 /// What grows in a chunk on the GPU (`plants::PlantField`) and where the chunk is.
@@ -257,7 +246,6 @@ enum Run {
     Mesh {
         surface: Surface,
         living: bool,
-        stride: usize,
     },
     Solid {
         vertices: Range<u32>,
@@ -390,13 +378,7 @@ pub struct Renderer {
     chunks: HashMap<Piece, GpuImage>,
     /// The chunks' own sharper pictures (`detail.rs`).
     details: HashMap<Piece, GpuImage>,
-    grounds: HashMap<Piece, GpuGround>,
-    /// The triangles of every chunk whose cells are all complete.
-    /// The triangles of a complete chunk at each of `terrain::STRIDES`, and how many indices each has.
-    shared_indices: Vec<(usize, wgpu::Buffer, u32)>,
-    /// Whether the meshes are made flat: the chunks as squares of paper, for
-    /// `--seams`, which compares them with the page in one piece.
-    flat_ground: bool,
+    grounds: GroundsGpu,
     screen_buffer: Option<(wgpu::Buffer, u64)>,
     /// The trees a frame draws, taken from the chunks' in the order it draws them in.
     frame_trees: Option<(wgpu::Buffer, u64)>,
@@ -1701,21 +1683,6 @@ impl Renderer {
                 },
             ],
         });
-        let shared_indices = crate::terrain::STRIDES
-            .into_iter()
-            .map(|stride| {
-                let indices = crate::terrain::stride_indices(stride);
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("shared indices"),
-                    size: (indices.len() * 2) as u64,
-                    usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                gpu.queue
-                    .write_buffer(&buffer, 0, bytemuck::cast_slice(&indices));
-                (stride, buffer, indices.len() as u32)
-            })
-            .collect();
         let props_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("props shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -1795,9 +1762,7 @@ impl Renderer {
             images: [const { None }; SLOTS],
             chunks: HashMap::new(),
             details: HashMap::new(),
-            grounds: HashMap::new(),
-            shared_indices,
-            flat_ground: false,
+            grounds: GroundsGpu::new(device),
             screen_buffer: None,
             frame_trees: None,
             world_buffer: None,
@@ -1908,11 +1873,11 @@ impl Renderer {
             match draw {
                 Draw::Mesh { surface, .. } => {
                     let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
-                    if let Some(ground) = self.grounds.get(key) {
-                        self.ground_pipelines.ask(ground.looks);
+                    if let Some(looks) = self.grounds.looks(*key) {
+                        self.ground_pipelines.ask(looks);
                         if self.waters.contains_key(key) {
                             let rough = self.rough_sea();
-                            self.ground_pipelines.ask(ground.looks | rough);
+                            self.ground_pipelines.ask(looks | rough);
                         }
                     }
                 }
@@ -1975,7 +1940,7 @@ impl Renderer {
 
     /// Makes the chunks' meshes that are made from now on flat.
     pub fn set_flat_ground(&mut self, flat: bool) {
-        self.flat_ground = flat;
+        self.grounds.set_flat(flat);
     }
 
     /// Replaces the picture in a slot. `levels` is the picture and its smaller
@@ -1990,106 +1955,14 @@ impl Renderer {
         self.chunks.insert(key, image);
     }
 
-    /// Replaces a chunk's ground, the mesh of its heights.
-    pub fn set_ground(&mut self, key: Piece, heights: &Ground) {
-        let mesh = GroundMesh::of(key, heights, self.flat_ground);
-        let looks = looks::of_ground(&mesh.vertices);
-        let vertices: Vec<WorldGpuVertex> = mesh
-            .vertices
-            .iter()
-            .map(|vertex| WorldGpuVertex {
-                position: vertex.position,
-                uv: vertex.uv,
-                // the ground's colour is not drawn: its red says whether it is bare dry sand (all), dry sand
-                // grown on (three quarters), a bog's sphagnum (half) or trodden by a gate (a quarter), read apart in the vertex shader, its green how
-                // much of it is grown over with grass the drawing does not have, its blue how much of it is a
-                // landmark's concrete footing, its alpha how far a crop's tramline is, as a share of what is told
-                colour: [
-                    if vertex.bare_sand {
-                        255
-                    } else if vertex.moss {
-                        128
-                    } else if vertex.sand {
-                        192
-                    } else if vertex.trodden {
-                        64
-                    } else {
-                        0
-                    },
-                    (vertex.grass * 255.0).round() as u8,
-                    (vertex.footing * 255.0).round() as u8,
-                    (vertex.tramline * 255.0).round() as u8,
-                ],
-                // its kind's red says whether it is a wood's floor (all) or how much of it is a groyne's stones (up
-                // to half; the two never meet), its green how far into a bulb field it is, its blue and alpha which
-                // way the beds lie
-                kind: [
-                    if vertex.floor {
-                        255
-                    } else {
-                        (vertex.stones.clamp(0.0, 1.0) * 127.5).round() as u8
-                    },
-                    (vertex.bulbs * 255.0).round() as u8,
-                    (vertex.bed_direction >> 8) as u8,
-                    (vertex.bed_direction & 0xff) as u8,
-                ],
-                rock: vertex.rock,
-                shore: [
-                    (vertex.strand.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    (vertex.sea_mud.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    // a whole byte is pasture, a half one damp grassland
-                    if vertex.pasture {
-                        255
-                    } else if vertex.damp {
-                        DAMP_CODE
-                    } else {
-                        0
-                    },
-                    (vertex.earth_path.clamp(0.0, 1.0) * 255.0).round() as u8,
-                ],
-                field: [
-                    if vertex.hay { 255 } else { 0 },
-                    (vertex.carr * 255.0).round() as u8,
-                    (vertex.reed_marsh.clamp(0.0, 1.0) * 255.0).round() as u8,
-                    (vertex.orchard.clamp(0.0, 1.0) * 255.0).round() as u8,
-                ],
-            })
-            .collect();
-        let buffer = |label: &str, bytes: &[u8], usage: wgpu::BufferUsages| {
-            let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: (bytes.len() as u64).next_multiple_of(4),
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.gpu.queue.write_buffer(&buffer, 0, bytes);
-            buffer
-        };
-        let vertex_bytes: &[u8] = bytemuck::cast_slice(&vertices);
-        let own_indices = mesh.own_indices.map(|mut indices| {
-            let count = indices.len() as u32;
-            // (what is written is whole words, and a corner is half of one)
-            indices.resize(indices.len().next_multiple_of(2), 0);
-            let bytes: &[u8] = bytemuck::cast_slice(&indices);
-            (
-                buffer("chunk indices", bytes, wgpu::BufferUsages::INDEX),
-                count,
-            )
-        });
-        let bytes = vertex_bytes.len() as u64
-            + own_indices
-                .as_ref()
-                .map_or(0, |(_, count)| u64::from(*count) * 2);
-        self.grounds.insert(
-            key,
-            GpuGround {
-                vertices: buffer("chunk ground", vertex_bytes, wgpu::BufferUsages::VERTEX),
-                own_indices,
-                complete: mesh.complete,
-                looks,
-                bytes,
-            },
-        );
+    /// Replaces a chunk's ground; its mesh is made when it is drawn.
+    pub fn set_ground(&mut self, key: Piece, ground: &Arc<Ground>) {
+        self.grounds.set(key, ground);
+    }
+
+    /// From now on the chunks' meshes are made by these workers, or on the spot by none; what was before.
+    pub fn make_grounds_on(&mut self, workers: Vec<Worker>) -> Vec<Worker> {
+        self.grounds.make_on(workers)
     }
 
     /// Makes the GPU hold the water on the ground as `seen` has it: nothing if it does, the rows that changed if it
@@ -2137,12 +2010,22 @@ impl Renderer {
     /// The memory the chunks' meshes take of the GPU's, in bytes, the shared triangles
     /// not counted.
     pub fn ground_bytes(&self) -> u64 {
-        self.grounds.values().map(|ground| ground.bytes).sum()
+        self.grounds.bytes()
+    }
+
+    /// How many chunks have a mesh with cells of each so many metres.
+    pub fn ground_strides(&self) -> std::collections::BTreeMap<usize, usize> {
+        self.grounds.strides()
+    }
+
+    /// The chunks of the last frame with coarser ground than it asked for (`GroundsGpu::awaited`).
+    pub fn grounds_awaited(&self) -> impl Iterator<Item = Option<usize>> + '_ {
+        self.grounds.awaited()
     }
 
     pub fn remove_chunk(&mut self, key: Piece) {
         self.chunks.remove(&key);
-        self.grounds.remove(&key);
+        self.grounds.remove(key);
         self.stands.remove(&key);
         self.waters.remove(&key);
         self.plants.remove(&key);
@@ -2744,6 +2627,9 @@ impl Renderer {
             }),
         );
         self.props.keep(&self.gpu.device, draws);
+        crate::frame_spans::timed("ground meshes", || {
+            self.grounds.hold(&self.gpu.device, draws)
+        });
         if self.by_looks {
             self.take_versions(draws);
         }
@@ -2799,10 +2685,7 @@ impl Renderer {
             self.water_tides = Some(tides);
         }
         // whether there is slate anywhere, after the tides
-        let slate = self
-            .grounds
-            .values()
-            .any(|ground| looks::has_slate(ground.looks));
+        let slate = self.grounds.any_slate();
         if slate != self.water_slate {
             self.gpu.queue.write_buffer(
                 &self.water_world_buffer,
@@ -3170,23 +3053,18 @@ impl Renderer {
                             pass.draw(vertices.clone(), 0..1);
                         }
                     }
-                    Run::Mesh {
-                        surface,
-                        living,
-                        stride,
-                    } => {
+                    Run::Mesh { surface, living } => {
                         let (key, image) = match *surface {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
-                        if let (Some(image), Some(ground)) = (image, self.grounds.get(&key)) {
+                        if let (Some(image), Some(looks)) = (image, self.grounds.looks(key)) {
                             let rough = if *living && self.waters.contains_key(&key) {
                                 self.rough_sea()
                             } else {
                                 0
                             };
-                            let pipelines =
-                                self.ground_pipelines.best(wanted(ground.looks | rough));
+                            let pipelines = self.ground_pipelines.best(wanted(looks | rough));
                             // the water of a chunk that has some is painted over its picture
                             match living.then(|| self.waters.get(&key)).flatten() {
                                 Some(water) => {
@@ -3202,26 +3080,7 @@ impl Renderer {
                             }
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
-                            pass.set_vertex_buffer(0, ground.vertices.slice(..));
-                            // the coarsest held that is no coarser than asked, or its own if they are fewer
-                            let shared = self
-                                .shared_indices
-                                .iter()
-                                .rev()
-                                .find(|(held, _, _)| ground.complete && held <= stride)
-                                .map(|(_, indices, count)| (indices, *count));
-                            let own = ground
-                                .own_indices
-                                .as_ref()
-                                .map(|(indices, count)| (indices, *count));
-                            let fewest = own
-                                .into_iter()
-                                .chain(shared)
-                                .min_by_key(|(_, count)| *count);
-                            if let Some((indices, count)) = fewest {
-                                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
-                                pass.draw_indexed(0..count, 0, 0..1);
-                            }
+                            self.grounds.draw(&mut pass, key);
                         }
                     }
                     // with a sun, the shadows are cast by it over the frame (`passes_gpu.rs`)
@@ -3630,11 +3489,12 @@ impl Renderer {
                         view.carried = carried.words(f64::from(*seconds));
                     }
                 }
-                Draw::Mesh { surface, stride } => runs.push(Run::Mesh {
+                // (with the mesh `GroundsGpu::hold` has for it)
+                Draw::Mesh { surface, .. } => runs.push(Run::Mesh {
                     surface: *surface,
                     living,
-                    stride: *stride,
                 }),
+                Draw::GroundOutOfSight(_) => {}
                 Draw::Shadows {
                     piece,
                     cast: Cast::First(trees),

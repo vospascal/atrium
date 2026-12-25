@@ -705,11 +705,9 @@ pub fn refresh(
     if timings {
         eprintln!("{}", layout.steps());
         eprintln!(
-            "{drawn} of {} chunks: {layout}, {times}, upload {:?} (of which meshes {meshes:?}; {:.1} MB of meshes held for {} chunks)",
+            "{drawn} of {} chunks: {layout}, {times}, upload {:?} (of which the ground's, the plants' and the water's {meshes:?})",
             state.pictures.len(),
             started.elapsed(),
-            renderer.ground_bytes() as f64 / 1e6,
-            state.pictures.len(),
         );
         let water_bytes = renderer.water_bytes().0;
         eprintln!(

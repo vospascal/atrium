@@ -667,6 +667,15 @@ impl Camera {
         .fold(f64::INFINITY, f64::min)
     }
 
+    /// How far the eye is from the nearest a point over a square of the paper can be, up to `highest` metres high:
+    /// whichever way the camera looks, nothing there is less deep than its share of this at the view's corner.
+    pub fn distance_to(&self, square: MetreRect, highest: f64) -> f64 {
+        let [east, north, up] = self.position();
+        let aside = (square.west - east).max(east - square.east).max(0.0);
+        let along = (square.south - north).max(north - square.north).max(0.0);
+        aside.hypot(along).hypot((up - highest).max(0.0))
+    }
+
     /// The camera's place, its axes and the view's edges, worked out once for the many questions a frame asks of
     /// them (one for each tree in sight).
     pub fn eye(&self) -> Eye {

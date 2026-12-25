@@ -26,6 +26,7 @@ use crate::detail::Next;
 use crate::frame_rate::FrameCounter;
 use crate::gesture::{self, Gesture};
 use crate::gpu::Gpu;
+use crate::grounds_gpu;
 use crate::map_file;
 use crate::palette::{self, Choice};
 use crate::passes::DepthOfField;
@@ -70,6 +71,15 @@ pub fn run(
             let _ = proxy.send_event(event);
         }
     };
+    // what a worker says when it has made something: the window draws again and takes it
+    let woken = |proxy: &EventLoopProxy<Event>| {
+        let deliver = std::sync::Mutex::new(forward(proxy));
+        move || {
+            if let Ok(deliver) = deliver.lock() {
+                deliver(Event::Derived);
+            }
+        }
+    };
     let session = Session::new(
         (source.blank.is_none()).then_some(source.start),
         source.seed,
@@ -107,14 +117,10 @@ pub fn run(
         blueprint_worker: BlueprintWorker::spawn(threads, forward(&proxy)),
         chunks_arrived: Vec::new(),
         palette_worker: PaletteWorker::spawn(forward(&proxy)),
-        derived_worker: {
-            let deliver = std::sync::Mutex::new(forward(&proxy));
-            Worker::spawn(move || {
-                if let Ok(deliver) = deliver.lock() {
-                    deliver(Event::Derived);
-                }
-            })
-        },
+        derived_worker: Worker::spawn(woken(&proxy)),
+        ground_workers: (0..grounds_gpu::WORKERS)
+            .map(|_| Worker::spawn(woken(&proxy)))
+            .collect(),
         detail_worker: DetailWorker::spawn(threads, forward(&proxy)),
 
         pieces: None,
@@ -219,6 +225,8 @@ struct App {
     /// The thread the maps that follow the clock and the weather are made on, given to the screen with the
     /// window's graphics device (`derived.rs`).
     derived_worker: Worker,
+    /// The threads the chunks' meshes are made on, given to the renderer (`grounds_gpu.rs`).
+    ground_workers: Vec<Worker>,
     detail_worker: DetailWorker,
     /// The pieces of the map the page shows, and its revision, which the detail is drawn from.
     pieces: Option<(u64, Arc<Pieces>)>,
@@ -265,7 +273,7 @@ impl ApplicationHandler<Event> for App {
             return;
         }
         match open_window(event_loop, "Atrium map", WINDOW_SIZE) {
-            Ok(window) => {
+            Ok(mut window) => {
                 let size = window.window.inner_size();
                 self.screen.resized(
                     f64::from(size.width),
@@ -277,6 +285,7 @@ impl ApplicationHandler<Event> for App {
                 let worker = self.derived_worker.clone();
                 self.screen
                     .set_worker(Some(worker.uploading_to(window.renderer.device().clone())));
+                window.renderer.make_grounds_on(self.ground_workers.clone());
                 self.window = Some(window);
                 self.after_change();
             }
