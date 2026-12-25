@@ -1,0 +1,9 @@
+shows:  The same oak an hour later in the shower: no dry patch left, the crown drips in larger and slower drops than the rain
+scene:  faked
+area:   0,-128,128,0
+tree:   at=64,-64 radius=7 height=16 growth=oak
+camera: view=64,-66,30 tilt=55 turn=0
+wind:   3,250
+pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
+hour:   13
+times:  26700

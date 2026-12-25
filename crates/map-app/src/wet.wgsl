@@ -1,35 +1,44 @@
 // What rain does to a surface: land and what stands on it grow darker and a little richer in colour, and water takes
-// rings. Part of every shader of the map. How wet the ground is, `view.weather.w`, is `weather/wetting.rs`'s.
+// rings. Part of every shader of the map. How wet the ground is, `view.weather.w`, is `weather/wetting.rs`'s;
+// where each place has its own water it is `wet_ground.rs`'s.
 
-// How much darker a wet surface is, and how much more on a pale one (dry sand and paths take up water and halve
-// their reflectance; dark soil and leaves change less), and how much richer its colour. By eye, gentler than the
-// measured figures (README) to stay within the drawing's light look.
-const WET_DARKENS: f32 = 0.13;
-const WET_DARKENS_PALE: f32 = 0.11;
-const WET_RICHER: f32 = 0.22;
 // what stands (plants and trees) takes this share of it
 const WET_LEAVES: f32 = 0.65;
 
+// The point of the world a pixel shows: the depth buffer's value is the near distance over its depth.
+fn world_of(clip: vec4<f32>) -> vec3<f32> {
+    let way = clip.x * view.clouds.ray_x.xyz + clip.y * view.clouds.ray_y.xyz + view.clouds.ray_base.xyz;
+    return view.position.xyz + way * (view.position.w / clip.z);
+}
+
 // A surface's colour when it is wet, `share` of the whole darkening.
-fn wet_colour(colour: vec3<f32>, share: f32) -> vec3<f32> {
+fn wet_colour(colour: vec3<f32>, share: f32, clip: vec4<f32>) -> vec3<f32> {
+    if (view.shower.ground.z > 0.0) {
+        return wet_look_here(colour, share * ground_water(world_of(clip).xy, view.shower).x);
+    }
     let wet = view.weather.w * share;
     if (wet <= 0.0) {
         return colour;
     }
-    let light = dot(colour, vec3<f32>(0.299, 0.587, 0.114));
-    let richer = vec3<f32>(light) + (colour - vec3<f32>(light)) * (1.0 + WET_RICHER * wet);
-    let darker = WET_DARKENS + WET_DARKENS_PALE * smoothstep(0.45, 0.75, light);
-    return saturate(richer * (1.0 - darker * wet));
+    return wet_look(colour, wet);
+}
+
+// The rain at a point of the world now, mm an hour.
+fn rain_here(world: vec3<f32>) -> f32 {
+    if (view.shower.rain.y == 0.0) {
+        return view.weather.y;
+    }
+    return shower_rain(world, view.shower);
 }
 
 // What the colour of a surface of the land is in the weather: wet, and under the clouds.
 fn under_the_weather(colour: vec3<f32>, clip: vec4<f32>) -> vec3<f32> {
-    return under_the_clouds(wet_colour(colour, 1.0), clip);
+    return under_the_clouds(wet_colour(colour, 1.0, clip), clip);
 }
 
 // The same for what grows.
 fn leaves_under_the_weather(colour: vec3<f32>, clip: vec4<f32>) -> vec3<f32> {
-    return under_the_clouds(wet_colour(colour, WET_LEAVES), clip);
+    return under_the_clouds(wet_colour(colour, WET_LEAVES, clip), clip);
 }
 
 // ---- rings on water ----
@@ -53,9 +62,8 @@ fn ring_line(off: f32, width: f32) -> f32 {
     return exp(-part * part);
 }
 
-// The colour of water `colour` with the rain's rings on it at `point`, a pixel `footprint` metres across.
-fn rain_on_water(colour: vec3<f32>, point: vec2<f32>, footprint: f32) -> vec3<f32> {
-    let rain = view.weather.y;
+// The colour of water `colour` with the rings of `rain` on it at `point`, a pixel `footprint` metres across.
+fn rain_on_water(colour: vec3<f32>, point: vec2<f32>, footprint: f32, rain: f32) -> vec3<f32> {
     if (rain <= 0.0) {
         return colour;
     }

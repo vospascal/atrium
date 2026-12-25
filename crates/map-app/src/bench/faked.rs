@@ -217,6 +217,7 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
             props: Arc::from([]),
             water: field.map(Arc::new),
             plants: None,
+            drains: crate::wet_ground::drains_of(None),
             habitat: None,
         },
     }

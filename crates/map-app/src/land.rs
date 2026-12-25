@@ -6,8 +6,8 @@
 use std::sync::Arc;
 
 use atrium_tiles::{
-    Grounds, Growth, Heights, Landmark, Piece, Pieces, Plant, Prop, StandingTree, TileKind,
-    WaterKind,
+    Grounds, Growth, Heights, Landmark, Piece, Pieces, Plant, Prop, PropKind, StandingTree,
+    TileKind, WaterKind,
 };
 
 use crate::animals::{self, Habitat};
@@ -17,6 +17,7 @@ use crate::ground::{BulbGround, Ground};
 use crate::plants::{self, PlantField};
 use crate::rock;
 use crate::water_field::WaterField;
+use crate::wet_ground::{self, Drains};
 
 #[derive(Debug, Clone)]
 pub struct Land {
@@ -30,6 +31,8 @@ pub struct Land {
     pub water: Option<Arc<WaterField>>,
     /// Where what grows on it (`plants.rs`), if anything does.
     pub plants: Option<Arc<PlantField>>,
+    /// How fast the ground takes the rain (`wet_ground`).
+    pub drains: Drains,
     /// Where an animal may graze or swim on it (`animals`), if anywhere.
     pub habitat: Option<Arc<Habitat>>,
 }
@@ -58,6 +61,9 @@ const SLATE_FACE_RISE: f32 = 0.3;
 /// How much of a sample must be a strand for no plant to grow on it (`atrium_tiles::Grounds::strand`): half, where the
 /// shader's strand covers as much as the wood's floor.
 const STRAND_BARE: f32 = 0.5;
+
+/// How far round a gate's middle the ground is trodden by hooves and wheels, in metres. By eye.
+const GATEWAY: f64 = 4.0;
 
 /// How far from a heath its mark reaches, in samples (metres): every triangle with a corner on the heath has it.
 const HEATH_REACH: isize = 1;
@@ -110,6 +116,13 @@ impl Land {
             drifts_of(Plant::Marram),
             drifts_of(Plant::DuneGrass),
         );
+        let (west, north) = piece.corner();
+        let gates: Vec<(f64, f64)> = pieces
+            .props(piece)
+            .iter()
+            .filter(|prop| prop.kind() == PropKind::Gate)
+            .map(Prop::middle)
+            .collect();
         let path = plants::on_the_path(pieces.paths(piece), piece.corner());
         let carr = carr::share(|column, row| {
             let (near, column, row) = sample_of_the_world(piece, column, row);
@@ -321,6 +334,13 @@ impl Land {
                     .max(on_sand)
             })
             .with_footing(|column, row| dune_grass.footing[row * PlantField::ACROSS + column])
+            .with_trodden(|column, row| {
+                let place = [west + column as f64, north - row as f64];
+                dry(column, row)
+                    && gates
+                        .iter()
+                        .any(|gate| (place[0] - gate.0).hypot(place[1] - gate.1) < GATEWAY)
+            })
             // a tramline's wheel tracks are bare soil, in the wheat and across its margin where the way in from
             // the track crosses it, not on the ditch's bank
             .with_tramlines(|column, row| {
@@ -798,6 +818,7 @@ impl Land {
             props: pieces.props(piece).into(),
             water: WaterField::of(pieces, piece).map(Arc::new),
             plants: plants.map(Arc::new),
+            drains: wet_ground::drains_of(grounds),
             habitat: animals::habitat_of(pieces, piece),
         })
     }

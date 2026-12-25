@@ -191,6 +191,12 @@ impl Weather {
         others
     }
 
+    /// The same with dry ground: where each place has its own water (`wet_ground`), the one number says nothing.
+    pub fn with_dry_ground(mut self) -> Weather {
+        self.set(Quantity::Wetness, 0.0);
+        self
+    }
+
     /// Nothing of the weather is to be drawn.
     pub fn is_clear(&self) -> bool {
         self.cover() == 0.0 && self.rain() == 0.0 && self.wetness() == 0.0

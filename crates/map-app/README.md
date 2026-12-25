@@ -3847,10 +3847,8 @@ other work, 7 to 100).
 
 ### Known gaps
 
-- One weather for the whole map: a shower is overhead or it is not.
 - The seasons do not change it. No snow, frost or thunder.
-- The clouds drift with the world's own time and the weather goes with the day's clock, so at an hour a second a
-  shower comes and goes while the clouds hardly move.
+- At an hour a second the clouds go slower than the weather ("Showers and wet ground").
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
 
@@ -4041,10 +4039,75 @@ without rain costs 0.1 to 0.15 ms in a walk and in 900 m and 30 m views, and aga
 A clear sky costs 0.03 to 0.15 ms more than on the branch without the rain. With no rain nothing of the rain is
 drawn. The clouds read from a picture are arranged otherwise than the computed ones ("Weather and clouds").
 
-**Known gaps.** No puddles on land, no drips from leaves, no splashes on ground, rain does not fall through the
-surface of a roof or a crown any differently (a box of drops is round the eye whatever is over it). Drying takes
-no account of sun, wind or shade. The rain is the same everywhere: it does not come from the clouds one sees.
-Snow and hail are not drawn.
+**On a showery day** the rain comes from the clouds one sees, and the ground is wet place by place, with puddles and
+splashes: "Showers and wet ground". What stands above (one rate, one wetness) is what a held weather and a picture's
+plain weather still are.
+
+**Known gaps.** The falling streaks do not stop at a roof or a crown (a box of drops is round the eye whatever is
+over it). Snow and hail are not drawn.
+
+## Showers and wet ground (2026-12-25)
+
+Step 4 of `docs/realistic-weather-plan.md`. Rain falls from the clouds that are drawn, a shower is seen from afar, and
+each place of the map remembers the water that fell on it.
+
+**Where it rains** (`weather/shower.rs`, `shower.wgsl` the same with the numbers written from Rust). `Showers::rain_at`
+gives mm an hour at a place, in the air too. Cells are a slow read of the clouds' own noise, carried by the clouds'
+drift; where a cell is deep the drawn cloud is whole and darker, so rain has its cloud over it. The rain of the state is
+the mean: cells move the rain about (some 0.35 of the land has it, 3.5 times as hard) and add none; the factor is fitted
+once from the noise. A cell's edge comes in over some hundred metres where it leads and slower, frayed, where it trails.
+Ahead of it the wind rises and turns (`outflow_at`, up to 3 m/s) for the crops, the trees and their shadows. Steady rain,
+and weather held by hand with no showers, is even: exactly what was drawn before.
+
+**Seen from afar** (`vs_veil`, `veiled` in `passes.wgsl`): the light the rain takes along the way from the eye
+(0.25 R^0.63 a kilometre) is added up at the corners of a 128 by 80 grid over the frame, at four distances, and mixed
+between them, so no pixel walks through the rain. From above 0.6 of it is shown.
+
+**The water on the ground** (`wet_ground.rs`, `weather/ground_water.rs`). A cell of 16 m holds five numbers in mm: what
+wets the surface, what stands on the soil, what stands where it is trodden, what the leaves over it hold and how wet it is
+under them. 16 m because a tile is 29 m: a pasture and the sand beside it dry apart. Each frame takes on ten pieces of
+128 m (0.05 ms, 0.1 at most, on a map of any size); the past of a map that is opened is worked out from the
+24 hours before, by a thread in the window and at once for a picture, so a picture is repeatable.
+
+**Drawn** (`puddles.wgsl`, `wet.wgsl`): puddles in the hollows of a relief in world metres, finer where it is trodden (an
+earth track, a path, 4 m round a gate) than in a field, on ground under 3 % steep, never on sand or a deck
+(`puddles.rs`); each the pale tone of the sky with a thin dark rim, and rings while it rains. Splash marks on what is bare.
+Under a crown the trees' mask of the passes undoes the wet until the leaves drip. No second map of cover is made.
+
+`--debug rain` and `--debug puddles` show both fields. `probe` answers `rain`: what falls on a place, what it falls on, how
+much comes through leaves (`weather::RainOn`, for the sound).
+
+| what | figure | source |
+|---|---|---|
+| A cell | storms over Belgium are mostly a few km across, go at 30 km/h (median) and live 25 minutes when simple, 70 when complex | Goudenhoofdt and Delobbe 2013 |
+| The gust ahead | cold pools at Hamburg, some 500 in 14 years: 3 K colder, some 3 m/s of wind | Kirsch, Ament and Hohenegger 2021 |
+| Rain and sight | 0.25 R^0.63 a km | Atlas 1953 ("Rain") |
+| What soil takes, mm/h | sand over 30, loam 10 to 20, clay loam 5 to 10, clay 1 to 5; `drains` in `wet_ground.rs` says it for each kind | FAO, Irrigation water management |
+| Packed soil | wheeled clay takes water 4 to 5 times slower | CSIRO, Soil Research SR00017 |
+| Drying | Penman's equation as Shuttleworth (1993) writes it: 0.5 to 0.9 mm/h at a sunny windy noon | Shuttleworth 1993 |
+| A crown holds | measured canopies 1 to 3.3 mm; 1 mm here, **no figure for an oak was found** | Link and others 2004 |
+| Splashes | drops over 2 mm: some 150 a square metre a second at 10 mm/h | Marshall and Palmer 1948 |
+
+**By eye**: how much of the land is in a cell, the edges' widths and fray, the share of the veil shown from above, the most water that
+stands (4 mm, 8 where it is trodden), how much slower a hollow dries, how long a crown drips, the puddles' share of the
+ground, sizes and colours, the splashes' size and light, the shower cloud's darkness, how little grass darkens.
+
+### Decisions that look wrong and are right
+
+- **The wetness of the state is not used on a showery day** (`Running::wets_the_ground`). It is one number for the map. A
+  wetness that a hand holds, and a picture's plain weather, still have it.
+- **A picture with a held shower has had an hour of it**, on dry ground: there is no day before a held weather.
+- **The veil is worked out at vertices.** A pixel that marched through the rain cost over a millisecond on paper; the veil is soft
+  for hundreds of metres, and the pixel only finds how far along its own way the land is.
+- **The wet is undone under a crown, not left out.** The ground is drawn before the trees' mask exists.
+- **The clouds go at most a minute a second**, however fast the day's clock runs: at an hour a second they would be somewhere
+  else in each frame. The rain that falls is still the state's.
+
+### Known gaps
+
+- One shade for the drying: a wood's edge or a hollow dries no slower than its field (a hollow's puddle does).
+- Water does not run: it soaks away, dries or is gone over the most a place holds.
+- Bridges keep no ground dry under them; what lies there is water.
 
 ## The tide and ripples in sand (2026-12-13)
 

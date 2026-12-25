@@ -20,7 +20,7 @@ use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Screen;
 use crate::tree_forms::Counted;
-use crate::weather::{Moment, Pins, Quantity, Running};
+use crate::weather::{FallsOn, Moment, Pins, Quantity, RainOn, Running};
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct WindState {
@@ -341,4 +341,6 @@ pub trait World {
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String>;
     /// The animal at a point of the ground at this moment, with what it is doing.
     fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found>;
+    /// The rain on a point of the ground now, which is `falls_on`.
+    fn rain_on(&mut self, east: f64, north: f64, falls_on: Option<FallsOn>) -> RainOn;
 }

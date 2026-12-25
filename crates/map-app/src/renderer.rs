@@ -35,7 +35,8 @@ use crate::trees_shader;
 use crate::tufts_gpu::{self, Growing, TuftsGpu};
 use crate::water_field::WaterField;
 use crate::water_shader;
-use crate::weather::AirWords;
+use crate::weather::{AirWords, ShowerWords};
+use crate::wet_ground;
 use crate::wind::Wind;
 use atrium_tiles::Piece;
 
@@ -128,6 +129,8 @@ struct ViewUniform {
     /// a colour in the shadow of a thing is multiplied by (`sun::Light::shade`), for the shadows the ground's
     /// shader casts itself (a bulb field's beds on its paths), 1 with no shadows.
     ground: [f32; 4],
+    /// The showers and the water on the ground (`shower.wgsl`).
+    shower: ShowerWords,
 }
 
 /// A chunk's mesh on the GPU.
@@ -327,6 +330,9 @@ pub struct Renderer {
     solid_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     cloud_map: CloudMap,
+    /// The water on the ground as the shaders read it, and which picture of it that is (`wet_ground::Seen`).
+    wet_texture: wgpu::Texture,
+    wet_held: u64,
     overlay_pipeline: wgpu::RenderPipeline,
     /// The trees' shadows of the drawing's own light, which a cloud's shadow takes the place of.
     drawn_shadow_pipeline: wgpu::RenderPipeline,
@@ -1160,7 +1166,7 @@ impl Renderer {
                 // the clouds' noise, which a crown far off asks in its vertex shader
                 wgpu::BindGroupLayoutEntry {
                     binding: 7,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1170,8 +1176,19 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 8,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // the water on the ground
+                wgpu::BindGroupLayoutEntry {
+                    binding: 9,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
                     count: None,
                 },
             ],
@@ -1606,6 +1623,21 @@ impl Renderer {
             texture_binding_view_dimension: None,
         });
         let cloud_map = upload_cloud_map(device, &gpu.queue);
+        let wet_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("the water on the ground"),
+            size: wgpu::Extent3d {
+                width: wet_ground::MOST_ALONG,
+                height: wet_ground::MOST_ALONG,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
         let foam_view = tiled_texture(
             &gpu.device,
             &gpu.queue,
@@ -1670,6 +1702,12 @@ impl Renderer {
                     binding: 8,
                     resource: wgpu::BindingResource::Sampler(&cloud_map.sampler),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 9,
+                    resource: wgpu::BindingResource::TextureView(
+                        &wet_texture.create_view(&wgpu::TextureViewDescriptor::default()),
+                    ),
+                },
             ],
         });
         let shared_indices = crate::terrain::STRIDES
@@ -1725,6 +1763,8 @@ impl Renderer {
             solid_pipeline,
             rain_pipeline,
             cloud_map,
+            wet_texture,
+            wet_held: 0,
             overlay_pipeline,
             drawn_shadow_pipeline,
             through_pipeline,
@@ -1964,7 +2004,7 @@ impl Renderer {
                 position: vertex.position,
                 uv: vertex.uv,
                 // the ground's colour is not drawn: its red says whether it is bare dry sand (all), dry sand
-                // grown on (three quarters) or a bog's sphagnum (half), read apart in the vertex shader, its green how
+                // grown on (three quarters), a bog's sphagnum (half) or trodden by a gate (a quarter), read apart in the vertex shader, its green how
                 // much of it is grown over with grass the drawing does not have, its blue how much of it is a
                 // landmark's concrete footing, its alpha how far a crop's tramline is, as a share of what is told
                 colour: [
@@ -1974,6 +2014,8 @@ impl Renderer {
                         128
                     } else if vertex.sand {
                         192
+                    } else if vertex.trodden {
+                        64
                     } else {
                         0
                     },
@@ -2047,6 +2089,48 @@ impl Renderer {
                 bytes,
             },
         );
+    }
+
+    /// Makes the GPU hold the water on the ground as `seen` has it: nothing if it does, the rows that changed if it
+    /// holds the picture before, or the whole of it.
+    fn hold_wet_ground(&mut self, seen: &wet_ground::Seen) {
+        if self.wet_held == seen.number {
+            return;
+        }
+        let rows = if self.wet_held + 1 == seen.number {
+            seen.rows.clone()
+        } else {
+            0..seen.down
+        };
+        // (a map past the most cells is dry there)
+        let rows = rows.start..rows.end.min(wet_ground::MOST_ALONG);
+        let across = seen.across.min(wet_ground::MOST_ALONG);
+        if !rows.is_empty() {
+            self.gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.wet_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: rows.start,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &seen.bytes[(4 * seen.across * rows.start) as usize..],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * seen.across),
+                    rows_per_image: Some(rows.len() as u32),
+                },
+                wgpu::Extent3d {
+                    width: across,
+                    height: rows.len() as u32,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.wet_held = seen.number;
     }
 
     /// The memory the chunks' meshes take of the GPU's, in bytes, the shared triangles
@@ -2858,6 +2942,12 @@ impl Renderer {
                 height,
             });
         }
+        if let Some(seen) = draws.iter().find_map(|draw| match draw {
+            Draw::WetGround(seen) => Some(seen),
+            _ => None,
+        }) {
+            self.hold_wet_ground(seen);
+        }
         // a pass over the frame, if one is on: the colour is resolved into a texture of its own and the depth is kept
         let plan = draws.iter().find_map(|draw| match draw {
             Draw::Passes(plan) if plan.any() => Some(plan),
@@ -2865,7 +2955,12 @@ impl Renderer {
         });
         if let Some(plan) = plan {
             let passes = self.passes.get_or_insert_with(|| {
-                PassGpu::new(&self.gpu.device, self.target_format, &self.cloud_map)
+                PassGpu::new(
+                    &self.gpu.device,
+                    self.target_format,
+                    &self.cloud_map,
+                    &self.wet_texture,
+                )
             });
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
@@ -3088,7 +3183,7 @@ impl Renderer {
                         }
                     }
                     // with a sun, the shadows are cast by it over the frame (`passes_gpu.rs`)
-                    Run::Shadows { .. } if plan.is_some_and(|plan| plan.shadows || plan.dew) => {}
+                    Run::Shadows { .. } if plan.is_some_and(|plan| plan.masks_the_trees()) => {}
                     Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
                             pass.set_pipeline(&self.drawn_shadow_pipeline);
@@ -3253,7 +3348,7 @@ impl Renderer {
                     &samples.depth,
                     self.timer.as_mut(),
                 );
-                if plan.shadows || plan.dew {
+                if plan.masks_the_trees() {
                     // the trees whose shadows are asked for, in the frame's trees, and the ground's
                     let casting = runs
                         .iter()
@@ -3421,6 +3516,7 @@ impl Renderer {
                             1.0,
                             1.0,
                         ],
+                        shower: ShowerWords::default(),
                     });
                 }
                 Draw::Quad { slot, rect } => {
@@ -3475,10 +3571,11 @@ impl Renderer {
                         vertices: first..first + 6,
                     });
                 }
-                Draw::Weather(weather, words) => {
+                Draw::Weather(weather, words, shower) => {
                     if let Some(view) = &mut view {
+                        view.shower = *shower;
                         view.weather = [
-                            weather.sky_cover() as f32,
+                            weather.cover_between_cells() as f32,
                             weather.rain() as f32,
                             if walking { 1.0 } else { 0.0 },
                             weather.wetness() as f32,
@@ -3497,7 +3594,7 @@ impl Renderer {
                         };
                         // under an overcast sky the light is even: no lit side, no lit tips and no shadow
                         // of a bed or a rock of its own
-                        let flat = clouds::overcast(weather.sky_cover()) as f32;
+                        let flat = clouds::overcast(weather.cover_between_cells()) as f32;
                         view.light[3] += (2.0 - view.light[3]) * flat;
                         view.sun[3] *= 1.0 - flat;
                         for colour in &mut view.ground[1..] {
@@ -3505,14 +3602,9 @@ impl Renderer {
                         }
                     }
                 }
-                Draw::Rain => {
-                    if let Some(view) = &view {
-                        runs.push(Run::Rain(rain::streaks(
-                            f64::from(view.weather[1]),
-                            walking,
-                        )));
-                    }
-                }
+                // (in a shower as many as its heart has: the shader leaves out those of where it rains less)
+                Draw::Rain(heaviest) => runs.push(Run::Rain(rain::streaks(*heaviest, walking))),
+                Draw::WetGround(_) => {}
                 Draw::Water {
                     seconds,
                     tide_fall,
@@ -3793,12 +3885,14 @@ mod tests {
         for shader in shaders::LIST {
             let module = shaders::check(&shader.compiled_in()).unwrap();
             let view = laid_out_in_rust!(ViewUniform: position, row_x, row_y, row_depth, light, tones, water, detail,
-                wind, carried, weather, air, clouds, plants, sun, ground);
+                wind, carried, weather, air, clouds, plants, sun, ground, shower);
             assert_eq!(laid_out(&module, "View"), view);
             let carried = laid_out_in_rust!(CarriedWords: shift, way_seconds, waves, waves_shift);
             assert_eq!(laid_out(&module, "Carried"), carried);
             let air = laid_out_in_rust!(AirWords: visibility, fog_depth, fog_extinction, dew, temperature);
             assert_eq!(laid_out(&module, "Air"), air);
+            let shower = laid_out_in_rust!(ShowerWords: rain, way, drift, ground);
+            assert_eq!(laid_out(&module, "Shower"), shower);
         }
     }
 

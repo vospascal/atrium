@@ -99,7 +99,8 @@ struct GroundFragment {
     @location(1) world: vec2<f32>,
     // how much of the ground here is bare dry sand (x, `Ground::bare_sand`) and how much is dry sand, bare or
     // grown on (y, `Ground::sand`), from the mesh
-    @location(2) bare_sand: vec2<f32>,
+    // and whether it is trodden by a gate (z, `Ground::trodden`)
+    @location(2) bare_sand: vec3<f32>,
     // how much of it is grown over with grass the drawing does not have (`Ground::grass`)
     @location(3) grass: f32,
     // how much of it is a landmark's concrete footing (`Ground::footing`)
@@ -1092,8 +1093,9 @@ fn vertex_ground(vertex: WorldVertex) -> GroundFragment {
     fragment.bulbs = vertex.kind.y;
     fragment.bed_direction = round(vertex.kind.z * 255.0) * 256.0 + round(vertex.kind.w * 255.0);
     // red is 1 for bare sand, three quarters for sand grown on and a half for a bog's sphagnum
-    // (`renderer.rs`, `set_ground`)
-    fragment.bare_sand = vec2<f32>(select(0.0, 1.0, vertex.colour.r > 0.9), select(0.0, 1.0, vertex.colour.r > 0.6));
+    // (`renderer.rs`, `set_ground`), and a quarter for a trodden gateway
+    fragment.bare_sand = vec3<f32>(select(0.0, 1.0, vertex.colour.r > 0.9), select(0.0, 1.0, vertex.colour.r > 0.6),
+        select(0.0, 1.0, vertex.colour.r > 0.2 && vertex.colour.r < 0.3));
     fragment.moss = select(0.0, 1.0, vertex.colour.r > 0.4 && vertex.colour.r < 0.6);
     fragment.grass = vertex.colour.g;
     fragment.footing = vertex.colour.b;
@@ -3688,7 +3690,7 @@ fn ground_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     var colour = dry_sand(texel.rgb / texel.a, fragment, footprint, false);
     colour = grown_and_built(colour, fragment, footprint, steepness, ground_normal);
     colour = rock_ground(colour, fragment, across, down, slope_pixel);
-    return vec4<f32>(under_the_weather(colour, fragment.clip), texel.a);
+    return vec4<f32>(under_the_clouds(rained_ground(colour, fragment, footprint, 0.0), fragment.clip), texel.a);
 }
 
 // The drawing's colour of a puddle of damp ground (the tiles' `damp.rs`).
@@ -3827,7 +3829,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
     if (puddle > 0.0 && cover.a > 0.004) {
         colour = mix(colour, puddled(colour, fragment.world, cover.a, footprint), puddle);
     }
-    colour = wet_colour(colour, 1.0);
+    colour = rained_ground(colour, fragment, footprint, deck);
     // a rock's bare wall takes the sea's water only as high as the sea stands at this tide (`rock_over_the_sea`)
     let uv_data = data_uv(fragment.uv);
     let sea_level = -min(view.water.z * tide_at(uv_data), fall_at_most(uv_data));
@@ -3853,7 +3855,7 @@ fn ground_water_main(fragment: GroundFragment) -> @location(0) vec4<f32> {
         let living = living_water(fragment.world, fragment.uv, drawn, footprint, fragment.stones, fragment.bare_sand.x, fragment.shore.xy);
         // where the drawing's water thins out towards its shore the bed the tide uncovered is still all
         // wet sand, or the drawing's water shows through it as a band along the old waterline
-        let rained_on = rain_on_water(living.rgb, fragment.world, footprint);
+        let rained_on = rain_on_water(living.rgb, fragment.world, footprint, rain_here(vec3<f32>(fragment.world, 0.0)));
         colour = mix(colour, rained_on, max(water_cover, living.a) * in_the_water);
     }
     return vec4<f32>(under_the_clouds(colour, fragment.clip), texel.a);

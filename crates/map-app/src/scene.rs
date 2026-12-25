@@ -28,7 +28,8 @@ use crate::sun::Light;
 use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::{self, Drawn, OnScreen};
 use crate::trees::{Standing, TreeInstance};
-use crate::weather::Weather;
+use crate::weather::{ShowerWords, Weather};
+use crate::wet_ground;
 use atrium_tiles::CurrentTides;
 use atrium_tiles::{LandmarkKind, Piece};
 use std::sync::Arc;
@@ -175,7 +176,7 @@ pub enum Draw {
     /// The passes over the finished frame that are on (`passes.rs`); not in the list when none is.
     Passes(Box<PassPlan>),
     /// The rain falling before the world (`rain.rs`): drawn last in it, hidden by what is nearer.
-    Rain,
+    Rain(f64),
     /// What follows (pictures and flat triangles in window pixels) is drawn over the finished
     /// frame: the passes over the frame do not blur or shade it, and it has the window's every pixel
     /// (`WorldScale`). The palette and the controls.
@@ -240,7 +241,9 @@ pub enum Draw {
     /// light, for what is lit. Without it the light is the drawing's own.
     Light(Light),
     /// The weather, with what its clouds are (`clouds.rs`): nothing of them under a clear sky.
-    Weather(Weather, CloudWords),
+    Weather(Weather, CloudWords, ShowerWords),
+    /// The water on the ground, for the renderer to hold (`wet_ground`).
+    WetGround(wet_ground::Seen),
     /// Everything drawn so far is multiplied by this colour: the light of the hour on the world,
     /// before what lies over it (the palette, the scale) is drawn.
     Tint([u8; 3]),
@@ -361,6 +364,11 @@ pub struct Frame<'a> {
     /// The weather, of which a clear sky draws nothing.
     pub weather: Weather,
     pub clouds: CloudWords,
+    /// The showers and the water on the ground, as the shaders are given them; the most it rains anywhere, in mm an
+    /// hour; and that water, where there is any.
+    pub shower: ShowerWords,
+    pub heaviest_rain: f64,
+    pub wet_ground: Option<wet_ground::Seen>,
     /// The passes over the finished frame, if any is on (`passes.rs`).
     pub passes: Option<PassPlan>,
     /// The circle where a person will stand, while one is being placed (`pin.rs`).
@@ -412,7 +420,10 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if let Some(light) = frame.light {
             draws.push(Draw::Light(light));
         }
-        draws.push(Draw::Weather(frame.weather, frame.clouds));
+        draws.push(Draw::Weather(frame.weather, frame.clouds, frame.shower));
+        if let Some(seen) = frame.wet_ground.clone() {
+            draws.push(Draw::WetGround(seen));
+        }
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds: water.seconds,
@@ -573,8 +584,8 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if !frame.path_preview.is_empty() {
             draws.push(Draw::Overlay(frame.path_preview.clone()));
         }
-        if frame.weather.rain() > 0.0 {
-            draws.push(Draw::Rain);
+        if frame.heaviest_rain > 0.0 {
+            draws.push(Draw::Rain(frame.heaviest_rain));
         }
     }
     if let (Some(light), true) = (frame.light, frame.camera.is_some()) {
@@ -691,10 +702,11 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
         .light
         .and_then(|light| Some((light.towards?, light.shade?)))
         .map(|(towards, _)| towards)
-        // with dew the trees are given to the pass with no shadow to cast, by an upright sun: it needs where the sky
-        // is hidden
+        // with dew, and on wet ground, the trees are given to the pass with no shadow to cast, by an upright sun: it
+        // needs where the sky is hidden
         .or_else(|| {
-            (frame.light.is_some() && frame.weather.shade_dew() > 0.0).then_some([0.0, 0.0, 1.0])
+            let asked = frame.weather.shade_dew() > 0.0 || frame.wet_ground.is_some();
+            (frame.light.is_some() && asked).then_some([0.0, 0.0, 1.0])
         });
     let drawing_light = frame.light.is_none();
     let eye = camera.eye();
@@ -1223,6 +1235,9 @@ mod tests {
             water: None,
             weather: Weather::default(),
             clouds: CloudWords::default(),
+            shower: ShowerWords::default(),
+            heaviest_rain: 0.0,
+            wet_ground: None,
             passes: None,
             pin: Vec::new(),
             hover: Vec::new(),
@@ -1273,8 +1288,8 @@ mod tests {
                 Draw::Trees { .. } => Thing::Trees,
                 Draw::Plants { .. } => Thing::Plants,
                 Draw::Light(_) => Thing::Light,
-                Draw::Weather(..) => Thing::Weather,
-                Draw::Rain => Thing::Rain,
+                Draw::Weather(..) | Draw::WetGround(_) => Thing::Weather,
+                Draw::Rain(_) => Thing::Rain,
                 Draw::Tint(_) => Thing::Tint,
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
@@ -1393,6 +1408,7 @@ mod tests {
             [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
             CloudWords::default(),
             None,
+            (false, false),
         );
         let draws = draw_list(&with);
         assert!(

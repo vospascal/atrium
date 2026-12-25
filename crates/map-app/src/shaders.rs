@@ -72,6 +72,12 @@ const CLOUDS: File = File {
     compiled_in: include_str!("cloud.wgsl"),
 };
 
+/// Where it rains on a showery day, and how wet a colour is, which the passes over the frame are given too.
+const SHOWER: File = File {
+    name: "shower.wgsl",
+    compiled_in: include_str!("shower.wgsl"),
+};
+
 /// What rain does to the land and the water.
 const WET: File = File {
     name: "wet.wgsl",
@@ -92,6 +98,10 @@ pub const LIST: &[Shader] = &[
             File {
                 name: "storm.wgsl",
                 compiled_in: include_str!("storm.wgsl"),
+            },
+            File {
+                name: "puddles.wgsl",
+                compiled_in: include_str!("puddles.wgsl"),
             },
             File {
                 name: "water.wgsl",
@@ -206,6 +216,18 @@ impl Shader {
                 text: read(&self.clouds)?,
             },
             Part {
+                name: "the showers' constants written from Rust".into(),
+                text: crate::weather::shower_constants(),
+            },
+            Part {
+                name: "the puddles' constants written from Rust".into(),
+                text: crate::puddles::constants(),
+            },
+            Part {
+                name: SHOWER.name.into(),
+                text: read(&SHOWER)?,
+            },
+            Part {
                 name: self.wet.name.into(),
                 text: read(&self.wet)?,
             },
@@ -225,7 +247,7 @@ impl Shader {
 
     /// The files the shader is made of, in the order of its parts.
     pub fn files(&self) -> impl Iterator<Item = &File> {
-        [&self.shared, &WIND, &AIR, &self.clouds, &self.wet]
+        [&self.shared, &WIND, &AIR, &self.clouds, &SHOWER, &self.wet]
             .into_iter()
             .chain(self.own)
     }

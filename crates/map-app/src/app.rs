@@ -42,6 +42,8 @@ use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, Palet
 mod control;
 mod world;
 
+/// The fastest the clouds go by, in seconds of theirs for each real second, however fast the day's clock runs.
+const FASTEST_CLOUDS: f64 = 60.0;
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 860.0);
 
 pub fn run(
@@ -1037,9 +1039,13 @@ impl App {
         let hours = self.screen.day().hours_in(passed);
         self.day_ticked = now;
         if hours > 0.0 {
-            self.screen.advance_day(hours);
+            // over about a minute a second the clouds would fly by: they keep to that
+            let clouds = (FASTEST_CLOUDS / self.screen.day().speed).min(1.0);
+            self.screen.advance_day(hours, 3600.0 * hours * clouds);
+            self.screen.step_the_ground(hours);
         } else {
             self.screen.ground_after(passed / 3600.0);
+            self.screen.step_the_ground(passed / 3600.0);
         }
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {

@@ -39,6 +39,7 @@ use crate::screen::{Opening, Screen};
 use crate::seams::{Details, Pictures};
 use crate::session::Session;
 use crate::tree_forms::Counted;
+use crate::weather::{FallsOn, RainOn};
 
 pub struct Headless {
     pub session: Session,
@@ -206,6 +207,7 @@ impl Headless {
 
     /// The draw list of the frame as it is now.
     fn frame_list(&mut self) -> Vec<crate::scene::Draw> {
+        self.screen.settle_the_ground();
         let flat_hexes = self.session.flat_hexes();
         let spot_hexes = self.session.spot_hexes(None);
         let rim = self.session.rim().to_vec();
@@ -407,7 +409,8 @@ impl World for Headless {
             self.screen.set_world_scale(world_scale);
         }
         if let Some(hours) = change.advance {
-            self.screen.advance_day(hours);
+            self.screen.advance_day(hours, 3600.0 * hours);
+            self.screen.unsettle_the_ground();
         }
         if change.day_playing.is_some() || change.day_speed.is_some() {
             let day = self.screen.day();
@@ -541,6 +544,13 @@ impl World for Headless {
         self.lay_out();
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);
         self.screen.animal_at(east, north)
+    }
+
+    fn rain_on(&mut self, east: f64, north: f64, falls_on: Option<FallsOn>) -> RainOn {
+        self.lay_out();
+        self.screen.set_seconds(self.clock.seconds(0.0) as f32);
+        self.screen.settle_the_ground();
+        self.screen.rain_on(east, north, falls_on)
     }
 
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {

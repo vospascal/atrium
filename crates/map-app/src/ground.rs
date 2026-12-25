@@ -59,6 +59,8 @@ pub struct Ground {
     grass: Vec<f32>,
     /// How much of each sample is a landmark's concrete footing, 0 to 1.
     footing: Vec<f32>,
+    /// Which samples hooves and wheels have trodden by a gate, where water stands (`puddles.wgsl`).
+    trodden: Vec<bool>,
     /// How far each sample is from a crop's nearest tramline, signed, as a share of `Grounds::TRAMLINE_TOLD`
     /// either way taken from -1 to 1 to 0 to 1: 1 for far, or no crop.
     tramline: Vec<f32>,
@@ -155,6 +157,7 @@ impl Ground {
         let bed_direction = vec![0; samples.len()];
         let grass = vec![0.0; samples.len()];
         let footing = vec![0.0; samples.len()];
+        let trodden = vec![false; samples.len()];
         let tramline = vec![1.0; samples.len()];
         let level = crate::rock::gradient_byte(0.0);
         let rock = vec![[0, 0, level, level]; samples.len()];
@@ -178,6 +181,7 @@ impl Ground {
             bed_direction,
             grass,
             footing,
+            trodden,
             tramline,
             rock,
             strand,
@@ -588,6 +592,23 @@ impl Ground {
             }
         }
         self
+    }
+
+    /// The ground with the samples `trodden(column, row)` trodden by a gate.
+    pub fn with_trodden(mut self, trodden: impl Fn(usize, usize) -> bool) -> Ground {
+        for row in 0..Heights::ACROSS {
+            for column in 0..Heights::ACROSS {
+                self.trodden[row * Heights::ACROSS + column] = trodden(column, row);
+            }
+        }
+        self
+    }
+
+    /// Whether the sample at (`column`, `row`) is trodden by a gate.
+    pub fn trodden(&self, column: usize, row: usize) -> bool {
+        column < Heights::ACROSS
+            && row < Heights::ACROSS
+            && self.trodden[row * Heights::ACROSS + column]
     }
 
     /// The ground with the samples `metres(column, row)` from a crop's nearest tramline, signed

@@ -33,7 +33,7 @@ const WEIGHTS: [f64; 3] = [0.60, 0.29, 0.11];
 /// this many cells across, and the fine part with the fray in its second, that many fine cells across, so
 /// that the clouds come again every 54 km and their lumps every 11 km. A shader reads two texels where it
 /// would have worked out three noises.
-const BROAD_CELLS: u32 = 64;
+pub const BROAD_CELLS: u32 = 64;
 const FINE_CELLS: u32 = 32;
 /// The picture's side in texels: 16 to a broad cell and more than 10 to a fray cell.
 pub const MAP_SIDE: u32 = 1024;
@@ -127,7 +127,7 @@ pub fn noise_map() -> &'static [u8] {
 
 /// A channel of `noise_map` at `at`, in pictures across, read as the shader's sampler reads it: the four
 /// texels round the point, the picture repeating.
-fn read(channel: usize, at: [f32; 2]) -> f32 {
+pub fn read(channel: usize, at: [f32; 2]) -> f32 {
     let map = noise_map();
     let side = MAP_SIDE as i32;
     let texel = at.map(|part| part * MAP_SIDE as f32 - 0.5);
@@ -151,7 +151,6 @@ fn read(channel: usize, at: [f32; 2]) -> f32 {
 pub fn field(point: [f64; 2], drift: [f32; 4]) -> f32 {
     let [east, north] = point.map(|part| part as f32);
     let broad_across = (BROAD_METRES * f64::from(BROAD_CELLS)) as f32;
-    let fine_across = (FINE_METRES * f64::from(FINE_CELLS)) as f32;
     let broad = read(
         0,
         [
@@ -159,15 +158,21 @@ pub fn field(point: [f64; 2], drift: [f32; 4]) -> f32 {
             (north - drift[1]) / broad_across,
         ],
     );
-    let detail = read(
+    let [wa, wb, wc] = WEIGHTS.map(|weight| weight as f32);
+    wa * broad + (wb + wc) * detail(point, drift)
+}
+
+/// The fine part of the field with its fray, 0 to 1, at a point as `field` has it.
+pub fn detail(point: [f64; 2], drift: [f32; 4]) -> f32 {
+    let fine_across = (FINE_METRES * f64::from(FINE_CELLS)) as f32;
+    let [east, north] = point.map(|part| part as f32);
+    read(
         1,
         [
             (east - drift[2]) / fine_across,
             (north - drift[3]) / fine_across,
         ],
-    );
-    let [wa, wb, wc] = WEIGHTS.map(|weight| weight as f32);
-    wa * broad + (wb + wc) * detail
+    )
 }
 
 /// The field's values over a wide area, sorted: what the threshold for a cover is read from.
@@ -221,8 +226,9 @@ pub fn constants() -> String {
     let broad = BROAD_METRES * f64::from(BROAD_CELLS);
     let detail = FINE_METRES * f64::from(FINE_CELLS);
     let rest = b + c;
+    let whole = threshold(1.0);
     format!(
-        "// the clouds' noise (`clouds.rs`): how many metres each channel of its picture is across and the share of each, and the lowest sine of the sun's height the way to the cloud is followed at\nconst CLOUD_BROAD_ACROSS: f32 = {broad:?};\nconst CLOUD_DETAIL_ACROSS: f32 = {detail:?};\nconst CLOUD_WEIGHTS: vec2<f32> = vec2<f32>({a:?}, {rest:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\n// under this height the map is seen with no cloud before it, m\nconst CLOUD_KEPT_CLEAR: f32 = {KEPT_CLEAR_METRES:?};\n"
+        "// the clouds' noise (`clouds.rs`): how many metres each channel of its picture is across and the share of each, the lowest sine of the sun's height the way to the cloud is followed at, and the threshold of a whole sky\nconst CLOUD_BROAD_ACROSS: f32 = {broad:?};\nconst CLOUD_DETAIL_ACROSS: f32 = {detail:?};\nconst CLOUD_WEIGHTS: vec2<f32> = vec2<f32>({a:?}, {rest:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\nconst CLOUD_WHOLE_FROM: f32 = {whole:?};\n// under this height the map is seen with no cloud before it, m\nconst CLOUD_KEPT_CLEAR: f32 = {KEPT_CLEAR_METRES:?};\n"
     )
 }
 
@@ -239,7 +245,7 @@ pub struct CloudWords {
     pub field: [f32; 4],
     /// How far the field has drifted (`Carried::clouds`).
     pub drift: [f32; 4],
-    /// Towards the sun.
+    /// Towards the sun, and how far the clouds of the showers' cells have closed (`Weather::cells_closed`).
     pub sun: [f32; 4],
     /// What a colour in the shadow of a cloud is multiplied by.
     pub shade: [f32; 4],
@@ -261,18 +267,22 @@ impl CloudWords {
         if cover == 0.0 {
             return CloudWords::default();
         }
-        let flat = overcast(cover) as f32;
+        // on a showery day the sky between the cells is broken, and theirs is whole
+        let between = weather.cover_between_cells();
+        let closed = weather.cells_closed() as f32;
+        let flat = overcast(between) as f32;
         let tint = light.map_or([1.0; 3], |light| light.tint);
         let dull = 1.0 - (1.0 - SEEN_OVERCAST) * flat * weather.cloud_heaviness() as f32;
         // what is seen of the clouds, at any hour
         let seen = CloudWords {
             field: [
-                threshold(cover),
+                threshold(between),
                 SOFTNESS as f32,
                 weather.cloud_base() as f32,
                 0.0,
             ],
             drift,
+            sun: [0.0, 0.0, 0.0, closed],
             look: [tint[0] * dull, tint[1] * dull, tint[2] * dull, 1.0],
             ..CloudWords::default()
         };
@@ -300,7 +310,7 @@ impl CloudWords {
         }
         CloudWords {
             field: [seen.field[0], seen.field[1], seen.field[2], 1.0],
-            sun: [towards[0], towards[1], towards[2], 0.0],
+            sun: [towards[0], towards[1], towards[2], closed],
             shade: [shade[0], shade[1], shade[2], 0.0],
             ..seen
         }
@@ -310,13 +320,16 @@ impl CloudWords {
     /// arithmetic (`cloud_lost` in `cloud.wgsl`), which the tests check.
     #[cfg(test)]
     pub fn lost(&self, world: [f64; 3]) -> f32 {
-        let [threshold, soft, base, on] = self.field;
+        let [between, soft, base, on] = self.field;
         if on == 0.0 {
             return 0.0;
         }
-        let [east, north, up, _] = self.sun.map(f64::from);
+        let [east, north, up, closed] = self.sun.map(f64::from);
         let way = (f64::from(base) - world[2]).max(0.0) / up.max(LOWEST_SUN);
-        let value = field([world[0] + east * way, world[1] + north * way], self.drift);
+        let above = [world[0] + east * way, world[1] + north * way];
+        let value = field(above, self.drift);
+        let cell = closed as f32 * crate::weather::cell_cloud(above, self.drift);
+        let threshold = between + (threshold(1.0) - between) * cell;
         let along = ((value - (threshold - soft)) / (2.0 * soft)).clamp(0.0, 1.0);
         along * along * (3.0 - 2.0 * along)
     }

@@ -54,7 +54,7 @@ pub fn constants() -> String {
     // the shared file asks for numbers of the ground and of what grows, which the trees' shader has too
     let mut text = crate::trees_shader::constants();
     text.push_str(&format!(
-        "// the instances of the first layer end here (`rain.rs`)\nconst RAIN_FIRST_LAYER: u32 = {FIRST_LAYER}u;\n"
+        "// the instances of the first layer end here (`rain.rs`)\nconst RAIN_FIRST_LAYER: u32 = {FIRST_LAYER}u;\n// the rain that has all of them\nconst RAIN_FULL_FROM: f32 = {FULL_FROM:?};\n"
     ));
     text
 }

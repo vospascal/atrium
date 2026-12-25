@@ -84,6 +84,8 @@ struct View {
     // ground (`sun::sky_share`), which is what still lights a face turned from the sun; in y, z and w
     // what a colour in the shadow of a thing is multiplied by (`sun::Light::shade`), 1 with no shadows
     ground: vec4<f32>,
+    // the showers and the water on the ground (`shower.wgsl`)
+    shower: Shower,
 }
 
 @group(0) @binding(0) var picture: texture_2d<f32>;
@@ -92,6 +94,8 @@ struct View {
 // the clouds' noise (`cloud.wgsl`)
 @group(1) @binding(7) var cloud_map: texture_2d<f32>;
 @group(1) @binding(8) var cloud_sampler: sampler;
+// the water on the ground (`wet_ground.rs`, `shower.wgsl`)
+@group(1) @binding(9) var wet_map: texture_2d<f32>;
 
 @vertex
 fn vertex_screen(vertex: ScreenVertex) -> Fragment {
@@ -115,8 +119,13 @@ fn detail_seen(metres: f32, footprint: f32) -> f32 {
 // ---- the wind over the land ----
 // The gust field and a tree's sway are in `wind.wgsl`, which the pass that casts the trees' shadows reads too.
 
+// (ahead of a shower more than 1: its cold air blows on top of the gust)
 fn gust_at(world: vec2<f32>) -> f32 {
-    return gust_in(view.wind, view.carried.shift, world);
+    let gust = gust_in(view.wind, view.carried.shift, world);
+    if (view.shower.way.z == 0.0 || view.wind.x == 0.0) {
+        return gust;
+    }
+    return gust + length(shower_outflow(world, view.shower)) / (view.wind.x * (GUST_PEAK - GUST_LULL));
 }
 
 // The wind at `world` now, in m/s: nothing in a calm.

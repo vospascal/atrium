@@ -1,0 +1,15 @@
+shows:  A clay track and a field gate after a shower, the sun out again: pale shallow puddles in the ruts and in the trodden gateway, the pasture beside them only wet
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+  path off
+  way track 14,-48 60,-46 100,-50 128,-47
+camera: view=68,-47,24 tilt=52 turn=20
+wind:   3,250
+pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
+hour:   13
+times:  26700

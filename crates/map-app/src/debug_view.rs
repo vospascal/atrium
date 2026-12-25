@@ -37,11 +37,15 @@ pub enum DebugView {
     Shore,
     /// How much dew each place has (`dew.wgsl`), drawn by the pass over the frame.
     Dew,
+    /// How hard it rains at each place and the gust ahead of it (`shower.wgsl`), drawn by the same pass.
+    Rain,
+    /// The water each place holds (`wet_ground.rs`), drawn by the same pass.
+    Puddles,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 18] = [
+    pub const ALL: [DebugView; 20] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -62,6 +66,8 @@ impl DebugView {
         DebugView::Shore,
         DebugView::Rock,
         DebugView::Dew,
+        DebugView::Rain,
+        DebugView::Puddles,
     ];
 
     pub fn name(self) -> &'static str {
@@ -84,6 +90,8 @@ impl DebugView {
             DebugView::Rock => "rock",
             DebugView::Shore => "shore",
             DebugView::Dew => "dew",
+            DebugView::Rain => "rain",
+            DebugView::Puddles => "puddles",
         }
     }
 
@@ -101,7 +109,11 @@ impl DebugView {
     pub fn is_pass_view(self) -> bool {
         matches!(
             self,
-            DebugView::Circle | DebugView::Occlusion | DebugView::Dew
+            DebugView::Circle
+                | DebugView::Occlusion
+                | DebugView::Dew
+                | DebugView::Rain
+                | DebugView::Puddles
         )
     }
 
@@ -174,6 +186,12 @@ impl DebugView {
             DebugView::Dew => {
                 "dew: the drawing grey, and on grass and low plants the dew there, dark blue = little, white = 0.2 mm and more; the whole picture"
             }
+            DebugView::Rain => {
+                "rain: how hard it rains at each place, each doubling a step: dark blue = 0.5 mm an hour, green = 4, yellow = 32 and more, the drawing's grey = none; red over it = the gust ahead of a shower, full at 3 m/s; the whole picture"
+            }
+            DebugView::Puddles => {
+                "puddles: the water each place holds, blue = its surface is wet, green = water stands on the soil, red = it stands where the ground is trodden, each full at the most there can be, the drawing's grey = dry or alike all over; the whole picture"
+            }
             DebugView::Rock => {
                 "rock: what the ground's shader is given of a rock, grey = none; on it green = turf, orange = the cliff's foot, brown = the brow's soil, white = the bare face (slate blue where the sea covers it at high tide), its bands blue and its joints red"
             }
@@ -204,7 +222,7 @@ mod tests {
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
         assert_eq!(
             indices,
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
         );
         // the water's shader draws the shore's view by its number
         assert_eq!(DebugView::Shore.index(), 15);

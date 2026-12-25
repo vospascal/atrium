@@ -24,6 +24,7 @@ use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Region;
 use crate::tree_forms::Counted;
+use crate::weather::{FallsOn, RainOn};
 
 impl App {
     /// What an edit did, given the session's revision before it.
@@ -233,7 +234,8 @@ impl World for App {
                 .set_vsync(vsync);
         }
         if let Some(hours) = change.advance {
-            self.screen.advance_day(hours);
+            self.screen.advance_day(hours, 3600.0 * hours);
+            self.screen.unsettle_the_ground();
         }
         if change.day_playing.is_some() || change.day_speed.is_some() {
             let day = self.screen.day();
@@ -387,6 +389,10 @@ impl World for App {
 
     fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found> {
         self.screen.animal_at(east, north)
+    }
+
+    fn rain_on(&mut self, east: f64, north: f64, falls_on: Option<FallsOn>) -> RainOn {
+        self.screen.rain_on(east, north, falls_on)
     }
 
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
