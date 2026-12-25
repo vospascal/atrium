@@ -43,6 +43,7 @@ mod links;
 mod patches;
 mod path;
 mod ponds;
+mod props;
 mod regions;
 mod scatter;
 mod sixths;
@@ -116,6 +117,8 @@ pub struct Layout {
     /// The fields of the crop and their tramlines, found when first asked for: they end at the paths too.
     fields: OnceLock<fields::Fields>,
     bulb_fields: OnceLock<beds::BulbFields>,
+    /// The fences, gates, stiles, bridges and posts, found when first asked for: they follow the paths too.
+    props: OnceLock<Vec<crate::prop::Prop>>,
     /// The current the waves drive along the beaches, solved on the relief when first asked for.
     currents: OnceLock<Option<Arc<height::Circulation>>>,
     /// Every solve of the lakes this layout was made with, for the layout after an edit (`lakes::Memo`).
@@ -448,6 +451,7 @@ impl Layout {
             relief,
             fields: OnceLock::new(),
             bulb_fields: OnceLock::new(),
+            props: OnceLock::new(),
             currents,
             lake_solves,
             #[cfg(test)]
@@ -666,6 +670,7 @@ impl Layout {
             relief: OnceLock::new(),
             fields: OnceLock::new(),
             bulb_fields: OnceLock::new(),
+            props: OnceLock::new(),
             currents: OnceLock::new(),
             lake_solves,
             #[cfg(test)]
@@ -697,6 +702,12 @@ impl Layout {
     pub(crate) fn bulb_fields(&self) -> &beds::BulbFields {
         self.bulb_fields
             .get_or_init(|| beds::BulbFields::new(&self.regions, &self.lines, &self.paths))
+    }
+
+    /// The fences, gates, stiles, bridges and posts of the layout (`crate::prop`), found when first asked
+    /// for.
+    pub(crate) fn props(&self) -> &[crate::prop::Prop] {
+        self.props.get_or_init(|| props::build(self))
     }
 
     /// What sampling the height on a 1 m grid shows. It is taken when first

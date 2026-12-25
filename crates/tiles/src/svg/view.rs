@@ -65,7 +65,7 @@ impl View {
     }
 
     /// The transform that flattens a mark lying on the ground (a pattern, a
-    /// gate) the way the view flattens the ground, or `None` when it does not.
+    /// label) the way the view flattens the ground, or `None` when it does not.
     pub(crate) fn flattening(self) -> Option<String> {
         match self {
             View::Top => None,

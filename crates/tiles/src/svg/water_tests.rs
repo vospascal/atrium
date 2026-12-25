@@ -6,13 +6,13 @@ use crate::fixtures::{laid_out, started_layouts};
 use crate::flow::{flow_at, FADE};
 use crate::heights::{grid_of, Heights};
 use crate::kinds::{rules, Role, TileKind};
-use crate::layout::{CrossingKind, Layout, Line, Origin};
+use crate::layout::{Layout, Line, Origin};
 use crate::piece::Piece;
 use crate::point::Point;
 use crate::water::{Water, WaterKind};
 use crate::{Pieces, View};
 
-use super::palette::{BRIDGE_FILL, CONTOUR_WATER, FLOW_ARROW, OUTLINE, REED_FILL, WATER_FILL};
+use super::palette::{CONTOUR_WATER, FLOW_ARROW, OUTLINE, REED_FILL, WATER_FILL};
 
 /// A sea, a lake, a pond, a stream, a ditch, a canal and a marsh with its creeks, laid out at seed 3:
 /// the stream runs into the lake, so that two waters overlap.
@@ -280,9 +280,11 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // And once more when damp ground's pattern got small faint flecks for two dark marks (`kinds/damp.rs`;
     // it was 0x4109_bc98_550c_f3d2): the pattern's definition only. And once more when a meadow lost its pattern of
     // four flower dots, which showed as a lattice under the map app's flowers (`kinds/meadow.rs`; it was
-    // 0x58cd_1fb6_6b11_fdef).
+    // 0x58cd_1fb6_6b11_fdef). And once more when the timber became props (`Pieces::props`; it was
+    // 0x099f_541f_0f30_a7be): no bar for a gate or a bridge, no dashed line for a fence, and the path's line
+    // stops at a bridge's ends.
     let pieces = start().pieces();
-    assert_eq!(hash_of_texts(&pieces), 0x099f_541f_0f30_a7be);
+    assert_eq!(hash_of_texts(&pieces), 0xc787_9236_ac3b_bb1d);
     // And the water leaves the whole drawing as it is: the map's frame, its legend and its bytes.
     let whole = start().svg(View::Top);
     // (4_288_012 bytes before the walking path was smoothed, its line written with a point a metre;
@@ -298,8 +300,9 @@ fn the_drawing_of_a_piece_is_the_text_it_was_before_the_water_was_given() {
     // parcels, 7_907 fewer; 5_521_154 before each field of bulbs was drawn per field, its outline and its
     // beds, 12_929 more; 5_534_083 before the coasts' rounds, 12_097 more: the sea lavender's
     // shapes are 46_157, the depth tint and the contours 22_895 fewer. 5_546_180 before damp ground's faint
-    // flecks, 64 more, and the meadow's lost pattern of dots, 24_909 fewer.)
-    assert_eq!(whole.len(), 5_521_335);
+    // flecks, 64 more, and the meadow's lost pattern of dots, 24_909 fewer. 5_521_335 before the timber became
+    // props: no bars, no dashed fence, and the path split at the bridges.)
+    assert_eq!(whole.len(), 5_518_955);
 }
 
 #[test]
@@ -698,6 +701,10 @@ fn the_fingerprint_of_a_piece_covers_its_water() {
                 super::pieces::mix_point(hash, *east, *north)
             });
         let with_trees = pieces
+            .props(piece)
+            .iter()
+            .fold(with_trees, super::pieces::mix_prop);
+        let with_trees = pieces
             .paths(piece)
             .iter()
             .fold(with_trees, |hash, stretch| stretch.mixed_into(hash));
@@ -721,7 +728,7 @@ fn is_in_order_among(part: &str, whole: &str) -> bool {
 fn what_the_drawing_draws_over_the_water_is_in_the_piece_as_the_drawing_has_it() {
     let layout = start();
     let pieces = layout.pieces();
-    let (mut bridges, mut reeds) = (0, 0);
+    let mut reeds = 0;
     for (piece, _) in pieces.fingerprints() {
         let (Some(water), Some(main)) = (pieces.water(piece), pieces.svg(piece)) else {
             continue;
@@ -759,36 +766,18 @@ fn what_the_drawing_draws_over_the_water_is_in_the_piece_as_the_drawing_has_it()
             !over.contains(&format!("fill=\"{WATER_FILL}\"")),
             "{piece:?}"
         );
-        // The things are: a bridge, a clump of reeds.
+        // The things are: a clump of reeds.
         let (east, north) = piece.corner();
         let on_it = |point: Point| {
             (east..east + Piece::SIDE).contains(&point.x)
                 && (north - Piece::SIDE..north).contains(&point.y)
         };
-        if let Some(path) = layout.paths.first() {
-            for crossing in path
-                .crossings
-                .iter()
-                .filter(|crossing| on_it(crossing.point))
-            {
-                if let CrossingKind::Bridge { .. } = crossing.kind {
-                    assert!(
-                        over.contains(&format!("fill=\"{BRIDGE_FILL}\"")),
-                        "{piece:?}"
-                    );
-                    bridges += 1;
-                }
-            }
-        }
         if layout.reeds.iter().any(|reed| on_it(*reed)) {
             assert!(over.contains(&format!("fill=\"{REED_FILL}\"")), "{piece:?}");
             reeds += 1;
         }
     }
-    assert!(
-        bridges > 0 && reeds > 0,
-        "{bridges} bridges, {reeds} pieces with reeds"
-    );
+    assert!(reeds > 0, "no piece with reeds");
 }
 
 #[test]
@@ -824,39 +813,6 @@ fn a_piece_with_no_water_has_no_over_drawing() {
         .filter(|piece| pieces.water(*piece).is_none())
         .collect();
     assert!(!without.is_empty());
-}
-
-#[test]
-fn the_over_drawing_of_a_piece_with_a_bridge_over_a_ditch_holds_the_bridge() {
-    let text = "pa pa di pa pa\n pa pa di pa pa\npa pa di pa pa\n pa pa di pa pa\n";
-    let mut checked = 0;
-    for seed in 1..=10 {
-        let layout = Layout::new(&crate::TileMap::parse(text).unwrap(), seed);
-        let Some(path) = layout.paths.first() else {
-            continue;
-        };
-        let pieces = layout.pieces();
-        for crossing in &path.crossings {
-            if !matches!(crossing.kind, CrossingKind::Bridge { .. }) {
-                continue;
-            }
-            let piece = Piece::at(crossing.point.x, crossing.point.y);
-            let water = pieces
-                .water(piece)
-                .expect("the piece of a bridge has water");
-            assert!(water
-                .over_svg()
-                .contains(&format!("fill=\"{BRIDGE_FILL}\"")));
-            // The bridge is not water and the ditch under it is not in the drawing over it.
-            assert!(!water.svg().contains(BRIDGE_FILL));
-            let has_ditch = (0..Heights::ACROSS).any(|row| {
-                (0..Heights::ACROSS).any(|column| water.kind(column, row) == Some(WaterKind::Ditch))
-            });
-            assert!(has_ditch);
-            checked += 1;
-        }
-    }
-    assert!(checked > 0, "no bridge over a ditch in ten seeds");
 }
 
 #[test]
