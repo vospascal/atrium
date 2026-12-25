@@ -45,10 +45,8 @@ This list is the hand-over: each line names the section or the document that hol
 runs on the frame's thread because the clock or the weather moved; what it left is under "Left over on smooth frames".
 And showers and wet ground, weather step 4 (`claude/weather-showers`), with its list "Left over on showers and wet
 ground": above all its cost, 0.7 to 1.3 ms a frame in rain against 0.5 asked.
-
-**In flight when this was written (each on its own pushed branch; the sections below say what came of them):**
-
-- The stormy sea's old faults and the tree colour before sunrise: `claude/weather-old-faults`.
+And the stormy sea's old faults and the tree colour before sunrise (`claude/weather-old-faults`), with its list
+"Left over on the stormy sea".
 
 **Not started:**
 
@@ -105,12 +103,11 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 ## A stormy sea (2026-12-24, built, in `look-all`)
 
 In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
-at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
+at the start, short broken streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
 README, "The storm"). Pascal approved the beach and headland storm scenes and the five changed sea pictures
 (2026-12-25). The thin dark arcs of `storm-estuary-tiles` (the crest of the bar had no surf) are fixed, and its
 picture approved (2026-12-25). **Cost at 2560x1720: nothing at
-4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: streaks hardly seen (thin straight lines
-over a whole map), surf rows weak on a flat beach, waves a tone and not a height.
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: surf rows weak on a flat beach, waves a tone and not a height.
 
 ## Queue
 
@@ -1087,8 +1084,21 @@ Open on the fog: ground fog lies in patches more than as one sheet and hardly sh
 of it lies along a ditch; the sea fog's front is soft over about 100 m; falling rain is not fogged; banks do not
 rise or tear; how fast ground fog deepens is by eye.
 
-Found reading a week's forecast, still open: before sunrise at the start of June the crowns are drawn
-orange-brown, dew or not.
+Old faults of the gale and the dawn, fixed (2026-12-25, in `look-all`, the four storm pictures approved by the lead): the
+foam streaks were straight hair lines, the sea looked no higher at 24 m/s than at 14, and the crowns were orange
+before sunrise. The straight white strokes in the estuary's sea were the edge where the surf's carried foam, taken
+along the bed's slope, turned over at a bar's crest; it goes down the wind now.
+
+Left over on the stormy sea:
+
+- 24 m/s is hardly plainer than 20 m/s, above all over a whole map: the sea's mean tone does not follow the white share
+  (to try: wash the open sea towards the foam's tone by the whitecap and streak cover, in place of the haze).
+- From mid height the foam streaks are hard to tell from the surf's lace (thin solid ones, tried, read as hair lines).
+- Waves read higher by tone, foam and haze only, not by shape.
+- Surf rows are weak on a flat beach.
+- Some short straight edges of white are still in the estuary's sea (the front of a breaking crest, a thin line off the
+  south shore of the island).
+- A gale still costs what it did, about 1.5 ms over a calm sea; the streaks are the dearest of its new parts.
 
 ## Left over on smooth frames (2026-12-25)
 

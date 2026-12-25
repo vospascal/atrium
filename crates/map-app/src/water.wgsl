@@ -1560,8 +1560,11 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let fray = ragged * SURF_FRAY * detail_seen(SURF_FRAY_ACROSS, footprint);
     let frayed = phase + fray / wave_length;
     let behind = fract(frayed) * wave_length;
-    // a storm's bores are broad and their foam lasts to the next
-    let broader = 1.0 + 1.5 * storm_strength();
+    // a storm's bores are broad and their foam lasts to the next, the broader the higher the sea (`storm::highness`)
+    var broader = 1.0;
+    if (storm_strength() > 0.0) {
+        broader = 1.0 + storm_strength() * (0.6 + 1.6 * storm_high);
+    }
     let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
     let ahead = wave_length - behind;
@@ -1751,7 +1754,7 @@ fn swell(
         }
         // a storm: what the bores leave between them, and the run-up of the last
         if (storm_strength() > 0.0) {
-            let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
+            let surf = storm_surf(point, time, depth, height_deep, footprint);
             let run_up = storm_run_up(point, raw_depth, steepness, height_deep, footprint);
             foam = max(foam, near * storm_strength() * max(surf, run_up));
         }
@@ -2300,6 +2303,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     var foam = 0.0;
     var horses = 0.0;
     var streaked = 0.0;
+    var spray_haze = 0.0;
     // the white water at a steep shore, over the water and up the face the tide has uncovered
     var shore_foam = 0.0;
     if (swell_share > 0.01) {
@@ -2318,6 +2322,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         shore_foam = swell_share * max(white.x, patches);
         var relief = 0.0;
         if (storm_strength() > 0.0) {
+            storm_high = highness_of(world.sea.x * reached(point));
             relief = bed_relief(uv_data);
         }
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y, relief);
@@ -2327,17 +2332,20 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             if (storm > 0.0) {
                 colour = colour * (1.0 + storm * storm_sea(point, time, footprint));
             }
+            // the air over the breakers of a high sea is full of spray (all of the generator's shelf breaks in one)
+            spray_haze = storm * storm_high;
         }
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
-        if (has(LOOK_STORM) && world.storm.z > 0.0) {
-            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
+        // streaks lie on the open sea, beyond the breakers: none where the surf has its own foam or is shallow
+        if (has(LOOK_STORM) && world.storm.z > 0.0 && foam < 0.4 * swell_share) {
+            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(1.2, 2.3, raw_depth);
             if (open > 0.0) {
                 streaked = swell_share * open * foam_streaks(point, time, footprint);
             }
         }
-        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM) {
+        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM && foam < swell_share) {
             let shelter = reached(point);
             let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
             if (open > 0.0) {
@@ -2350,9 +2358,11 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let flow_speed = length(flow);
     let river = smoothstep(look_river_from(), look_river_full(), flow_speed);
     var light = 0.0;
+    // a storm's sea has no ripples' glints (its short waves are `storm_sea`), so none are looked for there
+    let glints = 1.0 - storm_strength() * salt_water * reached(point);
     // ripples from the wind over the fetch this water has upwind; below the wind that raises
     // them the water is glassy and nothing is looked up
-    if (world.wind.x > ONSET) {
+    if (world.wind.x > ONSET && glints > 0.004) {
         let ripples = ripples_at(fetch);
         let wave_length = ripples.y;
         if (ripples.w > 0.002) {
@@ -2372,26 +2382,29 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         }
     }
     // marks carried by a current, along it, longer and denser the faster it is
-    if (river > 0.001) {
+    if (river > 0.001 && glints > 0.004) {
         let velocity = mark_velocity(flow, vec2<f32>(0.0), toward * world.wind.w);
         light = light + look_mark_strength() * marks(
             point, time, velocity, flow / flow_speed,
             look_river_mark_cell(), look_river_mark_length() + look_river_mark_length_growth() * river, look_river_mark_width(), look_river_mark_density() * river, look_river_mark_life(), 37u, false, footprint,
         );
     }
-    // a storm's sea has no ripples' glints: its short waves are `storm_sea`
-    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - storm_strength() * salt_water * reached(point)));
+    colour = mix(colour, look_mark_colour(), saturate(light) * glints);
     // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line
     let bed_seen = exp(-2.0 * LIGHT_FALLS_PER_METRE * max(raw_depth, 0.0));
-    let bed = mix(wet_sand(0.0), groyne_stones(point, field.x, footprint), stones);
-    colour = mix(colour, bed, sea_share * bed_seen);
+    // (not looked up where less than half a step of the picture's colour would show: deep water is most of a sea)
+    if (sea_share * bed_seen > 0.002) {
+        let bed = mix(wet_sand(0.0), groyne_stones(point, field.x, footprint), stones);
+        colour = mix(colour, bed, sea_share * bed_seen);
+    }
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
     let white_water = max(max(foam, horses), look_streak_strength() * streaked);
     colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(white_water) * running_out);
+    colour = mix(colour, HAZE_COLOUR, 0.5 * spray_haze * look_storm_haze());
     // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
     // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
     // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
@@ -3049,7 +3062,8 @@ fn rock_step(facing: f32) -> f32 {
 // (`fs_ground_shadow` in `passes.wgsl`: the way to the sun goes into the cliff), and the pass over the frame
 // multiplies it by a shadow's colour: what the pass will take off is left on there, so it is not darkened twice.
 fn rock_lit(colour: vec3<f32>, gradient: vec2<f32>, turn: f32) -> vec3<f32> {
-    if (view.sun.w < 0.5) {
+    // (no beam, no lit face)
+    if (view.sun.w <= 0.0) {
         return colour;
     }
     let towards_sun = normalize(view.light.xyz);
@@ -3070,7 +3084,8 @@ fn rock_lit(colour: vec3<f32>, gradient: vec2<f32>, turn: f32) -> vec3<f32> {
     // as level ground faces it
     let ground_shadowed = clamp(-ground_facing / max(towards_sun.z, 1.0e-6), 0.0, 1.0);
     let warmed = mix(colour, view.sun.rgb, look_rock_lit_white() * smoothstep(look_rock_middle(), 1.0, share));
-    return warmed * mix(shade, vec3<f32>(1.0), share) / mix(vec3<f32>(1.0), max(view.ground.yzw, vec3<f32>(0.01)), ground_shadowed);
+    let lit = warmed * mix(shade, vec3<f32>(1.0), share) / mix(vec3<f32>(1.0), max(view.ground.yzw, vec3<f32>(0.01)), ground_shadowed);
+    return mix(colour, lit, view.sun.w);
 }
 
 // How bare the ground is, from 0 (turf) to 1, where its slope is `slope` and the rock is bare from `bare`: a crisp

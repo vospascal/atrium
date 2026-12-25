@@ -3664,7 +3664,9 @@ where the sun never is at this latitude), and every approved picture is as it wa
   (Ångström, turbidity 0.1) leave of a beam through the air between (Kasten and Young 1989: 1 atmosphere
   overhead, 38 at the horizon), for three wavelengths that stand for red, green and blue, as shares of
   noon's. It goes to **what is lit**: the lit patch of a crown and the tip of a tuft are mixed with it where
-  the drawing mixes with white, and the patch is on the side of the crown the sun is on.
+  the drawing mixes with white, and the patch is on the side of the crown the sun is on. It lights only while there
+  is a beam (`sun::beam`: none with the sun down, whole from 4°, by eye): the colour of a beam on the horizon is
+  orange, and laid on crowns with the sun still under it, it made them orange-brown before sunrise.
 - **Light on flat ground at a low sun is not golden**, and the picture does not make it so. The clear-sky
   model of Bird and Riordan (1986, without its absorbers) says what the real sky does: as the direct light
   reddens, the blue sky's share of the light on the ground grows, and the two come out within a twentieth
@@ -4644,7 +4646,7 @@ pictures `src/storm_texture.rs` works out at the start, the taste values are `st
 | Beaufort 7 (13.9 to 17.1) | the sea heaps up, foam begins to be blown in streaks | the same |
 | Beaufort 8 to 10 (17.2 to 28.4) | spindrift off the crests, well marked then dense streaks, the sea looks white | the same |
 | Share of the sea under whitecaps | 3.18e-3 (U − 3.70)³ per cent up to 10.2 m/s, 4.82e-4 (U + 1.98)³ above, to 23 m/s | Callaghan et al. 2008, as cited in [ACP 16, 13725](https://acp.copernicus.org/articles/16/13725/2016/acp-16-13725-2016.pdf); Monahan & O'Muircheartaigh 1980 has 3.84e-6 U^3.41 |
-| Spacing of foam streaks | 1 to 300 m; about 20 m on a shallow shelf, some ten times the depth | [Langmuir circulation](https://en.wikipedia.org/wiki/Langmuir_circulation), Marmorino et al. 2005; 22 m here |
+| Spacing of foam streaks | 1 to 300 m; about 20 m on a shallow shelf, some ten times the depth | [Langmuir circulation](https://en.wikipedia.org/wiki/Langmuir_circulation), Marmorino et al. 2005; rows 17 m here, not every one with a streak |
 | Run-up on a flat beach | 0.043 √(H₀ L₀) where the Iribarren number is under 0.3 | Stockdon et al. 2006 as given by [Coastal Wiki](https://coastalwiki.org/wiki/Wave_run-up); the paper itself not read |
 | Surf zone on the Dutch coast | 300 to 600 m with two or three bars | TU Delft repository. The generator's bed is shallow enough that its whole shelf breaks |
 | Spray at a wall | a jet up to about three times the incoming wave's height | Jervis & Peregrine 1996; Peregrine 2003 |
@@ -4653,9 +4655,10 @@ A coast's sea, over a short fetch and shallow water, is shorter and more crossed
 and a wide spread of directions. The Beaufort wave heights are the open ocean's and are not used; heights are
 `waves.rs`'s.
 
-**By eye:** the waves' tile (80 m and longer with the wind, waves of about 7 to 30 m), the foam's tile and how it is
+**By eye:** the waves' tile (2.2 of the sea's wavelengths over the floor, so longer the longer the period), the foam's tile and how it is
 drawn out down the wind, the storm's look growing from 8 to 14 m/s, the size, life and shape of a white horse, the
-wanderings of a streak and its growth from 13.9 to 24.5 m/s, the breadth of a storm's foam, the haze of a gale, the
+length, width and wanderings of a streak and its growth from 13.9 to 24.5 m/s, how much deeper, broader and paler a
+higher sea is drawn (`storm::highness`, 2 to 7.5 m), the breadth of a storm's foam, the haze of a gale, the
 band at a steep shore's foot, the spray's cloud.
 
 ### Decisions that look wrong and are right
@@ -4682,6 +4685,24 @@ band at a steep shore's foot, the spray's cloud.
 - **In a storm a shallow bed is a beach wherever it is not flat** (`bed_relief`), not only where it slopes. On the
   crest of a bar the slope passes through nothing, `near_share` gave the floor's sea a sliver there, and where all
   round was white that sliver was a thin dark arc along the shore. Under 8 m/s the gate is the slope's as before.
+- **A streak is a dash in a row, not a line of noise.** The first streaks were where a drawn-out noise is one half:
+  ruler-straight hair lines over a whole map. Now rows a white horse's cell wide hold streaks of 30 to 150 m that
+  start where the horse of a cell is thrown, wander, are bent by the gust field frozen in the drifting foam (a moving
+  field made them wriggle), and are a mean tone where thinner than the screen shows. Tests measure the mirrored
+  pattern: no piece longer than 70 m runs straight, and no 2 m of spacing holds a fifth of the gaps.
+- **The height of a sea is drawn by tone, foam and haze.** The generator's bed is 2.5 m at most, so from about 8 m/s
+  the whole of it breaks and neither the surf zone's width nor a wave's height there can grow with the wind. What
+  grows is what the height in deep water and the period say: crests further apart, deeper troughs, broader bores,
+  more lace in the surf, paler air over the breakers, and the measured white horses.
+- **Whitecaps stay Callaghan's.** Monahan and O'Muircheartaigh's 3.84e-6 U^3.41 gives 10 % at 20 m/s against
+  the measured 5 %.
+- **The surf's carried foam goes down the wind, not down the bed's slope.** The slope turns over at a bar's crest,
+  and the patches carried from the two sides met in a straight white stroke tens of metres long.
+- **A gale's new detail is paid for by what it hides.** Ripple glints are not looked for where a whole storm draws none,
+  the foam's picture is not read where there is no foam, the bed is not looked up where the water hides it, and streaks
+  are worked out only on open sea (over 1.2 to 2.3 m deep, little other foam). Streaks bend by the gust field's large
+  patches alone. With the rows the storm scenarios at 2560x1720 take 10.2, 15.1 and 14.1 ms (before them 10.6, 15.5,
+  14.0; best of five, load under 6); the rows themselves are 0.3 to 0.7 ms of it.
 - **Nothing is carried by a way that changes from place to place times the clock**: the surf's lace drifted up the
   slope like that, shearing more the longer the world ran and tearing where the slope turns over. It drifts down the
   wind.
@@ -4707,10 +4728,9 @@ A storm costs 1.5 to 1.7 ms (aim 1.5); each part of the sea about 0.2 ms of it.
 
 ### Known gaps
 
-- The streaks are so faint that from most views they are hardly seen as bands; over a whole map they are thin
-  straight lines.
+- Among the surf's foam on the shelf the streaks can hardly be told from it; they are seen on open water.
 - The surf's rows of broken waves on a flat beach are less to be told apart than its foam.
-- 24 m/s differs from 17 by more foam, paler air and longer waves, not by the waves' height, which is drawn as a tone.
+- 20 and 24 m/s differ less at a glance than 14 and 20: the shelf is all surf at both.
 - The run-up stops at high water: the sand above is the land's part of the shader.
 - Spray is small, and a cliff behind a dry or very shallow rock apron has none. It is not sorted against trees.
 - The storm's look follows the wind alone; a swell left from a storm raises the sea without it.
