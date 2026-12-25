@@ -52,7 +52,8 @@ QUADRUPEDS = {
         "hind": {"hip": (-0.11, 0.16), "knee": (-0.015, 0.11), "ankle": (-0.11, 0.035), "toe": (0.0, 0.01),
                  "x": 0.06, "bend": 1.0, "under": 0.20},
         "stride_walk": 0.55, "stride_graze": 0.16, "duty": 0.3, "duty_graze": 0.5,
-        "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.45},
+        # a half-bound: the hind feet come down and push off together, the forefeet land one after the other
+        "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.57},
         "lift": 0.09, "bounce": 0.07, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
         "neck_stretch": (0.01, -0.015), "stand": "sitting",
     },
@@ -660,8 +661,13 @@ def foot_in_stride(phase, stride, duty, lift):
     reach = stride * duty / 2
     if phase < duty:
         return reach - stride * phase, 0.0
+    # the swing leaves and meets the ground going back as fast as the ground does (a cubic with that slope at both
+    # ends), so the foot does not scuff forward as it comes down
     swung = (phase - duty) / (1.0 - duty)
-    return -reach + 2 * reach * smooth(swung), lift * math.sin(math.pi * swung)
+    slope = -stride * (1.0 - duty)
+    forward = (-reach * (2 * swung**3 - 3 * swung**2 + 1) + slope * (swung**3 - 2 * swung**2 + swung)
+               + reach * (-2 * swung**3 + 3 * swung**2) + slope * (swung**3 - swung**2))
+    return forward, lift * math.sin(math.pi * swung)
 
 
 def walk_legs(pose, phase, stride, duty, lift, order, body_down, body_pitch=0.0, rise=0.0):
@@ -751,7 +757,8 @@ def quadruped_clips():
         pitch = 0.0
         if hare:
             # a hop: off the hind feet and up, down onto the front ones
-            rise = shape["bounce"] * bump(phase, 0.22, 0.55)
+            # gathered low over the hind feet as they take hold, then thrown up and forward by both of them
+            rise = shape["bounce"] * (bump(phase, 0.22, 0.55) - 0.3 * bump(phase, 0.0, 0.22))
             pitch = degrees(11.0) * math.sin(TAU * (phase - 0.12))
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down_walk)))
@@ -795,7 +802,7 @@ def quadruped_clips():
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down)))
         pose.turn("Body", pitch=-dip)
-        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.45, graze_order, down, -dip, rise)
+        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.8, graze_order, down, -dip, rise)
         head_down(pose, phase, 0.0)
         if hare:
             ears(pose, 0.0, back=degrees(20.0))

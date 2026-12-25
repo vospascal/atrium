@@ -190,6 +190,88 @@ mod tests {
         }
     }
 
+    /// The soles of each foot: the points that stand at the very ground, parted by the side they are on and, for
+    /// four legs, fore from hind.
+    fn feet(baked: &Baked, two_legs: bool) -> Vec<Vec<usize>> {
+        let standing = places(baked, keys_at(Clip::Stand, 0.0).0);
+        let soles: Vec<usize> = (0..standing.len())
+            .filter(|&at| standing[at][2] < DOWN)
+            .collect();
+        let (hind, fore) = soles.iter().fold((f32::MAX, f32::MIN), |(low, high), &at| {
+            (low.min(standing[at][1]), high.max(standing[at][1]))
+        });
+        let mut feet = vec![Vec::new(); 4];
+        for at in soles {
+            let ahead = !two_legs && standing[at][1] > (hind + fore) / 2.0;
+            feet[usize::from(standing[at][0] > 0.0) * 2 + usize::from(ahead)].push(at);
+        }
+        feet.retain(|foot| !foot.is_empty());
+        feet
+    }
+
+    /// The most a foot slides in `clip` while it is down, in metres: how far the middle of its sole moves in the
+    /// world, the body going on a `stride` in the loop, over each run of poses it is down in. A heel or a toe
+    /// rolling up takes the middle off the ground, and ends the run.
+    fn most_slid(baked: &Baked, clip: Clip, stride: f32, feet: &[Vec<usize>]) -> f32 {
+        let keys = clip.keys();
+        let standing = places(baked, keys_at(Clip::Stand, 0.0).0);
+        let middle = |pose: &[[f32; 3]], foot: &[usize], axis: usize| {
+            foot.iter().map(|&at| pose[at][axis]).sum::<f32>() / foot.len() as f32
+        };
+        let loop_of: Vec<Vec<[f32; 3]>> = (0..keys)
+            .map(|key| places(baked, (first_key(clip) + key) as u16))
+            .collect();
+        let mut most = 0.0f32;
+        for foot in feet {
+            let down = middle(&standing, foot, 2) + DOWN;
+            let mut run: Option<(f32, f32)> = None;
+            // twice round, so that a foot down over the loop's end is one run
+            for step in 0..keys * 2 {
+                let pose = &loop_of[(step % keys) as usize];
+                if middle(pose, foot, 2) < down {
+                    let world = middle(pose, foot, 1) + stride * step as f32 / keys as f32;
+                    let (low, high) = run.map_or((world, world), |(low, high)| {
+                        (low.min(world), high.max(world))
+                    });
+                    most = most.max(high - low);
+                    run = Some((low, high));
+                } else {
+                    run = None;
+                }
+            }
+        }
+        most
+    }
+
+    /// How high a sole may be over where it stands and still be down, in metres.
+    const DOWN: f32 = 0.008;
+
+    #[test]
+    fn no_planted_foot_slides_more_than_a_few_centimetres() {
+        let mut slid = Vec::new();
+        // a seal heaves itself along on its belly and plants no foot
+        let walkers = ALL
+            .into_iter()
+            .filter(|species| !matches!(species.home, Home::Territory { ground: HAUL, .. }));
+        for species in walkers.filter(|species| species.walk_speed > 0.0) {
+            let baked = bake(species.near).expect(species.name);
+            let feet = feet(&baked, species.bird);
+            let measures = species.measures();
+            for (clip, stride) in [
+                (Clip::Walk, measures.stride_walk),
+                (Clip::GrazeWalk, measures.stride_graze),
+            ] {
+                if clip == Clip::GrazeWalk && !species.grazes() {
+                    continue;
+                }
+                let most = most_slid(&baked, clip, stride, &feet);
+                slid.push((species.name, clip, (most * 1000.0).round() / 1000.0));
+            }
+        }
+        let worst: Vec<_> = slid.iter().filter(|(.., most)| *most > 0.04).collect();
+        assert!(worst.is_empty(), "soles slide: {worst:?} of {slid:?}");
+    }
+
     /// A walking foot on the ground goes back under the body by a stride as the body goes on by one.
     #[test]
     fn walking_feet_do_not_slide() {

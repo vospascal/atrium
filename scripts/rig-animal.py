@@ -58,7 +58,7 @@ QUADRUPEDS = {
         "ear_x": 0.21, "ear_z": 1.40,
         "front": {"hip": (0.20, 0.92), "knee": (0.18, 0.45), "hoof": (0.21, 0.0), "x": 0.26},
         "hind": {"hip": (-0.86, 0.98), "knee": (-0.95, 0.50), "hoof": (-0.92, 0.0), "x": 0.26},
-        "legs_under": 0.70, "stride_walk": 1.20, "stride_graze": 0.55, "nose_down": 0.12,
+        "legs_under": 0.70, "stride_walk": 1.20, "stride_graze": 0.55, "nose_down": 0.12, "hoof_tall": 0.11,
     },
 }
 BIRDS = {
@@ -175,7 +175,10 @@ if quadruped:
             leg = shape[pair]
             name = pair.capitalize()
             upper = bone(f"{name}Upper{side}", at(leg["hip"], sign * leg["x"]), at(leg["knee"], sign * leg["x"]), root)
-            bone(f"{name}Lower{side}", at(leg["knee"], sign * leg["x"]), at(leg["hoof"], sign * leg["x"]), upper)
+            lower = bone(f"{name}Lower{side}", at(leg["knee"], sign * leg["x"]), at(leg["hoof"], sign * leg["x"]), upper)
+            if "hoof_tall" in shape:
+                hoof = at(leg["hoof"], sign * leg["x"])
+                bone(f"{name}Foot{side}", hoof, hoof + Vector((0.0, 0.1, 0.0)), lower)
             LEGS.append((pair, side, sign))
 else:
     root_at = Vector((0.0, 0.0, shape["waterline"]))
@@ -236,6 +239,12 @@ def point_weights(point):
             if point.z > leg["knee"][1] + band and abs(point.x) < leg["x"] * 0.45:
                 return {"Body": 1.0}
             name = pair.capitalize()
+            tall = shape.get("hoof_tall", 0.0)
+            if point.z < tall * 1.8:
+                level = eased(tall * 1.8, tall, point.z)
+                if level >= 1.0:
+                    return {f"{name}Foot{side}": 1.0}
+                return {f"{name}Lower{side}": 1.0 - level, f"{name}Foot{side}": level}
             below = eased(leg["knee"][1] + band / 2, leg["knee"][1] - band / 2, point.z)
             if below >= 1.0:
                 return {f"{name}Lower{side}": 1.0}
@@ -423,6 +432,12 @@ def leg_ik(pose, pair, side, body_down, body_pitch, foot_y, foot_z):
     upper_length = math.dist(leg["hip"], leg["knee"])
     lower_length = math.dist(leg["knee"], leg["hoof"])
     reach = math.dist(hip, (foot_y, foot_z))
+    # a scan's legs stand all but straight: rather than sink the whole body, a leg too short for a step is drawn
+    # out by what it lacks, as a shoulder blade gives in the animal, so a planted hoof stays where it is put
+    short = max(0.0, reach - (upper_length + lower_length - 1e-4))
+    if short > 0.0:
+        away = Vector((0.0, foot_y - hip[0], foot_z - hip[1])).normalized()
+        pose.move(f"{name}Lower{side}", Quaternion(X, -body_pitch) @ (away * short))
     reach = min(upper_length + lower_length - 1e-4, max(abs(upper_length - lower_length) + 0.02, reach))
     towards = math.atan2(foot_z - hip[1], foot_y - hip[0])
     inner = math.acos(max(-1.0, min(1.0, (upper_length**2 + reach**2 - lower_length**2) / (2 * upper_length * reach))))
@@ -433,6 +448,9 @@ def leg_ik(pose, pair, side, body_down, body_pitch, foot_y, foot_z):
     lower_turn = lower - angle_of(leg["knee"], leg["hoof"]) - body_pitch - upper_turn
     pose.turn(f"{name}Upper{side}", pitch=upper_turn)
     pose.turn(f"{name}Lower{side}", pitch=lower_turn)
+    # the hoof stays flat on the ground however the leg leans
+    if "hoof_tall" in shape:
+        pose.turn(f"{name}Foot{side}", pitch=-body_pitch - upper_turn - lower_turn)
 
 
 def stand_legs(pose, body_down=0.0, body_pitch=0.0):
