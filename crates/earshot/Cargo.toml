@@ -1,0 +1,9 @@
+[package]
+name = "atrium-earshot"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Earshot: from a map and a place, what is heard there, as beds with a bearing, a width, a distance and a level"
+
+[dependencies]
+atrium-tiles = { path = "../tiles" }
