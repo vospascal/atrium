@@ -4038,10 +4038,10 @@ it was, and rain's haze in a walk too.
 
 ### Cost
 
-2560x1720, `--bench-profile --frames 60`, old (653fdb6e) and new in turn, best of seven, load average 3 to 10:
-`fog-on-a-polder-at-sunrise-tiles` 5.6 and 5.8 ms a frame, `shallow-fog-over-a-pasture-tiles` 7.5 and 7.7,
-`pasture-round-a-pond-tiles` (a clear day) 5.2 and 5.2. So 0.2 ms in fog; the aim was 0.3. Walking in fog also pays
-for the depth after the plants, which was not timed on its own.
+2560x1720, `--bench-profile --frames 60`, old (look-all 606d92e7, with the dew) and new in turn, best of seven, load
+average falling from 220 to 45: `fog-on-a-polder-at-sunrise-tiles` 5.7 and 5.9 ms a frame,
+`dew-on-a-pasture-at-sunrise-tiles` 5.9 and 6.1, `pasture-round-a-pond-tiles` (a clear day) 5.3 and 5.3. So 0.2 ms;
+the aim was 0.3. Walking in fog also pays for the depth after the plants, which was not timed on its own.
 
 ### Known gaps
 
