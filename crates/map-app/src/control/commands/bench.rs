@@ -10,6 +10,7 @@ use crate::bench::{
     approved, approved_directory, profile, repository_directory, scenario, scenarios_directory,
     sheet, show,
 };
+use crate::by_size::Quality;
 use crate::control::roots::Roots;
 use crate::debug_view::DebugView;
 use crate::weather::{Pins, Quantity};
@@ -41,6 +42,21 @@ pub(super) struct Arguments {
     frames: Option<usize>,
     hour: Option<f64>,
     camera: Option<String>,
+    quality: Option<String>,
+}
+
+impl Arguments {
+    fn quality(&self) -> Result<Option<Quality>, ToolError> {
+        let Some(name) = self.quality.as_deref() else {
+            return Ok(None);
+        };
+        Quality::from_name(name).map(Some).ok_or_else(|| {
+            ToolError::InvalidParams(format!(
+                "`quality` is one of {}, not `{name}`",
+                Quality::names()
+            ))
+        })
+    }
 }
 
 /// The scenarios named, or all of them.
@@ -105,7 +121,8 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             let scenario = chosen(&[name])?
                 .remove(0)
                 .seen(arguments.hour, arguments.camera.as_deref())
-                .map_err(ToolError::InvalidParams)?;
+                .map_err(ToolError::InvalidParams)?
+                .at_quality(arguments.quality()?);
             let size = size_of(&arguments)?;
             let mut pins = Pins::default();
             for (quantity, value) in [
@@ -176,9 +193,10 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
             )
         }
         Action::Profile => {
+            let quality = arguments.quality()?;
             let scenarios = chosen(arguments.scenarios.as_deref().unwrap_or(&[]))?
                 .into_iter()
-                .map(|scenario| scenario.seen(arguments.hour, None))
+                .map(|scenario| Ok(scenario.seen(arguments.hour, None)?.at_quality(quality)))
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(ToolError::InvalidParams)?;
             let size = size_of(&arguments)?;
@@ -199,9 +217,10 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                 let whole = lines[0].frame;
                 profiles.push(json!({
                     "scenario": scenario.name,
+                    "quality": scenario.quality.name(),
                     "frame_ms": milliseconds(whole),
                     "draw_list_ms": milliseconds(listed),
-                    "chunks": counts.chunks, "tufts": counts.tufts, "tufts_seen": counts.tufts_seen, "tufts_as_triangles": counts.tufts_as_triangles,
+                    "chunks": counts.chunks, "tufts": counts.tufts, "tufts_seen": counts.tufts_seen, "tufts_seen_a_pixel": counts.tufts_a_pixel(size), "tufts_as_triangles": counts.tufts_as_triangles,
                     "trees_in_full": counts.trees_in_full, "trees_with_few_leaves": counts.trees_with_few_leaves, "trees_as_balls": counts.trees_as_balls,
                     "shadow_casters_asked_a_pixel": counts.casters_asked,
                     "parts": lines[1..].iter().map(|line| json!({

@@ -633,6 +633,14 @@ impl Scenario {
         }
         Ok(self)
     }
+
+    /// The scenario drawn at `quality` where one is given: the window starts at low, the scenarios are judged at high.
+    pub fn at_quality(self, quality: Option<Quality>) -> Scenario {
+        Scenario {
+            quality: quality.unwrap_or(self.quality),
+            ..self
+        }
+    }
 }
 
 /// The scenarios of a folder, by file name. A folder with a file that does not read is an error

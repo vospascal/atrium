@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::bench::hitch::Hitch;
+use crate::by_size::Quality;
 
 use crate::debug_view::DebugView;
 use crate::weather::{Moment, Pins};
@@ -20,6 +21,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion|
                                                     dew|rain|puddles]
                                                    [--dof off|mild|tilt] [--ao on|off] [--hour <0 to 24>]
+                                                   [--quality low|medium|high]
                                                    [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
                                                    one scenario as a picture of any size, at another hour or
                                                    from another camera if asked
@@ -29,7 +31,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    second: frame-0000.png ...; the scenario's own `weather-at:` day
                                                    unless one is given
   atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>] [--hour <0 to 24>]
-                                                   [--function <name>[,<name>...]] [--from-source]
+                                                   [--quality low|medium|high] [--function <name>[,<name>...]] [--from-source]
                                                    what a frame of each costs, and each part of it (plants,
                                                    trees, their shadows, water, the passes over the frame):
                                                    the median of n frames (15), whole and without the part;
@@ -69,6 +71,7 @@ pub enum Command {
         /// The hour and the camera to see it at instead of the scenario's (`Scenario::seen`).
         hour: Option<f64>,
         camera: Option<String>,
+        quality: Option<Quality>,
     },
     /// A whole day passing over a scenario, a numbered picture a step.
     Day {
@@ -89,6 +92,8 @@ pub enum Command {
         frames: usize,
         /// The hour of the light instead of each scenario's (`Scenario::seen`).
         hour: Option<f64>,
+        /// The quality in place of each scenario's: `low` is what the window starts at.
+        quality: Option<Quality>,
         /// The shader's functions to say the cost of, in place of the frame's parts.
         functions: Vec<String>,
         from_source: bool,
@@ -140,7 +145,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         }
         "--bench-profile" => {
             let (mut only, mut size, mut frames, mut hour) = (Vec::new(), (1440, 900), 15, None);
-            let (mut functions, mut from_source) = (Vec::new(), false);
+            let (mut functions, mut from_source, mut quality) = (Vec::new(), false, None);
             let mut words = rest.into_iter();
             while let Some(word) = words.next() {
                 match word.as_str() {
@@ -180,6 +185,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             .ok_or_else(|| fail("--function needs a value".into()))?;
                         functions.extend(text.split(',').map(String::from));
                     }
+                    "--quality" => {
+                        let text = words
+                            .next()
+                            .ok_or_else(|| fail("--quality needs a value".into()))?;
+                        quality = Some(quality_of(&text).map_err(fail)?);
+                    }
                     "--from-source" => from_source = true,
                     other if other.starts_with("--") => {
                         return Err(fail(format!("unknown argument `{other}`")))
@@ -192,6 +203,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 size,
                 frames,
                 hour,
+                quality,
                 functions,
                 from_source,
             })
@@ -224,7 +236,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 .ok_or_else(|| fail("--bench-picture needs a picture to write".into()))?;
             let (mut seconds, mut size, mut debug) = (None, (1440, 900), DebugView::Off);
             let mut passes: Option<crate::passes::Passes> = None;
-            let (mut hour, mut camera) = (None, None);
+            let (mut hour, mut camera, mut quality) = (None, None, None);
             let mut pins = Pins::default();
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
@@ -270,6 +282,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                         })?);
                     }
                     "--camera" => camera = Some(value("--camera")?),
+                    "--quality" => {
+                        quality = Some(quality_of(&value("--quality")?).map_err(fail)?);
+                    }
                     "--debug" => {
                         let text = value("--debug")?;
                         debug = DebugView::from_name(&text).ok_or_else(|| {
@@ -311,6 +326,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 passes,
                 hour,
                 camera,
+                quality,
             })
         }
         "--bench-day" => {
@@ -423,6 +439,11 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     }
 }
 
+fn quality_of(name: &str) -> Result<Quality, String> {
+    Quality::from_name(name)
+        .ok_or_else(|| format!("--quality is one of {}, not `{name}`", Quality::names()))
+}
+
 /// `--bench-hitch`'s words.
 fn hitch_of(rest: Vec<String>) -> Result<Command, String> {
     let mut words = rest.into_iter();
@@ -522,7 +543,7 @@ mod tests {
         );
         assert_eq!(
             parse(words(
-                "--bench-profile a b --size 2880x1800 --frames 9 --hour 19 --function swell,marks --from-source"
+                "--bench-profile a b --size 2880x1800 --frames 9 --hour 19 --quality low --function swell,marks --from-source"
             ))
             .unwrap(),
             Command::Profile {
@@ -530,6 +551,7 @@ mod tests {
                 size: (2880, 1800),
                 frames: 9,
                 hour: Some(19.0),
+                quality: Some(Quality::Low),
                 functions: vec!["swell".into(), "marks".into()],
                 from_source: true,
             }
@@ -556,6 +578,7 @@ mod tests {
                 passes: None,
                 hour: None,
                 camera: None,
+                quality: None,
             }
         );
         let mut asked = words("--bench-picture sea o.png --hour 19 --camera");

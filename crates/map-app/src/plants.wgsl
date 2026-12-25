@@ -23,22 +23,12 @@ struct PlantChunk {
 
 struct TuftFragment {
     @builtin(position) clip: vec4<f32>,
-    // where of the chunk's picture its foot is
-    @location(0) uv: vec2<f32>,
-    // how far along it this is, from 0 at the foot to 1 at the tip; its height in metres; the
-    // metres a pixel is across where it stands
-    @location(1) shape: vec3<f32>,
-    // a flower's head colour, and in w: a flower (over 0.5), an old reed's plume, lit as its stem is (over 1.5),
-    // heather's flowers, lit as its bush is (over 2.5), a tulip's flower, which is its bed's colour (over 3.5)
-    @location(2) @interpolate(flat) head: vec4<f32>,
-    // the colour of its kind of ground, a little lighter or darker for this tuft
-    @location(3) @interpolate(flat) own: vec3<f32>,
-    // the light on its mound (half Lambert: 0 facing away, 1 facing the light)
-    @location(4) @interpolate(flat) lit: f32,
+    // how far along it this is, from 0 at the foot to 1 at the tip
+    @location(0) along: f32,
     // how much of the sun reaches it among its neighbours (`bed_sunlit`): 1 but in a bed of tulips
-    @location(5) sunlit: f32,
-    // what the drawing is multiplied by where it stands: a pasture's patches (`pasture_tint`), 1 for other ground
-    @location(6) @interpolate(flat) ground: vec3<f32>,
+    @location(1) sunlit: f32,
+    // its colours, the same over the whole of it (`Tuft::paint`)
+    @location(2) @interpolate(flat) number: u32,
 }
 
 // By eye, all of them: the look of a tuft. They are not in a look file yet.
@@ -713,15 +703,14 @@ struct Tuft {
     size: vec2<f32>,
     // how far its tip is from over its foot, as a share of its height (of a moss shoot, in metres)
     lean: vec2<f32>,
-    // where of the chunk's picture its foot is, and how far out a tulip's leaf tip is, in metres
-    uv: u32,
+    // its colours, worked out as far as they are the same over the whole of it (`painted`): what is seen of the ground's
+    // colour in its place, its own, its head's (`packed_colour`), and how it is painted (`PLAIN` and so on) with `LIT`
+    // and, in the high half, the share that is seen of its own
+    paint: vec4<u32>,
+    // how far out a tulip's leaf tip is, in metres
     leaf: u32,
-    // its colour and the light on its mound; its head's colour and what the head is (`TuftFragment::head`)
-    own: vec2<u32>,
-    head: vec2<u32>,
-    // what the drawing is multiplied by where it stands; of a tulip, where in the beds it is, and which way across
-    // they lie with how tall they stand
-    extra: vec2<u32>,
+    // of a tulip, where in the beds it is, and which way across they lie with how tall they stand
+    beds: vec2<u32>,
 }
 
 // The bits of a tuft's flags; one with none of them is not seen.
@@ -749,18 +738,62 @@ const CLUMP_FOOT: f32 = 0.55;
 // a meadow's head (`UMBEL` and so on) in the three bits from here
 const MEADOW_HEAD: u32 = 13u;
 
-// What a head is (`TuftFragment::head`) of a blade that is shaded evenly from its foot to its tip.
+// What a head is of a blade that is shaded evenly from its foot to its tip.
 const EVEN_BLADE: f32 = 0.25;
 // And of a dike's blade, shaded the same, whose colour from afar is its own head's and not the drawing's, which has
 // stripes and contour lines on a dike.
 const DIKE_BLADE: f32 = 0.125;
 
-fn packed_colour(colour: vec4<f32>) -> vec2<u32> {
-    return vec2<u32>(pack2x16float(colour.xy), pack2x16float(colour.zw));
+// How a tuft is painted from its foot to its tip (`tuft_colour`): a darker foot and a lighter tip; so with a flower's
+// head on it; with an old reed's plume or an ear, darker where it begins, lit as the stem; with heather's flowers up its
+// spike; a tulip, whose flower is its bed's colour, in its bed's shade; a blade shaded evenly, over into its tip's
+// colour; and a moss shoot.
+const PLAIN: u32 = 0u;
+const HEADED: u32 = 1u;
+const PLUMED: u32 = 2u;
+const SPIKED: u32 = 3u;
+const BEDDED: u32 = 4u;
+const EVEN: u32 = 5u;
+const MOSSY: u32 = 6u;
+
+// Added to that where its mound faces the light.
+const LIT: u32 = 256u;
+
+// A colour in ten bits a channel, from 0 to 2: a white flower is lighter than 1 until the weather darkens it.
+fn packed_colour(colour: vec3<f32>) -> u32 {
+    let steps = vec3<u32>(clamp(colour * 512.0 + 0.5, vec3<f32>(0.0), vec3<f32>(1023.0)));
+    return steps.r | (steps.g << 10u) | (steps.b << 20u);
 }
 
-fn unpacked_colour(colour: vec2<u32>) -> vec4<f32> {
-    return vec4<f32>(unpack2x16float(colour.x), unpack2x16float(colour.y));
+fn unpacked_colour(colour: u32) -> vec3<f32> {
+    return vec3<f32>((vec3<u32>(colour) >> vec3<u32>(0u, 10u, 20u)) & vec3<u32>(1023u)) / 512.0;
+}
+
+// the light on its mound (`lit`: half Lambert, 0 facing away, 1 facing the light), in three hard tones
+fn on_its_mound(colour: vec3<f32>, lit: f32) -> vec3<f32> {
+    if (lit > GRASS_LIT_FROM) {
+        return mix(colour, GRASS_WARM * view.sun.rgb, GRASS_LIGHT_MIX * view.sun.w);
+    }
+    return colour * select(vec3<f32>(1.0), GRASS_SHADE, lit < GRASS_SHADE_BELOW);
+}
+
+// A tuft's paint: `own` and `head` its colours (what the head is in w), `afar` what it goes to where it is too small to
+// see, and `seen` the share of its own that is. All of a tuft is one size on the screen and stands on one spot, so this
+// is asked once for it and not at each of its pixels (it was most of what a field of tufts cost).
+fn painted(own: vec3<f32>, head: vec4<f32>, lit: f32, afar: vec3<f32>, seen: f32) -> vec4<u32> {
+    let ground = afar * (1.0 - seen);
+    let share = u32(seen * 65535.0) << 16u;
+    let dike = abs(head.w - DIKE_BLADE) < 0.05;
+    if (dike || abs(head.w - EVEN_BLADE) < 0.05) {
+        let light = seen * mix(0.86, 1.06, smoothstep(0.6, 0.95, lit));
+        return vec4<u32>(packed_colour(ground), packed_colour(own * light),
+            packed_colour(select(head.rgb, own, dike) * light), share | EVEN);
+    }
+    let kind = select(u32(head.w + 0.5), PLAIN, head.w > 4.5);
+    // a plume and heather's flowers are lit as the stem is
+    let tip = select(head.rgb, on_its_mound(head.rgb, lit), kind == PLUMED || kind == SPIKED);
+    return vec4<u32>(packed_colour(ground), packed_colour(ground + seen * on_its_mound(own, lit)),
+        packed_colour(ground + seen * tip), share | kind | select(0u, LIT, lit > GRASS_LIT_FROM));
 }
 
 // The tufts one workgroup makes: from tuft `first` of the chunk, into the tufts of the frame from `into`, so many, and
@@ -1220,8 +1253,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         made.flags = SEEN | MOSS_SHOOT;
         made.size = vec2<f32>(height, width);
         made.lean = vec2<f32>(cos(lean_angle), sin(lean_angle)) * height * 0.27;
-        made.own = packed_colour(vec4<f32>(mix(MOSS_SHOOT_SHADE, MOSS_SHOOT_LIGHT, mix(mat, unit(fifth), 0.45)), 0.0));
-        made.head = packed_colour(vec4<f32>(0.0, 0.0, 0.0, -1.0));
+        made.paint.y = packed_colour(mix(MOSS_SHOOT_SHADE, MOSS_SHOOT_LIGHT, mix(mat, unit(fifth), 0.45)));
+        made.paint.w = MOSSY;
         return made;
     }
     // a flowering stem of marram (the share of tussocks with spikes keyed to its own number, apart from its dead blades')
@@ -1714,19 +1747,32 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         head = vec4<f32>(head.rgb * gusts, head.w);
         tint = tint * gusts;
     }
-    var tint_or_beds = packed_colour(vec4<f32>(tint, 0.0));
     if (tulip) {
         // its leaf's tip: how far out from the foot on the ground's plane, and how far up
         let turn = unit(fifth) * 6.2831853;
         leaf = vec2<f32>(cos(turn), sin(turn)) * height * TULIP_LEAF_OUT * (0.67 + 0.66 * unit(sixth));
         leaf_up = TULIP_LEAF_UP * (0.67 + 0.66 * unit(first));
-        tint_or_beds = vec2<u32>(bitcast<u32>(beds), pack2x16float(vec2<f32>(nearest.z, grown.y)));
+        made.beds = vec2<u32>(bitcast<u32>(beds), pack2x16float(vec2<f32>(nearest.z, grown.y)));
+    }
+    // what a tuft too small to see goes to: the drawing's own colour, which is the field's average, or what the ground's
+    // shader paints in its place: a crop's own ground and a heath's, a dike's grass, a dune's, and a bed's colour
+    // (the drawing's own stripes are straight where the beds bend)
+    let texel = textureSampleLevel(picture, picture_sampler, vec2<f32>(PICTURE_MIN) + PICTURE_SPAN * metres / CHUNK_SIDE, 0.0);
+    if (texel.a <= 0.0) {
+        return made;
+    }
+    var afar = texel.rgb / texel.a * tint;
+    if (wheat) {
+        afar = tint;
     }
     if (heath) {
-        // a tuft too small to see goes to the ground painted under it, not to the drawing's: told by an alpha of 1
-        let slope = vec2<f32>(up_east, up_north);
-        tint_or_beds = packed_colour(vec4<f32>(heath_colour(foot.xy, grown.z, slope, 1.0 / scale), 1.0));
+        afar = heath_colour(foot.xy, grown.z, vec2<f32>(up_east, up_north), 1.0 / scale);
     }
+    if (head.w > 3.5 || abs(head.w - DIKE_BLADE) < 0.05) {
+        afar = head.rgb;
+    }
+    // the metres a pixel is across where it stands
+    let footprint = max(dot(foot - view.position.xyz, view.row_depth.xyz), 0.01) / view.plants.x;
     made.foot = foot;
     made.flags = SEEN
         | select(0u, FAR, far)
@@ -1746,11 +1792,8 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
         | select(0u, CLUMP, !far && !flower && (salt_meadow || pasture) && height < CLUMP_SQUAT * width);
     made.size = vec2<f32>(height, width);
     made.lean = lean;
-    made.uv = pack2x16unorm(vec2<f32>(PICTURE_MIN) + PICTURE_SPAN * metres / CHUNK_SIDE);
     made.leaf = pack2x16float(leaf);
-    made.own = packed_colour(vec4<f32>(own, lit));
-    made.head = packed_colour(head);
-    made.extra = tint_or_beds;
+    made.paint = painted(own, head, lit, afar, detail_seen(height, footprint));
     return made;
 }
 
@@ -1790,12 +1833,8 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
     let width = tuft.size.y;
     let lean = tuft.lean;
     let footprint = max(dot(foot - view.position.xyz, view.row_depth.xyz), 0.01) / view.plants.x;
-    let own = unpacked_colour(tuft.own);
-    fragment.own = own.rgb;
-    fragment.lit = own.w;
-    fragment.head = unpacked_colour(tuft.head);
+    fragment.number = number;
     fragment.sunlit = 1.0;
-    fragment.ground = vec3<f32>(1.0);
     if (has(1u << BOG) && (flags & MOSS_SHOOT) != 0u) {
         // Two short shoots in the tuft strip, with repeated vertices between their triangles.
         let is_second = point >= 4u;
@@ -1805,7 +1844,7 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
         let rise = select(0.0, height * select(1.0, 0.71, is_second), tip);
         let place = foot + vec3<f32>(select(vec2<f32>(0.0), lean, tip), rise) + right * across[point] * width;
         fragment.clip = project(place);
-        fragment.shape = vec3<f32>(select(0.0, 1.0, tip), height, footprint);
+        fragment.along = select(0.0, 1.0, tip);
         return fragment;
     }
     let far = (flags & FAR) != 0u;
@@ -1900,7 +1939,7 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
             places = array<f32, 5>(0.0, 0.45, HEAD_FROM, 0.5 * (HEAD_FROM + 1.0), 1.0);
             widths = array<f32, 5>(0.7, 0.6, 0.6, PLUME_WIDTH, 0.0);
         }
-        if (pasture && fragment.head.w > 2.5) {
+        if (pasture && (tuft.paint.w & 255u) == SPIKED) {
             places = array<f32, 5>(0.0, 0.3, SPIKE_FROM + 0.1, 0.8, 1.0);
             widths = array<f32, 5>(0.4, 0.4, 1.3, 1.0, 0.0);
         }
@@ -2013,96 +2052,71 @@ fn tuft_point(number: u32, point: u32) -> TuftFragment {
     }
 
     fragment.clip = project(place);
-    fragment.uv = unpack2x16unorm(tuft.uv);
     // (a pasture's far flower is its head alone)
-    fragment.shape = vec3<f32>(select(along, 1.0, pasture && flower && far), height, footprint);
+    fragment.along = select(along, 1.0, pasture && flower && far);
     if (tulip) {
         // the sun among the bed's leaves, at this point's height in it
-        let beds = bitcast<f32>(tuft.extra.x);
-        let bed = unpack2x16float(tuft.extra.y);
-        fragment.sunlit = bed_sunlit(beds, BED_WIDTH, BED_PATH, bed_lie(bed.x, BED_DIRECTIONS), bed.y - height * along);
-    } else {
-        // (a heath's is its ground's own colour, not a tint on the drawing: told negative)
-        let ground = unpacked_colour(tuft.extra);
-        fragment.ground = select(ground.rgb, -ground.rgb, ground.a > 0.5);
-        if (wheat) {
-            fragment.sunlit = -1.0;
-        }
+        let bed = unpack2x16float(tuft.beds.y);
+        fragment.sunlit = bed_sunlit(bitcast<f32>(tuft.beds.x), BED_WIDTH, BED_PATH, bed_lie(bed.x, BED_DIRECTIONS), bed.y - height * along);
     }
     return fragment;
 }
 
+// Nothing here is left out with a `discard`: with one in its shader the GPU paints every tuft of a pixel, the ground
+// under them too, and without one only the nearest.
 @fragment
 fn tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
-    let colour = tuft_colour(fragment);
-    return vec4<f32>(leaves_under_the_weather(colour.rgb, fragment.clip), colour.a);
+    return vec4<f32>(leaves_under_the_weather(tuft_colour(fragment), fragment.clip), 1.0);
 }
 
-fn tuft_colour(fragment: TuftFragment) -> vec4<f32> {
-    // sampled before any branch: a sample's level comes from its neighbours' places, which are undefined in a branch
-    // some of them skip (WGSL's uniformity rule; a moss shoot's early return there made far tufts noise and flicker)
-    let texel = textureSample(picture, picture_sampler, fragment.uv);
-    if (fragment.head.w < 0.0) {
-        let light = mix(0.86, 1.08, fragment.shape.x);
-        return vec4<f32>(fragment.own * light, 1.0);
-    }
-    if (texel.a <= 0.0) {
+// The same with a `discard` that no tuft comes to, for tufts seen near (`plants::Drawn::Near`): these leave most of the
+// ground open, and its shader costs the GPU more in the slivers between their blades than whole, before them.
+@fragment
+fn near_tuft_main(fragment: TuftFragment) -> @location(0) vec4<f32> {
+    if (fragment.along < -1.0) {
         discard;
     }
-    var drawing = texel.rgb / texel.a * fragment.ground;
-    if (fragment.ground.x < 0.0) {
-        drawing = -fragment.ground;
+    return vec4<f32>(leaves_under_the_weather(tuft_colour(fragment), fragment.clip), 1.0);
+}
+
+// Its colour at how far up it a pixel is, of the few that are the same over the whole of it (`painted`).
+fn tuft_colour(fragment: TuftFragment) -> vec3<f32> {
+    let along = fragment.along;
+    let paint = tufts[fragment.number].paint;
+    let ground = unpacked_colour(paint.x);
+    let own = unpacked_colour(paint.y);
+    let head = unpacked_colour(paint.z);
+    let seen = f32(paint.w >> 16u) / 65535.0;
+    let kind = paint.w & 255u;
+    if (has(1u << BOG) && kind == MOSSY) {
+        return own * mix(0.86, 1.08, along);
     }
-    let along = fragment.shape.x;
-    var colour = fragment.own;
-    let plume = fragment.head.w > 1.5 && fragment.head.w < 2.5 && along > HEAD_FROM;
-    if (plume) {
-        colour = fragment.head.rgb * mix(PLUME_FOOT, 1.0, (along - HEAD_FROM) / (1.0 - HEAD_FROM));
+    if (kind == EVEN) {
+        return ground + mix(own, head, smoothstep(REED_STRAW_FROM, 1.0, along)) * mix(BLADE_FOOT, BLADE_TIP, along);
     }
-    // heather in flower: the spike mauve but for its green tip, lit as the bush is
-    if (fragment.head.w > 2.5 && fragment.head.w < 3.5 && along > SPIKE_FROM && along < GREEN_TIP_FROM) {
-        colour = fragment.head.rgb;
+    var colour = own;
+    if (kind == PLUMED && along > HEAD_FROM) {
+        let dark = ground + seen * select(0.0, GRASS_LIGHT_MIX, (paint.w & LIT) != 0u) * view.sun.w * GRASS_WARM * view.sun.rgb;
+        colour = mix(dark, head, mix(PLUME_FOOT, 1.0, (along - HEAD_FROM) / (1.0 - HEAD_FROM)));
     }
-    // the light on its mound, in three hard tones, or evenly up the blade
-    if (abs(fragment.head.w - DIKE_BLADE) < 0.05) {
-        let lit = colour * mix(BLADE_FOOT, BLADE_TIP, along) * mix(0.86, 1.06, smoothstep(0.6, 0.95, fragment.lit));
-        return vec4<f32>(mix(fragment.head.rgb, lit, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
-    }
-    if (abs(fragment.head.w - EVEN_BLADE) < 0.05) {
-        colour = mix(colour, fragment.head.rgb, smoothstep(REED_STRAW_FROM, 1.0, along));
-        colour = colour * mix(BLADE_FOOT, BLADE_TIP, along) * mix(0.86, 1.06, smoothstep(0.6, 0.95, fragment.lit));
-        return vec4<f32>(mix(drawing, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
-    }
-    if (fragment.lit > GRASS_LIT_FROM) {
-        colour = mix(colour, GRASS_WARM * view.sun.rgb, GRASS_LIGHT_MIX * view.sun.w);
-    } else if (fragment.lit < GRASS_SHADE_BELOW) {
-        colour = colour * GRASS_SHADE;
+    // heather in flower: the spike mauve but for its green tip
+    if (kind == SPIKED && along > SPIKE_FROM && along < GREEN_TIP_FROM) {
+        colour = head;
     }
     if (along < FOOT_UNTIL) {
-        colour = colour * FOOT_TONE;
+        colour = mix(ground, colour, FOOT_TONE);
     } else if (along > TIP_FROM) {
-        colour = mix(colour, view.sun.rgb, TIP_LIGHT * view.sun.w);
+        colour = mix(colour, ground + seen * view.sun.rgb, TIP_LIGHT * view.sun.w);
     }
-    if (fragment.head.w > 0.5 && fragment.head.w < 1.5 && along > HEAD_FROM) {
-        colour = fragment.head.rgb;
+    if (kind == HEADED && along > HEAD_FROM) {
+        colour = head;
     }
-    // what is too small to see is the drawing's own colour, which is the field's average
-    var afar = drawing;
-    if (fragment.sunlit < 0.0) {
-        // a crop's own ground (`make_tufts`'s tint), in place of the drawing's
-        afar = fragment.ground;
-    }
-    if (fragment.head.w > 4.5) {
-        afar = fragment.head.rgb;
-    } else if (fragment.head.w > 3.5) {
-        // a tulip's flower is its bed's colour, and so is a bed of them too far to see one by one: the ground's
-        // shader paints the bed that colour there, and the drawing's own stripes are straight where the beds bend
-        afar = fragment.head.rgb;
+    if (has(1u << TULIP) && kind == BEDDED) {
         if (along > TULIP_STEM_UNTIL) {
-            colour = fragment.head.rgb;
+            colour = head;
         }
         // in the shade of the bed's other leaves and flowers where little of the sun reaches it
-        colour = colour * in_the_bed_shade(fragment.sunlit);
+        colour = mix(ground, colour, in_the_bed_shade(fragment.sunlit));
     }
-    return vec4<f32>(mix(afar, colour, detail_seen(fragment.shape.y, fragment.shape.z)), 1.0);
+    return colour;
 }

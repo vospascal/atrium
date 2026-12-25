@@ -411,6 +411,7 @@ mod tests {
                     "vertex_tuft",
                     "vertex_far_tuft",
                     "tuft_main",
+                    "near_tuft_main",
                 ],
                 ShaderId::Trees => &[
                     "vertex_far_crown",
@@ -499,6 +500,72 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Whether `function` of `module`, or one it calls, leaves a pixel out (`discard`) or samples the chunk's picture.
+    fn discards_or_samples(
+        module: &wgpu::naga::Module,
+        function: &wgpu::naga::Function,
+    ) -> (bool, bool) {
+        use wgpu::naga::{Block, Expression, Function, Handle, Statement};
+        fn walk(block: &Block, discards: &mut bool, called: &mut Vec<Handle<Function>>) {
+            for statement in block {
+                match statement {
+                    Statement::Kill => *discards = true,
+                    Statement::Call { function, .. } => called.push(*function),
+                    Statement::Block(inner) => walk(inner, discards, called),
+                    Statement::If { accept, reject, .. } => {
+                        walk(accept, discards, called);
+                        walk(reject, discards, called);
+                    }
+                    Statement::Switch { cases, .. } => {
+                        for case in cases {
+                            walk(&case.body, discards, called);
+                        }
+                    }
+                    Statement::Loop {
+                        body, continuing, ..
+                    } => {
+                        walk(body, discards, called);
+                        walk(continuing, discards, called);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (mut discards, mut called) = (false, Vec::new());
+        walk(&function.body, &mut discards, &mut called);
+        let is_the_picture = |image: Handle<Expression>| match function.expressions[image] {
+            Expression::GlobalVariable(held) => {
+                module.global_variables[held].name.as_deref() == Some("picture")
+            }
+            _ => false,
+        };
+        let mut samples = function.expressions.iter().any(|(_, expression)| {
+            matches!(expression, Expression::ImageSample { image, .. } if is_the_picture(*image))
+        });
+        for called in called {
+            let inner = discards_or_samples(module, &module.functions[called]);
+            discards |= inner.0;
+            samples |= inner.1;
+        }
+        (discards, samples)
+    }
+
+    /// With a `discard` in its shader the GPU paints every tuft that covers a pixel, and not the nearest alone, and a
+    /// tuft's colours are worked out once and not at its pixels: together 2.9 of a wide heath's 7.2 ms (2026-12-25). Of
+    /// tufts seen near it is the other way round (`plants::Drawn::Near`).
+    #[test]
+    fn a_tuft_further_off_is_painted_with_no_discard_and_no_picture_and_a_near_one_with_the_discard(
+    ) {
+        let module = check(&ShaderId::Plants.shader().compiled_in())
+            .unwrap_or_else(|why| panic!("the plants' shader: {why}"));
+        let of = |name: &str| {
+            let entry = module.entry_points.iter().find(|entry| entry.name == name);
+            discards_or_samples(&module, &entry.expect(name).function)
+        };
+        assert_eq!(of("tuft_main"), (false, false));
+        assert_eq!(of("near_tuft_main"), (true, false));
     }
 
     #[test]
