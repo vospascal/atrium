@@ -12,7 +12,7 @@ use std::sync::Arc;
 use atrium_tiles::Piece;
 
 use super::behaviour::{Kept, PADDLE_REACH};
-use super::habitat::{mix, Habitat, Part, ACROSS, GRAZE, SWIM};
+use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, GRAZE, SWIM};
 use super::species::{Clip, Home, Species, ALL};
 
 /// Square metres a field's part needs before anything lives on it.
@@ -344,15 +344,14 @@ fn clear_radius(species: &Species, water: bool) -> f32 {
 #[allow(clippy::too_many_arguments)]
 fn gather(
     habitat: &Habitat,
-    labels: &super::habitat::Parts,
-    label: u16,
+    cells: &[u32],
+    on: impl Fn(usize, usize) -> bool,
     count: usize,
     species: &Species,
     mask: u8,
     taken: &Taken,
     random: &mut Random,
 ) -> Vec<(f64, f64)> {
-    let cells = &labels.parts[usize::from(label) - 1].cells;
     let corner = habitat.corner();
     let radius = clear_radius(species, mask == SWIM);
     let spacing = f64::from(species.spacing);
@@ -383,7 +382,7 @@ fn gather(
             let row = (corner.1 - at.1).round();
             let on_it = (0.0..ACROSS as f64).contains(&column)
                 && (0.0..ACROSS as f64).contains(&row)
-                && labels.label(column as usize, row as usize) == label;
+                && on(column as usize, row as usize);
             if on_it
                 && found
                     .iter()
@@ -642,8 +641,8 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
             let size = count / groups + usize::from(group < count % groups);
             let homes = gather(
                 habitat,
-                &habitat.fields,
-                label,
+                &habitat.fields.parts[usize::from(label) - 1].cells,
+                |column, row| habitat.fields.label(column, row) == label,
                 size,
                 ALL[species],
                 GRAZE,
@@ -687,8 +686,8 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
             for _ in 0..pairs {
                 let homes = gather(
                     habitat,
-                    &habitat.waters,
-                    label,
+                    &part.cells,
+                    |column, row| habitat.waters.label(column, row) == label,
                     2,
                     pair,
                     SWIM,
@@ -728,8 +727,8 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
                 let size = 2 + (unit(mix(random.0), 7).powi(3) * f64::from(most - 1)) as usize;
                 let homes = gather(
                     habitat,
-                    &habitat.waters,
-                    label,
+                    &part.cells,
+                    |column, row| habitat.waters.label(column, row) == label,
                     size,
                     flock,
                     SWIM,
@@ -753,5 +752,61 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
         }
     }
     make_room(&mut herds);
+    territories(piece, habitat, &mut taken, &mut herds);
     herds
+}
+
+/// Whether `piece` is the one of its `span` by `span` pieces that may hold a species.
+fn picked(piece: Piece, span: i32, salt: u64) -> bool {
+    let (column, row) = (piece.column(), piece.row());
+    let cell = mix(place_hash(
+        i64::from(column.div_euclid(span)),
+        i64::from(row.div_euclid(span)),
+    ) ^ salt);
+    let span_of = span as u64;
+    column.rem_euclid(span) as u64 == cell % span_of
+        && row.rem_euclid(span) as u64 == cell / span_of % span_of
+}
+
+/// The animals of a piece that live on their own, on ground of their own (`Home::Territory`).
+fn territories(piece: Piece, habitat: &Arc<Habitat>, taken: &mut Taken, herds: &mut Vec<Herd>) {
+    for (index, species) in ALL.iter().enumerate() {
+        let Home::Territory {
+            ground,
+            span,
+            share,
+            group,
+            least_samples,
+            ..
+        } = species.home
+        else {
+            continue;
+        };
+        let salt = mix(index as u64 ^ 0x7E99);
+        let here = mix(place_hash(i64::from(piece.column()), i64::from(piece.row())) ^ salt);
+        if !picked(piece, span, salt) || unit(here, 40) >= f64::from(share) {
+            continue;
+        }
+        let cells = habitat.cells_of(ground);
+        if cells.len() < least_samples as usize {
+            continue;
+        }
+        // more often the fewer
+        let count = group[0] + (unit(here, 41).powi(2) * f64::from(group[1] - group[0] + 1)) as u32;
+        let mut random = Random(here);
+        let homes = gather(
+            habitat,
+            &cells,
+            |_, _| true,
+            count as usize,
+            species,
+            ground,
+            taken,
+            &mut random,
+        );
+        if !homes.is_empty() {
+            let kinds = vec![index; homes.len()];
+            herds.push(herd_of(habitat, &kinds, &homes, ground, taken, &mut random));
+        }
+    }
 }

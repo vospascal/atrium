@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 
 use atrium_tiles::{Coast, Layout, Piece, Pieces, PropKind, Start, TileMap};
 
-use super::behaviour::{self, State};
-use super::habitat::{Habitat, ACROSS, GRAZE, SWIM};
+use super::behaviour::{self, Sky, State};
+use super::habitat::{Habitat, Sample, ACROSS, GRAZE, HAUL, SWIM, WADE};
 use super::herds::{self, Herd, Joined};
-use super::species::{Clip, Home, ALL};
+use super::species::{Clip, Deed, Home, Species, ALL};
 
 const SIZES: [(usize, usize); 4] = [(20, 16), (30, 26), (44, 36), (70, 70)];
 const SEEDS: u64 = 40;
@@ -125,6 +125,7 @@ fn ground_of(home: &Home) -> u8 {
         Home::Pasture { .. } => GRAZE,
         Home::Pairs { .. } | Home::Flocks { .. } | Home::Mate => SWIM,
         Home::Waterside { .. } => GRAZE | SWIM,
+        Home::Territory { ground, .. } => *ground,
     }
 }
 
@@ -169,12 +170,21 @@ fn misplaced(map: &Peopled, time: f64) -> Vec<String> {
             wrong.push(format!("{} is off its ground", what()));
         }
         let pure = match species.home {
-            Home::Pasture { .. } => Some(state.wet == 0.0),
+            Home::Pasture { .. } | Home::Territory { .. } => Some(state.wet == 0.0),
             Home::Pairs { .. } | Home::Flocks { .. } | Home::Mate => Some(state.wet == 1.0),
             Home::Waterside { .. } => None,
         };
         if pure == Some(false) {
             wrong.push(format!("{} is out of its element", what()));
+        }
+        // a heron stands in the shallows only
+        if ground_of(&species.home) == WADE
+            && map
+                .habitats
+                .get(&Piece::at(state.east, state.north))
+                .is_some_and(|habitat| habitat.depth(state.east, state.north) > 0.35)
+        {
+            wrong.push(format!("{} stands in deep water", what()));
         }
         // none inside another: their middles no nearer than the two are broad
         let broad = species.shadow[1];
@@ -219,12 +229,102 @@ fn every_animal_of_every_map_is_on_its_own_ground_and_in_nobody() {
     assert!(animals > 1000, "only {animals} animals on all the maps");
 }
 
+#[test]
+#[ignore = "lays 160 maps out with the generator, minutes: cargo test --release -p atrium-map -- --ignored"]
+fn the_wild_animals_are_few() {
+    // the most of each kind on a map of the size of the start map (30 by 26 tiles, 40 ha) and on the largest
+    let most = |name: &str| match name {
+        "fox" => (1, 8),
+        "heron" => (3, 14),
+        "stork" => (4, 16),
+        "hare" => (10, 60),
+        "roe-deer" => (6, 25),
+        "grey-seal" => (18, 90),
+        _ => (usize::MAX, usize::MAX),
+    };
+    let largest = Mutex::new([[0usize; ALL.len()]; 2]);
+    over_every_map(|map| {
+        let mut counts = [0usize; ALL.len()];
+        for (herd, index) in map.animals() {
+            counts[herd.members[index].species] += 1;
+        }
+        let size = if map.name.contains("70x70") { 1 } else { 0 };
+        let small = map.name.contains("30x26") || map.name.contains("20x16");
+        let mut wrong = Vec::new();
+        for (index, species) in ALL.iter().enumerate() {
+            let (some, all) = most(species.name);
+            let limit = if small { some } else { all };
+            if counts[index] > limit {
+                wrong.push(format!("{} {}", counts[index], species.name));
+            }
+            let held = &mut largest.lock().unwrap()[size][index];
+            *held = (*held).max(counts[index]);
+        }
+        wrong
+    });
+    let largest = largest.into_inner().unwrap();
+    for (index, species) in ALL.iter().enumerate() {
+        println!(
+            "{}: at most {} below 70x70, {} on 70x70",
+            species.name, largest[0][index], largest[1][index]
+        );
+    }
+}
+
+/// A seal or a fox put down to live, not to hold one pose, on a ground that is all the animal's.
+fn living(name: &str, covered: f32) -> Herd {
+    let habitat = Habitat::new((0.0, 0.0), |_, _| Sample {
+        wild: HAUL,
+        covered,
+        ..Sample::default()
+    });
+    let species = Species::named(name).unwrap();
+    let mut herd = Herd::placed(species, (60.0, -60.0), 0.0, Clip::Stand, 5);
+    herd.fixed = None;
+    herd.habitat = Some(Arc::new(habitat));
+    herd
+}
+
+#[test]
+fn a_seal_is_gone_while_the_tide_covers_its_bank() {
+    let herd = living("grey-seal", 0.6);
+    let state = behaviour::state(&herd, 0, 10.0);
+    let at = |fall| behaviour::presence(&herd, &state, Sky { fall, hour: None });
+    assert_eq!(at(0.0), 0.0);
+    assert_eq!(at(0.55), 0.0);
+    assert_eq!(at(1.4), 1.0);
+    let beach = living("grey-seal", 0.0);
+    assert_eq!(behaviour::presence(&beach, &state, Sky::default()), 1.0);
+}
+
+#[test]
+fn every_fox_is_out_at_dusk_and_about_one_in_three_at_noon() {
+    let mut herd = living("fox", 0.0);
+    let state = behaviour::state(&herd, 0, 10.0);
+    let mut out = [0.0f32; 2];
+    for seed in 0..600 {
+        herd.seed = super::habitat::mix(seed);
+        for (held, hour) in out.iter_mut().zip([13.0, 20.5]) {
+            let sky = Sky {
+                fall: 0.0,
+                hour: Some(hour),
+            };
+            *held += behaviour::presence(&herd, &state, sky);
+        }
+    }
+    assert!((out[0] / 600.0 - 0.35).abs() < 0.07, "{}", out[0]);
+    assert_eq!(out[1], 600.0);
+}
+
 /// The field (by the whole's name) and species of an animal that lives on a field, from its home.
 fn field_of(map: &Peopled, herd: &Herd, index: usize) -> Option<(u64, u32, usize)> {
     if herd.stations.iter().all(|station| station.water) {
         return None;
     }
     let member = &herd.members[index];
+    if matches!(ALL[member.species].home, Home::Territory { .. }) {
+        return None;
+    }
     let (east, north) = (herd.origin.0 + member.home.0, herd.origin.1 + member.home.1);
     let piece = Piece::at(east, north);
     let habitat = map.habitats.get(&piece)?;
@@ -238,8 +338,8 @@ fn field_of(map: &Peopled, herd: &Herd, index: usize) -> Option<(u64, u32, usize
 #[test]
 #[ignore = "lays 160 maps out with the generator, minutes: cargo test --release -p atrium-map -- --ignored"]
 fn a_field_holds_one_kind_at_the_published_stocking() {
-    let seen = Mutex::new([0.0f64; 6]);
-    let room = Mutex::new([0.0f64; 6]);
+    let seen = Mutex::new([0.0f64; ALL.len()]);
+    let room = Mutex::new([0.0f64; ALL.len()]);
     over_every_map(|map| {
         let mut fields: HashMap<u64, (u32, BTreeMap<usize, usize>)> = HashMap::new();
         for (herd, index) in map.animals() {
@@ -298,7 +398,7 @@ fn a_field_holds_one_kind_at_the_published_stocking() {
 #[test]
 #[ignore = "lays 160 maps out with the generator, minutes: cargo test --release -p atrium-map -- --ignored"]
 fn every_kind_of_animal_lives_on_some_map() {
-    let seen = Mutex::new([0usize; 6]);
+    let seen = Mutex::new([0usize; ALL.len()]);
     over_every_map(|map| {
         for (herd, index) in map.animals() {
             seen.lock().unwrap()[herd.members[index].species] += 1;
@@ -308,7 +408,12 @@ fn every_kind_of_animal_lives_on_some_map() {
     let seen = seen.into_inner().unwrap();
     for (species, count) in ALL.iter().zip(seen) {
         println!("{}: {count} on 160 maps", species.name);
-        assert!(count > 40, "{}: {count} on 160 maps", species.name);
+        // the wild ones are seldom seen, but on some map
+        let least = match species.home {
+            Home::Territory { .. } => 10,
+            _ => 40,
+        };
+        assert!(count > least, "{}: {count} on 160 maps", species.name);
     }
 }
 
@@ -339,7 +444,18 @@ fn nothing_jumps_spins_or_slides() {
             let member = &herd.members[index];
             let species = ALL[member.species];
             let measures = species.measures();
-            let fastest = f64::from(species.walk_speed.max(species.swim_speed));
+            // the fastest of its deeds is a run
+            let run = match species.home {
+                Home::Territory { deeds, .. } => deeds
+                    .iter()
+                    .filter_map(|(_, deed)| match deed {
+                        Deed::Move(_, _, faster) => Some(*faster),
+                        _ => None,
+                    })
+                    .fold(1.0, f32::max),
+                _ => 1.0,
+            };
+            let fastest = f64::from((species.walk_speed * run).max(species.swim_speed));
             let mut before = behaviour::state(herd, index, 0.0);
             // twenty minutes, several rounds of every herd
             for tick in 1..6000 {
@@ -375,8 +491,11 @@ fn nothing_jumps_spins_or_slides() {
                 if stride > 0.0 && now.clip == before.clip && now.blend >= 1.0 && now.wet == 0.0 {
                     let steps = (now.phase - before.phase).rem_euclid(1.0);
                     let covered = f64::from(steps * stride * member.size);
-                    // a turn on the spot steps without covering ground
-                    if moved > 0.001 && (covered - moved).abs() > moved * 0.15 + 0.01 {
+                    // a turn on the spot steps without covering ground; a run covers more than a stride from
+                    // one look to the next, so only what is over the whole strides counts
+                    let whole = f64::from(stride * member.size);
+                    let over = (covered - moved).rem_euclid(whole);
+                    if moved > 0.001 && over.min(whole - over) > moved * 0.15 + 0.01 {
                         wrong.push(format!(
                             "{what} covered {moved:.3} m with steps of {covered:.3} m"
                         ));
@@ -460,7 +579,7 @@ fn an_animal_line_says_a_species_a_place_and_if_it_wants_what_it_does() {
     );
     for wrong in [
         "",
-        "fox at=1,2",
+        "wolf at=1,2",
         "sheep",
         "sheep at=1",
         "sheep at=1,2 doing=flying",

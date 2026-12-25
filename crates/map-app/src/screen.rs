@@ -664,8 +664,16 @@ impl Screen {
     /// The animal at a point of the ground at this moment, if one is there.
     pub fn animal_at(&self, east: f64, north: f64) -> Option<crate::animals::Found> {
         self.animals
-            .at(east, north, f64::from(self.seconds))
+            .at(east, north, f64::from(self.seconds), self.animal_sky())
             .filter(|_| self.animals_on)
+    }
+
+    /// The hour and the tide, as the animals go by them.
+    fn animal_sky(&self) -> crate::animals::Sky {
+        crate::animals::Sky {
+            fall: crate::tide::fall(self.tide),
+            hour: self.hour,
+        }
     }
 
     /// Whether birds come into the window while the map is seen from afar.
@@ -1810,6 +1818,7 @@ impl Screen {
                     &camera.eye(),
                     &self.steps,
                     |east, north| self.terrain.height_or_paper(east, north),
+                    self.animal_sky(),
                 )
             })
             .filter(|drawing| !drawing.is_empty())
