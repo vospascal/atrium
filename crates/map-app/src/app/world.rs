@@ -440,7 +440,10 @@ impl World for App {
         }
         self.screen
             .set_seconds(self.clock.seconds(self.now()) as f32);
+        // a picture that is asked for shows what is, not what the worker has got to
+        let worker = self.screen.set_worker(None);
         let draws = self.frame_draws();
+        self.screen.set_worker(worker);
         let camera = self.screen.camera_view();
         let (width, height, scale_factor) = self.screen.window();
         let state = self.state();

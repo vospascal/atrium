@@ -24,6 +24,7 @@ mod day_panel;
 mod day_panel_svg;
 mod daytime;
 mod debug_view;
+mod derived;
 mod detail;
 mod dew_shade;
 mod dike;

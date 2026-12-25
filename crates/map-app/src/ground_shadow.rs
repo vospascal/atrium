@@ -22,15 +22,23 @@
 //!
 //! It is made again when the sun moves, and where the ground changed when a chunk changes: only the lines that
 //! cross the chunk are swept again, and only the texels that came out different are sent to the GPU.
+//!
+//! In a window it is made off the frame's thread (`derived.rs`): the one made last is drawn until the new one is
+//! ready, and the worker fills the buffer a whole field is copied to the texture from, so that the frame's thread
+//! only records the copy. A new one is asked for when the sun or the tide has moved by a step that shows
+//! (`SUN_SHOWS_DEGREES`, `TIDE_SHOWS_METRES`); one made for a sun far from this one (`SUN_STALE_DEGREES`: the
+//! evening's, at dawn) is not drawn at all.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use atrium_tiles::{Heights, Piece};
 
+use crate::derived::{Derived, Worker};
 use crate::ground::Ground;
 use crate::land::Land;
 use crate::water_field::WaterField;
@@ -58,6 +66,11 @@ pub const AWAY_STEPS_A_DOUBLING: f64 = 16.0;
 pub const WATER_UNIT: f64 = 0.01;
 /// The water's surface where there is no water: the least of its 16 bits.
 pub const DRY: i16 = i16::MIN;
+/// How far the sun moves, and the sea falls or rises, before a new field is asked of the worker; and how far the
+/// sun may be from the one a field was made for before the field is not drawn.
+const SUN_SHOWS_DEGREES: f64 = 0.25;
+const TIDE_SHOWS_METRES: f32 = 0.05;
+const SUN_STALE_DEGREES: f64 = 10.0;
 /// A texel whose top stands less than this over its own ground is in no shadow: under it the pass would draw
 /// nothing anywhere, so with none higher it is not drawn at all.
 const SEEN_FROM: f32 = 0.05;
@@ -453,6 +466,9 @@ pub struct GroundShadow {
     changed: Changed,
     /// Whether any ground anywhere stands in the way of the sun: without, the pass draws nothing.
     any: bool,
+    /// The whole field as the texture takes it, rows padded as a copy wants them, filled by the worker for the
+    /// renderer to copy from once (`take_staged`).
+    staged: Arc<Mutex<Option<wgpu::Buffer>>>,
 }
 
 /// The ground's shadow over a point: the shadow's top and how far it has come from what casts it, between the four
@@ -498,6 +514,43 @@ impl GroundShadow {
     /// Whether any ground stands in the sun's way anywhere: if not, there is no ground's shadow to draw.
     pub fn any(&self) -> bool {
         self.any
+    }
+
+    /// The buffer the worker filled with the whole field, if one did and it has not been taken.
+    pub fn take_staged(&self) -> Option<wgpu::Buffer> {
+        self.staged
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// Fills a buffer on `device` with the field as a copy to its texture takes it: rows of a whole number of
+    /// `COPY_BYTES_PER_ROW_ALIGNMENT` bytes.
+    fn stage(&self, device: &wgpu::Device) {
+        let row = self.grid.across * 8;
+        let padded = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ground's shadow, staged"),
+            size: (padded * self.grid.down) as u64,
+            usage: wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: true,
+        });
+        {
+            let mut mapped = buffer
+                .slice(..)
+                .get_mapped_range_mut()
+                .expect("a buffer made mapped is mapped");
+            for (to, from) in self.bytes().chunks_exact(row).enumerate() {
+                mapped
+                    .slice(to * padded..to * padded + row)
+                    .copy_from_slice(from);
+            }
+        }
+        buffer.unmap();
+        *self
+            .staged
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(buffer);
     }
 
     /// The texels, row by row from the north, as bytes for a texture of two 32 bit words a texel.
@@ -587,13 +640,42 @@ impl Chunk {
     }
 }
 
-/// The field made last, and what it was made for.
-#[derive(Debug)]
-struct Made {
+/// What a field is of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Of {
+    /// The revision of the chunks (`GroundShadows::content`).
+    content: u64,
+    grid: Grid,
     towards: [f32; 3],
     tide_fall: f32,
+}
+
+impl Of {
+    /// Whether a field of these inputs differs from one of `now` by something that shows.
+    fn shows(&self, now: &Of) -> bool {
+        self.content != now.content
+            || self.grid != now.grid
+            || apart_degrees(self.towards, now.towards) >= SUN_SHOWS_DEGREES
+            || (self.tide_fall - now.tide_fall).abs() >= TIDE_SHOWS_METRES
+    }
+}
+
+/// How far apart two ways to the sun are.
+fn apart_degrees(one: [f32; 3], other: [f32; 3]) -> f64 {
+    let dot: f64 = one
+        .iter()
+        .zip(other)
+        .map(|(one, other)| f64::from(*one) * f64::from(other))
+        .sum();
+    dot.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// The field made last, and what an edit of it sweeps again.
+#[derive(Debug, Clone)]
+struct Made {
+    of: Of,
     field: Arc<GroundShadow>,
-    /// The grid's heights, row by row, NaN where there are none: what an edit sweeps again.
+    /// The grid's heights, row by row, NaN where there are none.
     heights: Vec<f32>,
 }
 
@@ -606,14 +688,11 @@ pub struct GroundShadows {
     /// The chunks of the page, which the field lies over (`page`): its place does not move as they arrive one by
     /// one, so an arrival is an edit and not a field made whole. Until a page is known, the chunks held.
     page: BTreeSet<Piece>,
-    /// The chunks that changed since the field was made, and the field made last.
-    kept: RefCell<Kept>,
-}
-
-#[derive(Debug, Default)]
-struct Kept {
-    changed: BTreeSet<Piece>,
-    made: Option<Made>,
+    /// Counts the changes of the chunks, and for each chunk that ever changed the count it last changed at.
+    content: u64,
+    changed_at: BTreeMap<Piece, u64>,
+    /// The field in use and the one being made.
+    kept: RefCell<Derived<Of, Arc<Made>>>,
 }
 
 impl GroundShadows {
@@ -629,7 +708,7 @@ impl GroundShadows {
             .is_none_or(|held| !held.same_as(&chunk))
         {
             self.chunks.insert(piece, chunk);
-            self.kept.get_mut().changed.insert(piece);
+            self.changed(piece);
         }
     }
 
@@ -641,163 +720,255 @@ impl GroundShadows {
     /// A chunk is no longer on the page.
     pub fn remove(&mut self, piece: Piece) {
         if self.chunks.remove(&piece).is_some() {
-            self.kept.get_mut().changed.insert(piece);
+            self.changed(piece);
         }
     }
 
+    fn changed(&mut self, piece: Piece) {
+        self.content += 1;
+        self.changed_at.insert(piece, self.content);
+    }
+
     /// The ground's shadow under a sun `towards` (east, north, up) with the sea `tide_fall` metres below high water,
-    /// or `None` before any chunk has arrived.
-    pub fn under(&self, towards: [f32; 3], tide_fall: f32) -> Option<Arc<GroundShadow>> {
+    /// or `None` before any chunk has arrived or, with a `worker`, before one near enough to this sun is made.
+    pub fn under(
+        &self,
+        towards: [f32; 3],
+        tide_fall: f32,
+        worker: Option<&Worker>,
+    ) -> Option<Arc<GroundShadow>> {
         let grid = if self.page.is_empty() {
             Grid::of(self.chunks.keys().copied())
         } else {
             Grid::of(self.page.iter().copied())
         }?;
+        let now = Of {
+            content: self.content,
+            grid,
+            towards,
+            tide_fall,
+        };
         let mut kept = self.kept.borrow_mut();
-        let changed = std::mem::take(&mut kept.changed);
-        let same = kept.made.as_ref().is_some_and(|made| {
-            made.field.grid == grid && made.towards == towards && made.tide_fall == tide_fall
-        });
-        if !same {
-            kept.made = Some(self.whole(grid, towards, tide_fall));
-        } else if let Some(made) = kept.made.as_mut().filter(|_| !changed.is_empty()) {
-            self.edited(made, &changed);
-        }
-        kept.made.as_ref().map(|made| Arc::clone(&made.field))
+        let (of, made) = kept.current(now, worker, Of::shows, |previous| {
+            let chunks = self.chunks.clone();
+            let changed: BTreeSet<Piece> = previous.map_or_else(BTreeSet::new, |made| {
+                self.changed_at
+                    .iter()
+                    .filter(|(_, at)| **at > made.of.content)
+                    .map(|(piece, _)| *piece)
+                    .collect()
+            });
+            let previous = previous.cloned();
+            let device = worker.and_then(Worker::device).cloned();
+            move || Arc::new(made_of(&chunks, now, previous, &changed, device.as_ref()))
+        })?;
+        (worker.is_none() || apart_degrees(of.towards, towards) < SUN_STALE_DEGREES)
+            .then(|| Arc::clone(&made.field))
     }
+}
 
-    /// The field made whole.
-    fn whole(&self, grid: Grid, towards: [f32; 3], tide_fall: f32) -> Made {
-        let mut heights = vec![f32::NAN; grid.texels()];
-        for (piece, chunk) in &self.chunks {
-            for (column, row, own_column, own_row) in grid.texels_of(*piece) {
-                if let Some(height) = chunk.heights.at(own_column, own_row) {
-                    heights[row * grid.across + column] = height;
+/// The field of `now`: the `previous` one edited where `changed` says, if only the chunks differ from it, and made
+/// whole otherwise. With a `device` a whole field is staged for its texture.
+fn made_of(
+    chunks: &BTreeMap<Piece, Chunk>,
+    now: Of,
+    previous: Option<Arc<Made>>,
+    changed: &BTreeSet<Piece>,
+    device: Option<&wgpu::Device>,
+) -> Made {
+    match previous {
+        Some(previous)
+            if previous.of.grid == now.grid
+                && previous.of.towards == now.towards
+                && previous.of.tide_fall == now.tide_fall =>
+        {
+            let mut made = Arc::unwrap_or_clone(previous);
+            made.of = now;
+            edited(chunks, &mut made, changed);
+            made
+        }
+        _ => {
+            let made = whole(chunks, now);
+            if let Some(device) = device {
+                made.field.stage(device);
+            }
+            made
+        }
+    }
+}
+
+/// The field made whole, on several threads: each sweeps its own run of lines.
+fn whole(chunks: &BTreeMap<Piece, Chunk>, now: Of) -> Made {
+    let grid = now.grid;
+    let mut heights = vec![f32::NAN; grid.texels()];
+    for (piece, chunk) in chunks {
+        for (column, row, own_column, own_row) in grid.texels_of(*piece) {
+            if let Some(height) = chunk.heights.at(own_column, own_row) {
+                heights[row * grid.across + column] = height;
+            }
+        }
+    }
+    let mut texels = vec![[NOTHING.to_bits(), second_word(0.0, 0.0, DRY)]; grid.texels()];
+    let mut any = false;
+    match Sweep::of(&grid, now.towards) {
+        Some(sweep) => {
+            let lines = sweep.lines(&grid);
+            let threads = (crate::parallel::default_threads() / 2).max(1) as i64;
+            let each = ((lines.end - lines.start) / threads + 1).max(1);
+            let words: Vec<AtomicU64> = (0..grid.texels()).map(|_| AtomicU64::new(0)).collect();
+            let (heights_read, words_written) = (&heights, &words);
+            any = thread::scope(|scope| {
+                let runs: Vec<_> = (lines.start..lines.end)
+                    .step_by(each as usize)
+                    .map(|first| {
+                        // one line more than its own: a texel takes the lines either side of it
+                        let run = first..(first + each + 1).min(lines.end);
+                        scope.spawn(move || {
+                            let mut any = false;
+                            swept(
+                                &grid,
+                                &sweep,
+                                heights_read,
+                                run,
+                                |column, row, top, away, share| {
+                                    let index = row * grid.across + column;
+                                    any |= top > heights_read[index] + SEEN_FROM;
+                                    let second = second_word(away, share, DRY);
+                                    words_written[index].store(
+                                        u64::from(top.to_bits()) | (u64::from(second) << 32),
+                                        Ordering::Relaxed,
+                                    );
+                                },
+                            );
+                            any
+                        })
+                    })
+                    .collect();
+                runs.into_iter()
+                    .map(|run| run.join().expect("a sweep does not panic"))
+                    .fold(false, |any, one| any | one)
+            });
+            for (texel, word) in texels.iter_mut().zip(words) {
+                let word = word.into_inner();
+                *texel = [word as u32, (word >> 32) as u32];
+            }
+        }
+        None => {
+            for (texel, height) in texels.iter_mut().zip(&heights) {
+                if !height.is_nan() {
+                    texel[0] = height.to_bits();
                 }
             }
         }
-        let mut texels = vec![[NOTHING.to_bits(), second_word(0.0, 0.0, DRY)]; grid.texels()];
-        let mut any = false;
-        match Sweep::of(&grid, towards) {
-            Some(sweep) => swept(
+    }
+    for (piece, chunk) in chunks {
+        water_into(
+            &grid,
+            *piece,
+            Some(chunk),
+            &heights,
+            now.tide_fall,
+            &mut texels,
+        );
+    }
+    Made {
+        of: now,
+        field: Arc::new(GroundShadow {
+            revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
+            grid,
+            texels,
+            changed: Changed::All,
+            any,
+            staged: Arc::default(),
+        }),
+        heights,
+    }
+}
+
+/// `made` after `pieces` changed: their heights read again, the lines through them swept again, and their
+/// water's surface written again; what came out different is what the field says changed.
+fn edited(chunks: &BTreeMap<Piece, Chunk>, made: &mut Made, pieces: &BTreeSet<Piece>) {
+    let grid = made.field.grid;
+    let mut around = Texels::none();
+    for piece in pieces {
+        let chunk = chunks.get(piece);
+        for (column, row, own_column, own_row) in grid.texels_of(*piece) {
+            made.heights[row * grid.across + column] = chunk
+                .and_then(|chunk| chunk.heights.at(own_column, own_row))
+                .unwrap_or(f32::NAN);
+            around.grow(column, row);
+        }
+    }
+    let heights = &made.heights;
+    let field = Arc::make_mut(&mut made.field);
+    // what the worker staged was of the field before
+    field.staged = Arc::default();
+    let before = field.revision;
+    let mut changed = Texels::none();
+    let texels = &mut field.texels;
+    let mut any = field.any;
+    match Sweep::of(&grid, made.of.towards) {
+        Some(sweep) => {
+            let lines = sweep.lines_through(&grid, around.columns.clone(), around.rows.clone());
+            swept(
                 &grid,
                 &sweep,
-                &heights,
-                sweep.lines(&grid),
+                heights,
+                lines,
                 |column, row, top, away, share| {
                     let index = row * grid.across + column;
                     any |= top > heights[index] + SEEN_FROM;
-                    texels[index] = [top.to_bits(), second_word(away, share, DRY)];
+                    let water = texels[index][1] & 0xffff_0000;
+                    let texel = [
+                        top.to_bits(),
+                        (second_word(away, share, DRY) & 0xffff) | water,
+                    ];
+                    if texels[index] != texel {
+                        texels[index] = texel;
+                        changed.grow(column, row);
+                    }
                 },
-            ),
-            None => {
-                for (texel, height) in texels.iter_mut().zip(&heights) {
-                    if !height.is_nan() {
-                        texel[0] = height.to_bits();
-                    }
-                }
-            }
-        }
-        for (piece, chunk) in &self.chunks {
-            water_into(&grid, *piece, Some(chunk), &heights, tide_fall, &mut texels);
-        }
-        Made {
-            towards,
-            tide_fall,
-            field: Arc::new(GroundShadow {
-                revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
-                grid,
-                texels,
-                changed: Changed::All,
-                any,
-            }),
-            heights,
-        }
-    }
-
-    /// `made` after `pieces` changed: their heights read again, the lines through them swept again, and their
-    /// water's surface written again; what came out different is what the field says changed.
-    fn edited(&self, made: &mut Made, pieces: &BTreeSet<Piece>) {
-        let grid = made.field.grid;
-        let mut around = Texels::none();
-        for piece in pieces {
-            let chunk = self.chunks.get(piece);
-            for (column, row, own_column, own_row) in grid.texels_of(*piece) {
-                made.heights[row * grid.across + column] = chunk
-                    .and_then(|chunk| chunk.heights.at(own_column, own_row))
-                    .unwrap_or(f32::NAN);
-                around.grow(column, row);
-            }
-        }
-        let heights = &made.heights;
-        let field = Arc::make_mut(&mut made.field);
-        let before = field.revision;
-        let mut changed = Texels::none();
-        let texels = &mut field.texels;
-        let mut any = field.any;
-        match Sweep::of(&grid, made.towards) {
-            Some(sweep) => {
-                let lines = sweep.lines_through(&grid, around.columns.clone(), around.rows.clone());
-                swept(
-                    &grid,
-                    &sweep,
-                    heights,
-                    lines,
-                    |column, row, top, away, share| {
-                        let index = row * grid.across + column;
-                        any |= top > heights[index] + SEEN_FROM;
-                        let water = texels[index][1] & 0xffff_0000;
-                        let texel = [
-                            top.to_bits(),
-                            (second_word(away, share, DRY) & 0xffff) | water,
-                        ];
-                        if texels[index] != texel {
-                            texels[index] = texel;
-                            changed.grow(column, row);
-                        }
-                    },
-                );
-            }
-            None => {
-                for piece in pieces {
-                    for (column, row, _, _) in grid.texels_of(*piece) {
-                        let index = row * grid.across + column;
-                        let height = heights[index];
-                        let top = if height.is_nan() { NOTHING } else { height }.to_bits();
-                        if texels[index][0] != top {
-                            texels[index][0] = top;
-                            changed.grow(column, row);
-                        }
-                    }
-                }
-            }
-        }
-        for piece in pieces {
-            let before_water: Vec<u32> = grid
-                .texels_of(*piece)
-                .map(|(column, row, _, _)| texels[row * grid.across + column][1])
-                .collect();
-            water_into(
-                &grid,
-                *piece,
-                self.chunks.get(piece),
-                heights,
-                made.tide_fall,
-                texels,
             );
-            for ((column, row, _, _), before) in grid.texels_of(*piece).zip(before_water) {
-                if texels[row * grid.across + column][1] != before {
-                    changed.grow(column, row);
+        }
+        None => {
+            for piece in pieces {
+                for (column, row, _, _) in grid.texels_of(*piece) {
+                    let index = row * grid.across + column;
+                    let height = heights[index];
+                    let top = if height.is_nan() { NOTHING } else { height }.to_bits();
+                    if texels[index][0] != top {
+                        texels[index][0] = top;
+                        changed.grow(column, row);
+                    }
                 }
             }
         }
-        field.any = any;
-        field.revision = REVISIONS.fetch_add(1, Ordering::Relaxed);
-        field.changed = Changed::Since {
-            revision: before,
-            texels: changed,
-        };
     }
+    for piece in pieces {
+        let before_water: Vec<u32> = grid
+            .texels_of(*piece)
+            .map(|(column, row, _, _)| texels[row * grid.across + column][1])
+            .collect();
+        water_into(
+            &grid,
+            *piece,
+            chunks.get(piece),
+            heights,
+            made.of.tide_fall,
+            texels,
+        );
+        for ((column, row, _, _), before) in grid.texels_of(*piece).zip(before_water) {
+            if texels[row * grid.across + column][1] != before {
+                changed.grow(column, row);
+            }
+        }
+    }
+    field.any = any;
+    field.revision = REVISIONS.fetch_add(1, Ordering::Relaxed);
+    field.changed = Changed::Since {
+        revision: before,
+        texels: changed,
+    };
 }
 
 /// Writes a chunk's water's surface at the tide into the texels it falls on: the ground and the water over it, or
@@ -913,7 +1084,7 @@ mod tests {
     ) -> usize {
         const TOLERANCE: f64 = 0.4;
         let (shadows, terrain) = kept(lands);
-        let field = shadows.under(towards, 0.0).expect("there are chunks");
+        let field = shadows.under(towards, 0.0, None).expect("there are chunks");
         let level = f64::from(towards[0]).hypot(f64::from(towards[1]));
         let aside = [
             -f64::from(towards[1]) / level,
@@ -1047,7 +1218,7 @@ mod tests {
                 100.0 - slope * fallen
             };
             let (shadows, terrain) = kept(&lands(2, &sheet));
-            let field = shadows.under(towards, 0.0).unwrap();
+            let field = shadows.under(towards, 0.0, None).unwrap();
             let facing_and_taken = |at_east: f64, at_north: f64| {
                 let ground = terrain.height(at_east, at_north)?;
                 let rise = (terrain.height(at_east + east / level, at_north + north / level)?
@@ -1104,7 +1275,11 @@ mod tests {
         let (shadows, _) = kept(&lands(2, &wall));
         let elevation = 15f64.to_radians();
         let field = shadows
-            .under([-elevation.cos() as f32, 0.0, elevation.sin() as f32], 0.0)
+            .under(
+                [-elevation.cos() as f32, 0.0, elevation.sin() as f32],
+                0.0,
+                None,
+            )
             .unwrap();
         let length = 20.0 / elevation.tan();
         for (behind, in_shadow) in [
@@ -1134,15 +1309,15 @@ mod tests {
     fn flat_ground_casts_nothing_and_a_sun_overhead_neither() {
         let (shadows, _) = kept(&lands(2, &|_, _| 2.0));
         assert!(!shadows
-            .under(Light::at(19.5).towards.unwrap(), 0.0)
+            .under(Light::at(19.5).towards.unwrap(), 0.0, None)
             .unwrap()
             .any());
         let (shadows, _) = kept(&lands(2, &headland));
         assert!(shadows
-            .under(Light::at(19.5).towards.unwrap(), 0.0)
+            .under(Light::at(19.5).towards.unwrap(), 0.0, None)
             .unwrap()
             .any());
-        assert!(!shadows.under([0.0, 0.0, 1.0], 0.0).unwrap().any());
+        assert!(!shadows.under([0.0, 0.0, 1.0], 0.0, None).unwrap().any());
     }
 
     #[test]
@@ -1150,18 +1325,18 @@ mod tests {
         let towards = Light::at(17.0).towards.unwrap();
         let before = lands(3, &headland);
         let (mut shadows, _) = kept(&before);
-        let old = shadows.under(towards, 0.0).unwrap();
+        let old = shadows.under(towards, 0.0, None).unwrap();
         // a hill of 30 m raised in the middle of the south east chunk, none of it on the samples it shares
         let hill = |east: f64, north: f64| {
             headland(east, north).max(30.0 - 0.6 * ((east - 320.0).hypot(-north - 320.0)))
         };
         let piece = Piece::new(2, 2);
         shadows.insert(piece, &land(piece, &hill));
-        let edited = shadows.under(towards, 0.0).unwrap();
+        let edited = shadows.under(towards, 0.0, None).unwrap();
         let mut after = before.clone();
         after[8] = (piece, land(piece, &hill));
         let (whole, _) = kept(&after);
-        let whole = whole.under(towards, 0.0).unwrap();
+        let whole = whole.under(towards, 0.0, None).unwrap();
         assert_eq!(
             edited.texels, whole.texels,
             "the edit's field is the whole sweep's"
@@ -1179,7 +1354,7 @@ mod tests {
         // the same chunk again is no change at all
         shadows.insert(piece, &land(piece, &hill));
         assert_eq!(
-            shadows.under(towards, 0.0).unwrap().revision(),
+            shadows.under(towards, 0.0, None).unwrap().revision(),
             edited.revision()
         );
     }
@@ -1195,7 +1370,7 @@ mod tests {
     ) -> usize {
         const CELL: f64 = 8.0;
         let (shadows, terrain) = kept(lands);
-        let field = shadows.under(towards, 0.0).expect("there are chunks");
+        let field = shadows.under(towards, 0.0, None).expect("there are chunks");
         // clearly in the sun: the way to the sun from the ground passes 0.4 m clear of the ground from a metre on (at
         // the point itself the ground meets the way by definition)
         let level = f64::from(towards[0]).hypot(f64::from(towards[1]));
@@ -1279,7 +1454,10 @@ mod tests {
                 .collect();
             let (shadows, _) = kept(&lands);
             let evening = Light::at(19.0).towards.unwrap();
-            if !shadows.under(evening, 0.0).is_some_and(|field| field.any()) {
+            if !shadows
+                .under(evening, 0.0, None)
+                .is_some_and(|field| field.any())
+            {
                 continue;
             }
             with_relief += 1;

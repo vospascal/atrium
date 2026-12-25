@@ -402,8 +402,8 @@ fn hitch_of(rest: Vec<String>) -> Result<Command, String> {
         let text = words.next().ok_or(format!("{word} needs a value"))?;
         match word.as_str() {
             "--start" => {
-                let (columns, rows) =
-                    size_of(&text).ok_or(format!("--start wants <columns>x<rows>, not `{text}`"))?;
+                let (columns, rows) = size_of(&text)
+                    .ok_or(format!("--start wants <columns>x<rows>, not `{text}`"))?;
                 hitch.start = (columns as usize, rows as usize);
             }
             "--hours" => {
@@ -427,8 +427,8 @@ fn hitch_of(rest: Vec<String>) -> Result<Command, String> {
                 );
             }
             "--size" => {
-                hitch.size = size_of(&text)
-                    .ok_or(format!("--size wants <width>x<height>, not `{text}`"))?;
+                hitch.size =
+                    size_of(&text).ok_or(format!("--size wants <width>x<height>, not `{text}`"))?;
             }
             other => return Err(format!("unknown argument `{other}`")),
         }

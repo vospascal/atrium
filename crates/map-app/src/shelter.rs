@@ -15,16 +15,20 @@
 //! It is one small grid over the whole map, made without a GPU: every chunk gives its cells as it
 //! arrives (`Cells::of`), and a sweep for each direction of the spread carries "open" downwind from
 //! the map's edge and stops it at land. It is remade when the wind turns or a chunk changes, and
-//! not when the wind's speed changes. What is not in it: diffraction (a wave's bending into a
+//! not when the wind's speed changes. In a window it is made off the frame's thread (`derived.rs`), a
+//! new one asked for when the wind has turned by `TURN_SHOWS_DEGREES`, and the shown shelter is blended
+//! into the new one over `BLEND`, so that nothing jumps. What is not in it: diffraction (a wave's bending into a
 //! shadow, a few wavelengths), and the wind raising new waves in the lee over the fetch there is,
 //! which over the few hundred metres of a map is a few centimetres.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use atrium_tiles::Piece;
 
+use crate::derived::{Derived, Worker};
 use crate::land::Land;
 use crate::waves;
 
@@ -42,6 +46,12 @@ const DIRECTION_REACH_DEGREES: f64 = 78.0;
 /// How many cells into the land the water's share is carried, so that a shore that is sampled
 /// between a wet cell and a dry one reads the water's share and not a mix with nothing.
 const INTO_LAND_CELLS: usize = 2;
+/// How far the wind turns before the worker is asked for a new shelter.
+const TURN_SHOWS_DEGREES: f64 = 2.0;
+/// How long the shown shelter takes to become the new one, and in how many steps: each step is a texture of 64 kB
+/// sent again.
+const BLEND: Duration = Duration::from_secs(1);
+const BLEND_STEPS: u32 = 30;
 
 /// What a cell of the map is to a wave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,6 +120,21 @@ impl Shelter {
             north: 0.0,
             cell: CELL_METRES,
             shares: vec![255; ACROSS * ACROSS],
+        }
+    }
+
+    /// This one and `other` of the same place, `share` 256ths of the way.
+    fn mixed(&self, other: &Shelter, share: u32) -> Shelter {
+        Shelter {
+            shares: self
+                .shares
+                .iter()
+                .zip(&other.shares)
+                .map(|(one, next)| {
+                    ((u32::from(*one) * (256 - share) + u32::from(*next) * share + 128) >> 8) as u8
+                })
+                .collect(),
+            ..*self
         }
     }
 
@@ -197,7 +222,7 @@ struct Grid {
 impl Grid {
     /// The grid over the chunks that have arrived: its corner is the north west corner of their
     /// box, and its cell the smallest that makes the box fit.
-    fn of(chunks: &BTreeMap<Piece, Cells>) -> Option<Grid> {
+    fn of(chunks: &BTreeMap<Piece, Arc<Cells>>) -> Option<Grid> {
         let first_column = chunks.keys().map(|piece| piece.column()).min()?;
         let last_column = chunks.keys().map(|piece| piece.column()).max()?;
         let first_row = chunks.keys().map(|piece| piece.row()).min()?;
@@ -331,46 +356,148 @@ fn carried_into_land(grid: &Grid, shares: &mut [f32]) {
     }
 }
 
-/// The shelter of the map that is shown, kept up as its chunks arrive and go and made again only
-/// when one of them or the wind's direction has changed since it was last asked for.
-#[derive(Debug, Default)]
+/// What a shelter is of: the revision of the chunks, and the way the wind goes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Of {
+    content: u64,
+    toward: [f64; 2],
+}
+
+impl Of {
+    fn shows(&self, now: &Of) -> bool {
+        let dot = self.toward[0] * now.toward[0] + self.toward[1] * now.toward[1];
+        self.content != now.content
+            || dot.clamp(-1.0, 1.0).acos().to_degrees() >= TURN_SHOWS_DEGREES
+    }
+}
+
+/// One shelter becoming another.
+#[derive(Debug)]
+struct Blend {
+    from: Arc<Shelter>,
+    to: Arc<Shelter>,
+    since: Instant,
+    step: u32,
+    shown: Arc<Shelter>,
+}
+
+impl Blend {
+    fn new(shelter: Arc<Shelter>) -> Blend {
+        Blend {
+            from: Arc::clone(&shelter),
+            to: Arc::clone(&shelter),
+            since: Instant::now(),
+            step: BLEND_STEPS,
+            shown: shelter,
+        }
+    }
+
+    /// What is shown `now` on the way to `to`: from what was shown when `to` came, a step at a time. A grid that
+    /// lies elsewhere cannot be mixed with, and is shown at once.
+    fn toward(&mut self, to: Arc<Shelter>, now: Instant) -> Arc<Shelter> {
+        if !Arc::ptr_eq(&to, &self.to) {
+            if to.place() != self.shown.place() {
+                *self = Blend::new(to);
+                return Arc::clone(&self.shown);
+            }
+            self.from = Arc::clone(&self.shown);
+            self.to = to;
+            self.since = now;
+            self.step = 0;
+        }
+        let passed = now.saturating_duration_since(self.since).as_secs_f64() / BLEND.as_secs_f64();
+        let step = ((passed * f64::from(BLEND_STEPS)) as u32).min(BLEND_STEPS);
+        if step != self.step {
+            self.step = step;
+            self.shown = if step == BLEND_STEPS {
+                Arc::clone(&self.to)
+            } else {
+                Arc::new(self.from.mixed(&self.to, step * 256 / BLEND_STEPS))
+            };
+        }
+        Arc::clone(&self.shown)
+    }
+
+    fn going(&self) -> bool {
+        self.step < BLEND_STEPS
+    }
+}
+
+/// The shelter of the chunks that are shown, made again when the wind turns or a chunk changes.
+#[derive(Debug)]
 pub struct Sheltered {
-    chunks: BTreeMap<Piece, Cells>,
-    /// The shelter made last and the direction it was made for.
-    made: RefCell<Option<([f64; 2], Arc<Shelter>)>>,
+    chunks: Arc<BTreeMap<Piece, Arc<Cells>>>,
+    content: u64,
+    made: RefCell<Derived<Of, Arc<Shelter>>>,
+    /// What there is before a shelter is made, the same one each time so that it is sent once.
+    open: Arc<Shelter>,
+    blend: RefCell<Option<Blend>>,
+}
+
+impl Default for Sheltered {
+    fn default() -> Sheltered {
+        Sheltered {
+            chunks: Arc::default(),
+            content: 0,
+            made: RefCell::default(),
+            open: Arc::new(Shelter::open()),
+            blend: RefCell::default(),
+        }
+    }
 }
 
 impl Sheltered {
     /// A chunk arrived or changed.
     pub fn insert(&mut self, piece: Piece, land: &Land) {
         let cells = Cells::of(land);
-        if self.chunks.get(&piece) != Some(&cells) {
-            self.chunks.insert(piece, cells);
-            *self.made.get_mut() = None;
+        if self.chunks.get(&piece).is_none_or(|held| **held != cells) {
+            Arc::make_mut(&mut self.chunks).insert(piece, Arc::new(cells));
+            self.content += 1;
         }
     }
 
     /// A chunk is no longer on the page.
     pub fn remove(&mut self, piece: Piece) {
-        if self.chunks.remove(&piece).is_some() {
-            *self.made.get_mut() = None;
+        if self.chunks.contains_key(&piece) {
+            Arc::make_mut(&mut self.chunks).remove(&piece);
+            self.content += 1;
         }
     }
 
-    /// The shelter under a wind that goes `toward` (a unit vector, east and north).
-    pub fn under(&self, toward: [f64; 2]) -> Arc<Shelter> {
+    /// The shelter to draw under a wind that goes `toward` (a unit vector, east and north): with a `worker` the one
+    /// made last, blended into the newest, and without one made here for exactly this wind.
+    pub fn under(&self, toward: [f64; 2], worker: Option<&Worker>) -> Arc<Shelter> {
+        let now = Of {
+            content: self.content,
+            toward,
+        };
         let mut made = self.made.borrow_mut();
-        if let Some((direction, shelter)) = made.as_ref() {
-            if *direction == toward {
-                return Arc::clone(shelter);
+        let held = made.current(now, worker, Of::shows, |_| {
+            let chunks = Arc::clone(&self.chunks);
+            move || {
+                Arc::new(match Grid::of(&chunks) {
+                    Some(grid) => Shelter::of(&grid, toward),
+                    None => Shelter::open(),
+                })
             }
-        }
-        let shelter = Arc::new(match Grid::of(&self.chunks) {
-            Some(grid) => Shelter::of(&grid, toward),
-            None => Shelter::open(),
         });
-        *made = Some((toward, Arc::clone(&shelter)));
-        shelter
+        let newest = held.map_or_else(
+            || Arc::clone(&self.open),
+            |(_, shelter)| Arc::clone(shelter),
+        );
+        let mut blend = self.blend.borrow_mut();
+        if worker.is_none() {
+            *blend = None;
+            return newest;
+        }
+        blend
+            .get_or_insert_with(|| Blend::new(Arc::clone(&newest)))
+            .toward(newest, Instant::now())
+    }
+
+    /// Whether the shown shelter is still changing, or a new one is on its way.
+    pub fn changing(&self) -> bool {
+        self.made.borrow().being_made() || self.blend.borrow().as_ref().is_some_and(Blend::going)
     }
 }
 
@@ -520,11 +647,41 @@ mod tests {
     }
 
     #[test]
+    fn a_new_shelter_is_blended_in_over_its_time_and_a_grid_elsewhere_is_shown_at_once() {
+        let flat = |share: u8| {
+            Arc::new(Shelter {
+                shares: vec![share; ACROSS * ACROSS],
+                ..Shelter::open()
+            })
+        };
+        let (from, to) = (flat(0), flat(200));
+        let mut blend = Blend::new(Arc::clone(&from));
+        let start = Instant::now();
+        assert_eq!(blend.toward(Arc::clone(&to), start).shares[0], 0);
+        assert!(blend.going());
+        let half = blend.toward(Arc::clone(&to), start + BLEND / 2);
+        assert!((95..=105).contains(&half.shares[0]), "{}", half.shares[0]);
+        assert!(Arc::ptr_eq(
+            &blend.toward(Arc::clone(&to), start + BLEND),
+            &to
+        ));
+        assert!(!blend.going());
+        let elsewhere = Arc::new(Shelter {
+            west: 100.0,
+            ..Shelter::open()
+        });
+        assert!(Arc::ptr_eq(
+            &blend.toward(Arc::clone(&elsewhere), start + BLEND),
+            &elsewhere
+        ));
+    }
+
+    #[test]
     #[ignore = "lays a map out with the generator, seconds each: cargo test -p atrium-map -- --ignored"]
     fn the_shelter_is_made_again_only_when_a_chunk_or_the_winds_direction_changes() {
         let survey = crate::fixtures::large_survey();
         let mut sheltered = Sheltered::default();
-        assert_eq!(*sheltered.under(EAST), Shelter::open());
+        assert_eq!(*sheltered.under(EAST, None), Shelter::open());
         let mut held = Vec::new();
         for (piece, _) in survey.pieces().fingerprints() {
             if let Some(land) = survey.land(piece) {
@@ -532,16 +689,16 @@ mod tests {
                 held.push((piece, land));
             }
         }
-        let first = sheltered.under(EAST);
-        assert!(Arc::ptr_eq(&first, &sheltered.under(EAST)));
+        let first = sheltered.under(EAST, None);
+        assert!(Arc::ptr_eq(&first, &sheltered.under(EAST, None)));
         // the same chunk again is no change
         sheltered.insert(held[0].0, &held[0].1);
-        assert!(Arc::ptr_eq(&first, &sheltered.under(EAST)));
+        assert!(Arc::ptr_eq(&first, &sheltered.under(EAST, None)));
         // another direction is another shelter, and a chunk that goes is too
-        let turned = sheltered.under([0.0, 1.0]);
+        let turned = sheltered.under([0.0, 1.0], None);
         assert!(!Arc::ptr_eq(&first, &turned));
         sheltered.remove(held[0].0);
-        assert!(!Arc::ptr_eq(&turned, &sheltered.under([0.0, 1.0])));
+        assert!(!Arc::ptr_eq(&turned, &sheltered.under([0.0, 1.0], None)));
     }
 
     #[test]
@@ -557,12 +714,12 @@ mod tests {
         // a point of the sea off the river's mouth, 85 m from the south bank
         let (east, north) = (126.0, -450.0);
         let south_west = crate::wind::Wind::new(8.0, 225.0).unwrap().towards();
-        assert!(sheltered.under(south_west).share_at(east, north) > 0.8);
+        assert!(sheltered.under(south_west, None).share_at(east, north) > 0.8);
         // under an east wind the land is upwind of it, and the river brings nothing from the map's east side
-        assert!(sheltered.under([-1.0, 0.0]).share_at(east, north) < 0.2);
+        assert!(sheltered.under([-1.0, 0.0], None).share_at(east, north) < 0.2);
         // across the mouth, from the middle of the channel to either bank, the share has no jump:
         // this is where the rows of the surf used to stop along a line
-        let shelter = sheltered.under(south_west);
+        let shelter = sheltered.under(south_west, None);
         let mut largest = 0.0f64;
         for step in 0..120 {
             let north = -380.0 - f64::from(step);

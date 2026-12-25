@@ -4,7 +4,8 @@
 //! stands out of a shallow one.
 //!
 //! Made only when there is a fog or a haze to draw: when a frame first needs it, and again after a chunk or the
-//! tide (by `TIDE_STEP`) has changed, never once a frame. A chunk's own cells are kept, so a change redoes one
+//! tide (by `TIDE_STEP`) has changed, never once a frame, and in a window off the frame's thread (`derived.rs`), the
+//! field made before staying until the new one is ready. A chunk's own cells are kept, so a change redoes one
 //! chunk's and then joins and smooths the whole field: 0.7 ms for a map of 9 chunks and 1.8 ms for one
 //! of 17, all of them new (M-series, other work running).
 
@@ -15,6 +16,7 @@ use std::sync::Arc;
 
 use atrium_tiles::Piece;
 
+use crate::derived::{Derived, Worker};
 use crate::ground::Ground;
 use crate::land::Land;
 use crate::water_field::WaterField;
@@ -152,64 +154,94 @@ impl FogField {
     }
 }
 
-#[derive(Debug, Default)]
-struct Kept {
-    /// The chunks' own cells, at the tide of `made`.
-    own: BTreeMap<Piece, Own>,
-    made: Option<(i32, Arc<FogField>)>,
+/// What a field is of: the revision of the chunks, and the tide in steps of `TIDE_STEP`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Of {
+    content: u64,
+    tide: i32,
+}
+
+/// The field made last, and the chunks' own cells it was joined from, each with the revision it is of.
+#[derive(Debug, Clone)]
+struct Made {
+    tide: i32,
+    own: BTreeMap<Piece, (u64, Arc<Own>)>,
+    field: Arc<FogField>,
 }
 
 /// The fog's ground of the chunks that are shown.
 #[derive(Debug, Default)]
 pub struct FogGrounds {
-    chunks: BTreeMap<Piece, Chunk>,
-    kept: RefCell<Kept>,
+    /// Each chunk with the revision it came at.
+    chunks: BTreeMap<Piece, (u64, Chunk)>,
+    content: u64,
+    kept: RefCell<Derived<Of, Option<Arc<Made>>>>,
 }
 
 impl FogGrounds {
     pub fn insert(&mut self, piece: Piece, land: &Land) {
-        self.chunks.insert(
-            piece,
-            Chunk {
-                heights: Arc::clone(&land.heights),
-                water: land.water.clone(),
-            },
-        );
-        let kept = self.kept.get_mut();
-        kept.own.remove(&piece);
-        kept.made = None;
+        self.content += 1;
+        let chunk = Chunk {
+            heights: Arc::clone(&land.heights),
+            water: land.water.clone(),
+        };
+        self.chunks.insert(piece, (self.content, chunk));
     }
 
     pub fn remove(&mut self, piece: Piece) {
         if self.chunks.remove(&piece).is_some() {
-            let kept = self.kept.get_mut();
-            kept.own.remove(&piece);
-            kept.made = None;
+            self.content += 1;
         }
     }
 
-    /// The field with the sea `tide_fall` metres below high water, or `None` before any chunk has arrived.
-    pub fn under(&self, tide_fall: f32) -> Option<Arc<FogField>> {
-        let tide = (tide_fall / TIDE_STEP).round() as i32;
+    /// The field with the sea `tide_fall` metres below high water, or `None` before any chunk has arrived or,
+    /// with a `worker`, before the first is made.
+    pub fn under(&self, tide_fall: f32, worker: Option<&Worker>) -> Option<Arc<FogField>> {
+        let now = Of {
+            content: self.content,
+            tide: (tide_fall / TIDE_STEP).round() as i32,
+        };
         let mut kept = self.kept.borrow_mut();
-        if let Some((held, field)) = &kept.made {
-            if *held == tide {
-                return Some(Arc::clone(field));
-            }
-            kept.own.clear();
-        }
-        for (piece, chunk) in &self.chunks {
-            kept.own
-                .entry(*piece)
-                .or_insert_with(|| chunk.own(tide as f32 * TIDE_STEP));
-        }
-        let field = Arc::new(joined(&kept.own)?);
-        kept.made = Some((tide, Arc::clone(&field)));
-        Some(field)
+        let (_, made) = kept.current(
+            now,
+            worker,
+            |held, now| held != now,
+            |previous| {
+                let chunks = self.chunks.clone();
+                let previous = previous.cloned().flatten();
+                move || made_of(&chunks, now.tide, previous.as_deref())
+            },
+        )?;
+        made.as_ref().map(|made| Arc::clone(&made.field))
     }
 }
 
-fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
+/// The field of `chunks` at `tide`, taking from the `previous` one the own cells of the chunks that have not
+/// changed, or `None` with no chunk.
+fn made_of(
+    chunks: &BTreeMap<Piece, (u64, Chunk)>,
+    tide: i32,
+    previous: Option<&Made>,
+) -> Option<Arc<Made>> {
+    let own: BTreeMap<Piece, (u64, Arc<Own>)> = chunks
+        .iter()
+        .map(|(piece, (revision, chunk))| {
+            let held = previous
+                .filter(|made| made.tide == tide)
+                .and_then(|made| made.own.get(piece))
+                .filter(|(of, _)| of == revision);
+            let own = held.map_or_else(
+                || Arc::new(chunk.own(tide as f32 * TIDE_STEP)),
+                |(_, own)| Arc::clone(own),
+            );
+            (*piece, (*revision, own))
+        })
+        .collect();
+    let field = Arc::new(joined(&own)?);
+    Some(Arc::new(Made { tide, own, field }))
+}
+
+fn joined(chunks: &BTreeMap<Piece, (u64, Arc<Own>)>) -> Option<FogField> {
     let columns = chunks.keys().copied().map(Piece::column);
     let rows = chunks.keys().copied().map(Piece::row);
     let first = Piece::new(columns.clone().min()?, rows.clone().min()?);
@@ -224,7 +256,7 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
     let (mut sum, mut count) = (vec![0.0f32; cells], vec![0.0f32; cells]);
     let mut water = vec![DRY; cells];
     let mut sea = vec![false; cells];
-    for (piece, own) in chunks {
+    for (piece, (_, own)) in chunks {
         let column_from = (piece.column() - first.column()) as usize * CELLS;
         let row_from = (piece.row() - first.row()) as usize * CELLS;
         for row in 0..CELLS {
@@ -393,7 +425,7 @@ mod tests {
                 _ => 0.0,
             }),
         );
-        let field = grounds.under(0.0).unwrap();
+        let field = grounds.under(0.0, None).unwrap();
         assert_eq!(field.size(), (32, 32));
         let smoothed = |column: usize| field.texels[16 * 32 + column / CELL][0];
         assert!(4.0 - smoothed(40) > 3.0, "{}", smoothed(40));
@@ -403,7 +435,10 @@ mod tests {
         assert_eq!(collects(90), 1.0);
         assert_eq!(collects(40), 0.0);
         assert!(field.coast().is_none());
-        assert_eq!(grounds.under(0.1).unwrap().revision(), field.revision());
+        assert_eq!(
+            grounds.under(0.1, None).unwrap().revision(),
+            field.revision()
+        );
     }
 
     #[test]

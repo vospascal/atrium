@@ -21,6 +21,7 @@ use crate::control::keys;
 use crate::control::roots::Roots;
 use crate::control::snapshot;
 use crate::debug_view::DebugView;
+use crate::derived::Worker;
 use crate::detail::Next;
 use crate::frame_rate::FrameCounter;
 use crate::gesture::{self, Gesture};
@@ -106,6 +107,14 @@ pub fn run(
         blueprint_worker: BlueprintWorker::spawn(threads, forward(&proxy)),
         chunks_arrived: Vec::new(),
         palette_worker: PaletteWorker::spawn(forward(&proxy)),
+        derived_worker: {
+            let deliver = std::sync::Mutex::new(forward(&proxy));
+            Worker::spawn(move || {
+                if let Ok(deliver) = deliver.lock() {
+                    deliver(Event::Derived);
+                }
+            })
+        },
         detail_worker: DetailWorker::spawn(threads, forward(&proxy)),
 
         pieces: None,
@@ -207,6 +216,9 @@ struct App {
     /// The chunks that have come since the last `Event::Drawn`.
     chunks_arrived: Vec<Piece>,
     palette_worker: PaletteWorker,
+    /// The thread the maps that follow the clock and the weather are made on, given to the screen with the
+    /// window's graphics device (`derived.rs`).
+    derived_worker: Worker,
     detail_worker: DetailWorker,
     /// The pieces of the map the page shows, and its revision, which the detail is drawn from.
     pieces: Option<(u64, Arc<Pieces>)>,
@@ -262,6 +274,9 @@ impl ApplicationHandler<Event> for App {
                 );
                 self.screen
                     .set_world_scale(keys::starting_world_scale(window.window.scale_factor()));
+                let worker = self.derived_worker.clone();
+                self.screen
+                    .set_worker(Some(worker.uploading_to(window.renderer.device().clone())));
                 self.window = Some(window);
                 self.after_change();
             }
@@ -726,6 +741,7 @@ impl App {
                     }
                 }
             }
+            Event::Derived => self.needs_redraw = true,
             Event::FontsRead(took) => {
                 if self.timings {
                     eprintln!("fonts read in {:.0} ms", milliseconds(took));

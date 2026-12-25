@@ -5,7 +5,10 @@
 //! thin stripes between trees gone. The ground is taken level under each tree, and the ground's own shadow is not
 //! counted.
 
+use atrium_tiles::StandingTree;
+
 use crate::sun::Sun;
+use crate::trees::Standing;
 
 /// How far apart the moments of the sun that are looked at are, in hours, and how long before the hour they begin at
 /// most: by then the dew is gone.
@@ -28,6 +31,20 @@ pub struct Crown {
     pub middle: f64,
     pub radius: f64,
     pub half_height: f64,
+}
+
+impl Crown {
+    /// A tree's.
+    pub fn of(tree: &StandingTree) -> Crown {
+        let standing = Standing::of(tree, 0.0);
+        Crown {
+            east: tree.east(),
+            north: tree.north(),
+            middle: standing.crown_middle,
+            radius: standing.crown_radius,
+            half_height: standing.crown_half_height,
+        }
+    }
 }
 
 /// The share of the sun each place has lost to the crowns, 0 none to 255 all: rows from the north, `across` places

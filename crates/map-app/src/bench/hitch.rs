@@ -11,6 +11,7 @@ use atrium_tiles::{Coast, Start};
 use crate::bench::scenario::Scenario;
 use crate::bench::show::Show;
 use crate::daytime::Day;
+use crate::derived::Worker;
 use crate::frame_spans::{self, timed};
 use crate::headless::{refresh, settle_detail, Headless};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
@@ -128,6 +129,10 @@ fn measure(
         screen.walk_arrow(Arrow::Forward, true, false);
         screen.walk_arrow(Arrow::Right, true, false);
     }
+    // as a window makes the maps that follow the clock: on the worker
+    screen.set_worker(Some(
+        Worker::spawn(|| {}).uploading_to(renderer.device().clone()),
+    ));
     let renderer_target = target(renderer, hitch.size);
     renderer.draw_by_looks(true);
     let frames = ((hitch.hours[1] - hitch.hours[0]) / hitch.speed / FRAME).round() as u32;
