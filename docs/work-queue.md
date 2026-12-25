@@ -1012,7 +1012,21 @@ eye.
 
 Step 4, showers and wet ground, is built on `claude/weather-showers` (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
-Its seven scenarios wait for the lead's eye. Open: a bridge keeps no ground dry; shade does not slow the drying.
+Its seven scenarios wait for the lead's eye.
+
+Left over on showers and wet ground:
+
+- Cost: a shower takes 0.8 to 1.3 ms a frame over the rain of before, even rain 0.7, a dry day up to 0.2; 0.5, 0.5 and 0
+  were asked. What was measured and tried is in the README's known gaps.
+- Under a bridge's deck the ground is not kept dry.
+- Shade does not slow the drying: a wood's edge dries as fast as its field.
+- The low corners of a field do not gather water: puddles lie where a noise has its hollows, not where the land is low.
+- No shaft is seen under a shower more than 4.5 km off, and it fades from 1.5 km.
+- The scenarios of dry ground under a crown show a clump of a wood, not one oak; no source was found for what an oak's crown
+  holds (1 mm is taken).
+- The puddles' scenario is partly under a cloud, not in full sun.
+- A map of more than 512 cells of 16 m (8 km) along has no water on the ground past them.
+- Seen in the bench's pictures and clips only; nobody has watched a shower in the window.
 
 Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
 lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering

@@ -4109,8 +4109,16 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
 - One shade for the drying: a wood's edge or a hollow dries no slower than its field (a hollow's puddle does).
 - Water does not run: it soaks away, dries or is gone over the most a place holds.
 - Bridges keep no ground dry under them; what lies there is water.
-- A shower some kilometres off is a soft-sided block under its cloud: the grid of the veil is too coarse for a slant or
-  a ragged edge there, and the veil fades out from 3.5 to 9 km.
+- A veil fades out from 1.5 to 4.5 km: further off the grid is too coarse for it, and a shower stood on the horizon as a
+  square block. So a cloud that rains far off shows no shaft.
+- **It costs more than the 0.5 ms that was asked.** Measured (release, this Mac, `--bench-profile --frames 60`, 2560x1720,
+  best of three or four in turn, load 3 to 9), the frame in ms before and with it: `pasture-round-a-pond-tiles` (dry) 5.3
+  and 5.5; `rain-over-mixed-land-tiles` (even rain) 13.2 and 13.9; `shower-crossing-mixed-land-tiles` 8.9 and 10.2;
+  `rain-on-a-path-close-tiles` 3.8 and 4.8; `puddles-on-a-track-and-a-gateway-tiles` 4.5 and 5.3. Before is the same
+  scenario in the even rain of before. The puddles are not it: without them the frame took as long. Nor did it help to
+  leave the ground's part out of the shader as a look of its own (`looks.rs`), to skip the cells where the clouds are whole
+  already, or to leave the gust out of trees too far to be seen swaying. Not tried to the end: the cells' two reads for each
+  pixel's cloud shade, and the wet of the leaves. A step of the water takes 0.05 ms of CPU, 0.1 at most, on 100 by 100 tiles.
 
 ## The tide and ripples in sand (2026-12-13)
 

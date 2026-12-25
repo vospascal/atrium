@@ -947,9 +947,9 @@ fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
 const VEIL_GRID: vec2<u32> = vec2<u32>(VEIL_ACROSS, VEIL_DOWN);
 const VEIL_SAMPLES: i32 = 3;
 // how far a veil is looked for from under the clouds, m
-const VEIL_FAR: f32 = 9000.0;
+const VEIL_FAR: f32 = 4500.0;
 // and from where on it is less and less seen, its cloud being too low and too far to be drawn. By eye.
-const VEIL_FADES: f32 = 3500.0;
+const VEIL_FADES: f32 = 1500.0;
 
 // how much darker a veil is where no light comes through it, and less so from above. By eye.
 const VEIL_HEART_DARK: f32 = 0.24;
