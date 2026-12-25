@@ -41,11 +41,13 @@ This list is the hand-over: each line names the section or the document that hol
 - Decide: the voices that are missing (buzzard, crow, stork and every animal; only gull, four songbirds, frog and
   crickets have recordings), how thunder and rain sound (parked), and whether a dike or a wood should shadow sound.
 
+**Merged after this was written:** the hitches (`claude/smooth-frames`): nothing slower than half a millisecond
+runs on the frame's thread because the clock or the weather moved; what it left is under "Left over on smooth frames".
+
 **In flight when this was written (each on its own pushed branch; the sections below say what came of them):**
 
 - Showers and wet ground, weather step 4: `claude/weather-showers`.
 - The stormy sea's old faults and the tree colour before sunrise: `claude/weather-old-faults`.
-- Hitches off the frame's thread and a table of where a frame goes: `claude/smooth-frames`.
 
 **Not started:**
 
