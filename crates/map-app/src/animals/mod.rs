@@ -1,4 +1,5 @@
-//! The animals that live on the map: sheep and cows on its pastures, mallards, swans and geese on its waters.
+//! The animals that live on the map: sheep and cows on its pastures, mallards, swans and geese on its waters, and
+//! seldom seen a heron, a stork, a hare, a fox, roe deer and grey seals.
 //! They belong to the map, not to the view: which live where follows from the ground (`herds.rs`), and what each
 //! is doing at any moment from its herd, its own seed and the time (`behaviour.rs`), so the same map at the same
 //! time shows the same animals. README, "Animals".
@@ -7,14 +8,20 @@
 
 mod behaviour;
 mod cow;
+mod fox;
 mod goose;
 mod gpu;
 mod habitat;
+mod hare;
 mod herds;
+mod heron;
 mod mallard;
 mod pose;
+mod roe_deer;
+mod seal;
 mod sheep;
 mod species;
+mod stork;
 mod swan;
 #[cfg(test)]
 mod tests;
@@ -25,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use atrium_tiles::{Piece, Pieces};
 
+pub use behaviour::Sky;
 pub(crate) use gpu::{Painter, Target};
 pub use habitat::Habitat;
 pub use view::Drawing;
@@ -232,8 +240,9 @@ impl Animals {
         eye: &Eye,
         steps: &Steps,
         ground: impl Fn(f64, f64) -> f64,
+        sky: Sky,
     ) -> Drawing {
-        view::frame(self.all(&self.made()), time, eye, steps, ground)
+        view::frame(self.all(&self.made()), time, eye, steps, ground, sky)
     }
 
     /// Whether any animal is large enough on the screen to be drawn: while one is, the picture moves.
@@ -243,7 +252,7 @@ impl Animals {
     }
 
     /// The animal at a point at `time`, if one is there.
-    pub fn at(&self, east: f64, north: f64, time: f64) -> Option<Found> {
+    pub fn at(&self, east: f64, north: f64, time: f64, sky: Sky) -> Option<Found> {
         let made = self.made();
         let mut nearest: Option<(f64, Found)> = None;
         for herd in self.all(&made) {
@@ -255,6 +264,7 @@ impl Animals {
                 let species = ALL[herd.members[member].species];
                 let off = (state.east - east).hypot(state.north - north);
                 if off <= f64::from(species.length) * 0.6
+                    && behaviour::presence(herd, &state, sky) > 0.5
                     && nearest.is_none_or(|(held, _)| off < held)
                 {
                     nearest = Some((

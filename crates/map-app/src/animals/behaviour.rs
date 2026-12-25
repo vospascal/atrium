@@ -16,9 +16,9 @@
 use std::f64::consts::TAU;
 use std::sync::{Mutex, PoisonError};
 
-use super::habitat::{mix, SWIM};
+use super::habitat::{mix, HAUL, SWIM};
 use super::herds::{unit, Herd, Member, Random};
-use super::species::{Clip, Species, ALL};
+use super::species::{Clip, Deed, Home, Species, ALL};
 
 /// How long it takes a new loop to take over from the last.
 const CROSSFADE: f32 = 0.5;
@@ -116,6 +116,15 @@ pub struct State {
     pub blend: f32,
     /// How far it is in the water, 0 on land to 1 afloat.
     pub wet: f32,
+}
+
+/// What of the hour and the tide says which animals are there to be seen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Sky {
+    /// How far the sea stands below high water, in metres.
+    pub fall: f64,
+    /// The hour of the day, `None` for the drawing's own light, when all are out.
+    pub hour: Option<f64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -257,7 +266,9 @@ struct Round {
 
 fn round(herd: &Herd, time: f64) -> Round {
     let main = ALL[herd.members[0].species];
-    let base = if herd.swimmers() {
+    let base = if let Home::Territory { round, .. } = main.home {
+        f64::from(round)
+    } else if herd.swimmers() {
         90.0
     } else if main.swims() {
         150.0
@@ -323,11 +334,11 @@ fn facing(herd: &Herd, member: &Member, number: i64) -> f32 {
 }
 
 /// The loop an animal is in between rounds.
-fn rest_clip(water: bool) -> Clip {
-    if water {
-        Clip::Float
-    } else {
-        Clip::Graze
+fn rest_clip(species: &Species, water: bool) -> Clip {
+    match species.home {
+        _ if water => Clip::Float,
+        Home::Territory { rest, .. } => rest,
+        _ => Clip::Graze,
     }
 }
 
@@ -362,7 +373,17 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
         };
         program.go(across, clip, speed);
     }
-    if water {
+    if let Home::Territory { deeds, .. } = species.home {
+        keep_to_its_ground(
+            &mut program,
+            species,
+            deeds,
+            &mut random,
+            round,
+            (centre, to),
+            end_facing,
+        );
+    } else if water {
         swim(
             &mut program,
             herd,
@@ -388,7 +409,7 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
         }
     }
     let left = round.length - program.now;
-    program.stay(rest_clip(water), left.max(0.01));
+    program.stay(rest_clip(species, water), left.max(0.01));
     program
 }
 
@@ -456,6 +477,82 @@ fn graze(
         program.go(point, Clip::GrazeWalk, species.graze_speed);
     }
     program.turn(end_facing, Clip::GrazeWalk);
+}
+
+/// A round of an animal of a territory: one of its deeds after another round its place, and at the end to where
+/// the round ends.
+fn keep_to_its_ground(
+    program: &mut Program,
+    species: &Species,
+    deeds: &[(f32, Deed)],
+    random: &mut Random,
+    round: Round,
+    (centre, end): ((f32, f32), (f32, f32)),
+    end_facing: f32,
+) {
+    // the time kept back to get to where the round ends
+    let back = species.wander * 2.0 / species.walk_speed + 360.0 / species.turn_rate + 3.0;
+    let total: f32 = deeds.iter().map(|(weight, _)| weight).sum();
+    while program.count + 10 < STEPS && round.length - back - program.now > 3.0 {
+        let spare = round.length - back - program.now;
+        let mut at = random.unit() as f32 * total;
+        let deed = deeds
+            .iter()
+            .find(|(weight, _)| {
+                at -= weight;
+                at < 0.0
+            })
+            .unwrap_or(&deeds[0])
+            .1;
+        let mut between = |[low, high]: [f32; 2]| low + (high - low) * random.unit() as f32;
+        match deed {
+            Deed::Stay(clip, seconds) => {
+                // a stab of the bill is one whole round of its loop
+                let seconds = match clip {
+                    Clip::Strike => clip.period() as f32,
+                    _ => between(seconds),
+                };
+                program.stay(clip, seconds.min(spare));
+            }
+            Deed::Move(clip, far, faster) => {
+                let far = between(far);
+                let way = between([0.0, std::f32::consts::TAU]);
+                let to = within(
+                    centre,
+                    species.wander,
+                    (
+                        program.at.0 + way.cos() * far,
+                        program.at.1 + way.sin() * far,
+                    ),
+                );
+                let speed = match clip {
+                    Clip::GrazeWalk => species.graze_speed,
+                    _ => species.walk_speed,
+                };
+                // a way that would not be done in time is not set out on: it would be cut off half way
+                let turning = 180.0 / species.turn_rate + 0.3;
+                let going = (to.0 - program.at.0).hypot(to.1 - program.at.1) / (speed * faster);
+                if turning + going + SPEED_UP <= spare {
+                    program.go(to, clip, speed * faster);
+                } else {
+                    program.stay(Clip::Stand, spare);
+                }
+            }
+            Deed::Lie(seconds) => {
+                let seconds = between(seconds);
+                if 2.0 * LIE_DOWN + seconds <= spare {
+                    program.once(Clip::LieDown, false);
+                    program.stay(Clip::Lie, seconds);
+                    program.once(Clip::LieDown, true);
+                } else {
+                    program.stay(Clip::Stand, spare);
+                }
+            }
+        }
+    }
+    let speed = species.walk_speed;
+    program.go(end, Clip::Walk, speed);
+    program.turn(end_facing, Clip::Walk);
 }
 
 /// Walking to the round's end place, lying down there to chew the cud, and up again before it ends.
@@ -635,7 +732,7 @@ fn phase(step: &Step, species: &Species, member: &Member, into: f32, time: f64) 
         }
         Motion::Stay => match step.clip {
             // these start from a quiet pose, so they go from the step's start
-            Clip::Dabble | Clip::Preen | Clip::Look => {
+            Clip::Dabble | Clip::Preen | Clip::Look | Clip::Strike => {
                 (f64::from(into) / step.clip.period()).rem_euclid(1.0) as f32
             }
             clip => around(clip.period()),
@@ -712,7 +809,10 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         let ended = before.ends - before.starts;
         (before.clip, phase(before, species, member, ended, time))
     } else {
-        let clip = rest_clip(herd.stations[station(herd, round.number - 1)].water);
+        let clip = rest_clip(
+            species,
+            herd.stations[station(herd, round.number - 1)].water,
+        );
         let before = Step {
             clip,
             motion: Motion::Stay,
@@ -741,6 +841,41 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         wade(&mut state, species, member, time, afloat(depth));
     }
     state
+}
+
+/// How much of an animal of a herd is there to be seen under this `sky`: a seal is gone where the tide covers
+/// its bank, and some of the animals that are mostly out at dawn and dusk are not to be seen at noon.
+pub fn presence(herd: &Herd, state: &State, sky: Sky) -> f32 {
+    let species = ALL[herd.members[0].species];
+    let Home::Territory {
+        ground,
+        out_at_noon,
+        ..
+    } = species.home
+    else {
+        return 1.0;
+    };
+    let smooth = |share: f64| {
+        let share = share.clamp(0.0, 1.0);
+        (share * share * (3.0 - 2.0 * share)) as f32
+    };
+    let mut presence = 1.0;
+    if ground == HAUL && herd.fixed.is_none() {
+        let covered = herd
+            .habitat
+            .as_ref()
+            .map_or(0.0, |habitat| habitat.covered(state.east, state.north));
+        if covered > 0.0 {
+            presence *= smooth((sky.fall - f64::from(covered)) / 0.1);
+        }
+    }
+    if let (Some(hour), true) = (sky.hour, herd.fixed.is_none()) {
+        // all out before 6 and after 20, as few as at noon from 11 to 15 (by eye)
+        let towards_night = f64::from(smooth(((hour - 13.0).abs() - 2.0) / 5.0));
+        let out = f64::from(out_at_noon) + (1.0 - f64::from(out_at_noon)) * towards_night;
+        presence *= smooth((out - unit(herd.seed, 13)) / 0.05 + 1.0);
+    }
+    presence
 }
 
 /// A bird that walks in and out of the water: as it comes afloat it goes over from walking to paddling.
@@ -812,5 +947,6 @@ pub fn doing(state: &State) -> &'static str {
         Clip::Dabble => "dabbling",
         Clip::Preen => "preening",
         Clip::Sleep => "asleep",
+        Clip::Strike => "striking",
     }
 }

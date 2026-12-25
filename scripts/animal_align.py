@@ -5,7 +5,7 @@ import math
 
 from mathutils import Matrix, Vector
 
-# Per species: the size the model is scaled to, as the length of its box from nose to tail or as the height of its
+# Per species: the size the model is scaled to, as the length of its box from nose to tail, as the height of its box (`height`), or as the height of its
 # back over the ground (`back`, the top of its wool or coat at the shoulders, in metres), where its figures are
 # from in `crates/map-app/src/animals/`, and how its yaw is found: from its hooves (`feet`, the line from the hind
 # pair to the front pair) or from the long axis of all its points (`body`).
@@ -16,6 +16,12 @@ SIZES = {
     "mallard-female": {"length": 0.54, "yaw": "body"},
     "swan": {"length": 1.20, "yaw": "body"},
     "goose": {"length": 0.76, "yaw": "body"},
+    "heron": {"height": 0.92, "yaw": "body"},
+    "stork": {"height": 1.05, "yaw": "body"},
+    "hare": {"height": 0.56, "yaw": "body"},
+    "fox": {"length": 1.08, "yaw": "body"},
+    "roe-deer": {"back": 0.66, "back_at": 0.62, "yaw": "body"},
+    "grey-seal": {"length": 1.90, "yaw": "body"},
 }
 
 
@@ -48,7 +54,9 @@ def align(mesh, species):
         vertex.co = turn @ vertex.co
     low = Vector(min(vertex.co[axis] for vertex in data.vertices) for axis in range(3))
     high = Vector(max(vertex.co[axis] for vertex in data.vertices) for axis in range(3))
-    if "back" in size:
+    if "height" in size:
+        scale = size["height"] / (high.z - low.z)
+    elif "back" in size:
         scale = size["back"] / ((high.z - low.z) * size["back_at"])
     else:
         scale = size["length"] / (high.y - low.y)

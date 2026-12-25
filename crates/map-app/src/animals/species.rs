@@ -11,13 +11,19 @@ use serde_json::Value;
 use crate::model::File;
 
 /// Every species, in the order instances are drawn in and counts are given.
-pub const ALL: [&Species; 6] = [
+pub const ALL: [&Species; 12] = [
     &super::sheep::SPECIES,
     &super::cow::SPECIES,
     &super::mallard::DRAKE,
     &super::mallard::DUCK,
     &super::swan::SPECIES,
     &super::goose::SPECIES,
+    &super::heron::SPECIES,
+    &super::stork::SPECIES,
+    &super::hare::SPECIES,
+    &super::fox::SPECIES,
+    &super::roe_deer::SPECIES,
+    &super::seal::SPECIES,
 ];
 
 pub struct Species {
@@ -79,9 +85,38 @@ pub enum Home {
         square_metres_a_pair: f32,
         share: f32,
     },
+    /// A few animals of their own, seldom seen: of each `span` by `span` pieces one, picked by where they are, may
+    /// hold a group of `group` of them, with `share`, if it has at least `least_samples` square metres of `ground`
+    /// (`habitat`). It looks at its own piece only, so a painted piece changes only its own.
+    Territory {
+        ground: u8,
+        span: i32,
+        share: f32,
+        group: [u32; 2],
+        least_samples: u32,
+        /// How long one of its rounds is, about, in seconds.
+        round: f32,
+        /// What it does between rounds.
+        rest: Clip,
+        /// The share of them out in the middle of the day; at dawn, at dusk and by night all are.
+        out_at_noon: f32,
+        /// What it does, each with its weight against the others.
+        deeds: &'static [(f32, Deed)],
+    },
 }
 
-/// What the rig wrote on the model's skeleton (`scripts/rig-animal.py`).
+/// One thing an animal of a territory does, for a time picked between two.
+#[derive(Debug, Clone, Copy)]
+pub enum Deed {
+    /// Stays where it is in a loop, seconds.
+    Stay(Clip, [f32; 2]),
+    /// Goes so many metres in a walking loop, so many times as fast as that loop's speed.
+    Move(Clip, [f32; 2], f32),
+    /// Lies down, lies for so many seconds and gets up.
+    Lie([f32; 2]),
+}
+
+/// What the rig wrote on the model's skeleton (`scripts/rig-animal.py`, `rig-wild.py`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Measures {
     pub stride_walk: f32,
@@ -155,6 +190,8 @@ pub enum Clip {
     Dabble,
     Preen,
     Sleep,
+    /// A stab of a heron's or a stork's bill at the ground or the water.
+    Strike,
 }
 
 impl Clip {
@@ -166,7 +203,7 @@ impl Clip {
             .find(|clip| clip.name().eq_ignore_ascii_case(&word))
     }
 
-    pub const ALL: [Clip; 12] = [
+    pub const ALL: [Clip; 13] = [
         Clip::Stand,
         Clip::Walk,
         Clip::Graze,
@@ -179,6 +216,7 @@ impl Clip {
         Clip::Dabble,
         Clip::Preen,
         Clip::Sleep,
+        Clip::Strike,
     ];
 
     /// The name the model gives it.
@@ -196,6 +234,7 @@ impl Clip {
             Clip::Dabble => "Dabble",
             Clip::Preen => "Preen",
             Clip::Sleep => "Sleep",
+            Clip::Strike => "Strike",
         }
     }
 
@@ -214,6 +253,7 @@ impl Clip {
             Clip::Dabble => 4.0,
             Clip::Preen => 6.0,
             Clip::Sleep => 6.0,
+            Clip::Strike => 2.5,
         }
     }
 
@@ -232,6 +272,7 @@ impl Clip {
             Clip::Dabble => 32,
             Clip::Preen => 48,
             Clip::Sleep => 8,
+            Clip::Strike => 32,
         }
     }
 

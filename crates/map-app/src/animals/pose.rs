@@ -100,6 +100,8 @@ pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::habitat::HAUL;
+    use crate::animals::species::Home;
     use crate::animals::species::{Species, ALL};
 
     /// The places of a pose's points.
@@ -165,7 +167,11 @@ mod tests {
     /// A walking foot on the ground goes back under the body by a stride as the body goes on by one.
     #[test]
     fn walking_feet_do_not_slide() {
-        for species in ALL.into_iter().filter(|species| species.walk_speed > 0.0) {
+        // but a seal, which heaves itself along on its belly, plants no foot
+        let walkers = ALL
+            .into_iter()
+            .filter(|species| !matches!(species.home, Home::Territory { ground: HAUL, .. }));
+        for species in walkers.filter(|species| species.walk_speed > 0.0) {
             let baked = bake(species.near).expect(species.name);
             let stride = species.measures().stride_walk;
             let keys = Clip::Walk.keys();

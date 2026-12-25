@@ -4,7 +4,7 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use super::behaviour::{self, State};
+use super::behaviour::{self, Sky, State};
 use super::herds::Herd;
 use super::pose;
 use super::species::ALL;
@@ -102,6 +102,7 @@ pub fn frame<'a>(
     eye: &Eye,
     steps: &Steps,
     ground: impl Fn(f64, f64) -> f64,
+    sky: Sky,
 ) -> Drawing {
     let mut drawing = Drawing {
         batches: vec![Vec::new(); ALL.len() * 2],
@@ -123,7 +124,7 @@ pub fn frame<'a>(
                 continue;
             };
             let pixels = f64::from(length) * eye.pixels_per_metre_at(depth.max(1.0));
-            let alpha = seen(steps, pixels);
+            let alpha = seen(steps, pixels) * behaviour::presence(herd, &state, sky);
             if alpha <= 0.0 {
                 continue;
             }

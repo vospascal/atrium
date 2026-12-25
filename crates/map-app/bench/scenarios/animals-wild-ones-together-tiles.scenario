@@ -1,0 +1,18 @@
+shows:  The six animals seldom seen side by side on a pasture, put down by hand, each doing one thing: their sizes against each other (hare 0.44 m, grey seal 1.9 m)
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+animal: heron at=43,-37 heading=100 doing=stand
+animal: stork at=46,-38 heading=80 doing=graze
+animal: hare at=49,-37 heading=110 doing=look
+animal: fox at=52,-38 heading=90 doing=walk
+animal: roe-deer at=44,-42 heading=90 doing=look
+animal: grey-seal at=50,-42 heading=80 doing=look
+camera: view=48,-40,14 tilt=45 turn=0
+wind:   4,225
+hour:   15
+times:  20
