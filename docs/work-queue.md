@@ -74,8 +74,6 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
   the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`; rain on
   anything but leaves is heard as rain on gravel, the only open ground that was measured.
-- The slate coast ("The rocky foot of the Cornish coast"): see-through gaps and black slivers between slate blocks
-  at a walker's height.
 - The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
   with "Address already in use" and passes alone: its "free port" is not safe when test runs overlap.
 
@@ -97,7 +95,8 @@ up, the heron keeps a slit at the back of its neck, and no slow-motion film was 
 Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
 (`Cliff::reefs`; tiles README and map-app README "The rock at the foot"). Start rules and share codes unchanged, chalk
 and Dutch untouched. The three slate bench pictures are approved (2026-12-24). 1.0 to 1.3 ms a frame over
-the smooth wall (aim 0.5). The stone is chosen (Pascal
+the smooth wall (aim 0.5). From a walker's height no see-through gap and no black sliver is left (2026-12-25; it was paint,
+not open mesh, and is checked over forty maps of four sizes). The stone is chosen (Pascal
 2026-12-24, the one closest to the sketches). Still to go: slate's unused bands (`slate_bed`, `slate_bed_strength`,
 `rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
@@ -122,8 +121,8 @@ coast: the coast itself, arch and stack models, basalt. Second round done: one r
 a foot of rock models (chalk falls and lone blocks, slate boulder heaps) and a shingle band, the chalk blocks toned to
 the wall (changes the sea cliffs' falls too; approved 2026-12-25). Third round (2026-12-25, in `look-all`,
 its picture approved): the slate's foot has no slivers of sand and the boulders the wall's tones (README, "Raised
-rock behind a sand beach"). Still off at walker's height: small see-through gaps and long black slivers between the
-slate's blocks, and the timings want measuring again on a quiet machine.
+rock behind a sand beach"). The see-through gaps and black slivers
+between the slate's blocks at walker's height are gone (2026-12-25; map-app README, "The rock at the foot").
 The other coasts are not built; their shared new pieces would be arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own

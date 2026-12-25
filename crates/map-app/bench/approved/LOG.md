@@ -701,3 +701,9 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `thunderstorm-at-dusk-tiles@2081.21.png`: a flash at its peak: the channel to the ground by the pond, the land round it lit and the far sides dark, no white
 - 2026-12-25 `thunderstorm-at-dusk-walk-tiles@1672.69.png`: the same storm from a walk: the channel behind the wood and the rain, the meadow lit, dusk's sky
 - 2026-12-25 `thunderstorm-gust-front-crossing-tiles@23160.png`: darker than under a shower, each kind of land told apart, the edge of the rain coming in from the south west
+- 2026-12-25 `slate-bluff-tiles@0.png`: the rock's cells at the waterline are bare rock to the mesh now, so no fill of the sea or turf shows through the slate's toe
+- 2026-12-25 `slate-headland-tiles@0.png`: the rock's cells at the waterline are bare rock to the mesh now, so no fill of the sea or turf shows through the slate's toe
+- 2026-12-25 `storm-slate-headland-tiles@0.png`: the rock's cells at the waterline are bare rock to the mesh now, so no fill of the sea or turf shows through the slate's toe
+- 2026-12-25 `sea-fog-on-a-cornish-coast-tiles@0.png`: the rock's cells at the waterline are bare rock to the mesh now, so no fill of the sea or turf shows through the slate's toe
+- 2026-12-25 `slate-foot-in-a-walk-tiles@0.png`: new: the slate's foot from a walker's height, joints between whole blocks and no hole in the rock
+- 2026-12-25 `timber-cliff-top-fences-tiles@0.png`: a crag seen this near has joints between whole blocks, where dark bands lay across them

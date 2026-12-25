@@ -101,6 +101,7 @@ mod shown_page;
 mod sight;
 mod skeleton;
 mod sky;
+mod slate_stone;
 mod sound;
 mod spots;
 mod stats;

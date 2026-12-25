@@ -590,6 +590,25 @@ impl Land {
                 },
             )
             .with_bare_rock(|column, row| bare_at(column, row).is_some())
+            // and slate goes down into the sea whole
+            .with_rock_to_the_sea(
+                |column, row| {
+                    rock_near
+                        && grounds.and_then(|grounds| grounds.at(column, row))
+                            == Some(TileKind::Sea)
+                },
+                |column, row, slope| {
+                    let lies_bare = bare_at(column, row);
+                    let wall = grounds
+                        .and_then(|grounds| grounds.at(column, row))
+                        .filter(|kind| kind.bare_from().is_some_and(|bare| slope >= bare));
+                    lies_bare
+                        .or(wall)
+                        .and_then(rock::rock_of)
+                        .filter(|(_, rock)| !rock.foot)
+                        .map(|(number, _)| number)
+                },
+            )
             // a salt marsh's meadow, whose clumps and mud the shader paints under the tufts; a slufter's sand by its
             // mouth is bare and a path trodden
             .with_salt_marsh(|column, row| {
