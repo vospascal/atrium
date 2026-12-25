@@ -115,5 +115,7 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
         showery: track([(cold - 0.6, 0.0), (cold + 0.6, 1.0)], hour),
         temperature,
         dew_point: temperature - spread,
+        sea_fog: 0.0,
+        fog_front: 0.0,
     }
 }

@@ -131,6 +131,11 @@ impl Weather {
         }
     }
 
+    /// What the air takes out of the light a metre that is neither the fog's nor the rain's: its damp.
+    pub fn haze_extinction(&self) -> f64 {
+        sight::of_the_haze(self.visibility(), self.rain(), self.fog_extinction())
+    }
+
     /// The dew on the grass, in mm of water.
     pub fn dew(&self) -> f64 {
         self.value(Quantity::Dew)
