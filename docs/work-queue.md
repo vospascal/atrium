@@ -1015,7 +1015,7 @@ lifts through the morning); each degree the wind turns makes the shelter of the 
 front on a fast clock pays in most frames. Before sunrise at the start of June the crowns are drawn orange-brown,
 dew or not.
 
-## Sound on the map (2026-12-25, planned)
+## Sound on the map (2026-12-25, the first half of step 1 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
