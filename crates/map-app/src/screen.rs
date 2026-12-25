@@ -551,6 +551,9 @@ impl Screen {
     /// The weather is `running` from here on. The day's hour is its hour from then on, whichever moves.
     pub fn set_running_weather(&mut self, running: Running) {
         self.weather = running;
+        if let Some(extent) = self.shown.extent() {
+            self.weather.set_over(extent);
+        }
         self.weather.strikes_until(f64::from(self.seconds));
         self.wet_ground.unsettle();
         self.follow_the_wind(true);
@@ -1361,6 +1364,7 @@ impl Screen {
     ) -> Option<PageChange> {
         let on_page = pieces.clone();
         let dropped = self.shown.page_arrived(revision, extent, pieces)?;
+        self.weather.set_over(extent);
         self.ground_shadows.page(on_page);
         for piece in &dropped {
             self.terrain.remove(*piece);

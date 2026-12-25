@@ -10,7 +10,9 @@ use crate::debug_view::DebugView;
 use crate::palette::Choice;
 use crate::parallel;
 use crate::requests::{coast_named, pair, MapSource, Paint, PictureRequest, ViewRequest};
-use crate::weather::{weather_at as worked_out_at, Moment, Pins, Weather, MOST_TOLD_SECONDS};
+use crate::weather::{
+    weather_at as worked_out_at, Moment, Pins, Weather, A_USUAL_MAP, MOST_TOLD_SECONDS,
+};
 use crate::wind::Wind;
 
 const USAGE: &str = "\
@@ -885,7 +887,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         }
         return Ok(Command::Lightning {
             seed: weather_at.map_or(source.seed, |moment| moment.seed),
-            weather: weather_at.map_or_else(|| pins.still(), |moment| worked_out_at(moment, &pins)),
+            weather: weather_at.map_or_else(
+                || pins.still(),
+                |moment| worked_out_at(moment, &pins, A_USUAL_MAP),
+            ),
             seconds,
             span,
             listener: view.map(|view: ViewRequest| [view.east, view.north]),

@@ -4,12 +4,15 @@
 use super::kinds::Kind;
 use super::over_time::NO_RAIN_UNDER;
 use super::*;
+use crate::extent::page_of;
+use crate::geometry::MetreRect;
+use atrium_tiles::TileMap;
 
 const SEEDS: u64 = 40;
 const DAYS: u32 = 30;
 
 fn at(seed: u64, day: u32, hour: f64) -> Weather {
-    weather_at(Moment { seed, day, hour }, &Pins::default())
+    weather_at(Moment { seed, day, hour }, &Pins::default(), A_USUAL_MAP)
 }
 
 /// Every hour of the days, one after the other, seed by seed.
@@ -70,7 +73,7 @@ fn there_is_no_dew_after_an_overcast_or_a_windy_night() {
                     }
                     .later(0.25 * f64::from(quarter))
                 })
-                .map(|moment| weather_at(moment, &Pins::default()))
+                .map(|moment| weather_at(moment, &Pins::default(), A_USUAL_MAP))
                 .collect();
             let sunrise = night[night.len() - 1];
             nights += 1;
@@ -106,7 +109,7 @@ fn a_clear_calm_night_gives_dew_that_the_sun_takes_in_the_morning_and_shade_keep
                     hour: 23.0,
                 }
                 .later(0.25 * f64::from(quarter + 4));
-                let weather = weather_at(moment, &Pins::default());
+                let weather = weather_at(moment, &Pins::default(), A_USUAL_MAP);
                 weather.cover() < 0.2 && weather.wind().speed() < 2.0
             });
             // (the first of June's sun rises at about 3:50)
@@ -239,8 +242,8 @@ fn a_second_later_is_nearly_the_same_through_every_join() {
                 hour: 0.0,
             }
             .later(f64::from(step) / 6.0 - second / 2.0 + second);
-            let [here, next] =
-                [now.later(-second), now].map(|moment| weather_at(moment, &Pins::default()));
+            let [here, next] = [now.later(-second), now]
+                .map(|moment| weather_at(moment, &Pins::default(), A_USUAL_MAP));
             for (quantity, bound) in MOST_AN_HOUR {
                 let change = (next.value(quantity) - here.value(quantity)).abs();
                 // a shower comes in minutes, so for that while faster than its hour's change
@@ -309,10 +312,13 @@ fn a_pinned_value_is_exactly_what_was_pinned() {
                 let share = 0.05 + 0.9 * index as f64 / Quantity::COUNT as f64;
                 let value = least + (most - least) * share;
                 let pins = Pins::default().with(quantity, value).unwrap();
-                assert_eq!(weather_at(moment, &pins).value(quantity), value);
+                assert_eq!(
+                    weather_at(moment, &pins, A_USUAL_MAP).value(quantity),
+                    value
+                );
             }
-            let whole = weather_at(moment, &Pins::default());
-            assert_eq!(weather_at(moment, &Pins::of(&whole)), whole);
+            let whole = weather_at(moment, &Pins::default(), A_USUAL_MAP);
+            assert_eq!(weather_at(moment, &Pins::of(&whole), A_USUAL_MAP), whole);
         }
     }
 }
@@ -327,8 +333,8 @@ fn a_held_rain_closes_the_sky_and_a_held_clear_sky_lets_none_fall() {
             day: hour / 24,
             hour: f64::from(hour % 24),
         };
-        assert_eq!(weather_at(moment, &raining).cover(), 1.0);
-        assert_eq!(weather_at(moment, &clear).rain(), 0.0);
+        assert_eq!(weather_at(moment, &raining, A_USUAL_MAP).cover(), 1.0);
+        assert_eq!(weather_at(moment, &clear, A_USUAL_MAP).rain(), 0.0);
     }
 }
 
@@ -473,7 +479,7 @@ fn a_storm_passes_in_order_with_the_figures_that_were_measured() {
                     }
                     .later((f64::from(minute) - 60.0) / 60.0)
                 })
-                .map(|moment| weather_at(moment, &Pins::default()))
+                .map(|moment| weather_at(moment, &Pins::default(), A_USUAL_MAP))
                 .collect();
             let when = format!("seed {seed}, day {day}");
             let front = |weather: &Weather| weather.value(Quantity::StormFront);
@@ -514,11 +520,11 @@ fn a_held_storm_brings_its_own_sky_and_a_held_sky_keeps_the_storm_away() {
             day: hour / 24,
             hour: f64::from(hour % 24),
         };
-        let storm = weather_at(moment, &held);
+        let storm = weather_at(moment, &held, A_USUAL_MAP);
         assert!(
             storm.cover() == 1.0 && storm.rain() > 40.0 && storm.value(Quantity::Showery) == 1.0
         );
-        let calm = weather_at(moment, &clear);
+        let calm = weather_at(moment, &clear, A_USUAL_MAP);
         assert_eq!((calm.value(Quantity::Thunder), calm.rain()), (0.0, 0.0));
     }
     let raining = Pins::parse("rain=2,cloud_cover=1,showery=0").unwrap();
@@ -527,49 +533,65 @@ fn a_held_storm_brings_its_own_sky_and_a_held_sky_keeps_the_storm_away() {
     assert_eq!((ended.value(Quantity::Thunder), ended.cover()), (0.0, 0.1));
 }
 
-/// The corners, the sides and the middle of a map of 100 by 100 tiles, and of a usual one within it: metres east and
-/// north of its north west corner.
-fn places() -> Vec<[f64; 3]> {
-    let mut places = Vec::new();
-    for [east, south] in [[2900.0, 2510.0], [870.0, 650.0]] {
-        for along in [0.0, 0.5, 1.0] {
-            places.extend([0.0, 0.5, 1.0].map(|down| [along * east, -down * south, 0.0]));
-        }
-    }
-    places
+/// The ground of a map of so many tiles, which is not laid out.
+fn ground_of([columns, rows]: [usize; 2]) -> MetreRect {
+    let text = vec![vec!["pa"; columns].join(" "); rows].join("\n");
+    page_of(&TileMap::parse(&text).unwrap())
 }
 
-/// While the weather has no rain none falls on any place of a map, and where some falls there is cloud: every storm of
-/// the days minute by minute from before its gust front until it is gone, the days between, and storms that a hand holds
-/// on their way from every side.
+/// Maps of many sizes: a usual one, the largest square one that can be started, the longest ones, and one larger than
+/// any that is started.
+fn grounds() -> [MetreRect; 6] {
+    [
+        [30, 26],
+        [100, 100],
+        [200, 50],
+        [20, 500],
+        [1000, 10],
+        [200, 200],
+    ]
+    .map(ground_of)
+}
+
+/// While the weather has no rain none falls on any place of the map it is over, and where some falls there is cloud.
+/// Says whether there is rain.
+fn rain_is_said(weather: &Weather, drifted: f32, when: &dyn Fn() -> String) -> bool {
+    let drift = [731.0, -419.0, 877.0, -503.0].map(|metres| metres * drifted);
+    let showers = Showers::of(weather, drift);
+    let map = weather.over();
+    let most = (0..25)
+        .map(|at| [at % 5, at / 5].map(|along| f64::from(along) / 4.0))
+        .map(|[east, north]| {
+            [
+                map.west + east * map.width(),
+                map.south + north * map.height(),
+            ]
+        })
+        .map(|[east, north]| showers.rain_at([east, north, 0.0]))
+        .fold(0.0, f64::max);
+    if weather.rain() > 0.0 {
+        assert!(
+            weather.cover() > NO_RAIN_UNDER || most == 0.0,
+            "rain from too little cloud, {}: {weather:?}",
+            when()
+        );
+    } else {
+        assert_eq!(most, 0.0, "{}: {weather:?}", when());
+    }
+    weather.rain() > 0.0
+}
+
+/// On the storms of the days, minute by minute from before their gust front until they are gone, and on the days between.
 #[test]
 fn no_rain_falls_on_a_place_while_the_weather_has_none() {
-    let places = places();
-    let (mut dry, mut raining) = (0, 0);
-    let mut look_at = |weather: &Weather, drifted: f32, when: &dyn Fn() -> String| {
-        let drift = [731.0, -419.0, 877.0, -503.0].map(|metres| metres * drifted);
-        let showers = Showers::of(weather, drift);
-        let falls = || places.iter().map(|place| showers.rain_at(*place));
-        if weather.rain() > 0.0 {
-            raining += 1;
-            assert!(
-                weather.cover() > NO_RAIN_UNDER || falls().all(|rain| rain == 0.0),
-                "rain from too little cloud, {}: {weather:?}",
-                when()
-            );
-        } else {
-            dry += 1;
-            let most = falls().fold(0.0, f64::max);
-            assert_eq!(most, 0.0, "{}: {weather:?}", when());
-        }
-    };
+    let grounds = grounds();
+    let mut said = [0, 0];
     for seed in 0..SEEDS {
         for day in 0..DAYS {
             for hour in (0..24).step_by(3) {
                 let weather = at(seed, day, f64::from(hour));
-                look_at(&weather, hour as f32, &|| {
-                    format!("seed {seed}, day {day}, {hour}:00")
-                });
+                let when = || format!("seed {seed}, day {day}, {hour}:00");
+                said[usize::from(rain_is_said(&weather, hour as f32, &when))] += 1;
             }
             let Some(storm) = sequence::around(seed, i64::from(day))[1].storm() else {
                 continue;
@@ -581,20 +603,62 @@ fn no_rain_falls_on_a_place_while_the_weather_has_none() {
                     hour: storm.hour,
                 }
                 .later((f64::from(minute) - 15.0) / 60.0);
-                let weather = weather_at(moment, &Pins::default());
-                look_at(&weather, minute as f32, &|| format!("{moment:?}"));
+                let over = grounds[minute as usize % grounds.len()];
+                let weather = weather_at(moment, &Pins::default(), over);
+                let when = || format!("{moment:?}");
+                said[usize::from(rain_is_said(&weather, minute as f32, &when))] += 1;
             }
         }
     }
-    for from in (0..360).step_by(45) {
-        for front in (-50_000..10_000).step_by(250) {
-            for rain in ["", ",rain=0"] {
-                let pins = format!("thunder=1,storm_front={front},storm_from={from}{rain}");
-                let weather = Pins::parse(&pins).unwrap().still();
-                look_at(&weather, front as f32 / 250.0, &|| pins.clone());
+    println!("{said:?} moments without rain and with");
+    assert!(said.iter().all(|moments| *moments > 3000), "{said:?}");
+}
+
+/// On storms that a hand holds on their way from every side, closely where their rain begins and where it ends, in a
+/// strong wind that leans the drops far.
+#[test]
+fn no_rain_falls_on_a_corner_of_a_map_of_any_size_while_the_weather_has_none() {
+    let mut said = [0, 0];
+    let fronts = || {
+        let before = (0..32_000).step_by(500);
+        let over = (-36_000..0).step_by(6000);
+        before.chain(over).chain((-60_000..-36_000).step_by(500))
+    };
+    for over in grounds() {
+        for from in (15..360).step_by(45) {
+            for front in fronts() {
+                for rain in ["", ",rain=0"] {
+                    if !rain.is_empty() && front % 2000 != 0 {
+                        continue;
+                    }
+                    let pins = format!(
+                        "wind_speed=14,cloud_base=1500,thunder=1,storm_front={front},storm_from={from}{rain}"
+                    );
+                    let weather = Pins::parse(&pins).unwrap().still_over(over);
+                    let drifted = front as f32 / 250.0;
+                    said[usize::from(rain_is_said(&weather, drifted, &|| pins.clone()))] += 1;
+                }
             }
         }
     }
-    println!("{dry} moments without rain, {raining} with");
-    assert!(dry > 5000 && raining > 5000);
+    println!("{said:?} moments without rain and with");
+    assert!(said.iter().all(|moments| *moments > 1000), "{said:?}");
+}
+
+/// A map whose far corners a storm's rain has not reached is told of none, however large it is: the rain is said from
+/// within some kilometres of the first drops.
+#[test]
+fn the_rain_of_a_storm_is_not_said_long_before_it_falls() {
+    for size in [[30, 26], [100, 100], [1000, 10]] {
+        let over = ground_of(size);
+        let told = |front: i32| {
+            let pins = format!("thunder=1,storm_from=270,storm_front={front}");
+            Pins::parse(&pins).unwrap().still_over(over).rain() > 0.0
+        };
+        // from the west the first place is the map's west side
+        let first = 500.0 - over.west;
+        let said = (0..32_000).rev().step_by(50).find(|front| told(*front));
+        let early = f64::from(said.unwrap()) - first;
+        assert!((0.0..1500.0).contains(&early), "{size:?}: {early}");
+    }
 }

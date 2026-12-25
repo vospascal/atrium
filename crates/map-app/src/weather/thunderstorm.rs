@@ -12,10 +12,18 @@
 use super::chance::eased;
 use super::kinds::Air;
 use super::{Quantity, Weather};
+use crate::geometry::MetreRect;
 
 /// The place the storm's way is measured from, metres east and north: about the middle of a map of the usual size,
 /// whose north west corner is the origin.
 pub(super) const MEASURED_FROM: [f64; 2] = [500.0, -400.0];
+/// A map of the usual size, 30 by 26 tiles: what the weather is over where nobody says over which map it is.
+pub const A_USUAL_MAP: MetreRect = MetreRect {
+    west: -21.0,
+    south: -660.0,
+    east: 890.0,
+    north: 23.0,
+};
 /// The storm of a day with none, or long before or after one: this far off, in metres.
 pub(super) const FAR: f64 = 100_000.0;
 /// Where a storm that a hand holds stands if its place is not said: its burst has just come over the map.
@@ -34,9 +42,6 @@ const EDGE: f64 = 260.0;
 const EDGE_WANDERS: f64 = 450.0;
 /// Half the way over a map with what the edge wanders, in metres.
 const OVER_A_MAP: f64 = 1000.0;
-/// The storm rains somewhere on a map from so far before `MEASURED_FROM` until so far past it: the far corner of a map
-/// of 100 by 100 tiles, what the edge wanders, and what the drops lean on their way down.
-const REACHES: f64 = 3200.0 + EDGE_WANDERS + 400.0;
 /// The rain over the map while only a corner of it may have any, as a share of the burst's: no more than says that
 /// it rains.
 const FIRST_DROPS: f64 = 0.002;
@@ -44,12 +49,15 @@ const FIRST_DROPS: f64 = 0.002;
 const EASES: f64 = 1200.0;
 const ENDS_OVER: f64 = 6000.0;
 
-/// The cloud ahead begins this far before the rain and is whole from here on; behind the rain it begins to break here and
-/// is gone there. Whole for as long as any corner of a map may have rain (`REACHES`): none falls from an open sky.
-const CLOUD_FROM: f64 = REACHES + 3500.0;
-const CLOUD_WHOLE: f64 = REACHES;
-const CLOUD_BREAKS: f64 = ENDS - REACHES;
-const CLOUD_GONE: f64 = CLOUD_BREAKS - 5000.0;
+/// The cloud ahead is whole from this far before the rain, and behind the rain begins to break this far past its end;
+/// further on a map whose corners have rain for longer (`Thunderstorm::rains`): none falls from an open sky. By eye.
+const CLOUD_WHOLE: f64 = 4050.0;
+/// It closes over so many metres, and breaks over so many.
+const CLOUD_CLOSES: f64 = 3500.0;
+const CLOUD_OPENS: f64 = 5000.0;
+/// How far off its rain is seen, `VEIL_FAR` of `passes.wgsl`, and the least it is told of from.
+const SEEN_FROM: f64 = 4500.0;
+const TOLD_FROM: f64 = 9000.0;
 /// It is darkest from here (metres ahead of the rain) on, all through the burst, and this share as dark behind it.
 /// By eye.
 const DARK_FROM: f64 = 4500.0;
@@ -138,6 +146,8 @@ pub(super) struct Thunderstorm {
     front: f64,
     /// The way it goes, east and north.
     way: [f64; 2],
+    /// Before the first of these and past the second, as `front` counts, none of its rain falls on the map.
+    rains: [f64; 2],
 }
 
 /// Where the rain ends, in metres ahead of its edge.
@@ -155,8 +165,10 @@ fn burst_or_lighter(ahead: f64) -> f64 {
     LIGHTER + (1.0 - LIGHTER) * burst
 }
 
-fn cloud_along(ahead: f64) -> f64 {
-    between(CLOUD_FROM, CLOUD_WHOLE, ahead) * (1.0 - between(CLOUD_BREAKS, CLOUD_GONE, ahead))
+/// How whole the cloud is that is so from `whole` until `breaks`.
+fn cloud_along(ahead: f64, [whole, breaks]: [f64; 2]) -> f64 {
+    between(whole + CLOUD_CLOSES, whole, ahead)
+        * (1.0 - between(breaks, breaks - CLOUD_OPENS, ahead))
 }
 
 fn gust_along(ahead: f64) -> f64 {
@@ -166,20 +178,36 @@ fn gust_along(ahead: f64) -> f64 {
 impl Thunderstorm {
     /// The thunderstorm of `weather`, if there is one.
     pub fn of(weather: &Weather) -> Option<Thunderstorm> {
-        Thunderstorm::held(
-            weather.value(Quantity::Thunder),
-            weather.value(Quantity::StormFront),
-            weather.value(Quantity::StormFrom),
-        )
+        let strength = weather.value(Quantity::Thunder);
+        let (sine, cosine) = weather.value(Quantity::StormFrom).to_radians().sin_cos();
+        let way = [-sine, -cosine];
+        let leans = weather.trails() * weather.cloud_base();
+        (strength > 0.0).then(|| Thunderstorm {
+            strength,
+            front: weather.value(Quantity::StormFront),
+            way,
+            rains: Thunderstorm::rains(way, weather.over(), leans),
+        })
     }
 
-    pub fn held(strength: f64, front: f64, from_degrees: f64) -> Option<Thunderstorm> {
-        let (sine, cosine) = from_degrees.to_radians().sin_cos();
-        (strength > 0.0).then_some(Thunderstorm {
-            strength,
-            front,
-            way: [-sine, -cosine],
-        })
+    /// Between which places of its edge a storm that goes `way` may rain on some place of `map`, when its drops lean at
+    /// most so many metres on their way down: by the map's corners, for a storm of any strength.
+    fn rains(way: [f64; 2], map: MetreRect, leans: f64) -> [f64; 2] {
+        let [mut nearest, mut furthest, mut most_aside] = [f64::INFINITY, f64::NEG_INFINITY, 0.0];
+        for east in [map.west, map.east] {
+            for north in [map.south, map.north] {
+                let [east, north] = [east - MEASURED_FROM[0], north - MEASURED_FROM[1]];
+                let along = east * way[0] + north * way[1];
+                nearest = along.min(nearest);
+                furthest = along.max(furthest);
+                most_aside = (north * way[0] - east * way[1]).abs().max(most_aside);
+            }
+        }
+        // (the front is bowed, so its sides come later, and past them there is none of it)
+        let aside = (most_aside + leans).min(HALF_WIDE + SIDE_SOFT);
+        let later = aside * aside / (2.0 * BOWED);
+        let about = EDGE_WANDERS + leans;
+        [about - nearest, ENDS - furthest - later - about]
     }
 
     /// Where the storm stands of which a hand holds only how heavy it is.
@@ -226,23 +254,28 @@ impl Thunderstorm {
     /// The rain over the map as a whole: its edge takes a while from the one side of a map to the other, so this comes
     /// in more slowly than the rain of a place. It is only nothing while no place of a map has any of the storm's rain.
     pub fn rain(&self) -> f64 {
+        let [first, last] = self.rains;
         let come = between(OVER_A_MAP, -OVER_A_MAP, self.front)
-            .max(FIRST_DROPS * between(REACHES, OVER_A_MAP, self.front));
+            .max(FIRST_DROPS * between(first.max(OVER_A_MAP + EDGE), OVER_A_MAP, self.front));
         self.heaviest()
             * come
             * burst_or_lighter(self.front.min(0.0) - EDGE)
-            * (1.0 - between(ENDS + ENDS_OVER, ENDS - REACHES, self.front))
+            * (1.0 - between(ENDS + ENDS_OVER, last, self.front))
     }
 
     /// How whole its cloud is over the map, 0 to 1.
     pub fn cloud(&self) -> f64 {
-        cloud_along(self.front)
+        let [first, last] = self.rains;
+        let whole = [first.max(CLOUD_WHOLE), last.min(ENDS - CLOUD_WHOLE)];
+        cloud_along(self.front, whole)
     }
 
-    /// Whether any of its rain can be seen from the map, which is `VEIL_FAR` of `passes.wgsl` from it at most.
+    /// Whether any of its rain can be seen from the map.
     pub fn rains_near(&self) -> bool {
-        const NEAR: f64 = 9000.0;
-        (ENDS - NEAR..NEAR).contains(&self.front)
+        let [first, last] = self.rains;
+        let from = (first + SEEN_FROM).max(TOLD_FROM);
+        let until = (last - SEEN_FROM).min(ENDS - TOLD_FROM);
+        (until..from).contains(&self.front)
     }
 
     /// The wind its cold air adds at a place, in m/s east and north: outwards from the arc of its front, ahead of the
@@ -300,15 +333,14 @@ mod tests {
     use super::*;
     use crate::weather::{Pins, Showers};
 
-    const HEAVIEST: Thunderstorm = Thunderstorm {
-        strength: 1.0,
-        front: 0.0,
-        way: [1.0, 0.0],
-    };
+    fn held(strength: f64, front: f64, from: f64) -> Thunderstorm {
+        Thunderstorm::of(&Weather::of_storm(strength, front, from)).unwrap()
+    }
 
     /// The order of a passage at a place, by the research's figures, for the slowest and the fastest storm there is.
     #[test]
     fn the_sky_darkens_then_the_gust_comes_then_the_burst_then_lighter_rain() {
+        let cloud_along = |ahead| cloud_along(ahead, [CLOUD_WHOLE, ENDS - CLOUD_WHOLE]);
         for metres_per_second in [8.0, 13.0] {
             let minutes = |metres: f64| metres / metres_per_second / 60.0;
             let ahead = (0..60_000).map(|metre| 10_000.0 - f64::from(metre));
@@ -334,27 +366,28 @@ mod tests {
     #[test]
     fn a_place_and_how_far_it_is_from_the_edge_are_found_from_each_other() {
         for from in [0.0, 70.0, 225.0, 310.0] {
-            let storm = Thunderstorm::held(0.8, 2300.0, from).unwrap();
+            let storm = held(0.8, 2300.0, from);
             for at in [[0.0, 0.0], [800.0, -3000.0], [-5000.0, 3800.0]] {
                 let found = storm.edge_distance(storm.place(at));
                 assert!((found[0] - at[0]).abs() < 1e-6 && (found[1] - at[1]).abs() < 1e-6);
             }
         }
         // from the west it is the east that still waits for it
-        let storm = Thunderstorm::held(1.0, 0.0, 270.0).unwrap();
+        let storm = held(1.0, 0.0, 270.0);
         assert!(storm.edge_distance([3000.0, -400.0])[0] > 2000.0);
     }
 
     #[test]
     fn the_gust_blows_outwards_ahead_of_the_rain_and_no_harder_than_told() {
+        let heaviest = held(1.0, 0.0, 270.0);
         let mut most = 0.0_f64;
         for east in -200..200 {
             for north in -100..100 {
                 let place = [f64::from(east) * 80.0, f64::from(north) * 80.0];
-                let [along, across] = HEAVIEST.outflow_at(place);
-                let [ahead, aside] = HEAVIEST.edge_distance(place);
+                let [along, across] = heaviest.outflow_at(place);
+                let [ahead, aside] = heaviest.edge_distance(place);
                 most = most.max(along.hypot(across));
-                assert!(along >= 0.0 && across * aside >= 0.0);
+                assert!(along >= 0.0 && across * aside > -1e-9);
                 assert!(ahead > -GUST_SPENT || along == 0.0);
             }
         }

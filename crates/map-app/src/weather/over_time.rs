@@ -5,6 +5,7 @@ use super::chance::{eased, Chance};
 use super::kinds::{Air, Day};
 use super::thunderstorm::Thunderstorm;
 use super::{damp, dew, fog, sequence, sight, wetting, Pins, Quantity, Weather};
+use crate::geometry::MetreRect;
 use crate::sun::{self, Sun};
 
 /// The last day there is weather for: ten years. After it the last day goes on.
@@ -89,14 +90,15 @@ impl Moment {
     }
 }
 
-/// The whole weather at `moment`, with what `pins` holds as it is held.
-pub fn weather_at(moment: Moment, pins: &Pins) -> Weather {
+/// The whole weather at `moment` over the ground of a map, with what `pins` holds as it is held.
+pub fn weather_at(moment: Moment, pins: &Pins, over: MetreRect) -> Weather {
     let day = i64::from(moment.day);
     Course {
         seed: moment.seed,
         first: day - 1,
         days: sequence::around(moment.seed, day),
         pins,
+        over,
     }
     .weather(24.0 + moment.hour)
 }
@@ -113,6 +115,7 @@ struct Course<'a> {
     first: i64,
     days: [Day; 3],
     pins: &'a Pins,
+    over: MetreRect,
 }
 
 impl Course<'_> {
@@ -174,7 +177,7 @@ impl Course<'_> {
     /// The weather but for what has a past: the dew and the ground's wetness.
     fn at_the_moment(&self, hours: f64) -> Weather {
         let air = self.air(hours);
-        let mut weather = Weather::default();
+        let mut weather = Weather::plain_over(self.over);
         let set = |weather: &mut Weather, quantity: Quantity, value: f64| {
             let [least, most] = quantity.range();
             let value = self

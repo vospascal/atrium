@@ -61,7 +61,7 @@ struct Params {
     dew: vec4<f32>,
     // the sun's direction for the glints, whether or not its shadows show
     dew_sun: vec4<f32>,
-    // the hour's light tint, and 1 when dew is drawn
+    // the hour's light tint
     dew_tint: vec4<f32>,
     dew_map: vec4<f32>,
     // the fog and the damp's haze (`fog.wgsl`)
@@ -440,13 +440,25 @@ fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
 
 @fragment
 fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return composed(frag, false);
+    return composed(frag, false, false);
 }
 
-// The same with the veils of showers in it, which `make_veils` worked out at the corners of a grid.
+// The same with the veils of showers in it, which `make_veils` worked out at the corners of a grid; with the dew
+// (`dew.wgsl`); and with both. Each is a shader of its own, as one that only asks whether there is any costs a frame
+// without: 0.04 ms for the dew.
 @fragment
 fn fs_compose_showers(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return composed(frag, true);
+    return composed(frag, true, false);
+}
+
+@fragment
+fn fs_compose_dew(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return composed(frag, false, true);
+}
+
+@fragment
+fn fs_compose_showers_and_dew(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return composed(frag, true, true);
 }
 
 // Whether the fog's debug view is drawn (`DebugView::Fog`).
@@ -454,7 +466,7 @@ fn fog_view() -> bool {
     return params.ao.y > 3.5 && params.ao.y < 4.5;
 }
 
-fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
+fn composed(frag: vec4<f32>, showers: bool, dews: bool) -> vec4<f32> {
     let at = vec2<i32>(frag.xy);
     let base = textureLoad(colour_map, at, 0);
     if (!inside_area_i(at)) {
@@ -526,7 +538,7 @@ fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
     var mask = vec2<f32>(0.0);
     var dew = Dew(0.0, 0.0);
     var seen_point = vec3<f32>(0.0);
-    let dewy = params.dew_tint.w > 0.5 && z < FAR_FROM;
+    let dewy = dews && z < FAR_FROM;
     let covered = params.seconds.y > 0.5 && z < FAR_FROM;
     if (params.sun.w > 0.5 || dewy || covered) {
         mask = textureLoad(shadow_mask, at, 0).xy;
@@ -540,37 +552,28 @@ fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
             colour = mix(colour, under_a_crown(colour, seen_point, z * length(params.right.xyz)), under);
         }
     }
-    // (no sun is stopped by a tree where a cloud has stopped it already; and the clouds are asked only where it counts)
-    var hidden_from_sun = 0.0;
-    if (params.sun.w > 0.5 && mask.x > 0.0) {
-        hidden_from_sun = mask.x * (1.0 - cloud_lost(seen_point, params.clouds));
-    }
-    // in a fog there is little sun to stop, and little to glint
-    var sun_kept = 1.0;
-    if (foggy && seen_z < FAR_FROM && (hidden_from_sun > 0.0 || dewy)) {
-        sun_kept = fog_sun_kept(shown);
-    }
-    let shadowed = hidden_from_sun * sun_kept;
-    var ray = vec3<f32>(0.0);
-    var footprint = 0.0;
+    var glint = vec3<f32>(0.0);
     if (dewy) {
-        ray = normalize(seen_point - params.position.xyz);
-        footprint = z * length(params.right.xyz) / max(abs(ray.z), 0.15);
+        let footprint = z * length(params.right.xyz) / max(abs(way.z), 0.15);
         dew = dew_at(colour, seen_point, footprint, mask.y);
         if (params.ao.y > 2.5 && params.ao.y < 3.5) {
             return vec4<f32>(dew_debug(colour, dew), base.a);
         }
         colour = dew_sheen(colour, dew);
+        glint = dew_light(at, seen_point, way, footprint, dew);
     }
-    if (params.sun.w > 0.5) {
-        colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
-    }
-    if (dewy) {
-        // glints and glow only where the sun reaches
-        let glint = dew_light(at, seen_point, ray, footprint, dew);
-        if (any(glint > vec3<f32>(0.0))) {
-            colour += glint * ((1.0 - hidden_from_sun) * (1.0 - cloud_lost(seen_point, params.clouds)) * sun_kept);
+    // what of the sun is there for a tree to stop and for a drop to throw on: none that a cloud has stopped already, and
+    // little in a fog. The clouds and the fog are asked only where one of the two is
+    let stopped = mask.x * step(0.5, params.sun.w);
+    if (stopped > 0.0 || glint.x > 0.0) {
+        let sun = 1.0 - cloud_lost(seen_point, params.clouds);
+        var sun_kept = 1.0;
+        if (foggy && seen_z < FAR_FROM) {
+            sun_kept = fog_sun_kept(shown);
         }
+        let hidden_from_sun = stopped * sun;
+        colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, hidden_from_sun * sun_kept)
+            + glint * ((1.0 - hidden_from_sun) * sun * sun_kept);
     }
     if (params.ao.y > 2.5 && params.ao.y < 3.5) {
         return vec4<f32>(vec3<f32>(dot(colour, vec3<f32>(0.299, 0.587, 0.114)) * 0.6), base.a);
@@ -662,6 +665,10 @@ fn sector_light(bearing: f32) -> vec4<f32> {
 // neighbours show. A level surface is a sea's: its waves' faces turned every way by the sea's slope (the Cox
 // and Munk sea of the wind, the third word), and the light falling on them is the mean of what each takes.
 fn lamps_falling(at: vec2<i32>, z: f32) -> vec3<f32> {
+    // (the first is out where all are, `lamp.rs`: by day the surface's way below was a quarter of the pass for nothing)
+    if (params.lamps[0].w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
     let point = world_at(at, z);
     // the surface's way from the points of the next pixels across and down, the nearer of each pair
     let left = world_at(at - vec2<i32>(1, 0), depth_at(at - vec2<i32>(1, 0)));
@@ -726,6 +733,9 @@ fn lamps_falling(at: vec2<i32>, z: f32) -> vec3<f32> {
 }
 
 fn lamp_light(at: vec2<i32>, z: f32) -> vec3<f32> {
+    if (params.lamps[0].w <= 0.0) {
+        return vec3<f32>(0.0);
+    }
     let pixel = vec2<f32>(at) + vec2<f32>(0.5) - params.centre.xy;
     let step = params.forward.xyz + params.right.xyz * pixel.x - params.up.xyz * pixel.y;
     let way = normalize(step);

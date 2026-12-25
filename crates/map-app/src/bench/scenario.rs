@@ -31,7 +31,7 @@ use crate::bench::shape::Shape;
 use crate::birds::{Bird, Species as BirdSpecies};
 use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
-use crate::weather::{weather_at, Moment, Pins, Quantity, Weather};
+use crate::weather::{weather_at, Moment, Pins, Quantity, Weather, A_USUAL_MAP};
 use crate::wind::Wind;
 
 /// Where the bench looks from, as `--view`, `--tilt` and `--turn` say it.
@@ -604,7 +604,7 @@ impl Scenario {
 
     /// The scenario in the weather of `moment`, lit by the sun of its hour, with what it holds held.
     pub fn at(mut self, moment: Moment) -> Scenario {
-        let weather = weather_at(moment, &self.pins);
+        let weather = weather_at(moment, &self.pins, A_USUAL_MAP);
         self.weather_at = Some(moment);
         self.wind = weather.wind();
         self.weather = Some(weather);

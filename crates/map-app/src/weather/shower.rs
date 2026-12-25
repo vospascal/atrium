@@ -169,7 +169,7 @@ impl Showers {
             rain: weather.rain_beside_the_storm(),
             in_cells: weather.in_cells(),
             way: weather.wind().towards(),
-            trails: LEFT_BEHIND * weather.wind().speed() / FALL_METRES_PER_SECOND,
+            trails: weather.trails(),
             base: weather.cloud_base(),
             drift,
             storm: weather.storm_near(),
@@ -292,6 +292,11 @@ impl Showers {
 }
 
 impl Weather {
+    /// How far a shaft trails for each metre under its cloud.
+    pub(super) fn trails(&self) -> f64 {
+        LEFT_BEHIND * self.wind().speed() / FALL_METRES_PER_SECOND
+    }
+
     /// How much of the rain falls in cells, 0 to 1.
     fn in_cells(&self) -> f64 {
         eased(0.0, ALL_IN_CELLS, self.value(Quantity::Showery))
@@ -392,7 +397,7 @@ pub fn cell_cloud(place: [f64; 2], drift: [f32; 4]) -> f32 {
 mod tests {
     use super::*;
     use crate::clouds::CloudWords;
-    use crate::weather::{weather_at, Moment, Pins};
+    use crate::weather::{weather_at, Moment, Pins, A_USUAL_MAP};
 
     /// The rain of moments of many days that has cells, each with the clouds somewhere else.
     fn uneven() -> Vec<(Weather, Showers)> {
@@ -404,7 +409,7 @@ mod tests {
                     day: step / 96,
                     hour: f64::from(step % 96) / 4.0,
                 };
-                let weather = weather_at(moment, &Pins::default());
+                let weather = weather_at(moment, &Pins::default(), A_USUAL_MAP);
                 let gone = (f64::from(step) * 9100.0) as f32;
                 let showers = Showers::of(&weather, [gone, 0.3 * gone, gone, 0.4 * gone]);
                 // (a thunderstorm's own rain is checked with it)

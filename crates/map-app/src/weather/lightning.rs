@@ -334,7 +334,7 @@ mod tests {
     const DAY: f64 = 86_400.0;
 
     fn storm(strength: f64) -> Thunderstorm {
-        Thunderstorm::held(strength, -1500.0, 240.0).unwrap()
+        Thunderstorm::of(&Weather::of_storm(strength, -1500.0, 240.0)).unwrap()
     }
 
     fn many() -> Vec<Flash> {
@@ -464,7 +464,8 @@ mod tests {
         let (mut waited, mut came) = (Vec::<(f64, Thunder)>::new(), 0);
         for frame in 0..60 * 600 {
             let now = f64::from(frame) / 60.0;
-            let moving = Thunderstorm::held(1.0, -1500.0 - 10.0 * now, 240.0).unwrap();
+            let moving =
+                Thunderstorm::of(&Weather::of_storm(1.0, -1500.0 - 10.0 * now, 240.0)).unwrap();
             struck.follow(5, Some(&moving), now);
             let waiting: Vec<(f64, Thunder)> = struck
                 .on_its_way(listener)

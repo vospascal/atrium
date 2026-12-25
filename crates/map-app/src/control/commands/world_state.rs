@@ -267,7 +267,12 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         json!({"world": world.kind(), "state": state, "quality": quality, "layer": layer});
     if let Some(hours) = arguments.forecast {
         let weather = &state.weather;
-        answer["forecast"] = json!(forecast(weather.moment(), hours, weather.pins()));
+        answer["forecast"] = json!(forecast(
+            weather.moment(),
+            hours,
+            weather.pins(),
+            weather.over()
+        ));
     }
     if let Some(span) = arguments.lightning {
         let camera = world

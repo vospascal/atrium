@@ -82,9 +82,8 @@ pub struct PassGpu {
     occlusion_pipeline: wgpu::RenderPipeline,
     occlusion_across_pipeline: wgpu::RenderPipeline,
     occlusion_down_pipeline: wgpu::RenderPipeline,
-    compose_pipeline: wgpu::RenderPipeline,
-    /// The same with the veils of showers, and those.
-    compose_showers_pipeline: wgpu::RenderPipeline,
+    /// The compose pass without and with the veils of showers, and of each without and with dew.
+    compose_pipelines: [[wgpu::RenderPipeline; 2]; 2],
     veils: VeilGpu,
     /// The channel of a flash of lightning, over the composed picture.
     bolt_pipeline: wgpu::RenderPipeline,
@@ -476,20 +475,16 @@ impl PassGpu {
                 OCCLUSION_FORMAT,
                 None,
             ),
-            compose_pipeline: pipeline(
-                "pass compose",
-                &compose_layout,
-                ["vs_full", "fs_compose"],
-                format,
-                None,
-            ),
-            compose_showers_pipeline: pipeline(
-                "pass compose with showers",
-                &compose_layout,
-                ["vs_full", "fs_compose_showers"],
-                format,
-                None,
-            ),
+            compose_pipelines: [
+                ["fs_compose", "fs_compose_dew"],
+                ["fs_compose_showers", "fs_compose_showers_and_dew"],
+            ]
+            .map(|with_dew| {
+                with_dew.map(|entry| {
+                    let entries = ["vs_full", entry];
+                    pipeline("pass compose", &compose_layout, entries, format, None)
+                })
+            }),
             veils: VeilGpu::new(device, &module, given),
             bolt_pipeline: pipeline(
                 "pass bolt",
@@ -1101,13 +1096,11 @@ impl PassGpu {
             } else {
                 target
             };
-            let pipeline = if plan.veils {
+            if plan.veils {
                 self.veils
                     .make(device, encoder, self.given(), timer.as_deref_mut());
-                &self.compose_showers_pipeline
-            } else {
-                &self.compose_pipeline
-            };
+            }
+            let pipeline = &self.compose_pipelines[usize::from(plan.veils)][usize::from(plan.dew)];
             // (a view of what a pass is given has no rain before it)
             let mut over: Vec<Over> = rain
                 .iter()

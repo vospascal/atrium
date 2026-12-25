@@ -1053,6 +1053,10 @@ frame each frame (`lamp::told`); the pass that adds them runs only then.
   below it. A night ten times darker changed no pixel; a beam five times deeper (10°, a test only) floods the land
   north east of the tower. As at a real lighthouse: near the tower the beams sweep overhead and the ground stays
   dark. Cost: four depth reads and a loop over the lamps a pixel, at night only.
+- *By day the lighthouses cost nothing* (2026-12-26). They did, 0.2 to 0.3 ms in every frame that has a compose pass, on maps
+  with no lighthouse too: the pass had come to do more than lamps, so it ran by day, and each pixel worked out its surface's way
+  and its ray before it asked whether a lamp was lit. The first lamp told is out where all are, so both functions ask for that
+  one first, as one number of the uniform (a loop over the four gave half of it back); a test keeps it first.
 - By eye: the lamp's height in each model (`lamp_at`), the sectors' bearings (they turn with the tower, which faces
   out to sea), every number of `frame.look`'s lamp lines.
 
@@ -4693,11 +4697,20 @@ heiligenschein round the walker's own head shadow).
   stay and it never turns blue.
 - **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
   eye looks near the sun's mirrored ray or straight away from the sun.
-- **Cost**: without dew nothing (the pass asks one number of its uniform). With it 0.2 ms of the compose pass at 2560x1720
-  (`dew-on-tufts-at-sunrise-tiles` 0.22, `dew-on-a-pasture-at-sunrise-tiles` 0.18, against the same scenes with no dew), and
-  **the 0.1 that was asked is not reached**. It is no one thing: built up in steps on the tufts, 0.02 for having it in the
-  pass at all, 0.04 for the ray and the call for its light, 0.04 for where it lies and its patches, 0.06 for the sheen's
-  Oklab, 0.06 for the glints, half of it looking for tips. Without both the sheen and the glints it would be the 0.1. What did not pay (0.01 ms or less): a square for the 2.2 curve of the colours, multiplications for the powers.
+- **Cost**: without dew nothing: the compose pass is a shader of its own for a frame with dew (`fs_compose_dew`), as asking a
+  number of the uniform cost a dry frame 0.04 ms. With it, ms of that pass at 2560x1720, least of three rounds or more, 2026-12-26:
+
+  | scenario | before | now | now, with no dew |
+  |---|---|---|---|
+  | `dew-on-tufts-at-sunrise-tiles` | 0.75 | 0.43 | 0.24 |
+  | `dew-on-a-pasture-at-sunrise-tiles` | 0.71 | 0.41 | 0.25 |
+  | `dew-and-ground-fog-at-sunrise-tiles` | 1.02 | 0.63 | 0.42 |
+
+  A dewy frame is cheaper than a dry one was (0.53 on the tufts), but **the dew's own 0.2 is over the 0.1 that was asked**. What is
+  left is the look, and no one thing: about 0.08 for the glints (which drop a pixel has, and whether it is a tip), 0.07 for
+  where the dew lies and its patches, 0.04 for the sheen's Oklab. Tried and no gain (0.01 ms or less): a table for the Oklab,
+  a square for the 2.2 curve of the colours, multiplications for the powers.
+  Most of what went was not the dew's but the lighthouses' ("By day the lighthouses cost nothing").
   The shade grid is made on the CPU, 22 to 47 ms on a 100x100 map, once a quarter hour of the day and only while
   shade and sun have different dew (mornings), on the worker ("What never runs on the frame's thread").
 
@@ -5065,9 +5078,14 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
   | `rain-on-a-path-close-tiles` | 1.0 | 0.55 |
   | `puddles-on-a-track-and-a-gateway-tiles` | 0.6 | 0.3 |
 
-  Close to a wet path it is still a little over: of the 0.55, 0.35 is the ground (reading its water, the puddles and the
+  Close to a wet path it is still a little over: of the 0.55, 0.4 is the ground (reading its water, the puddles and the
   splashes on bare ground that fills the view), 0.1 the compose pass and 0.06 the veil's making, which costs the same
-  however little rain is far off. The same land on a dry day with the same clouds takes 0.3 ms less than before, and a clear
+  however little rain is far off. That stays, as it buys the look: without its splashes the ground is 0.2 ms cheaper and without
+  the puddles of the field 0.13, and none of a dozen ways to work out the same picture for less gained more than the noise
+  (hashes shared between corners and layers, less fine noise, splashes too faint to be seen left out). The frame itself is
+  cheaper since 2026-12-26, as is the even rain's: the compose pass 0.45 ms for 0.78 on the path, 0.34 for 0.64 on the track,
+  0.30 for 0.51 under the shower, 0.21 for 0.44 under dry clouds (`clouds-over-mixed-land-tiles`), most of it what the
+  lighthouses cost by day. With the work of 2026-12-25 the same land on a dry day with the same clouds took 0.3 ms less, and a clear
   day (`pasture-round-a-pond-tiles`) 0.02 ms more, for the rain's place among what the ground's corners hand on.
   Tried and no gain: leaving the ground's part out of the shader as a look of its own (`looks.rs`), skipping the cells
   where the clouds are whole already, leaving the gust out of trees too far to be seen swaying. A step of the water takes
@@ -5116,8 +5134,12 @@ the channel's shape, its width in pixels, how far it is seen through rain, the s
   for five o'clock must rain on the map at five. `storm_front` says how far off it is, as `fog_front` does for the fog.
 - **The weather says it rains a few minutes before and after it does at the middle of the map**, a tenth of a mm an hour. Its
   number is for the whole map, and it was nothing while a far corner had the full burst (47 mm/h on 100 by 100 tiles) and while the
-  last drops still fell. Now none falls on a map of up to that size while the number is nothing (`REACHES`, and the check
-  `no_rain_falls_on_a_place_while_the_weather_has_none`); the cloud is whole for as long, as no rain falls from an open sky.
+  last drops still fell. So a storm reads the map's own extent (`Thunderstorm::rains`, from its corners, told by
+  `Running::set_over`), and the cloud is whole for as long, as no rain falls from an open sky. A fixed reach of 100 by 100 tiles
+  stood here first: on 140 by 140 up to 50 mm/h fell on a corner while the number was nothing, on 200 by 200 and on long, narrow maps
+  under an open sky too. Checked on maps to 200 by 200, 20 by 500 and 1000 by 10
+  (`no_rain_falls_on_a_corner_of_a_map_of_any_size_while_the_weather_has_none`). Where nobody says which map it is (the command
+  line's forecast) it is one of the usual size.
 - **A storm whose rain a hand holds at none is dry**: it has its lightning and no cell.
 - **It has its own way** (`storm_from`): its gust front turns the wind at the ground, and a storm that went with that wind
   would turn round as it came.

@@ -2,7 +2,8 @@
 
 use std::fmt;
 
-use super::{weather_at, Moment, Quantity, Weather};
+use super::{weather_at, Moment, Quantity, Weather, A_USUAL_MAP};
+use crate::geometry::MetreRect;
 use crate::wind::Wind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -28,7 +29,12 @@ impl Pins {
 
     /// The weather of the plain day with these values held as they are: what a picture that is to stand still is of.
     pub fn still(&self) -> Weather {
-        weather_at(Moment::start_of(0), &Pins::plain().under(self))
+        self.still_over(A_USUAL_MAP)
+    }
+
+    /// The same over the ground of a map.
+    pub(super) fn still_over(&self, over: MetreRect) -> Weather {
+        weather_at(Moment::start_of(0), &Pins::plain().under(self), over)
     }
 
     /// The same with `quantity` held at `value`, if it can be that.
