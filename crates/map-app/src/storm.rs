@@ -110,6 +110,9 @@ pub const WAVELENGTHS_PER_TILE: f64 = 2.2;
 /// crests are toned deeper, the bores broader and the air over the breakers paler. The shader does the same.
 pub const HIGH_FROM_METRES: f64 = 2.0;
 pub const HIGH_WHOLE_METRES: f64 = 7.5;
+/// The speed the foam between the bores is carried at is that of a wave over this depth of water, in metres: the
+/// middle of the generator's shelf.
+pub const BORE_DEPTH_METRES: f64 = 1.5;
 /// The run-up of a flat (dissipative) beach, vertically, as a share of sqrt(H0 L0): Stockdon et al. (2006,
 /// Coastal Engineering, "Empirical parameterization of setup, swash, and runup"), R2 = 0.043 sqrt(H0 L0).
 pub const RUN_UP_STOCKDON: f64 = 0.043;
@@ -163,6 +166,7 @@ pub fn constants() -> String {
     let mut text = String::new();
     let numbers = [
         ("WHITECAPS_SEEN_FROM", WHITECAPS_SEEN_FROM),
+        ("BORE_DEPTH", BORE_DEPTH_METRES),
         ("STREAK_ASIDE", STREAK_ASIDE),
         ("STREAK_CELLS_ALONG", STREAK_CELLS_ALONG),
         ("STREAK_HEADS", STREAK_HEADS),
@@ -249,7 +253,7 @@ mod tests {
         })
     }
 
-    /// `crop_noise` and `gust_in` of `wind.wgsl`, for a wind along x that has not blown yet.
+    /// The large patches of the gust field (`crop_noise` of `wind.wgsl`) as `foam_frame` takes them.
     fn gust(at: [f64; 2]) -> f64 {
         let crop_hash = |column: i32, row: i32| {
             let mut value = (column as u32).wrapping_mul(1_597_334_677)
@@ -271,17 +275,7 @@ mod tests {
             );
             2.0 * mix(south, above, north) - 1.0
         };
-        let [along, across] = at;
-        let front = along
-            + 0.5
-                * 14.0
-                * ((0.055 * across + 1.3).sin() + (0.023 * across + 0.012 * along + 4.1).sin());
-        let large = noise(front / 24.0, across / 130.0);
-        let small = noise(
-            (0.95 * front - 0.3 * across) / 14.4 + 31.0,
-            (0.3 * front + 0.95 * across) / 58.5 + 31.0,
-        );
-        (0.5 + 0.65 * (large + 0.3 * small)).clamp(0.0, 1.0)
+        (0.5 + 0.65 * noise(at[0] / 24.0, at[1] / 130.0)).clamp(0.0, 1.0)
     }
 
     /// Where a streak's middle is across the wind, in metres of the sea that drifts, `along` metres from its
@@ -310,8 +304,7 @@ mod tests {
         let wind = include_str!("wind.wgsl");
         for line in [
             "const GUST_SIZE: vec2<f32> = vec2<f32>(24.0, 130.0);",
-            "const GUST_BEND: f32 = 14.0;",
-            "saturate(0.5 + 0.65 * (large + 0.3 * small))",
+            "fn crop_noise(",
         ] {
             assert!(wind.contains(line), "{line}");
         }
@@ -328,19 +321,7 @@ mod tests {
             let points: Vec<f64> = (0..=(streak.length / 2.0) as usize)
                 .map(|step| middle(&streak, 2.0 * step as f64))
                 .collect();
-            for start in 0..points.len() {
-                for end in start + 2..points.len() {
-                    let straight = (start..=end).all(|at| {
-                        let share = (at - start) as f64 / (end - start) as f64;
-                        let chord = points[start] + (points[end] - points[start]) * share;
-                        (points[at] - chord).abs() <= OFF_THE_LINE
-                    });
-                    if !straight {
-                        break;
-                    }
-                    longest = longest.max(2.0 * (end - start) as f64);
-                }
-            }
+            longest = longest.max(longest_straight(&points, OFF_THE_LINE));
         }
         assert!(longest <= LONGEST_STRAIGHT, "{longest}");
     }
@@ -375,6 +356,35 @@ mod tests {
         }
         let most = bins.values().copied().fold(0.0, f64::max);
         assert!(most < 0.2 * count, "{most} of {count}: {bins:?}");
+    }
+
+    /// The longest piece of a line of points two metres apart that stays within `off` metres of its chord.
+    fn longest_straight(points: &[f64], off: f64) -> f64 {
+        let mut longest: f64 = 0.0;
+        for start in 0..points.len() {
+            for end in start + 2..points.len() {
+                let straight = (start..=end).all(|at| {
+                    let share = (at - start) as f64 / (end - start) as f64;
+                    let chord = points[start] + (points[end] - points[start]) * share;
+                    (points[at] - chord).abs() <= off
+                });
+                if !straight {
+                    break;
+                }
+                longest = longest.max(2.0 * (end - start) as f64);
+            }
+        }
+        longest
+    }
+
+    #[test]
+    fn nothing_of_the_surf_is_carried_by_a_way_taken_from_the_bed() {
+        // the way down the slope turns over at a bar's crest: patches carried from its two sides met in a line
+        let shader = include_str!("storm.wgsl");
+        let from = shader.find("fn storm_surf(").expect("the surf");
+        let surf = &shader[from..from + shader[from..].find("fn storm_run_up").expect("the next")];
+        assert!(surf.contains("point - world.wind.yz * 0.3 * speed * age"));
+        assert!(!surf.contains("slope:") && !surf.contains("depth_slope"));
     }
 
     #[test]

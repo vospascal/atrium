@@ -4528,6 +4528,13 @@ band at a steep shore's foot, the spray's cloud.
   more lace in the surf, paler air over the breakers, and the measured white horses.
 - **Whitecaps stay Callaghan's.** Monahan and O'Muircheartaigh's 3.84e-6 U^3.41 gives 10 % at 20 m/s against
   the measured 5 %.
+- **The surf's carried foam goes down the wind, not down the bed's slope.** The slope turns over at a bar's crest,
+  and the patches carried from the two sides met in a straight white stroke tens of metres long.
+- **A gale's new detail is paid for by what it hides.** Ripple glints are not looked for where a whole storm draws none,
+  the foam's picture is not read where there is no foam, the bed is not looked up where the water hides it, and streaks
+  are worked out only on open sea (over 1.2 to 2.3 m deep, little other foam). Streaks bend by the gust field's large
+  patches alone. With the rows the storm scenarios at 2560x1720 take 10.2, 15.1 and 14.1 ms (before them 10.6, 15.5,
+  14.0; best of five, load under 6); the rows themselves are 0.3 to 0.7 ms of it.
 - **Nothing is carried by a way that changes from place to place times the clock**: the surf's lace drifted up the
   slope like that, shearing more the longer the world ran and tearing where the slope turns over. It drifts down the
   wind.

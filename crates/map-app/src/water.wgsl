@@ -1752,7 +1752,7 @@ fn swell(
         }
         // a storm: what the bores leave between them, and the run-up of the last
         if (storm_strength() > 0.0) {
-            let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
+            let surf = storm_surf(point, time, depth, height_deep, footprint);
             let run_up = storm_run_up(point, raw_depth, steepness, height_deep, footprint);
             foam = max(foam, near * storm_strength() * max(surf, run_up));
         }
@@ -2336,9 +2336,9 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
-        // (where the surf is already whiter than a streak can be, there is none to see)
-        if (has(LOOK_STORM) && world.storm.z > 0.0 && foam < swell_share * look_streak_strength()) {
-            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
+        // streaks lie on the open sea, beyond the breakers: none where the surf has its own foam or is shallow
+        if (has(LOOK_STORM) && world.storm.z > 0.0 && foam < 0.4 * swell_share) {
+            let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(1.2, 2.3, raw_depth);
             if (open > 0.0) {
                 streaked = swell_share * open * foam_streaks(point, time, footprint);
             }
@@ -2356,9 +2356,11 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let flow_speed = length(flow);
     let river = smoothstep(look_river_from(), look_river_full(), flow_speed);
     var light = 0.0;
+    // a storm's sea has no ripples' glints (its short waves are `storm_sea`), so none are looked for there
+    let glints = 1.0 - storm_strength() * salt_water * reached(point);
     // ripples from the wind over the fetch this water has upwind; below the wind that raises
     // them the water is glassy and nothing is looked up
-    if (world.wind.x > ONSET) {
+    if (world.wind.x > ONSET && glints > 0.004) {
         let ripples = ripples_at(fetch);
         let wave_length = ripples.y;
         if (ripples.w > 0.002) {
@@ -2378,21 +2380,23 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         }
     }
     // marks carried by a current, along it, longer and denser the faster it is
-    if (river > 0.001) {
+    if (river > 0.001 && glints > 0.004) {
         let velocity = mark_velocity(flow, vec2<f32>(0.0), toward * world.wind.w);
         light = light + look_mark_strength() * marks(
             point, time, velocity, flow / flow_speed,
             look_river_mark_cell(), look_river_mark_length() + look_river_mark_length_growth() * river, look_river_mark_width(), look_river_mark_density() * river, look_river_mark_life(), 37u, false, footprint,
         );
     }
-    // a storm's sea has no ripples' glints: its short waves are `storm_sea`
-    colour = mix(colour, look_mark_colour(), saturate(light) * (1.0 - storm_strength() * salt_water * reached(point)));
+    colour = mix(colour, look_mark_colour(), saturate(light) * glints);
     // the sea is clear enough near its edge to see the wet sand under it: the light down to the bed and
     // back up is taken out the same share each metre (`clarity.rs`), so the water fades into the sand
     // and its edge is no line
     let bed_seen = exp(-2.0 * LIGHT_FALLS_PER_METRE * max(raw_depth, 0.0));
-    let bed = mix(wet_sand(0.0), groyne_stones(point, field.x, footprint), stones);
-    colour = mix(colour, bed, sea_share * bed_seen);
+    // (not looked up where less than half a step of the picture's colour would show: deep water is most of a sea)
+    if (sea_share * bed_seen > 0.002) {
+        let bed = mix(wet_sand(0.0), groyne_stones(point, field.x, footprint), stones);
+        colour = mix(colour, bed, sea_share * bed_seen);
+    }
     // the wash and the foam thin out over the last centimetres, where the water runs out on the sand
     let running_out = smoothstep(0.0, look_edge_depth(), raw_depth);
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));

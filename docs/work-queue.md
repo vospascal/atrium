@@ -1020,7 +1020,19 @@ which a veering front on a fast clock pays in most frames.
 
 Old faults of the gale and the dawn, fixed (2026-12-25, on `claude/weather-old-faults`, pictures for the lead): the
 foam streaks were straight hair lines, the sea looked no higher at 24 m/s than at 14, and the crowns were orange
-before sunrise.
+before sunrise. The straight white strokes in the estuary's sea were the edge where the surf's carried foam, taken
+along the bed's slope, turned over at a bar's crest; it goes down the wind now.
+
+Left over on the stormy sea:
+
+- 24 m/s is hardly plainer than 20 m/s, above all over a whole map: the sea's mean tone does not follow the white share
+  (to try: wash the open sea towards the foam's tone by the whitecap and streak cover, in place of the haze).
+- From mid height the foam streaks are hard to tell from the surf's lace (thin solid ones, tried, read as hair lines).
+- Waves read higher by tone, foam and haze only, not by shape.
+- Surf rows are weak on a flat beach.
+- Some short straight edges of white are still in the estuary's sea (the front of a breaking crest, a thin line off the
+  south shore of the island).
+- A gale still costs what it did, about 1.5 ms over a calm sea; the streaks are the dearest of its new parts.
 
 ## Sound on the map (2026-12-25, the first half of step 1 built)
 

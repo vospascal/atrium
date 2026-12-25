@@ -37,6 +37,10 @@ fn storm_noise(place: vec2<f32>, size: f32, footprint: f32) -> vec2<f32> {
 // nearly all white; less opens holes of many sizes, then leaves strands and at last shreds, drawn out down the
 // wind. Where the lace is too fine for the screen it is the amount itself.
 fn foam_cover(place: vec2<f32>, amount: f32, footprint: f32) -> f32 {
+    // (nothing where there is none, without a read: most of a gale's sea lies between its streaks)
+    if (amount <= 0.0) {
+        return 0.0;
+    }
     let uv = vec2<f32>(place.x / FOAM_STRETCH, place.y) / FOAM_METRES;
     // (a copy twice as fine as the screen needs, or the strands average away into a flat grey)
     let order = foam_read(uv, FOAM_METRES, 0.5 * footprint).x;
@@ -191,7 +195,8 @@ fn foam_frame_worked_out(point: vec2<f32>) -> vec2<f32> {
     if (world.storm.z <= 0.0) {
         return frame;
     }
-    let gust = gust_in(vec4<f32>(0.0, 1.0, 0.0, 0.0), vec2<f32>(0.0), frame * STREAK_GUST_SCALE);
+    // (the gust field's large patches alone: the small ones bend too little to pay for)
+    let gust = saturate(0.5 + 0.65 * crop_noise(frame * STREAK_GUST_SCALE / GUST_SIZE));
     foam_frame_gust = gust;
     return frame + vec2<f32>(0.0, STREAK_BEND * (gust - 0.5));
 }
@@ -280,22 +285,21 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
 
 // The foam the bores of a storm's surf leave between them: patches carried up the slope with the waves, two
 // copies half their time apart and faded into each other. Dense and white where the water is shallowest and a
-// wave has just gone over, opening into lace farther out. `slope` is the depth's (its way is out to sea).
-fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_deep: f32, footprint: f32) -> f32 {
+// wave has just gone over, opening into lace farther out. They are carried down the wind at one speed: a way taken
+// from the bed's slope turns over at a bar's crest, where the patches of the two sides met in a straight hard edge.
+fn storm_surf(point: vec2<f32>, time: f32, depth: f32, height_deep: f32, footprint: f32) -> f32 {
     let broken = breaking_over(height_deep * shoaling_at(depth), depth);
     if (broken <= 0.05) {
         return 0.0;
     }
-    // (nothing at a crest, where it turns over: patches carried two ways would meet in a line)
-    let shoreward = -slope / max(length(slope), BEACH_FROM);
-    let speed = sqrt(GRAVITY * max(depth, 0.3));
+    let speed = sqrt(GRAVITY * BORE_DEPTH);
     var patches = vec2<f32>(0.0);
     for (var copy = 0; copy < 2; copy = copy + 1) {
         let cycle = view.carried.waves + 0.5 * f32(copy);
         let age = fract(cycle) * world.sea.y;
         let weight = 1.0 - abs(2.0 * fract(cycle) - 1.0);
         // it rides with the bore a little and then stays behind, so it is carried at a part of the wave's speed
-        let carried = point - shoreward * 0.3 * speed * age;
+        let carried = point - world.wind.yz * 0.3 * speed * age;
         let lane = f32(i32(floor(cycle)) % 31) * 71.0 + 130.0 * f32(copy);
         patches = patches + weight * storm_noise(carried + lane, 11.0, footprint);
     }
