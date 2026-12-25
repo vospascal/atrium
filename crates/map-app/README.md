@@ -4649,6 +4649,12 @@ changes shape as it goes. A change of wind or cover writes a few numbers: the pi
 - **The shadow** falls where the sun puts it: every surface follows the way to the sun up to the base and asks
   there (`under_the_clouds` in `shader.wgsl`; the passes over the frame for the ground's shadow mask). It takes
   the direct sun and leaves the sky's light, so a cloud's shadow has the colour of a tree's. None at night.
+- **A sky that rains is one even layer** (`Weather::one_layer`, `sky.rs` `under_a_layer`), from the horizon up: stratus,
+  which drizzles, is a "generally grey cloud layer with a fairly uniform base", and nimbostratus is "thick enough
+  throughout to blot out the Sun" (WMO Cloud Atlas, [stratus](https://cloudatlas.wmo.int/en/stratus-st.html),
+  [nimbostratus](https://cloudatlas.wmo.int/en/nimbostratus-ns.html)). A shower and a thunderstorm are neither and keep
+  their clouds. The test: over 7 hours, 6 rains from 0.2 to 30 mm/h and 3 covers the brightness of the sky differs by
+  less than 2 % from place to place, and by more than 15 % under broken cloud and showers.
 - **From 6 oktas the sky closes**: by 0.98 cover the separate shadows are gone, the sun's light is taken all
   over and the walls' and slopes' shading flattens.
 - **The clouds are seen** in the sky of a walk, and from an eye above their base, thin (0.22), over the land
@@ -4684,8 +4690,8 @@ the trees, plants, ground and water have each their own vertices, and a crown's 
 apart for a shadow's edge.
 
 **Known gaps.** A
-tile just painted is flat and unclouded until its chunk is redrawn. The walk's sky has no bench scenario
-(a scenario's camera cannot walk). The clouds seen are one flat layer: toward the horizon they are streaks, not
+tile just painted is flat and unclouded until its chunk is redrawn. A raining sky is as bright at the horizon as overhead:
+the CIE's overcast sky is three times as bright overhead ([CIE](https://cie.co.at/node/4086)), and that is not drawn. The clouds seen are one flat layer: toward the horizon they are streaks, not
 heaps.
 
 ## Fog and mist (2026-12-25)
@@ -4697,19 +4703,27 @@ it was, and rain's haze in a walk too.
 
 - **One rule** (`fog.rs`, `fog.wgsl`): what is seen through air of optical depth `τ` keeps `exp(-τ)` of its own
   colour and is the air's colour for the rest; air in which one sees `V` metres takes `3.912 / V` a metre.
-- **The layer**: density `exp(-height / depth)` over the ground, `depth` being the weather's fog depth. The integral
+- **The layer**: density `exp(-height / depth)` over the ground, `depth` being the weather's fog depth: a thin fog has
+  most of its water at the ground (SOFOG3D). The integral
   along a straight way is closed, so nothing is marched; one bank is taken for a whole way, where it is nearest the
   ground.
   Seen down through 15 m of fog of 200 m, about a quarter of the contrast is lost.
-- **The ground it lies on** (`fog_field.rs`): the ground and the water's surface smoothed over some tens of metres,
-  every 4 m, so a ditch and a hollow are in it and a dike or a dune's top stands out of a shallow one. Where the cold
-  air collects (water, a ditch, ground under what lies round it) a fog of the land is denser (`fog_low`). Made when there
-  is a fog, again when a chunk or the tide changes: 0.7 ms for 9 chunks, 1.8 ms for 17.
-- **Not even**: banks and thin places from the clouds' noise, drifting by the distance the air has gone
-  (`carried.rs`). A thin fog and a shallow one are all patches, in smaller ones.
-- **Sea fog** is a wall the wind brings in: behind its front there is fog, ahead of it none. The front lies across
-  the wind, `fog_front` metres downwind past the middle of the map's coast; the weather's `sea_fog` says it is one.
-  The share of a way behind the front is worked out, so it stands as a wall without steps along the way.
+- **It lies first and deepest where the ground is low and wet** (`fog_field.rs`, `fog::on`). At Cabauw a radiation fog begins as
+  "shallow patches of mist forming along the ground and in the small waterways", and had been under half a metre high for
+  two hours when it reached 2 m (Izett and others 2019). So the field has, every 4 m, the ground and the water's surface
+  smoothed over some tens of metres, and how low and wet the ground is: 1 on water, in a ditch and 0.6 m under what lies
+  round it, a half on a pasture's clay, less on what drains faster. The fog is denser and deeper with it, and a thin or a
+  shallow one keeps off the dry ground: over a ditch it has more than 2.5 times the fog of the pasture beside it, and the
+  more fog there is the less the ground tells. `a_fog_lies_first_and_deepest_on_low_wet_ground_and_evens_out_as_it_thickens`
+  and `a_dike_stands_over_the_smoothed_ground_and_a_ditch_under_it` hold it. The field is made when there is a fog, off the
+  frame's thread, and again when a chunk or the tide changes: 1.1 ms for 9 chunks, 2.5 ms for 17.
+- **Only a little uneven**: the clouds' noise, drifting by the distance the air has gone (`carried.rs`), moves the density by
+  30 % and the height by 20 % either way at most.
+- **Sea fog is a bank with a top and a front** the wind brings in. It is as dense up to near its top as at the ground, and falls
+  to nothing over the last 15 % of its height (SOFOG3D); its top is level, measured from the sea, so a headland stands out
+  of it. The front lies across the wind, `fog_front` metres downwind past the middle of the map's coast; the weather's
+  `sea_fog` says it is one. The front is as wide as 0.3 of the height, and billows by 0.8 of it. The share of a way
+  behind the front is worked out, so it stands as a wall without steps along the way.
 - **The sun** loses the share the fog above a surface takes, so shadows soften with it.
 - **The colour** is pale by day and in the twilight, whatever lies under it: fog scatters light. It takes a little of
   the hour's colour, warm towards a low sun and cool away, and not its dimness; only in the night is it as dark as
@@ -4724,10 +4738,16 @@ it was, and rain's haze in a walk too.
 |---|---|---|
 | Extinction from visibility | 3.912 / V | Koschmieder, `docs/realistic-weather-research.md` |
 | Fog, and its densest | under 1000 m seen (the meteorological meaning); 100 m here | the research file |
-| Ground fog from tens of centimetres deep | `FIRST_DEPTH` 0.8 m | [Fog](https://en.wikipedia.org/wiki/Fog); no source found for how fast it deepens |
-| How fast it deepens, how deep it gets, when it lifts, how much denser over low ground and water | `DOUBLES_HOURS`, `depth`, `BURNS_OFF_HOURS`, `fog_low` | by eye |
-| Sun's height for low and high colours, the colours, tint, share in patches, height of the damp's haze | `frame.look`, `LOW_SUN` | by eye |
-| Sizes of banks and patches, the softness and waver of the front, the reach of the smoothing | `fog.wgsl`, `fog_field.rs` | by eye |
+| Ground fog from tens of centimetres deep | `FIRST_DEPTH` 0.8 m | [Fog](https://en.wikipedia.org/wiki/Fog) |
+| Where a ground fog begins | over the ground and the ditches, under 0.5 m high for two hours before it is at 2 m, 10 to 20 m in the end | [Izett and others 2019](https://link.springer.com/10.1007/s10546-019-00462-3), Cabauw |
+| Where it is thickest | in valleys and over calm water | [US National Weather Service](https://www.weather.gov/safety/fog-radiation) |
+| A thin fog's profile, and a deep one's top | most water at the ground under 50 m; a top at 255 m whose water falls from 215 m on: 15 % (`TOP_FALLS`) | [SOFOG3D, ACP 25, 6539, 2025](https://acp.copernicus.org/articles/25/6539/2025/) |
+| How high a sea fog is | 50 to 100 m, with a very sharp top | [WMO Cloud Atlas, Jersey](https://cloudatlas.wmo.int/en/imgviewer-5076.txt) |
+| How wide a sea bank's front is | `FRONT_SOFT`, `FRONT_BILLOWS`: shares of its height, as the eddies of a mixed layer are as large as it is high | reasoned and by eye; **no source found** |
+| How fast it deepens, how deep it gets, when it lifts | `DOUBLES_HOURS`, `depth`, `BURNS_OFF_HOURS` | by eye |
+| How much denser and deeper over low ground and water, how far off dry ground it keeps, how low is lowest, how wet a soil is | `fog_low`, `DEEPER`, `fog_off_dry_ground`, `LOWEST`, `ORDINARY_DRAINS` | by eye |
+| Sun's height for low and high colours, the colours, tint, height of the damp's haze | `frame.look`, `LOW_SUN` | by eye |
+| Sizes of banks, how uneven they are, how far the front wanders, the reach of the smoothing | `fog.wgsl`, `fog_field.rs` | by eye |
 
 ### Decisions that look wrong and are right
 
@@ -4737,7 +4757,13 @@ it was, and rain's haze in a walk too.
   as far off as its ground to within a metre or two.
 - **The sky through the fog is mixed with a third of the bank it looks into**: along the long way up the banks even
   out, and with the whole of the noise the sky had streaks.
-- **A shallow fog is in smaller patches** than a deep one, a little more of them.
+- **The noise hardly shows, and more of it is wrong.** It once went from nothing to 2.2 times the fog, so it, and not the land,
+  said where the fog lay: blobs across the ditches. What is uneven about a fog is mostly the ground.
+- **A dike is cut down before the ground is smoothed** (`RIDGES_CUT`). A plain mean stands higher beside a dike than the field
+  does, which made the dike's foot a hollow, with a band of fog along it.
+- **The fog on the way counts with the ground half way as well as at its end** (`FOG_LOCAL`), beyond 20 m. With the end's alone
+  a ditch far off fogged the whole way to it.
+- **A shallow fog has smaller banks** than a deep one.
 - **A metre or two of fog hardly shows from straight above**, and it is not made to: the picture of it
   (`ground-fog-on-a-polder-before-sunrise-tiles`) looks across the fields, as a photograph does.
 - **One bank and one share behind the front for a whole way**, at the middle of its part near the ground, and no
@@ -4752,15 +4778,27 @@ average falling from 220 to 45: `fog-on-a-polder-at-sunrise-tiles` 5.7 and 5.9 m
 `dew-on-a-pasture-at-sunrise-tiles` 5.9 and 6.1, `pasture-round-a-pond-tiles` (a clear day) 5.3 and 5.3. So 0.2 ms;
 the aim was 0.3. Walking in fog also pays for the depth after the plants, which was not timed on its own.
 
+The even ground fog, the sea bank's top and the fogged rain (2026-12-25), the GPU's own time for all passes, ms at 2560x1720,
+old and new in turn, least of five rounds of 40 frames, load average 40 to 90 from other work:
+
+| scenario | before | after | of which the compose pass |
+|---|---|---|---|
+| `fog-on-a-polder-at-sunrise-tiles` | 3.73 | 3.71 | 0.50 to 0.51 |
+| `fog-on-a-polder-in-a-walk-tiles` | 3.70 | 3.75 | 0.60 to 0.64 |
+| `sea-fog-on-a-cornish-coast-tiles` | 7.53 | 7.59 | 0.48 to 0.50 |
+| `rain-in-a-fog-in-a-walk-tiles` | 4.87 | 4.93 | 0.71 to 0.77 |
+| `rain-on-a-path-close-tiles` | 3.89 | 3.94 | 0.73 to 0.78 |
+| `pasture-round-a-pond-tiles`, a clear day | 3.57 | 3.56 | none |
+
 ### Known gaps
 
 - The paper round the map and the slab's sides are fogged only as far as the ground is: the paper is not.
 - The fog's banks do not rise or tear as it lifts; they thin and deepen.
-- From high above, the sea bank's front is soft over some 100 m, not tens.
+- How fast a ground fog deepens is by eye, a doubling in an hour and a half; the times of Izett and others make it about an hour.
 - Fence lines were not looked at in fog: the polder's scenarios have none.
 - At 2 km (a misty morning) a walk near trees shows little, as it should: 150 m loses a fifth.
 - Lamps and the lighthouse's beams do not light the fog more than they did the haze.
-- Birds are in the depth and so are fogged; rain's falling drops are as far off as what is behind them.
+- Birds are in the depth and so are fogged.
 - Nobody has watched it lift or a sea bank come in, in the window.
 
 ## Rain (2026-12-24)
@@ -4768,17 +4806,23 @@ the aim was 0.3. Walking in fog also pays for the depth after the plants, which 
 Rain is the weather's second number, mm an hour, from drizzle to a downpour (100 at most). With none, nothing of
 it is drawn. It is seen falling, on the water and on the land.
 
-**The sky rain needs.** Under any rain the cover is at least `0.96 + 0.016 × mm/h` of the sky, all of it from
-2.5 mm/h (`Weather::sky_cover`): the person's cover is kept and comes back when the rain stops. By eye: rain
-and drizzle come from a closed or nearly closed layer of cloud (a shower out of a broken sky is not made).
+**The sky rain needs.** Under any rain the whole sky is covered (`Weather::sky_cover`): the person's cover is kept and comes
+back when the rain stops. It was 0.96 of the sky in a drizzle, and the holes and white rims of the last 4 % stood low
+in a walk's sky as bright patches over a horizon still as pale as a clear day's. How even it is: "Weather and clouds".
 
-**Falling** (`rain.rs`, `rain.wgsl`): one quad a streak, no vertex data, drawn last in the world, so that what is
+**Falling** (`rain.rs`, `falling.wgsl`): one quad a streak, no vertex data, drawn last in the world, so that what is
 nearer hides it. A streak is where a drop goes in one look of 30 ms, at the speed of the median drop of the rain,
 leaning with the wind. Walking there are two boxes of drops round the eye (4.5 and 18 m); from above a light veil
 of short strokes, anchored in the world in two levels of a lattice that cross-fade as the view grows. The number
 of streaks goes with the square root of the rain (all of them from 30 mm/h). No grid and no repeat: every drop's
 place is a hash of its number, the walking drops fall and drift a little each their own way, and the veil's
 strokes take a new place each time they start again.
+
+**Seen through the air** (`vs_rain` in `passes.wgsl`). With a fog or a haze the streaks are drawn over the finished frame,
+each drop faded by the fog's law over its own distance, in the light of the hour and of the storm over it. Without such
+air `rain.wgsl` draws them in the map's own frame. Drawn there on a foggy day, a drop faded as what is *behind* it does:
+two metres off, it was lost against a wood that was. A shower's veil is split where the fog is: with the eye in the fog the
+whole veil is behind it.
 
 **Water** (`wet.wgsl`, `rain_on_water`): rings at real size on every water the living water paints, one in a cell
 of two turned lattices, running out to about 0.2 m in 0.9 s, their share of the cells growing with the rain.
@@ -4801,7 +4845,7 @@ wetness, so the land gets wet by itself. A picture, a bench scenario and a headl
 state (a third as dark in drizzle, wet through from 30 mm/h, dry without) unless the third number says otherwise, so a setting always gives
 the same picture.
 
-**Air**: in a walk the haze takes the rain's extinction on top of the clear day's and greys (`rain::haze`); from
+**Air**: in a walk the haze takes the rain's extinction on top of the clear day's and greys, in the light of the hour (`rain::haze`); from
 above there is no air between.
 
 | what | figure | source |
@@ -4829,7 +4873,8 @@ drawn. The clouds read from a picture are arranged otherwise than the computed o
 splashes: "Showers and wet ground". What stands above (one rate, one wetness) is what a held weather and a picture's
 plain weather still are.
 
-**Known gaps.** The falling streaks do not stop at a roof or a crown (a box of drops is round the eye whatever is
+**Known gaps.** With no fog and no haze the streaks are still in the map's own frame, so a walk's sky, drawn after them, takes
+them for what it covers. The falling streaks do not stop at a roof or a crown (a box of drops is round the eye whatever is
 over it). Snow and hail are not drawn.
 
 ## Showers and wet ground (2026-12-25)

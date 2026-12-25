@@ -76,6 +76,19 @@ pub fn colours(look: &Look, sun_elevation_degrees: Option<f64>) -> Colours {
     }
 }
 
+/// The sky's colours where it is for a share `layer` of it one even layer of cloud of the colour `cloud`. The layer
+/// reaches the horizon, and what is far off fades into it: through a clear sky's colours there, the pale of the day or
+/// the orange of a low sun shone from under it. As bright low as overhead is by eye (the CIE's standard overcast sky
+/// is a third as bright at the horizon as overhead, and dark land under a darker sky reads as a storm).
+pub fn under_a_layer(sky: Colours, cloud: [f32; 3], layer: f32) -> Colours {
+    let under =
+        |colour: [f32; 3]| std::array::from_fn(|at| colour[at] + (cloud[at] - colour[at]) * layer);
+    Colours {
+        horizon: under(sky.horizon),
+        zenith: under(sky.zenith),
+    }
+}
+
 /// How many bands the gradient is cut into from the top of the map area to its bottom: enough that the
 /// linear blend inside each follows the curve. By eye.
 const BANDS: usize = 24;
@@ -136,7 +149,11 @@ pub fn triangles(camera: &Camera, area: PixelRect, sky: Colours) -> Vec<Vertex> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clouds::{field, CloudWords};
     use crate::geometry::MetreRect;
+    use crate::look::FRAME;
+    use crate::sun::{Light, Sun};
+    use crate::weather::{Pins, Weather};
 
     const HORIZON: [f32; 3] = [0.9, 0.9, 0.9];
     const ZENITH: [f32; 3] = [0.5, 0.6, 0.8];
@@ -221,5 +238,75 @@ mod tests {
         // the night's sky is darker than the day's, before any tint
         let sum = |colour: [f32; 3]| colour.iter().sum::<f32>();
         assert!(sum(night.zenith) < sum(day.zenith) / 2.0);
+    }
+
+    /// The brightness (Rec. 601) of the sky `elevation_degrees` up and `bearing` round under `weather` at `hour`, as
+    /// `clouds_over` in `passes.wgsl` draws it from the ground.
+    fn seen(weather: &Weather, hour: f64, elevation_degrees: f64, bearing: f64) -> f64 {
+        let look = &FRAME.defaults();
+        let light = Light::at(hour);
+        let words = CloudWords::of(weather, [0.0; 4], Some(&light), [0.0, 0.0, 1.0]);
+        let colours = under_a_layer(
+            colours(look, Some(Sun::at(hour).elevation.to_degrees())),
+            words.deep(),
+            weather.one_layer() as f32,
+        );
+        let sky = colour_at(elevation_degrees, colours.horizon, colours.zenith);
+        let up = elevation_degrees.to_radians();
+        let away = f64::from(words.field[2]) / up.tan();
+        let value = field([away * bearing.sin(), away * bearing.cos()], words.drift);
+        let along = |from: f32, to: f32| {
+            let along = ((value - from) / (to - from)).clamp(0.0, 1.0);
+            along * along * (3.0 - 2.0 * along)
+        };
+        let [threshold, soft, base, _] = words.field;
+        let there = along(threshold - 2.0 * soft, threshold + 2.0 * soft);
+        let far = (-f64::from(base) / up.sin() / 9000.0).exp() as f32;
+        let opacity = there * look.scalar("cloud_in_the_sky") * far;
+        let core = along(threshold + 0.03, threshold + 0.13);
+        [0.299, 0.587, 0.114]
+            .iter()
+            .enumerate()
+            .map(|(at, weight)| {
+                let white = [0.97, 0.97, 0.955][at] * words.look[at];
+                let cloud = white + (words.deep()[at] - white) * core;
+                weight * f64::from(sky[at] + (cloud - sky[at]) * opacity)
+            })
+            .sum()
+    }
+
+    /// The brightest place of the sky under `weather` against its darkest, less 1.
+    fn uneven(weather: &Weather, hour: f64) -> f64 {
+        let places = (0..60).flat_map(|up| (0..90).map(move |round| (up, round)));
+        let (least, most) = places
+            .map(|(up, round)| {
+                let elevation = 0.5 + 1.4 * f64::from(up);
+                seen(
+                    weather,
+                    hour,
+                    elevation,
+                    f64::from(round) * 4f64.to_radians(),
+                )
+            })
+            .fold((f64::MAX, 0f64), |(least, most), seen| {
+                (least.min(seen), most.max(seen))
+            });
+        most / least - 1.0
+    }
+
+    #[test]
+    fn a_sky_that_rains_is_even_at_every_rain_and_hour_and_a_broken_or_showery_one_is_not() {
+        for hour in [0.0, 3.0, 4.5, 7.0, 13.0, 19.5, 21.0] {
+            for rain in [0.2, 0.4, 1.0, 2.5, 8.0, 30.0] {
+                for cover in [0.0, 0.9, 1.0] {
+                    let uneven = uneven(&Weather::of_sky(cover, rain), hour);
+                    assert!(uneven < 0.02, "{hour} h, {rain} mm/h, {cover}: {uneven}");
+                }
+            }
+        }
+        let showery = Pins::parse("rain=1,showery=1,cloud_cover=0.5").unwrap();
+        for weather in [Weather::of_sky(0.5, 0.0), showery.still()] {
+            assert!(uneven(&weather, 13.0) > 0.15);
+        }
     }
 }

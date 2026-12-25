@@ -1,4 +1,4 @@
-//! Falling rain: how many streaks are drawn for how hard it rains. The streaks are `rain.wgsl`'s:
+//! Falling rain: how many streaks are drawn for how hard it rains. The streaks are `falling.wgsl`'s:
 //! instanced quads with no vertex data, drawn last in the world and hidden by what is nearer. What rain does
 //! to water and land is `wet.wgsl`'s, and the rules of the weather itself are `weather/`'s.
 
@@ -38,25 +38,30 @@ pub fn visibility_metres(rain: f64) -> f64 {
 pub const HAZE_GREY: [f32; 3] = [0.66, 0.69, 0.73];
 
 /// The haze of a walk (`colour`, and `visibility` in metres) with `rain` falling in it: the two
-/// extinctions add, and the colour greys by the share of the whole the rain is.
-pub fn haze(colour: [f32; 3], visibility: f64, rain: f64) -> ([f32; 3], f64) {
+/// extinctions add, and the colour goes to the grey, in the `light` of the hour, by the share of the whole the rain is.
+pub fn haze(colour: [f32; 3], visibility: f64, rain: f64, light: [f32; 3]) -> ([f32; 3], f64) {
     if rain <= 0.0 {
         return (colour, visibility);
     }
     let both = 1.0 / (1.0 / visibility + 1.0 / visibility_metres(rain));
     let share = (1.0 - both / visibility) as f32;
-    let mixed = [0, 1, 2].map(|at| colour[at] + (HAZE_GREY[at] - colour[at]) * share);
+    let mixed = [0, 1, 2].map(|at| colour[at] + (HAZE_GREY[at] * light[at] - colour[at]) * share);
     (mixed, both)
 }
 
-/// The constants `rain.wgsl` reads, as WGSL.
+/// The constants of the map's shader of the rain, as WGSL.
 pub fn constants() -> String {
     // the shared file asks for numbers of the ground and of what grows, which the trees' shader has too
     let mut text = crate::trees_shader::constants();
-    text.push_str(&format!(
-        "// the instances of the first layer end here (`rain.rs`)\nconst RAIN_FIRST_LAYER: u32 = {FIRST_LAYER}u;\n// the rain that has all of them\nconst RAIN_FULL_FROM: f32 = {FULL_FROM:?};\n"
-    ));
+    text.push_str(&layers());
     text
+}
+
+/// The constants `falling.wgsl` reads, as WGSL.
+pub fn layers() -> String {
+    format!(
+        "// the instances of the first layer end here (`rain.rs`)\nconst RAIN_FIRST_LAYER: u32 = {FIRST_LAYER}u;\n// the rain that has all of them\nconst RAIN_FULL_FROM: f32 = {FULL_FROM:?};\n"
+    )
 }
 
 #[cfg(test)]
@@ -66,9 +71,12 @@ mod tests {
     #[test]
     fn heavy_rain_hides_the_far_land_and_drizzle_hardly_does() {
         let clear = ([0.8, 0.85, 0.9], 10_000.0);
-        assert_eq!(haze(clear.0, clear.1, 0.0), clear);
-        let (_, drizzle) = haze(clear.0, clear.1, 0.3);
-        let (grey, downpour) = haze(clear.0, clear.1, 30.0);
+        let haze = |rain, light| haze(clear.0, clear.1, rain, [light; 3]);
+        assert_eq!(haze(0.0, 1.0), clear);
+        let (_, drizzle) = haze(0.3, 1.0);
+        let (grey, downpour) = haze(30.0, 1.0);
+        // by night it is no paler than the night
+        assert!(haze(30.0, 0.4).0[0] < 0.6 * grey[0]);
         assert!(drizzle > 7_000.0, "{drizzle}");
         assert!((1_000.0..2_000.0).contains(&downpour), "{downpour}");
         assert!(grey[2] < clear.0[2]);

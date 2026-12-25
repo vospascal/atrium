@@ -69,7 +69,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    "Grass and flowers", "A tuft's colours are worked out once"). Open there: at high every tuft keeps its nine points
    however small it is; how many are wholly hidden is not counted. The profile measures at high, a window starts at low:
    `--quality low` measures that.
-4. The rest of weather step 6: the drizzle sky's bright patches.
+4. The rest of weather step 6 is built: the drizzle sky is one even layer, and the shadow drawn under a tree sways with
+   its crown.
 
 **Open on what is built (each section has the whole list):**
 
@@ -81,7 +82,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   deck; the reed screen.
 - Birds ("Birds over the map"): no landing, the gull's roll-out.
 - The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 ms against a budget of 0.1;
-  ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
+  no source for how wide a sea fog's front is; how fast a ground fog deepens is by eye, though there is a figure now.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
   offsets stands between a bed's level and a preset's; front against back is measured (a head takes 1 to 3 dB from behind,
   the speakers nothing) but not heard; the sounds are found from
@@ -1067,8 +1068,8 @@ that dries afterwards, and the distance fading in a walk (README, "Rain"). The c
 picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
 In `look-all`; Pascal approved the three rain scenarios and, for now, the four cloud pictures redrawn since
 (2026-12-25). Measured 2026-12-25: the baked noise casts the computed one's shadows (share, darkness and edge; README,
-"Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
-drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
+"Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open:
+snow is not drawn; the streaks of a rain with no haze in the air are still covered by a walk's sky.
 
 ## A more realistic weather (2026-12-25, steps 1 to 5 of 6 built)
 
@@ -1116,9 +1117,13 @@ its parts: only without both its sheen and its glints would it be 0.1 (map-app R
 the shade of a cliff or a dike is not counted; some glints run together into short dashes; the walker's glow
 has no shadow of the head in its middle.
 
-Open on the fog: ground fog lies in patches more than as one sheet and hardly shows from straight above; no ribbon
-of it lies along a ditch; the sea fog's front is soft over about 100 m; falling rain is not fogged; banks do not
-rise or tear; how fast ground fog deepens is by eye.
+The sky and the fog, put right (2026-12-25): a sky that rains is one even grey layer; ground fog lies along the ditches and in
+the low, wet ground and not where a noise says; a sea fog has a top and a front; falling rain fades with its own
+distance (README, "Weather and clouds", "Fog and mist", "Rain").
+
+Open on the fog: it hardly shows from straight above; banks do not rise or tear; the paper round the map is not fogged; no
+source was found for how wide a sea bank's front is; how fast ground fog deepens is by eye (Izett and others 2019
+make it a doubling in about an hour, `DOUBLES_HOURS` has 1.5).
 
 Old faults of the gale and the dawn, fixed (2026-12-25, in `look-all`, the four storm pictures approved by the lead): the
 foam streaks were straight hair lines, the sea looked no higher at 24 m/s than at 14, and the crowns were orange

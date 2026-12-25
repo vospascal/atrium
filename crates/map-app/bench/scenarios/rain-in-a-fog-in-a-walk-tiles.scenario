@@ -1,0 +1,14 @@
+shows:  A light rain in a fog of 100 m, seen by a person: the near streaks are plain, the far ones are as pale as the wood behind them
+scene:  tiles
+seed:   3
+map:
+  wo wo wo wo wo wo wo wo
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+camera: walk=110,-90 tilt=88 turn=10
+wind:   2,225
+pins:   rain=8,cloud_cover=1,visibility=60,fog_depth=60,humidity=0.98,temperature=11
+hour:   9
+times:  0

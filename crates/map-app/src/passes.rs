@@ -314,6 +314,12 @@ impl PassPlan {
             || self.shows_rain
     }
 
+    /// Whether the falling rain is drawn over the finished frame, as there is a fog or a haze to see it through, and
+    /// not in the map's own.
+    pub fn draws_the_rain(&self) -> bool {
+        self.fog
+    }
+
     /// Whether the mask of the trees is made: for their shadows, or for where the sky is hidden.
     pub fn masks_the_trees(&self) -> bool {
         self.shadows || self.dew || self.covers
@@ -374,11 +380,14 @@ impl PassPlan {
     /// `plan`'s.
     pub fn in_weather(mut self, weather: &Weather) -> PassPlan {
         self.uniform.air = AirWords::of(weather);
+        self.uniform.seconds[2] = weather.rain() as f32;
         // (in a shower the veil is the rain's haze)
         let rain = if self.veils { 0.0 } else { weather.rain() };
         if self.haze && rain > 0.0 {
             let [red, green, blue, visibility] = self.uniform.haze;
-            let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
+            let [light @ .., _] = self.uniform.dew_tint;
+            let (colour, visibility) =
+                rain::haze([red, green, blue], f64::from(visibility), rain, light);
             self.uniform.haze = [colour[0], colour[1], colour[2], visibility as f32];
         }
         self
@@ -392,7 +401,6 @@ impl PassPlan {
             self.uniform.fog.drift[0] = air[0];
             self.uniform.fog.drift[1] = air[1];
             let [east, north, ..] = self.uniform.position;
-            self.uniform.fog.front[3] = field.ground_at(f64::from(east), f64::from(north));
             // with no coast on the map a bank off the sea is a fog everywhere
             match field.coast() {
                 Some([east, north]) => {
@@ -401,6 +409,10 @@ impl PassPlan {
                 }
                 None => self.uniform.fog.drift[3] = 0.0,
             }
+            // (the top of a bank off the sea is level: it is measured from the sea)
+            let [ground, low] = field.under_the_eye(f64::from(east), f64::from(north));
+            self.uniform.fog.away[3] = low;
+            self.uniform.fog.front[3] = ground * (1.0 - self.uniform.fog.drift[3]);
             self.fog_ground = Some(field);
         }
         self
@@ -647,6 +659,11 @@ const DEW: File = File {
     name: "dew.wgsl",
     compiled_in: include_str!("dew.wgsl"),
 };
+/// The streaks of falling rain, which the map's own shader for them has too.
+pub const FALLING: File = File {
+    name: "falling.wgsl",
+    compiled_in: include_str!("falling.wgsl"),
+};
 const FOG: File = File {
     name: "fog.wgsl",
     compiled_in: include_str!("fog.wgsl"),
@@ -717,6 +734,8 @@ pub fn parts(read: &dyn Fn(&File) -> Result<String, String>) -> Result<Vec<Part>
     ));
     text.push_str(&look::FRAME.wgsl());
     text.push_str(&clouds::constants());
+    text.push_str(&fog::constants());
+    text.push_str(&rain::layers());
     text.push_str(&crate::weather::shower_constants());
     text.push_str(&crate::tree_species::wgsl());
     let mut parts = vec![Part {
@@ -730,6 +749,7 @@ pub fn parts(read: &dyn Fn(&File) -> Result<String, String>) -> Result<Vec<Part>
         &shaders::AIR,
         &DEW,
         &FOG,
+        &FALLING,
         &PASSES,
     ] {
         parts.push(Part {

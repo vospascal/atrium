@@ -51,7 +51,7 @@ struct Params {
     // walking, the light's tint the sky is freed of, and 1
     sky: vec4<f32>,
     // the wind the trees' shadows sway in (`View::wind`'s words), and in x the world's time in seconds, in y 1 where
-    // what is under a crown is drier than the ground round it
+    // what is under a crown is drier than the ground round it, in z the rain in mm an hour
     wind: vec4<f32>,
     carried: Carried,
     seconds: vec4<f32>,
@@ -479,12 +479,20 @@ fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
         if (fog_view()) {
             return vec4<f32>(fog_false_colour(fog_depth_to_sky(eye, way)), 1.0);
         }
+        // (what of a veil of rain is behind the fog goes before it: all of it, with the eye in the fog)
+        var veil = vec4<f32>(0.0);
+        var veil_behind = 0.0;
+        if (showers) {
+            veil = veil_before(at, seen_z);
+            veil_behind = fog_at(eye);
+            sky = veiled(sky, veil, veil_behind);
+        }
         if (foggy) {
             let depths = fog_depth_to_sky(eye, way);
             sky = mix(fog_colour(way), sky, exp(-(depths.x + depths.y)));
         }
         if (showers) {
-            sky = veiled(sky, at, seen_z);
+            sky = veiled(sky, veil, 1.0 - veil_behind);
         }
         return vec4<f32>(min(sky + lamp_light(at, z), vec3<f32>(1.0)), base.a);
     }
@@ -578,6 +586,13 @@ fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
     // air's for the rest, 3.912 / V a metre of air in which one sees V metres (`fog.rs`). A walk's clear haze is
     // one part (its damp and rain in it), the damp's haze over the map and the fog the others, each its own
     // colour. The sky is drawn, not faded.
+    var veil = vec4<f32>(0.0);
+    var veil_behind = 0.0;
+    if (showers) {
+        veil = veil_before(at, seen_z);
+        veil_behind = fog_at(eye);
+        colour = veiled(colour, veil, veil_behind);
+    }
     if (seen_z < FAR_FROM) {
         var walk = 0.0;
         if (params.haze.w > 0.0) {
@@ -594,7 +609,7 @@ fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
         }
     }
     if (showers) {
-        colour = veiled(colour, at, seen_z);
+        colour = veiled(colour, veil, 1.0 - veil_behind);
     }
     colour = clouds_over(colour, at, z) + lamp_light(at, z);
     return vec4<f32>(min(colour, vec3<f32>(1.0)), base.a);
@@ -1447,7 +1462,6 @@ const CLOUD_CORE_FULL: f32 = 0.13;
 // how far off a cloud's colour has faded into the sky by 1/e, in metres. By eye.
 const CLOUD_SEEN_METRES: f32 = 9000.0;
 const CLOUD_WHITE: vec3<f32> = vec3<f32>(0.97, 0.97, 0.955);
-const CLOUD_GREY: vec3<f32> = vec3<f32>(0.76, 0.79, 0.83);
 // how much darker the cloud over a shower is at its deepest. By eye.
 const SHOWER_CLOUD_DARK: f32 = 0.24;
 
@@ -1556,8 +1570,13 @@ fn make_veils(@builtin(global_invocation_id) id: vec3<u32>) {
     }
 }
 
-// A colour behind what rain there is before it.
-fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
+// A colour behind the `share` of the `veil` before it.
+fn veiled(colour: vec3<f32>, veil: vec4<f32>, share: f32) -> vec3<f32> {
+    return mix(colour, veil.rgb, params.veil.w * (1.0 - exp(-veil.w * share)));
+}
+
+// The rain before what a pixel shows at a depth of `z`: its colour, and its optical depth.
+fn veil_before(at: vec2<i32>, z: f32) -> vec4<f32> {
     let sky = z >= FAR_FROM;
     let way = world_at(at, select(z, 1.0, sky)) - params.position.xyz;
     let distance = length(way);
@@ -1571,14 +1590,104 @@ fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
     let place = vec3<f32>((vec2<f32>(at) + 0.5) * params.size.zw * (corners.xy - 1.0), along) + 0.5;
     let rain = textureSampleLevel(veil_map, cloud_sampler, place / corners, 0.0).x;
     if (rain <= 0.0) {
-        return colour;
+        return vec4<f32>(0.0);
     }
     // little light comes through the heart of a shower: pale at its edge, it is darker the more rain one looks through
     let light = 1.0 - VEIL_HEART_DARK * params.veil.w * params.veil.w * (1.0 - exp(-0.4 * rain));
     let end = params.position.xyz + way / distance * min(distance, 0.5 * VEIL_FAR);
     // (seen from above a thunderstorm's rain is lit from above too: paler than the land it falls on)
     let gloom = mix(vec3<f32>(1.0), storm_gloom(end.xy), select(0.3, 1.0, params.position.z <= params.shower.rain.w));
-    return mix(colour, flash_in_the_air(params.veil.rgb * light * gloom, end), params.veil.w * (1.0 - exp(-rain)));
+    return vec4<f32>(flash_in_the_air(params.veil.rgb * light * gloom, end), rain);
+}
+
+// ---- the streaks of rain, with a fog or a haze to see them through ----
+//
+// Drawn over the finished frame (`falling.wgsl`; without such air `rain.wgsl` draws them in the map's own), since a
+// streak is nearer than what it is seen against and keeps more of its colour: drawn before the air was, it faded as
+// what was behind it did, and a drop two metres off was lost against a wood that is.
+
+struct StreakInTheAir {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) place: vec2<f32>,
+    @location(1) seen: f32,
+    // its depth along the way the camera looks, and its colour through the air before it
+    @location(2) depth: f32,
+    @location(3) colour: vec3<f32>,
+    // the same beside the map
+    @location(4) on_paper: vec3<f32>,
+}
+
+// The colour of a drop at `point` in the light that `gloom` leaves, through the air before it.
+fn rain_through_the_air(point: vec3<f32>, gloom: vec3<f32>) -> vec3<f32> {
+    let eye = params.position.xyz;
+    let way = normalize(point - eye);
+    let lit = flash_lit(RAIN_COLOUR * params.dew_tint.rgb * gloom, point);
+    let depths = fog_depth_to(eye, point, fog_ground(point.xy));
+    let colour = mix(fog_colour(way), lit, exp(-(depths.x + depths.y)));
+    if (!uneven(params.shower) || params.fog.towards.w > 0.5) {
+        return colour;
+    }
+    // and behind the rain between it and the eye (`make_veils`, in one step: the veil's own picture is not to be read
+    // here), of which a walk has none worth the name before a drop 18 m off
+    let rain = shower_rain(vec3<f32>(point.xy, 0.5 * params.shower.rain.w), params.shower);
+    let through = 0.00025 * pow(max(rain, 0.0), 0.63) * max(params.shower.rain.w - point.z, 0.0) / max(-way.z, 0.1);
+    return mix(colour, params.veil.rgb * gloom, params.veil.w * (1.0 - exp(-through)));
+}
+
+@vertex
+fn vs_rain(@builtin(vertex_index) index: u32, @builtin(instance_index) instance: u32) -> StreakInTheAir {
+    let eye = params.position.xyz;
+    var falls: Falling;
+    falls.eye = eye;
+    falls.forward = params.forward.xyz;
+    falls.right = normalize(params.right.xyz);
+    falls.up = normalize(params.up.xyz);
+    falls.pixel = length(params.right.xyz);
+    falls.walking = params.fog.towards.w > 0.5;
+    falls.time = params.seconds.x;
+    falls.wind = params.wind.yz * params.wind.x;
+    falls.rain = max(params.seconds.z, STORM_RAIN * params.shower.storm.w);
+    falls.shower = params.shower;
+    let corner = streak_corner(index, instance, falls);
+    var streak: StreakInTheAir;
+    if (corner.seen <= 0.0) {
+        streak.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        return streak;
+    }
+    streak.clip = clip_of(corner.point);
+    streak.place = corner.place;
+    streak.seen = corner.seen;
+    streak.depth = dot(corner.point - eye, params.forward.xyz);
+    // in the light of the hour, of the storm over it and of its flash, as the land under it is; the paper round the
+    // map is under no storm
+    let gloom = storm_gloom(corner.point.xy);
+    streak.colour = rain_through_the_air(corner.point, gloom);
+    streak.on_paper = streak.colour;
+    if (!falls.walking && params.shower.storm.w > 0.0) {
+        streak.on_paper = rain_through_the_air(corner.point, vec3<f32>(1.0));
+    }
+    return streak;
+}
+
+@fragment
+fn fs_rain(streak: StreakInTheAir) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(streak.clip.xy);
+    var shown = 0.0;
+    var colour = streak.colour;
+    if (params.fog.towards.w > 0.5) {
+        // the plants are in the samples' depth (`air_depth`); one of them will do, a streak being faint and soft
+        shown = select(0.0, 1.0, textureLoad(depth_samples, at, 0) * streak.depth < params.position.w);
+    } else {
+        let behind = depth_at(at);
+        shown = select(0.0, 1.0, streak.depth < behind);
+        if (behind >= FAR_FROM) {
+            colour = streak.on_paper;
+        }
+    }
+    if (shown == 0.0 || !inside_area_i(at)) {
+        discard;
+    }
+    return vec4<f32>(colour, shown * streak.seen * streak_soft(streak.place));
 }
 
 // ---- under a crown ----
