@@ -30,7 +30,8 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 ## Left over from 2026-12-25, to pick up later
 
 Pascal, 2026-12-25: "we should not start new things, try finish off what we have made now, record any left over
-task so we can pick it up later". Everything of that day is on the branch `look-all` (pushed; `main` untouched).
+task so we can pick it up later". Everything of that day is on the branch `look-all` (pushed). Local `main` was fast-forwarded to it the same day, on
+Pascal's word after he had watched the three coasts in the window, and is not pushed.
 This list is the hand-over: each line names the section or the document that holds the rest.
 
 **First, for Pascal (nobody has done these):**
