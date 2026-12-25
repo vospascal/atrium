@@ -36,6 +36,7 @@ use crate::scene::Slot;
 use crate::screen::{Opening, Region, Screen};
 use crate::session::Session;
 use crate::shortcut::{shortcut, wind_key, Shortcut};
+use crate::sound::{Sound, Surroundings};
 use crate::weather::{Moment, Pins, Running};
 use crate::workers::{BlueprintWorker, ControlRequest, DetailWorker, Event, PaletteWorker};
 
@@ -44,6 +45,8 @@ mod world;
 
 const WINDOW_SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 860.0);
 
+// the arguments are what the command line says of a window, each once
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     source: MapSource,
     timings: bool,
@@ -52,6 +55,7 @@ pub fn run(
     weather_at: Option<Moment>,
     pins: Pins,
     control: ControlOptions,
+    sound: bool,
 ) -> Result<(), String> {
     let map = map_file::load(&source)?;
     let roots = Roots::new(control.read_root.as_deref(), control.write_root.as_deref())?;
@@ -87,7 +91,11 @@ pub fn run(
         }
         None => None,
     };
+    let sound = sound.then(Sound::start).transpose()?;
     let mut app = App {
+        sound,
+        sound_map: None,
+        sound_behind: false,
         roots,
         clock: Clock::running(),
         last_click: None,
@@ -176,6 +184,12 @@ impl Window3d {
 }
 
 struct App {
+    /// The sound of the map, while it is on (`--sound`, the `Y` key).
+    sound: Option<Sound>,
+    /// The map the sound was last handed, and its revision.
+    sound_map: Option<(u64, Arc<atrium_tiles::TileMap>)>,
+    /// The sound thread had not taken the last surroundings, so they are handed again soon.
+    sound_behind: bool,
     /// Where the tools may read and write.
     roots: Roots,
     /// The living water's clock: the tools set it, and a frame is drawn at its time.
@@ -375,6 +389,13 @@ impl ApplicationHandler<Event> for App {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
                     }
+                    // `Y`: the sound of the map on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("y") {
+                        match keys::toggle_sound(self) {
+                            Ok(on) => println!("sound: {}", if on { "on" } else { "off" }),
+                            Err(why) => eprintln!("atrium-map: {why}"),
+                        }
+                    }
                     // `A`: the animals of the map on and off
                     if !command && !event.repeat && character.eq_ignore_ascii_case("a") {
                         if let Ok(on) = keys::toggle_animals(self) {
@@ -553,6 +574,10 @@ impl ApplicationHandler<Event> for App {
         }
         let mut wake: Option<Duration> = None;
         let mut wake_at = |at: Duration| wake = Some(wake.map_or(at, |earlier| earlier.min(at)));
+        self.hand_to_sound();
+        if self.sound_behind {
+            wake_at(now + Duration::from_millis(50));
+        }
         match self.screen.poll_detail(now) {
             Next::Ask(wanted) => {
                 if let Some((revision, pieces)) = &self.pieces {
@@ -587,6 +612,36 @@ impl ApplicationHandler<Event> for App {
 }
 
 impl App {
+    /// What is around the listener, handed to the sound thread. Nothing when the sound is off.
+    fn hand_to_sound(&mut self) {
+        let Some(sound) = &self.sound else {
+            return;
+        };
+        let Some(view) = self.screen.camera_view() else {
+            return;
+        };
+        let revision = self.session.revision();
+        if self
+            .sound_map
+            .as_ref()
+            .is_none_or(|(held, _)| *held != revision)
+        {
+            self.sound_map = Some((revision, Arc::new(self.session.map().clone())));
+        }
+        let Some((_, map)) = &self.sound_map else {
+            return;
+        };
+        let around = Surroundings::new(
+            Arc::clone(map),
+            revision,
+            (view.east, view.north),
+            view.turn_degrees,
+            self.screen.wind(),
+            self.screen.running_weather().now().rain(),
+        );
+        self.sound_behind = !sound.hear(around);
+    }
+
     fn handle(&mut self, event: Event) {
         match event {
             Event::Control(request) => self.control(request),

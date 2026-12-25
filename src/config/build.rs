@@ -13,7 +13,7 @@ use super::description::{
 };
 use super::environment::{build_wall_materials, EnvironmentConfig};
 use super::layer_voices::LayerVoices;
-use super::parse::{arr_to_vec3, load_yaml, parse_distance_model, parse_render_mode};
+use super::parse::{arr_to_vec3, load_yaml, load_yaml_in, parse_distance_model, parse_render_mode};
 use super::scene::SceneConfig;
 use super::sound_builder::SoundBuilder;
 use crate::audio::atmosphere::AtmosphericParams;
@@ -117,7 +117,7 @@ impl SceneConfig {
         // The virtual acoustic space: the scene's environment file, or the
         // dry space when it names none.
         let environment_cfg: EnvironmentConfig = match &self.environment {
-            Some(path) => load_yaml(path)?,
+            Some(path) => load_yaml_in(&self.assets, path)?,
             None => EnvironmentConfig::dry(),
         };
         let environment_min = Vec3::ZERO;
@@ -266,7 +266,7 @@ impl SceneConfig {
 
         let wall_materials = build_wall_materials(&environment_cfg);
         let pipeline_params = PipelineParams {
-            hrtf_path: self.hrtf,
+            hrtf_path: self.assets.join(&self.hrtf).to_string_lossy().into_owned(),
             distance_model,
             dbap_rolloff_db: self.speakers.dbap_rolloff_db,
             environment_min,
@@ -438,6 +438,7 @@ impl SceneConfig {
             self.distance_model.max_distance,
             spawn,
             self.features.clone(),
+            self.assets.clone(),
         )
     }
 }

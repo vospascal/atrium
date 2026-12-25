@@ -1,6 +1,6 @@
 //! The scene's sounds: adding, copying, naming, silencing and removing one.
 
-use atrium::config::{name_and_color, read_preset};
+use atrium::config::{name_and_color, read_preset, PresetSummary};
 use atrium_core::commands::Command as AudioCommand;
 use atrium_world::{Entity, EntityId};
 
@@ -23,7 +23,7 @@ impl Engine {
         preset: &str,
         position: Option<Position>,
     ) -> Result<String, EngineError> {
-        let summary = read_preset(preset).map_err(|error| EngineError::Scene(error.to_string()))?;
+        let summary = self.preset_summary(preset)?;
         let mut entity =
             self.sound_ahead(preset.to_owned(), Some(summary.name.clone()), summary.group);
         if let Some(position) = position {
@@ -187,6 +187,13 @@ impl Engine {
     /// Whether a command that names `sound` can run: the scene has it.
     pub(super) fn check_sound(&self, sound: &str) -> Result<(), EngineError> {
         lock(&self.scene).slot_of(sound).map(drop)
+    }
+
+    /// The preset the scene names `preset`, read from the scene's asset
+    /// root.
+    pub(super) fn preset_summary(&self, preset: &str) -> Result<PresetSummary, EngineError> {
+        let file = lock(&self.scene).document.asset_path(preset);
+        read_preset(&file.to_string_lossy()).map_err(|error| EngineError::Scene(error.to_string()))
     }
 
     /// Add `entity` to the scene under an id like `wanted`, in the lowest

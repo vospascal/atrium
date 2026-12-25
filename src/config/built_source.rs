@@ -98,6 +98,7 @@ pub(super) struct BuiltSource {
 /// decides from.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_one_source(
+    assets: &Path,
     takes: &[ResolvedTake],
     rests: Option<Rests>,
     reference_spl: f32,
@@ -113,7 +114,7 @@ pub(super) fn build_one_source(
     let buffers = takes
         .iter()
         .map(|take| {
-            decode_shared(Path::new(&take.file))
+            decode_shared(&assets.join(&take.file))
                 .map_err(|error| format!("{}: {}", take.file, error))
         })
         .collect::<Result<Vec<_>, _>>()?;

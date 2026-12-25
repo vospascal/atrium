@@ -257,6 +257,7 @@ mod tests {
             timber: false,
             birds: false,
             animals: false,
+            sound: false,
             hour: Some(19.5),
             tide: 3.0,
             tide_fall: crate::tide::fall(3.0),

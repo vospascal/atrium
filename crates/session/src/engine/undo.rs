@@ -254,9 +254,11 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::{play_for, quiet, redo, run, stepped, undo, BLOCK_SECONDS};
+    use super::super::test_support::{
+        play_for, quiet, redo, run, stepped, stepped_scene, undo, BLOCK_SECONDS,
+    };
     use super::*;
-    use crate::api::{Band, Position, Story, Weather};
+    use crate::api::{Band, Position, SceneKind, Story, Weather};
     use crate::{Command, Document};
 
     /// Every kind of edit, undone one by one back to the scene as loaded and
@@ -497,5 +499,31 @@ mod tests {
         }
         assert!(!redo(&engine), "nothing more");
         assert!(engine.unsaved());
+    }
+
+    /// What a program that moves things many times a second does: every move
+    /// is a step of one gesture, so the history does not grow.
+    #[test]
+    fn a_thousand_moves_of_one_gesture_are_one_step() {
+        let engine = stepped_scene(SceneKind::Nature);
+        for step in 0..1_000 {
+            engine
+                .execute_merged(
+                    Command::ListenerPosition {
+                        position: Position {
+                            x: step as f32 * 0.5,
+                            y: 0.0,
+                            z: 1.9,
+                        },
+                    },
+                    "walk".into(),
+                )
+                .expect("the listener moves");
+            // the audio side takes what was sent, as a device would
+            if step % 16 == 15 {
+                engine.advance(BLOCK_SECONDS);
+            }
+        }
+        assert_eq!(engine.history(Document::Scene).undoable.len(), 1);
     }
 }

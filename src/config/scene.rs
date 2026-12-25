@@ -2,6 +2,8 @@
 //! sub-configs it embeds (listener, speakers, distance model, normalization),
 //! plus the atrium and atmosphere files a scene references.
 
+use std::path::PathBuf;
+
 use atrium_world::{Entities, Features};
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +66,12 @@ pub struct SceneConfig {
     /// its weather again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weather: Option<WeatherConfig>,
+    /// The folder the files the scene names are found in: its environment and
+    /// atmosphere, its presets and their recordings, and the HRTF file. Not
+    /// part of the scene file; empty is the process's working directory. A
+    /// program that runs from anywhere sets it before it builds the scene.
+    #[serde(skip)]
+    pub assets: PathBuf,
 }
 
 /// The place a new nature scene starts in.
@@ -224,7 +232,19 @@ impl SceneConfig {
             hrtf: default_hrtf_path(),
             seed: None,
             weather: None,
+            assets: PathBuf::new(),
         }
+    }
+
+    /// The same scene with its files found under `assets`.
+    pub fn with_assets(mut self, assets: impl Into<PathBuf>) -> Self {
+        self.assets = assets.into();
+        self
+    }
+
+    /// Where `path`, as the scene names it, is on this computer.
+    pub fn asset_path(&self, path: &str) -> PathBuf {
+        self.assets.join(path)
     }
 
     /// The weather story the scene runs from `seed`: none for a listening
@@ -422,7 +442,7 @@ impl SceneConfig {
     /// standard conditions.
     fn air_in_file(&self) -> Result<AtmosphereConfig, Box<dyn std::error::Error>> {
         match &self.atmosphere {
-            Some(Atmosphere::File(path)) => super::parse::load_yaml(path),
+            Some(Atmosphere::File(path)) => super::parse::load_yaml_in(&self.assets, path),
             Some(Atmosphere::Air(air)) => Ok(air.clone()),
             None => Ok(AtmosphereConfig::default()),
         }

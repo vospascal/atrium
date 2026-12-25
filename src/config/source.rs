@@ -50,10 +50,14 @@ pub(super) struct ResolvedSource {
 
 /// Resolve an entity's sound: load the preset it names (if any) and apply
 /// what the entity changes on top.
-pub(super) fn resolve(entity: &Entity) -> Result<ResolvedSource, Box<dyn std::error::Error>> {
+pub(super) fn resolve(
+    entity: &Entity,
+    assets: &std::path::Path,
+) -> Result<ResolvedSource, Box<dyn std::error::Error>> {
     let def: Option<SourceDef> = match &entity.sound.preset {
         Some(path) => {
-            let contents = std::fs::read_to_string(path).map_err(|e| format!("{}: {}", path, e))?;
+            let contents = std::fs::read_to_string(assets.join(path))
+                .map_err(|e| format!("{}: {}", path, e))?;
             Some(serde_yaml::from_str(&contents).map_err(|e| format!("{}: {}", path, e))?)
         }
         None => None,

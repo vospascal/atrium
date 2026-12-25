@@ -628,7 +628,9 @@ runs Cargo itself. There is nothing to build here by hand.
   render mode. It found the coincident-source panic; a combination might find another.
 - **The queries' answers have no JSON Schema.** `list_queries()` describes what a query takes;
   what it answers is the record's own serde form (`Engine::query`), which has no schema yet.
-- **Scene paths resolve against the working directory**, as they do for the engine binary. The
+- **Scene paths resolve against the working directory**, as they do for the engine binary. What a
+  document itself names (presets, environments, recordings, the HRTF set) resolves against its
+  `SceneConfig::assets` instead, which an app that runs from anywhere sets (the map app does). The
   desktop Gradle `run` task sets the working directory to the repository root. An iOS host app
   would have to bundle `scenes/`, `environments/`, `sources/`, `assets/` and the HRTF set, and
   start in that directory. No host app exists yet.
@@ -765,7 +767,9 @@ root. The reply:
  "frames": 132300, "sample_rate": 44100, "channels": ["L", "R"],
  "scene_seconds_at_start": 26.9, "master_volume": 0.05, "full_scale_db_spl": 140.0,
  "dropped_frames": 0,
- "levels": [{"channel": "L", "peak": 1.2e-05, "rms": 5.4e-07, "peak_dbfs": -98.2, "rms_dbfs": -125.3}, …],
+ "levels": [{"channel": "L", "peak": 1.2e-05, "rms": 5.4e-07, "peak_dbfs": -98.2, "rms_dbfs": -125.3,
+             "leq_db_spl": 14.1, "laeq_db_spl": 9.8}, …],
+ "right_minus_left_db_by_octave": [{"hertz": 1000.0, "db": -0.2}, …],
  "summary": "== capture … ==\nfile 2 ch (L R), 44100 Hz, 3.0 s; levels in dB SPL …"}
 ```
 

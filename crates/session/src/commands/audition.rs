@@ -1,7 +1,6 @@
 //! Hearing a kind before it is placed, or one take of a sound on its own,
 //! from the audition voice.
 
-use atrium::config::read_preset;
 use atrium::engine::edit::SceneEdit;
 use atrium_world::{EntityId, Moves};
 
@@ -32,9 +31,7 @@ impl Engine {
         let id = EntityId::unused("audition", []);
         // Heard two metres away, a kind as loud as thunder would hurt: a
         // preview is never louder than a raised voice.
-        let level = read_preset(preset)
-            .map_err(|error| EngineError::Scene(error.to_string()))?
-            .level;
+        let level = self.preset_summary(preset)?.level;
         let mut previewed = self.sound_ahead(preset.to_owned(), None, None);
         previewed.sound.level = Some(level.min(PREVIEW_LEVEL_LIMIT));
         let built = self

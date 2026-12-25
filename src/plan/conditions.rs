@@ -43,6 +43,39 @@ impl Condition {
     }
 }
 
+/// The wind (m/s at 10 m) that is a condition of 0, and the span up to 1.
+///
+/// The field wind's preset follows the condition with its speed ceiling:
+/// `max_speed` from 2 to 9 m/s over 0 to 0.7. With 0 at 2 m/s and 1 at
+/// 12 m/s that ceiling is the wind given, from 2 to 9 m/s, and above that the
+/// breeze stays a breeze (a storm brings its own wind). The same shares drive
+/// the other followers of wind, such as how often waves break. 12 m/s is a
+/// strong breeze (Beaufort 6 begins at 10.8).
+const CALM_WIND: f32 = 2.0;
+const STRONG_WIND_ABOVE_CALM: f32 = 10.0;
+
+/// The rain (mm an hour) that is a condition of 1: heavy rain, by choice
+/// (the usual classes call 2.5 to 7.6 moderate and more heavy). The rain
+/// generators follow it with their intensity, linearly.
+const HEAVY_RAIN: f32 = 10.0;
+
+/// The wind and rain conditions, 0 to 1, of weather measured in real units:
+/// the wind's speed in m/s at 10 m and the rain in mm an hour. A speed or
+/// rate that is not a number is none.
+pub fn conditions_of_weather(wind_speed: f32, rain_rate: f32) -> (f32, f32) {
+    let share = |value: f32| {
+        if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    (
+        share((wind_speed - CALM_WIND) / STRONG_WIND_ABOVE_CALM),
+        share(rain_rate / HEAVY_RAIN),
+    )
+}
+
 /// Every condition's value at one moment.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Conditions([f32; Condition::ALL.len()]);
@@ -219,6 +252,24 @@ mod tests {
         assert_eq!(at(0.9), 0.0);
         assert!(birds.over(0.5, 0.2).is_err());
         assert!(birds.over(0.0, 1.5).is_err());
+    }
+
+    /// Real units: the field wind's ceiling is the wind given while it is a
+    /// breeze, and both conditions stop at their ends.
+    #[test]
+    fn real_weather_becomes_conditions() {
+        let field_wind_ceiling = Follow::named("wind", "max_speed", 2.0, 9.0, false, true)
+            .and_then(|follow| follow.over(0.0, 0.7))
+            .expect("the field wind's link");
+        for speed in [2.0, 4.0, 6.0, 9.0] {
+            let (wind, _) = conditions_of_weather(speed, 0.0);
+            let ceiling = field_wind_ceiling.value(&under(&[(Condition::Wind, wind)]));
+            assert!((ceiling - speed).abs() < 1e-4, "{speed}: {ceiling}");
+        }
+        assert_eq!(conditions_of_weather(0.0, 0.0), (0.0, 0.0));
+        assert_eq!(conditions_of_weather(30.0, 80.0), (1.0, 1.0));
+        assert_eq!(conditions_of_weather(f32::NAN, f32::NAN), (0.0, 0.0));
+        assert_eq!(conditions_of_weather(7.0, 5.0), (0.5, 0.5));
     }
 
     #[test]
