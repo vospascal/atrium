@@ -3676,10 +3676,17 @@ the temperatures are June's whatever the day's number.
 - **Dew and wetness are added up again from the evening before at every step**, not kept: a moment gives the same
   weather whichever way the clock came to it. All of it is some 0.02 to 0.07 ms a step. In the window alone the land keeps what it has once a hand holds the rain.
 
+**Cost**: none that shows. Before and after, run in turn, best of nine, 2560x1720: `pasture-close-tiles` 2.8 and
+2.8 ms a frame, `clouds-over-mixed-land-tiles` 12.7 and 12.7, `sea-bay-tiles-8ms` 15.9 and 15.8 (the machine loaded by
+other work, 7 to 100).
+
 ### Known gaps
 
 - One weather for the whole map: a shower is overhead or it is not.
 - The seasons do not change it. No snow, frost or thunder.
+- The clouds drift with the world's own time and the weather goes with the day's clock, so at an hour a second a
+  shower comes and goes while the clouds hardly move.
+- Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
 
 ## Weather and clouds (2026-12-24)
