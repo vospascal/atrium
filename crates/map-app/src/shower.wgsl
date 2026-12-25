@@ -41,11 +41,11 @@ fn shower_rain(world: vec3<f32>, shower: Shower) -> f32 {
     let place = world.xy + shower.way.xy * shower.rain.z * max(shower.rain.w - world.z, 0.0);
     let here = cell_depth(place, shower.drift);
     var share = 0.0;
-    if (here >= CELL_EDGE - 0.5 * CELL_FRAY.y) {
+    if (here >= CELL_EDGE - 0.5 * CELL_FRAY.x) {
         let ahead = cell_depth(place + shower.way.xy * CELL_LOOKED_ALONG, shower.drift);
         let trails = smoothstep(-CELL_SIDE_SOFT, CELL_SIDE_SOFT, ahead - here);
         let detail = textureSampleLevel(cloud_map, cloud_sampler, (place - shower.drift.zw) / CLOUD_DETAIL_ACROSS, 0.0).y;
-        let edge = CELL_EDGE + mix(CELL_FRAY.x, CELL_FRAY.y, trails) * (detail - 0.5);
+        let edge = CELL_EDGE - 0.5 * CELL_FRAY.x + mix(CELL_FRAY.x, CELL_FRAY.y, trails) * detail;
         share = smoothstep(edge, edge + mix(CELL_EDGE_SOFT.x, CELL_EDGE_SOFT.y, trails), here);
     }
     return shower.rain.x * (1.0 + shower.rain.y * (CELL_WHOLE * share - 1.0));

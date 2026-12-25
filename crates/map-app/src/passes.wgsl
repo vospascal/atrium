@@ -348,17 +348,22 @@ fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
 
 @fragment
 fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return composed(frag, vec4<f32>(0.0));
+    return composed(frag, Dimmed(vec4<f32>(0.0), vec4<f32>(0.0)));
 }
 
 // The same with the veils of showers in it, which `vs_veil` worked out at the corners of a grid.
 @fragment
 fn fs_compose_showers(in: VeilOut) -> @location(0) vec4<f32> {
-    return composed(in.clip, in.dimmed);
+    return composed(in.clip, Dimmed(in.nearer, in.farther));
 }
 
-// `dimmed` is how much rain there is before what lies a quarter, a half, three quarters and all of the way through it.
-fn composed(frag: vec4<f32>, dimmed: vec4<f32>) -> vec4<f32> {
+// How much the rain takes before what lies one to eight eighths of the way along a pixel's stretch (`rain_span`).
+struct Dimmed {
+    nearer: vec4<f32>,
+    farther: vec4<f32>,
+}
+
+fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
     let at = vec2<i32>(frag.xy);
     let base = textureLoad(colour_map, at, 0);
     if (!inside_area_i(at)) {
@@ -712,8 +717,11 @@ fn vs_shadow(
     let deep = sqrt(radius * radius * level * level + half_height * half_height * towards.z * towards.z);
     let tall = sqrt(radius * radius * towards.z * towards.z + half_height * half_height * level * level);
     let along = select(-deep - soft, deep + slant + soft, (corner & 1u) != 0u);
-    let across = select(-radius - soft, radius + soft, (corner & 2u) != 0u);
-    let up = select(-max(tall, sizes.x * level + sizes.z) - soft, tall + soft, (corner & 4u) != 0u);
+    // (on wet ground the box holds what is under the crown too, which the sun's shadow may lie beside)
+    let covers = select(0.0, 1.15 * radius, params.seconds.y > 0.5);
+    let wide = max(radius + soft, covers);
+    let across = select(-wide, wide, (corner & 2u) != 0u);
+    let up = select(-max(tall, sizes.x * level + max(sizes.z, covers * towards.z)) - soft, tall + soft, (corner & 4u) != 0u);
     var out: ShadowOut;
     out.clip = clip_of(middle + way * along + aside * across + upwards * up);
     out.foot = foot;
@@ -777,7 +785,9 @@ fn fs_shadow(in: ShadowOut) -> @location(0) vec4<f32> {
     // on a crown or under it the sky is hidden, and no dew falls there
     let radius = max(in.foot.w, 0.01);
     // (a crown's leaves reach a little past its ball)
-    let under = (1.0 - smoothstep(1.1 * radius, 1.35 * radius, distance(point.xy, middle.xy)))
+    // (dew falls from the whole sky and wants more of it than rain does)
+    let reaches = select(vec2<f32>(1.1, 1.35), vec2<f32>(0.75, 1.15), params.seconds.y > 0.5) * radius;
+    let under = (1.0 - smoothstep(reaches.x, reaches.y, distance(point.xy, middle.xy)))
         * step(point.z, middle.z + 1.3 * in.sizes.y + 0.3);
     if (params.seconds.y > 0.5) {
         // where the ground is wet the crown itself is told from what it covers (`composed`): it is up to a half
@@ -931,29 +941,49 @@ fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
 //
 // A shower seen from outside is a grey veil from its cloud to the ground, slanted with the wind: along the way from
 // the eye the rain takes 0.25 R^0.63 of the light a kilometre (Atlas 1953, as `rain::visibility_metres`). It is soft
-// for hundreds of metres on end, so the rain is added up at the corners of a grid over the frame, at four
+// for hundreds of metres on end, so the rain is added up at the corners of a grid over the frame, at eight
 // distances, and mixed between them: a pixel reads no rain at all.
 
 const VEIL_GRID: vec2<u32> = vec2<u32>(VEIL_ACROSS, VEIL_DOWN);
 const VEIL_SAMPLES: i32 = 3;
-// how far a veil is looked for walking, where the way through the rain has no end, m
-const VEIL_FAR: f32 = 14000.0;
+// how far a veil is looked for from under the clouds, m
+const VEIL_FAR: f32 = 9000.0;
+// and from where on it is less and less seen, its cloud being too low and too far to be drawn. By eye.
+const VEIL_FADES: f32 = 3500.0;
+
+// how much darker a veil is where no light comes through it, and less so from above. By eye.
+const VEIL_HEART_DARK: f32 = 0.24;
 
 struct VeilOut {
     @builtin(position) clip: vec4<f32>,
-    @location(0) dimmed: vec4<f32>,
+    @location(0) nearer: vec4<f32>,
+    @location(1) farther: vec4<f32>,
 }
 
-// Where along `way`, m, the way from the eye enters the rain's height and leaves it.
+// From where along `way` the rain is added up, m, and over how much further. From under the clouds that is the same
+// for every way, through the ground too: a stretch that ended at the ground would jump at the horizon, and the corners
+// of the grid with it.
 fn rain_span(way: vec3<f32>) -> vec2<f32> {
-    let eye = params.position.z;
-    let base = params.shower.rain.w;
-    if (abs(way.z) < 1.0e-5) {
-        return vec2<f32>(0.0, select(0.0, VEIL_FAR, eye < base));
+    let over = params.position.z - params.shower.rain.w;
+    if (over <= 0.0) {
+        return vec2<f32>(0.0, VEIL_FAR);
     }
-    let crossed = vec2<f32>(-eye, base - eye) / way.z;
-    let near = max(min(crossed.x, crossed.y), 0.0);
-    return vec2<f32>(near, clamp(max(crossed.x, crossed.y), near, max(VEIL_FAR, near)));
+    if (way.z > -1.0e-3) {
+        return vec2<f32>(1.0e6, 1.0);
+    }
+    return vec2<f32>(over, params.shower.rain.w) / -way.z;
+}
+
+// Where of its stretch the eighths are: from under the clouds closer together near the eye.
+fn veil_eased(share: f32) -> f32 {
+    return select(share, share * share, params.position.z <= params.shower.rain.w);
+}
+
+// The eighth that a share of the stretch is in, and how far in it.
+fn veil_along(share: f32) -> f32 {
+    let first = floor(min(8.0 * select(share, sqrt(share), params.position.z <= params.shower.rain.w), 7.0));
+    let start = veil_eased(first / 8.0);
+    return first + clamp((share - start) / (veil_eased((first + 1.0) / 8.0) - start), 0.0, 1.0);
 }
 
 @vertex
@@ -967,36 +997,52 @@ fn vs_veil(@builtin(vertex_index) index: u32) -> VeilOut {
     let off = share * params.size.xy - params.centre.xy;
     let way = normalize(params.forward.xyz + params.right.xyz * off.x - params.up.xyz * off.y);
     let span = rain_span(way);
-    let step = (span.y - span.x) / f32(4 * VEIL_SAMPLES);
+    if (span.x >= 1.0e6) {
+        return out;
+    }
     var sum = 0.0;
-    for (var quarter = 0; quarter < 4; quarter += 1) {
-        for (var index = 0; index < VEIL_SAMPLES; index += 1) {
-            let along = span.x + (f32(quarter * VEIL_SAMPLES + index) + 0.5) * step;
-            let rain = shower_rain(params.position.xyz + way * along, params.shower);
-            sum += step * 0.00025 * pow(max(rain, 0.0), 0.63);
+    for (var eighth = 0; eighth < 8; eighth += 1) {
+        let start = span.y * veil_eased(f32(eighth) / 8.0);
+        let stretch = (span.y * veil_eased(f32(eighth + 1) / 8.0) - start) / f32(VEIL_SAMPLES);
+        for (var sample = 0; sample < VEIL_SAMPLES; sample += 1) {
+            let along = span.x + start + (f32(sample) + 0.5) * stretch;
+            let point = params.position.xyz + way * along;
+            // (its cloud's base is no plane)
+            let under = clamp((params.shower.rain.w - point.z) / 400.0 + 0.5, 0.0, 1.0);
+            if (under > 0.0) {
+                let rain = shower_rain(vec3<f32>(point.xy, max(point.z, 0.0)), params.shower);
+                sum += under * (1.0 - smoothstep(VEIL_FADES, VEIL_FAR, along)) * stretch * 0.00025 * pow(max(rain, 0.0), 0.63);
+            }
         }
-        out.dimmed[quarter] = sum;
+        if (eighth < 4) {
+            out.nearer[eighth] = sum;
+        } else {
+            out.farther[eighth - 4] = sum;
+        }
     }
     return out;
 }
 
 // A colour behind what rain there is before it.
-fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32, dimmed: vec4<f32>) -> vec3<f32> {
-    if (dimmed.w <= 0.0) {
+fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32, dimmed: Dimmed) -> vec3<f32> {
+    if (dimmed.farther.w <= 0.0) {
         return colour;
     }
     let sky = z >= FAR_FROM;
     let way = world_at(at, select(z, 1.0, sky)) - params.position.xyz;
     let distance = length(way);
     let span = rain_span(way / distance);
-    var along = 4.0;
+    var along = 8.0;
     if (!sky) {
-        along = clamp((distance - span.x) / max(span.y - span.x, 1.0) * 4.0, 0.0, 4.0);
+        along = veil_along(clamp((distance - span.x) / span.y, 0.0, 1.0));
     }
-    var held = array<f32, 5>(0.0, dimmed.x, dimmed.y, dimmed.z, dimmed.w);
-    let first = min(i32(along), 3);
+    var held = array<f32, 9>(0.0, dimmed.nearer.x, dimmed.nearer.y, dimmed.nearer.z, dimmed.nearer.w,
+        dimmed.farther.x, dimmed.farther.y, dimmed.farther.z, dimmed.farther.w);
+    let first = min(i32(along), 7);
     let rain = mix(held[first], held[first + 1], along - f32(first));
-    return mix(colour, params.veil.rgb, params.veil.w * (1.0 - exp(-rain)));
+    // little light comes through the heart of a shower: pale at its edge, it is darker the more rain one looks through
+    let light = 1.0 - VEIL_HEART_DARK * params.veil.w * params.veil.w * (1.0 - exp(-0.4 * rain));
+    return mix(colour, params.veil.rgb * light, params.veil.w * (1.0 - exp(-rain)));
 }
 
 // ---- under a crown ----
@@ -1016,7 +1062,7 @@ fn under_a_crown(colour: vec3<f32>, point: vec3<f32>, pixel: f32) -> vec3<f32> {
     let wet = min(held.w / WET_UNDER, 1.0);
     var result = wet_look_here(wet_undone(colour, held.x), wet);
     let drips = (held.w - WET_UNDER) / (1.0 - WET_UNDER);
-    let seen = dew_detail_seen(0.06, pixel);
+    let seen = 1.0 - smoothstep(0.012, 0.035, pixel);
     if (drips > 0.0 && seen > 0.0) {
         let turned = vec2<f32>(0.86 * point.x + 0.51 * point.y, 0.86 * point.y - 0.51 * point.x);
         let cell = vec2<i32>(floor(turned / DRIP_CELL));
@@ -1028,7 +1074,10 @@ fn under_a_crown(colour: vec3<f32>, point: vec3<f32>, pixel: f32) -> vec3<f32> {
             let centre = (vec2<f32>(cell) + 0.25 + 0.5 * at) * DRIP_CELL;
             let width = max(0.007, 0.5 * pixel);
             let off = abs(length(turned - centre) - mix(DRIP_RADIUS.x, DRIP_RADIUS.y, sqrt(age)));
-            result += 0.22 * seen * (1.0 - age) * (1.0 - smoothstep(0.5 * width, 1.5 * width, off)) * min(0.014 / width, 1.0);
+            // (broken up, as `splashes` are: a whole ring is one on water)
+            let round = atan2(turned.y - centre.y, turned.x - centre.x);
+            let torn = smoothstep(-0.6, 0.5, sin(2.0 * round + 6.2831853 * at.x) + sin(3.0 * round + 6.2831853 * at.y));
+            result += 0.20 * torn * seen * (1.0 - age) * (1.0 - smoothstep(0.5 * width, 1.5 * width, off)) * min(0.014 / width, 1.0);
         }
     }
     return result;

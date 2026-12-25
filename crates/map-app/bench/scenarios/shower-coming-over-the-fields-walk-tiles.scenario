@@ -1,4 +1,4 @@
-shows:  The same shower from a walk, coming over the fields: its grey veil from the cloud to the ground, slanted, with a sharp edge, and the far wood dim behind it
+shows:  The same shower from a walk, coming over the fields from the right: its grey veil from the cloud to the ground, darker in its heart, and blue sky still beside it
 scene:  tiles
 map:
   se se se se sa sa wo wo wo wo wo wo wo wo wo pa pa pa pa pa pa pa pa wo wo he he he
@@ -23,8 +23,8 @@ map:
    se se se sa sa me pa pa pa cr cr cr cr ha cr cr cr pa pa pa pa cr cr cr wo wo wo wo
   se se se se sa sa pa pa pa pa pa pa pa ha ha ha ha pa pa pa pa pa pa cr cr wo wo wo
    se se se se sa sa pa pa pa pa pa pa pa ha ha ha ha pa pa pa pa pa pa cr cr wo wo wo
-camera: walk=760,-330 tilt=86 turn=270
+camera: walk=560,-400 tilt=88 turn=200
 wind:   3,250
 pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
 hour:   13
-times:  23100
+times:  23160

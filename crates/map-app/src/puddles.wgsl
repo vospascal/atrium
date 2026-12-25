@@ -4,20 +4,22 @@
 
 // The hollows, in metres across: of a field, and of a rut, a hoof-trodden gateway or a path; each with a finer one that
 // gives a puddle its bays.
-const HOLLOW_OPEN: f32 = 4.2;
-const HOLLOW_TRODDEN: f32 = 1.15;
+const HOLLOW_OPEN: f32 = 2.3;
+const HOLLOW_TRODDEN: f32 = 0.85;
 const HOLLOW_FINER: f32 = 0.31;
 const HOLLOW_FINER_SHARE: f32 = 0.24;
 // The hollows' depths lie about the middle by this much, so that the share under water is the share asked for.
 const HOLLOW_SPREAD: f32 = 0.165;
 // How far in from its edge a puddle is all water, and out from it a wet rim goes, in the hollows' depth.
 const PUDDLE_EDGE: f32 = 0.05;
-const PUDDLE_RIM: f32 = 0.05;
-const PUDDLE_RIM_DARK: f32 = 0.80;
+const PUDDLE_RIM: f32 = 0.035;
+const PUDDLE_RIM_DARK: f32 = 0.89;
 // The sky in a puddle, under a clear and a grey one, and how much of the ground it leaves to be seen. By eye.
-const PUDDLE_CLEAR: vec3<f32> = vec3<f32>(0.79, 0.85, 0.88);
-const PUDDLE_GREY: vec3<f32> = vec3<f32>(0.74, 0.77, 0.78);
-const PUDDLE_COVERS: f32 = 0.82;
+const PUDDLE_CLEAR: vec3<f32> = vec3<f32>(0.73, 0.78, 0.79);
+const PUDDLE_GREY: vec3<f32> = vec3<f32>(0.68, 0.71, 0.72);
+const PUDDLE_COVERS: f32 = 0.80;
+// in a field the grass stands in it. By eye.
+const PUDDLE_COVERS_GRASS: f32 = 0.55;
 
 fn hollow_depth(world: vec2<f32>, across: f32, salt: u32) -> f32 {
     let turned = vec2<f32>(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x);
@@ -60,7 +62,7 @@ fn puddle_at(world: vec2<f32>, across: f32, share: f32, salt: u32, footprint: f3
 const SPLASH_CELL: vec2<f32> = vec2<f32>(0.115, 0.153);
 const SPLASH_LIFE: f32 = 0.12;
 const SPLASH_RADIUS: vec2<f32> = vec2<f32>(0.004, 0.017);
-const SPLASH_LIGHT: f32 = 0.30;
+const SPLASH_LIGHT: f32 = 0.26;
 // from afar the crowns are a paler tone over it all, at most this
 const SPLASH_HAZE: f32 = 0.035;
 
@@ -90,8 +92,12 @@ fn splashes(world: vec2<f32>, footprint: f32, rain: f32) -> f32 {
         let centre = (vec2<f32>(cell) + 0.2 + 0.6 * at) * size;
         let radius = mix(SPLASH_RADIUS.x, SPLASH_RADIUS.y, sqrt(age));
         let width = max(0.004, 0.5 * footprint);
-        let off = abs(length(turned - centre) - radius);
-        light += (1.0 - age) * (1.0 - smoothstep(0.5 * width, 1.5 * width, off)) * min(0.008 / width, 1.0);
+        let out = turned - centre;
+        let off = abs(length(out) - radius);
+        // the crown breaks up into a few drops
+        let round = atan2(out.y, out.x);
+        let torn = sin(2.0 * round + 6.2831853 * at.x) + sin(3.0 * round + 6.2831853 * at.y);
+        light += smoothstep(-0.6, 0.5, torn) * (1.0 - age) * (1.0 - smoothstep(0.5 * width, 1.5 * width, off)) * min(0.008 / width, 1.0);
     }
     return SPLASH_LIGHT * seen * light + haze;
 }
@@ -113,14 +119,15 @@ fn rained_ground(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, de
     var result = wet;
     var open_water = 0.0;
     if (level > 0.0 && held.y + held.z > 0.0) {
-        let field = puddle_at(world, HOLLOW_OPEN, PUDDLES_OPEN * held.y * (1.0 - trodden), 1791u, footprint);
-        let rut = puddle_at(world, HOLLOW_TRODDEN, PUDDLES_TRODDEN * held.z, 1795u, footprint);
-        let way = smoothstep(0.35, 0.65, trodden);
-        let rim = level * max(field.rim, way * rut.rim);
-        open_water = level * max(field.water, way * rut.water);
+        // (less of the ground is under water towards the side of a rut, so a puddle ends there and is not cut off)
+        let way = smoothstep(0.25, 0.95, trodden);
+        let field = puddle_at(world, HOLLOW_OPEN, level * PUDDLES_OPEN * held.y * (1.0 - trodden), 1791u, footprint);
+        let rut = puddle_at(world, HOLLOW_TRODDEN, level * way * PUDDLES_TRODDEN * held.z, 1795u, footprint);
+        let rim = max(field.rim, rut.rim);
+        open_water = max(field.water, rut.water);
         let sky = mix(PUDDLE_CLEAR, PUDDLE_GREY, smoothstep(0.6, 1.0, view.weather.x));
         result = mix(result, wet_look(colour, 1.0) * PUDDLE_RIM_DARK, rim);
-        result = mix(result, sky, PUDDLE_COVERS * open_water);
+        result = mix(result, sky, mix(PUDDLE_COVERS_GRASS, PUDDLE_COVERS, bare) * open_water);
     }
     let rain = rain_here(vec3<f32>(world, fragment.elevation));
     if (rain > 0.05) {

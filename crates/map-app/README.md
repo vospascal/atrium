@@ -4054,13 +4054,13 @@ each place of the map remembers the water that fell on it.
 **Where it rains** (`weather/shower.rs`, `shower.wgsl` the same with the numbers written from Rust). `Showers::rain_at`
 gives mm an hour at a place, in the air too. Cells are a slow read of the clouds' own noise, carried by the clouds'
 drift; where a cell is deep the drawn cloud is whole and darker, so rain has its cloud over it. The rain of the state is
-the mean: cells move the rain about (some 0.35 of the land has it, 3.5 times as hard) and add none; the factor is fitted
+the mean: cells move the rain about (some 0.4 of the land has it, some 4 times as hard) and add none; the factor is fitted
 once from the noise. A cell's edge comes in over some hundred metres where it leads and slower, frayed, where it trails.
 Ahead of it the wind rises and turns (`outflow_at`, up to 3 m/s) for the crops, the trees and their shadows. Steady rain,
 and weather held by hand with no showers, is even: exactly what was drawn before.
 
 **Seen from afar** (`vs_veil`, `veiled` in `passes.wgsl`): the light the rain takes along the way from the eye
-(0.25 R^0.63 a kilometre) is added up at the corners of a 128 by 80 grid over the frame, at four distances, and mixed
+(0.25 R^0.63 a kilometre) is added up at the corners of a 128 by 80 grid over the frame, at eight distances, and mixed
 between them, so no pixel walks through the rain. From above 0.6 of it is shown.
 
 **The water on the ground** (`wet_ground.rs`, `weather/ground_water.rs`). A cell of 16 m holds five numbers in mm: what

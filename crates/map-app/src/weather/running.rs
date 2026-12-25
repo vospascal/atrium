@@ -5,9 +5,12 @@ use crate::clouds;
 use crate::wet_ground::{History, Stretch};
 
 /// How long before a moment the ground is worked out from, in hours, and in which steps: after a day of sun and wind
-/// nothing is left of an older rain, and a shower's edge goes some two cells of the ground in a step.
+/// nothing is left of an older rain. In the last hour a shower's edge goes no more than some cells of the ground in a
+/// step, so the land is wet up to the rain that is seen.
 const PAST_HOURS: f64 = 24.0;
 const PAST_STEP: f64 = 0.05;
+const LAST_HOURS: f64 = 1.0;
+const LAST_STEP: f64 = 0.004;
 /// A rain that a hand holds has fallen for this long, on dry ground.
 const HELD_RAIN_HOURS: f64 = 1.0;
 
@@ -75,15 +78,21 @@ impl Running {
             PAST_HOURS
         };
         let mut past = Vec::new();
-        for step in 0..(hours / PAST_STEP).round() as u32 {
+        let mut before = 0.0;
+        while before < hours - 1.0e-6 {
+            let step = if before < LAST_HOURS - 1.0e-6 {
+                LAST_STEP
+            } else {
+                PAST_STEP
+            };
             // the first days have no day before them: the time stands at the first midnight
-            let moment = self.moment.later(-(f64::from(step) + 0.5) * PAST_STEP);
+            let moment = self.moment.later(-(before + 0.5 * step));
+            before += step;
             let weather = weather_at(moment, &self.pins);
-            let gone =
-                clouds::carried_by(weather.wind()).map(|rate| (rate * PAST_STEP * 1800.0) as f32);
+            let gone = clouds::carried_by(weather.wind()).map(|rate| (rate * step * 1800.0) as f32);
             let back = |drift: [f32; 4]| [0, 1, 2, 3].map(|part| drift[part] - gone[part]);
             drift = back(drift);
-            past.push(Stretch::of(PAST_STEP, &weather, moment.hour, drift));
+            past.push(Stretch::of(step, &weather, moment.hour, drift));
             drift = back(drift);
         }
         past.reverse();

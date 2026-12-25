@@ -27,4 +27,4 @@ camera: view=430,-330,1100 tilt=50 turn=0
 wind:   3,250
 pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
 hour:   13
-times:  23220
+times:  23160

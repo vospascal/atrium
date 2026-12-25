@@ -24,10 +24,10 @@ const CELL_METRES: f64 = 2600.0;
 /// goes in the half hour or so the two take to pass each other.
 const SECOND: [f32; 2] = [0.37, 0.61];
 /// The share of a showery sky that is in a cell. By eye.
-const AREA: f64 = 0.35;
+const AREA: f64 = 0.40;
 /// How deep in a cell, over its edge, it rains in full: soon at the edge that leads, slowly at the one that trails;
 /// and how far each edge is frayed. In the noise's own units, some 100 m to a hundredth. By eye.
-const EDGE_LEADS: f32 = 0.05;
+const EDGE_LEADS: f32 = 0.03;
 const EDGE_TRAILS: f32 = 0.13;
 const FRAY_LEADS: f32 = 0.05;
 const FRAY_TRAILS: f32 = 0.18;
@@ -35,8 +35,8 @@ const FRAY_TRAILS: f32 = 0.18;
 const LOOKED_ALONG: f64 = 220.0;
 const SIDE_SOFT: f32 = 0.012;
 /// The cloud of a cell begins this far out from its edge, and is whole before any of its rain.
-const CLOUD_FROM: f32 = 0.16;
-const CLOUD_WHOLE: f32 = 0.10;
+const CLOUD_FROM: f32 = 0.10;
+const CLOUD_WHOLE: f32 = 0.04;
 /// The showery weather from which all of the rain is in cells.
 const ALL_IN_CELLS: f64 = 0.6;
 /// How much of the sky is cloud between the cells at most (`kinds/showery.rs`'s midday).
@@ -111,7 +111,7 @@ fn smooth(from: f32, to: f32, value: f32) -> f32 {
 /// The share of a cell's full rain at a place under the clouds, for cells that go `way`.
 fn share(place: [f64; 2], way: [f64; 2], drift: [f32; 4], edge: f32) -> f32 {
     let here = depth(place, drift);
-    if here < edge - 0.5 * FRAY_TRAILS {
+    if here < edge - 0.5 * FRAY_LEADS {
         return 0.0;
     }
     let ahead = depth(
@@ -123,7 +123,8 @@ fn share(place: [f64; 2], way: [f64; 2], drift: [f32; 4], edge: f32) -> f32 {
     );
     let trails = smooth(-SIDE_SOFT, SIDE_SOFT, ahead - here);
     let fray = FRAY_LEADS + (FRAY_TRAILS - FRAY_LEADS) * trails;
-    let from = edge + fray * (clouds::detail(place, drift) - 0.5);
+    // (the edge that trails is only cut into, so that no rain is out from under its cloud)
+    let from = edge - 0.5 * FRAY_LEADS + fray * clouds::detail(place, drift);
     let soft = EDGE_LEADS + (EDGE_TRAILS - EDGE_LEADS) * trails;
     smooth(from, from + soft, here)
 }

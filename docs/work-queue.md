@@ -994,7 +994,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1 and 3 of 6 built)
+## A more realistic weather (2026-12-25, steps 1, 3 and 4 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1009,6 +1009,10 @@ the day in the morning, which a fast clock shows as a hitch; the shade of a clif
 glints run together into short dashes; the walker's glow has no shadow of the head in its middle. Next: fog
 (step 2). For Pascal to judge: whether the days feel right and whether the dew's look is right; both are partly by
 eye.
+
+Step 4, showers and wet ground, is built on `claude/weather-showers` (map-app README, "Showers and wet ground"): rain
+from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
+Its six scenarios wait for the lead's eye. Open: a bridge keeps no ground dry; shade does not slow the drying.
 
 Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
 lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering

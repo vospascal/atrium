@@ -1,0 +1,14 @@
+shows:  The first minutes of a shower at a clump of trees in a pasture: the ground round it wet, under the crowns still dry and paler
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa wo pa pa
+   pa pa pa pa pa
+  path off
+camera: view=74,-55,34 tilt=62 turn=0
+wind:   3,250
+pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
+hour:   13
+times:  23190

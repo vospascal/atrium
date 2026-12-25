@@ -4,8 +4,8 @@
 /// Water lies on ground no steeper than this, rise over run: from the first on less of it, over the second none.
 const SLOPE: [f32; 2] = [0.03, 0.06];
 /// The share of the ground under water when as much stands on it as can: in the open, and where it is trodden. By eye.
-const OPEN: f32 = 0.10;
-const TRODDEN: f32 = 0.42;
+const OPEN: f32 = 0.06;
+const TRODDEN: f32 = 0.34;
 
 /// The numbers above for the shader.
 pub fn constants() -> String {
@@ -58,7 +58,7 @@ mod tests {
             trodden: 1.0,
             ..LEVEL
         };
-        assert!(covered(LEVEL, &full) > 0.09 && covered(trodden, &full) > 0.4);
+        assert!(covered(LEVEL, &full) > 0.05 && covered(trodden, &full) > 0.3);
         for ground in [LEVEL, trodden] {
             // a dike's side is one in three, a dune's face steeper
             for slope in [0.06, 0.1, 0.33, 1.0] {
