@@ -116,7 +116,11 @@ impl Course {
         phase: f64,
         larger: f64,
     ) -> Course {
-        debug_assert!(legs.iter().all(|leg| leg.lasts >= SHORTEST_LEG));
+        // checked in every test build, a release one too: the whole suite is run in release, where a
+        // `debug_assert` says nothing
+        if cfg!(any(test, debug_assertions)) {
+            assert!(legs.iter().all(|leg| leg.lasts >= SHORTEST_LEG));
+        }
         let lasts: f64 = legs.iter().map(|leg| leg.lasts).sum();
         let mut track = vec![Sample {
             east: 0.0,

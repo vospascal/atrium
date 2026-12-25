@@ -165,7 +165,8 @@ impl Passing {
     pub fn course(&self, at: [f64; 3], heading: f64, own: impl Fn(u64) -> f64) -> Course {
         let mut legs = Vec::new();
         let (mut flown, mut strayed) = (0.0, 0.0);
-        while flown < PASSES_FOR - self.holds[1] {
+        // the legs stop while the last one, straight on, still has its shortest length left
+        while flown < PASSES_FOR - self.holds[1] - SHORTEST_LEG {
             let salt = 20 + 2 * legs.len() as u64;
             let lasts = self.holds[0] + (self.holds[1] - self.holds[0]) * own(salt);
             let towards = (2.0 * own(salt + 1) - 1.0) * self.strays_most;

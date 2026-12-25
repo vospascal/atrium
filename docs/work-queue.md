@@ -77,9 +77,6 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   at a walker's height.
 - The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
   with "Address already in use" and passes alone: its "free port" is not safe when test runs overlap.
-- Five bird tests fail in a debug build (`cargo test -p atrium-map birds::`) and pass in release: a course is made
-  with a leg shorter than `SHORTEST_LEG`, which only the `debug_assert` in `birds/course.rs` (`Course::flown`) sees.
-  The birds' tests were only ever run in release.
 
 ## Animals on the map (2026-12-25, built)
 
