@@ -983,22 +983,21 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, step 1 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 and 3 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
 the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
-hand can hold any value, and a forecast is printed. Nothing new is drawn. Next: fog (step 2) and dew (step 3), whose
-values are in the uniform and unread. In `look-all`, its scenario's picture approved. For Pascal to judge: whether
-the days feel right, their courses are by eye.
+hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"): four
+new scenarios wait for approval. Next: fog (step 2). For Pascal to judge: whether the days feel right and whether
+the dew's look is right; both are partly by eye.
 
-Found reading a week's forecast, for the steps that follow: dew falls only on the dampest clear nights (grass is
-colder than the air by some degrees on a clear calm night, so it should fall on most of them); fog and dew are gone
-within the hour after sunrise (fog is thickest just after sunrise and lifts through the morning, dew stays one to
-three hours); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering front on a
-fast clock pays in most frames.
+Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
+lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering
+front on a fast clock pays in most frames. Before sunrise at the start of June the crowns are drawn orange-brown,
+dew or not.
 
 ## Parked
 
