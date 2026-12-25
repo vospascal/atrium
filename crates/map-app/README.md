@@ -1359,6 +1359,48 @@ that have been seen.
 Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
 night, and seen very close the swan's neck shows a notch where it leaves the body as it dabbles.
 
+### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
+
+The other six of Pascal's animals. Each is a species file as above, with a home of its own,
+`Home::Territory`: which ground it needs (a flag of `habitat.rs` each), how rare it is, what it does and how
+often. Of each `span` by `span` pieces one, picked by where the pieces are, may hold a group of a species, if it
+has enough of its ground; a piece looks only at itself, so painting changes only its own.
+
+| | ground (metres by eye) | how rare | what it does |
+|---|---|---|---|
+| heron | fresh water up to 0.3 m deep, and the bank 2 m round it | alone, 1 of 3 by 3 pieces in 7 of 10 | stands, draws its neck in, watches, a few slow steps, a stab |
+| white stork | pasture, meadow, hay and damp ground | one or two, 1 of 4 by 4 in 6 of 10 | walks slowly with its head down, stops, looks up |
+| brown hare | pasture, crops and the dunes' grass (tall meadow grass hides it) | one or two, 1 piece in 5 | sits low and feeds, sits up, hops, seldom runs |
+| red fox | open land within 14 m of a wood, fence, dike or dune | alone, 1 of 5 by 5 in 8 of 10 | trots on, stops, looks, sits |
+| roe deer | open land within 25 m of a wood or carr | one to three, 1 of 3 by 3 in 8 of 10 | grazes, looks up, steps, sometimes lies |
+| grey seal | a sandbank the tide uncovers, or a beach within 30 m of the sea | two to four, 1 piece in 4 | lies, lifts its head, shuffles |
+
+- **Seen or not.** A seal on a bank is gone while the tide covers it (`behaviour::presence`, from the depth of its
+  place and the tide's fall). Two of three foxes and three of ten roe deer are not to be seen at noon; all are
+  from 20:00 to 6:00 (by eye). The drawn light (no hour) shows all.
+- **The models** are made from the scans by `scripts/optimize-model.py` onto `animal-shape.py`'s shape (all but
+  the seal; a plain decimation baked black patches) and rigged by `scripts/rig-wild.py`: 500 triangles close and
+  120 far, from 228 to 920 thousand in the scans. `Strike` is the one new loop.
+- **Figures** (read on Wikipedia): heron 84 to 102 cm long, stork 100 to 115 cm, hare head and body 55 to 65 cm,
+  fox 70 to 90 cm with a tail of 70 %, roe 63 to 67 cm at the shoulder, grey seal 1.6 to 2.3 m. The fox's trot
+  and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander); every other speed, rate, angle and
+  density is by eye, the hare set rare against 5 to 9 on 100 ha in Polish fields.
+- **The walking stork is not the flying one** (`birds/white_stork.rs`): it lives on the same kinds of land, but
+  one does not land to become the other.
+- **A seal plants no foot**, so the check that walking feet do not slide leaves it out; it heaves along on its
+  belly.
+
+Checked with the rest (`animals/tests.rs`): every animal on its ground, the heron never in water over 0.35 m,
+none inside another or a fence, and the most of each on a map (one fox on a 30 by 26 map, at most eight on 70 by
+70).
+
+**Cost** (2026-12-25, M-series Mac, 2560x1720, best of five, load 4 to 7): within the noise, 0.0 to 0.1 ms a
+frame on `animals-across-a-wide-land-tiles` and 0.0 to 0.3 ms over the whole start map at 560 m, all animals
+against none (`--bench-profile`). Their poses take graphics memory only once a species has been seen.
+
+Not there yet: no seal swims, nothing flees from the person, a fox walks straight from spot to spot and not
+along its edge, the heron's strike does not splash, and the legs of the hare and the fox are stiff close up.
+
 ## Living water (2026-12-10)
 
 Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath
