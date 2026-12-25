@@ -16,7 +16,7 @@ struct Fog {
     place: vec4<f32>,
     // the way to the sun, and 1 when it is up
     sun: vec4<f32>,
-    // the fog's colour towards the sun and away from it
+    // the fog's colour towards the sun (and in w whether the air is measured to the plants) and away from it
     towards: vec4<f32>,
     away: vec4<f32>,
 }

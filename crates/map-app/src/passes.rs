@@ -194,6 +194,9 @@ pub struct PassPlan {
     pub haze: bool,
     /// The fog or a damp haze over the map (`fog.rs`), and the ground it lies on once it is given (`with_fog_ground`).
     pub fog: bool,
+    /// Whether the air is measured to the plants too: walking. From above a tuft is as far off as its ground to
+    /// within a metre or two, and keeping and reading the depth after the plants costs.
+    pub air_to_plants: bool,
     pub fog_ground: Option<Arc<FogField>>,
     /// The light of a lighthouse in the haze: a lamp shows.
     pub lamps: bool,
@@ -309,6 +312,9 @@ pub fn plan(
     let clouds_seen = clouds::seen(&clouds, view.view.walking, view.position[2]);
     let fog = fog::words(weather, light, frame_look);
     let fog_view = debug == DebugView::Fog;
+    let mut fog = fog;
+    // the shader measures the air to the samples' depth, the plants in it, when this is 1
+    fog.towards[3] = if view.view.walking { 1.0 } else { 0.0 };
     if !depth_of_field
         && !fog.any()
         && !fog_view
@@ -406,6 +412,7 @@ pub fn plan(
         ground_shadow: None,
         haze: haze.is_some(),
         fog: fog.any() || fog_view,
+        air_to_plants: (fog.any() || fog_view) && view.view.walking,
         fog_ground: None,
         lamps: lamps_show,
         clouds: clouds_seen,

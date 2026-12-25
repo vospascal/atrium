@@ -2957,7 +2957,9 @@ impl Renderer {
                         },
                         // kept only for a pass over the frame to read, which it does after the first part, and, for
                         // a fog, once more when all is drawn
-                        store: if plan.is_some() && first || plan.is_some_and(|plan| plan.fog) {
+                        store: if plan.is_some() && first
+                            || plan.is_some_and(|plan| plan.air_to_plants)
+                        {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard

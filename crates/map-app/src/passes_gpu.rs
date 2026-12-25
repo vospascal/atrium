@@ -770,8 +770,12 @@ impl PassGpu {
                 &self.compose_group(
                     device,
                     textures,
-                    // the plants' depth is kept only for a fog: else the air is not measured to it
-                    if plan.fog { depth } else { &self.no_depth },
+                    // the plants' depth is kept only where the air is measured to it
+                    if plan.air_to_plants {
+                        depth
+                    } else {
+                        &self.no_depth
+                    },
                 ),
                 into,
             );

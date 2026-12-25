@@ -355,10 +355,10 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let z = depth_at(at);
     let eye = params.position.xyz;
     let foggy = params.fog.layer.x > 0.0 || params.fog.layer.z > 0.0;
-    // how far off what is seen is to the air: with a fog the samples as they are when all is drawn, so that a
-    // blade of grass too is as far off as it is, which the other passes take for its ground
+    // how far off what is seen is to the air: walking in a fog, the samples as they are when all is drawn, so that
+    // a blade of grass too is as far off as it is, which the other passes take for its ground
     var seen_z = z;
-    if (foggy || params.ao.y > 2.5) {
+    if ((foggy || params.ao.y > 2.5) && params.fog.towards.w > 0.5) {
         seen_z = air_depth(at);
     }
     // the way from the eye through this pixel

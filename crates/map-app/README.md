@@ -3787,16 +3787,21 @@ it was, and rain's haze in a walk too.
   ground.
   Seen down through 15 m of fog of 200 m, about a quarter of the contrast is lost.
 - **The ground it lies on** (`fog_field.rs`): the ground and the water's surface smoothed over some tens of metres,
-  every 4 m, so a ditch and a hollow are in it and a dike or a dune's top stands out of a shallow one. Made when there
+  every 4 m, so a ditch and a hollow are in it and a dike or a dune's top stands out of a shallow one. Where the cold
+  air collects (water, a ditch, ground under what lies round it) a fog of the land is denser (`fog_low`). Made when there
   is a fog, again when a chunk or the tide changes: 0.7 ms for 9 chunks, 1.8 ms for 17.
 - **Not even**: banks and thin places from the clouds' noise, drifting by the distance the air has gone
   (`carried.rs`). A thin fog and a shallow one are all patches, in smaller ones.
-- **Sea fog** is a bank over the sea and as far in as its front (`fog_front`, metres from the coast, measured on the
-  field); the weather's `sea_fog` says it is one.
-- **The sun** loses the share the fog above a surface takes, so shadows soften with it. The fog is white-grey under a
-  high sun, warm towards a low one and blue-grey away from it.
+- **Sea fog** is a wall the wind brings in: behind its front there is fog, ahead of it none. The front lies across
+  the wind, `fog_front` metres downwind past the middle of the map's coast; the weather's `sea_fog` says it is one.
+  The share of a way behind the front is worked out, so it stands as a wall without steps along the way.
+- **The sun** loses the share the fog above a surface takes, so shadows soften with it.
+- **The colour** is pale by day and in the twilight, whatever lies under it: fog scatters light. It takes a little of
+  the hour's colour, warm towards a low sun and cool away, and not its dimness; only in the night is it as dark as
+  the land.
 - **When** (`weather/fog.rs`): a radiation fog is thickest just after sunrise and lifts over some hours, faster under a
-  higher sun; a sea fog stays while its air keeps coming.
+  higher sun; a sea fog stays while its air keeps coming. A radiation fog begins on the ground, 0.8 m high, and is
+  twice as high after each hour and a half, until it is as high as the breeze would have it.
 - **To see the cause**: `--debug fog`, or `world {"debug": "fog"}`, draws the optical depth in false colour (black
   none, blue 0.1, green 0.3, yellow 1, red 3).
 
@@ -3804,7 +3809,8 @@ it was, and rain's haze in a walk too.
 |---|---|---|
 | Extinction from visibility | 3.912 / V | Koschmieder, `docs/realistic-weather-research.md` |
 | Fog, and its densest | under 1000 m seen (the meteorological meaning); 100 m here | the research file |
-| Depth of a radiation fog, when it lifts | the model's `depth` and `BURNS_OFF_HOURS` | by eye, after the research file |
+| Ground fog from tens of centimetres deep | `FIRST_DEPTH` 0.8 m | [Fog](https://en.wikipedia.org/wiki/Fog); no source found for how fast it deepens |
+| How fast it deepens, how deep it gets, when it lifts, how much denser over low ground and water | `DOUBLES_HOURS`, `depth`, `BURNS_OFF_HOURS`, `fog_low` | by eye |
 | Sun's height for low and high colours, the colours, tint, share in patches, height of the damp's haze | `frame.look`, `LOW_SUN` | by eye |
 | Sizes of banks and patches, the softness and waver of the front, the reach of the smoothing | `fog.wgsl`, `fog_field.rs` | by eye |
 
@@ -3812,29 +3818,34 @@ it was, and rain's haze in a walk too.
 
 - **The air is measured to the plants, the other passes are not** (`air_depth` in `passes.wgsl`). They take a tuft
   for its ground; with a fog that drew a reed against the sky in the sky's colour, so the whole near field vanished
-  into the fog. The samples' depth is kept after the plants only when there is a fog.
+  into the fog. The samples' depth is kept after the plants only walking in a fog: from above a tuft is
+  as far off as its ground to within a metre or two.
 - **The sky through the fog is mixed with a third of the bank it looks into**: along the long way up the banks even
   out, and with the whole of the noise the sky had streaks.
-- **A shallow fog is not thin everywhere**: it is in patches, so from above 3 m of fog shows as white places and not as
-  a faint veil over all.
+- **A shallow fog is in smaller patches** than a deep one, a little more of them.
+- **A metre or two of fog hardly shows from straight above**, and it is not made to: the picture of it
+  (`ground-fog-on-a-polder-before-sunrise-tiles`) looks across the fields, as a photograph does.
+- **One bank and one share behind the front for a whole way**, at the middle of its part near the ground, and no
+  noise is read where the depth could not be seen.
 - **The fog's ground is filtered from a 16 bit texture and its water widened by a cell**, one sample instead of four
   loads, and no dry value leaks into the surface at a shore.
 
 ### Cost
 
-2560x1720, `--bench-profile --frames 60`, old (653fdb6e) and new in turn, best of five, load average about 11:
-`fog-on-a-polder-at-sunrise-tiles` 5.8 and 6.1 ms a frame, `shallow-fog-over-a-pasture-tiles` 7.8 and 8.2 (0.3
-and 0.4 ms in fog; the aim was 0.3). A clear day costs the same: `pasture-round-a-pond-tiles` 5.3 and 5.3. Single
-runs vary by some ms on a loaded machine. The time is in the compose pass's sum for each pixel and in keeping and reading the samples'
-depth once the plants are drawn; halving the pass's resolution would be the next step, not tried.
+2560x1720, `--bench-profile --frames 60`, old (653fdb6e) and new in turn, best of seven, load average 3 to 10:
+`fog-on-a-polder-at-sunrise-tiles` 5.6 and 5.8 ms a frame, `shallow-fog-over-a-pasture-tiles` 7.5 and 7.7,
+`pasture-round-a-pond-tiles` (a clear day) 5.2 and 5.2. So 0.2 ms in fog; the aim was 0.3. Walking in fog also pays
+for the depth after the plants, which was not timed on its own.
 
 ### Known gaps
 
 - The paper round the map and the slab's sides are fogged only as far as the ground is: the paper is not.
-- The fog's banks do not rise or tear as it lifts; it thins.
+- The fog's banks do not rise or tear as it lifts; they thin and deepen.
+- From high above, the sea bank's front is soft over some 100 m, not tens.
+- Fence lines were not looked at in fog: the polder's scenarios have none.
 - At 2 km (a misty morning) a walk near trees shows little, as it should: 150 m loses a fifth.
 - Lamps and the lighthouse's beams do not light the fog more than they did the haze.
-- Birds are in the depth and so are fogged; rain's falling drops are not.
+- Birds are in the depth and so are fogged; rain's falling drops are as far off as what is behind them.
 - Nobody has watched it lift or a sea bank come in, in the window.
 
 ## Rain (2026-12-24)

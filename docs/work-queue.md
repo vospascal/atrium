@@ -990,7 +990,7 @@ puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md`
 the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time") and step 2, fog and mist (map-app README, "Fog and
-mist"): on `claude/weather-fog`, five new scenarios whose pictures wait for approval. Next: dew (step 3, being built
+mist"): on `claude/weather-fog`, six new scenarios whose pictures wait for approval. Next: dew (step 3, being built
 beside it). For Pascal to judge: whether the days feel right and how the fog looks, both largely by eye.
 
 Found reading a week's forecast, still open: dew falls only on the dampest clear nights (grass is colder than the air
