@@ -1057,11 +1057,12 @@ Pascal approved the look and its bench pictures on 2026-12-24. Still in the sket
 the map: swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
 chose weeping ones for the lanes).
 
-## Timber props (2026-12-25, built on `claude/timber-props-75d340`, waits for review)
+## Timber props (2026-12-25, in `look-all`, pictures approved)
 
 Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
-map-app README, "Timber"). To do: approve the changed bench pictures and the new `timber-*` ones; open: shadows
-for the timber, walking on a bridge's deck, the woven reed screen, props recomputed for the whole map on a paint.
+map-app README, "Timber"). Open: shadows for the timber; a fence reads as
+bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
+walking on a bridge's deck; the woven reed screen; props recomputed for the whole map on a paint.
 
 ## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 
