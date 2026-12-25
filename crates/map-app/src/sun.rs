@@ -218,6 +218,18 @@ const SHADE_SEEN_FROM: f64 = 0.01;
 /// soft over the width this makes at its distance from what casts it, the penumbra.
 pub const ANGULAR_RADIUS_DEGREES: f64 = 0.2665;
 
+/// The elevation of the sun, in degrees, from which its direct light lights what faces it wholly. Under the
+/// horizon there is no direct light at all, and in the first degrees over it the beam through 26 air masses
+/// (`air_mass`) is a hundredth of noon's and the sky's light is what colours a thing. By eye: whole from four
+/// degrees, some twenty-five minutes after sunrise in June, inside the golden hour.
+const BEAM_WHOLE_FROM_DEGREES: f64 = 4.0;
+
+/// How much of the direct light's colour lights what faces the sun, from 0 (the sun down: none, so nothing is
+/// warmed in the twilight) to 1.
+pub fn beam(elevation: f64) -> f64 {
+    smoothstep(0.0, BEAM_WHOLE_FROM_DEGREES, elevation.to_degrees())
+}
+
 /// The light of an hour, as the shaders are given it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
@@ -227,6 +239,8 @@ pub struct Light {
     /// The colour of the sun's direct light, as shares of noon's with the largest 1: what is lit
     /// by it is mixed with this where the drawing mixes with white.
     pub direct: [f32; 3],
+    /// How much of `direct` lights what faces the sun (`beam`): 0 when the sun is down.
+    pub beam: f32,
     /// What the finished picture of the world is multiplied by: 1 at noon.
     pub tint: [f32; 3],
     /// What a colour in the shadow of a thing is multiplied by, for red, green and blue, or `None`
@@ -274,6 +288,7 @@ impl Light {
         Light {
             towards: (sun.elevation > 0.0).then(|| sun.direction().map(|part| part as f32)),
             direct: direct.map(|share| share as f32),
+            beam: beam(sun.elevation) as f32,
             tint: colour.map(|share| (share * shown) as f32),
             shade: (sun.elevation > 0.0 && seen).then(|| shade.map(|share| share as f32)),
             sky_share: sky_share(sun.elevation) as f32,
@@ -438,6 +453,39 @@ mod tests {
             assert!(lamps >= last, "{hour}: {lamps}");
             last = lamps;
         }
+    }
+
+    /// What a lit leaf's colour is multiplied by at most (`trees.wgsl`: towards the direct light's colour by
+    /// the beam) and the picture's tint over it: red against green of the light itself.
+    fn light_on_a_crown(light: Light) -> [f32; 2] {
+        [0, 1].map(|colour| (1.0 + light.beam * (light.direct[colour] - 1.0)) * light.tint[colour])
+    }
+
+    #[test]
+    fn under_the_horizon_the_light_on_a_crown_is_never_warm() {
+        let noon = Sun::at(12.0);
+        let mut under = 0;
+        for day in 1..=365 {
+            for step in 0..24 * 12 {
+                let sun = Sun::on(f64::from(day), f64::from(step) / 12.0, LATITUDE_DEGREES);
+                if sun.elevation > 0.0 {
+                    continue;
+                }
+                under += 1;
+                let light = Light::of(sun, noon);
+                let [red, green] = light_on_a_crown(light);
+                assert_eq!(light.beam, 0.0, "day {day}, step {step}");
+                assert!(red <= green, "day {day}, step {step}: {red} {green}");
+            }
+        }
+        assert!(under > 365 * 60);
+        // the beam comes in from the horizon and is whole in the golden hour
+        assert_eq!(beam(0.0), 0.0);
+        assert!(beam(1.5_f64.to_radians()) < 0.5);
+        assert_eq!(beam(4.0_f64.to_radians()), 1.0);
+        // and the shaders that warm what faces the sun ask it
+        let trees = include_str!("trees.wgsl");
+        assert_eq!(trees.matches("view.sun.w").count(), 2);
     }
 
     #[test]

@@ -1558,8 +1558,11 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     let fray = ragged * SURF_FRAY * detail_seen(SURF_FRAY_ACROSS, footprint);
     let frayed = phase + fray / wave_length;
     let behind = fract(frayed) * wave_length;
-    // a storm's bores are broad and their foam lasts to the next
-    let broader = 1.0 + 1.5 * storm_strength();
+    // a storm's bores are broad and their foam lasts to the next, the broader the higher the sea (`storm::highness`)
+    var broader = 1.0;
+    if (storm_strength() > 0.0) {
+        broader = 1.0 + storm_strength() * (0.6 + 1.6 * storm_highness(point));
+    }
     let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
     let ahead = wave_length - behind;
@@ -2298,6 +2301,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     var foam = 0.0;
     var horses = 0.0;
     var streaked = 0.0;
+    var spray_haze = 0.0;
     // the white water at a steep shore, over the water and up the face the tide has uncovered
     var shore_foam = 0.0;
     if (swell_share > 0.01) {
@@ -2325,6 +2329,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             if (storm > 0.0) {
                 colour = colour * (1.0 + storm * storm_sea(point, time, footprint));
             }
+            // the air near the breakers of a high sea is full of spray
+            spray_haze = storm * storm_highness(point) * breaking_in(point, max(depth, look_depth_floor()), 1.0);
         }
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
@@ -2390,6 +2396,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, look_swash_colour(), look_swash_mix() * swell_share * running_out * (1.0 - smoothstep(0.02, 0.2, raw_depth)));
     let white_water = max(max(foam, horses), look_streak_strength() * streaked);
     colour = mix(colour, look_foam_colour(), look_foam_strength() * saturate(white_water) * running_out);
+    colour = mix(colour, HAZE_COLOUR, 0.5 * spray_haze * look_storm_haze());
     // the bed the tide has uncovered, from the water's edge on (a centimetre of bed is enough for the edge to be
     // a line and not a step of the field's texels): the sea's wet sand, which its waves work, and mud where the
     // water is a river's or a line's, which no waves come up (the sea share), or the sea's sheltered from its waves
@@ -3047,7 +3054,8 @@ fn rock_step(facing: f32) -> f32 {
 // (`fs_ground_shadow` in `passes.wgsl`: the way to the sun goes into the cliff), and the pass over the frame
 // multiplies it by a shadow's colour: what the pass will take off is left on there, so it is not darkened twice.
 fn rock_lit(colour: vec3<f32>, gradient: vec2<f32>, turn: f32) -> vec3<f32> {
-    if (view.sun.w < 0.5) {
+    // (no beam, no lit face)
+    if (view.sun.w <= 0.0) {
         return colour;
     }
     let towards_sun = normalize(view.light.xyz);
@@ -3068,7 +3076,8 @@ fn rock_lit(colour: vec3<f32>, gradient: vec2<f32>, turn: f32) -> vec3<f32> {
     // as level ground faces it
     let ground_shadowed = clamp(-ground_facing / max(towards_sun.z, 1.0e-6), 0.0, 1.0);
     let warmed = mix(colour, view.sun.rgb, look_rock_lit_white() * smoothstep(look_rock_middle(), 1.0, share));
-    return warmed * mix(shade, vec3<f32>(1.0), share) / mix(vec3<f32>(1.0), max(view.ground.yzw, vec3<f32>(0.01)), ground_shadowed);
+    let lit = warmed * mix(shade, vec3<f32>(1.0), share) / mix(vec3<f32>(1.0), max(view.ground.yzw, vec3<f32>(0.01)), ground_shadowed);
+    return mix(colour, lit, view.sun.w);
 }
 
 // How bare the ground is, from 0 (turf) to 1, where its slope is `slope` and the rock is bare from `bare`: a crisp

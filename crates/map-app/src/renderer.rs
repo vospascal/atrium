@@ -3572,7 +3572,7 @@ impl Renderer {
                         match light.towards {
                             Some([east, north, up]) => {
                                 view.light = [east, north, up, trees::lit_cosine()];
-                                view.sun = [red, green, blue, 1.0];
+                                view.sun = [red, green, blue, light.beam];
                                 let [red, green, blue] = light.shade.unwrap_or([1.0; 3]);
                                 view.ground = [light.sky_share, red, green, blue];
                             }

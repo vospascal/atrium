@@ -52,7 +52,8 @@ fn foam_cover(place: vec2<f32>, amount: f32, footprint: f32) -> f32 {
 // speeds and ways, so that crests are short, come in groups and never stand in rows. The waves are longer the
 // harder it blows.
 fn storm_sea(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
-    let metres = WAVES_METRES + WAVES_METRES_PER_SPEED * max(world.wind.x - 10.0, 0.0);
+    // its waves as long as the sea's over the floor, for the period the wind gives (`storm::wave_tile_metres`)
+    let metres = WAVELENGTHS_PER_TILE * wavelength_at(SEA_FLOOR);
     let frame = down_wind(point);
     var height = 0.0;
     var slope = vec2<f32>(0.0);
@@ -72,7 +73,14 @@ fn storm_sea(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     // mostly the light on the slopes: their lee faces dark and their backs light, a little turned to the
     // drawing's light from the north west
     let lit = dot(east_north, vec2<f32>(-0.28, 0.28) - 0.7 * toward);
-    return look_storm_sea_tone() * (0.9 * height - 1.1 * lit);
+    // a higher sea is toned deeper, its troughs most (`storm::highness`)
+    let high = storm_highness(point);
+    let tone = look_storm_sea_tone() * (0.45 + 1.05 * high) * (0.9 * height - 1.1 * lit);
+    return tone * select(1.0, 1.0 + 0.45 * high, tone < 0.0);
+}
+
+fn storm_highness(point: vec2<f32>) -> f32 {
+    return saturate((world.sea.x * reached(point) - HIGH_FROM) / (HIGH_WHOLE - HIGH_FROM));
 }
 
 // How far a crest is pushed out of its line in a storm, in cycles, carried along with the waves.
@@ -104,7 +112,7 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
         return world.storm.y;
     }
     // the patches drift with the surface's current
-    let frame = down_wind(point) - vec2<f32>(CURRENT_SHARE * view.wind.w, 0.0);
+    let frame = foam_frame(point);
     var white = 0.0;
     for (var layer = 0; layer < 2; layer = layer + 1) {
         let lattice = frame / CAP_CELL + vec2<f32>(0.47, 0.21) * f32(layer);
@@ -120,7 +128,14 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
         let long = half * (0.6 + 0.8 * turn.w);
         let tail = CAP_TAIL * long;
         let reach = min(max(long * 1.2, 0.55 * (tail + CAP_RUN)) / CAP_CELL, 0.47);
-        let middle = reach + turn.yz * (1.0 - 2.0 * reach);
+        var middle = reach + turn.yz * (1.0 - 2.0 * reach);
+        // where a streak starts in this cell, the horse is thrown at its head
+        if (layer == 0 && world.storm.z > 0.0) {
+            let streak = streak_of(i32(floor(f32(cell.x) / STREAK_CELLS_ALONG)), cell.y, streak_heads());
+            if (streak.length > 0.0 && i32(floor(streak.head.x / CAP_CELL)) == cell.x) {
+                middle = clamp(streak.head / CAP_CELL - vec2<f32>(cell), vec2<f32>(reach), vec2<f32>(1.0 - reach));
+            }
+        }
         let offset = (lattice - floor(lattice) - middle) * CAP_CELL;
         if (abs(offset.y) > 1.3 * long || abs(offset.x) > 0.6 * (tail + CAP_RUN)) {
             continue;
@@ -152,22 +167,86 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     return mix(world.storm.y, white, seen);
 }
 
-// The foam blown down the wind (`storm::streaks`): long faint wavy bands of thin foam that join and part, broken
-// along their length, and in a gale a thin veil of shreds over wide patches between them. Returns how white the
-// point is.
+// A place in the frame that drifts with the foam: metres down the wind and across it, the rows bent by the wind's
+// gust field, frozen in that frame so that they do not wriggle. Every streak and the horses that head them lie in it.
+fn foam_frame(point: vec2<f32>) -> vec2<f32> {
+    let frame = down_wind(point) - vec2<f32>(CURRENT_SHARE * view.wind.w, 0.0);
+    if (world.storm.z <= 0.0) {
+        return frame;
+    }
+    let gust = gust_in(vec4<f32>(0.0, 1.0, 0.0, 0.0), vec2<f32>(0.0), frame * STREAK_GUST_SCALE);
+    return frame + vec2<f32>(0.0, STREAK_BEND * (gust - 0.5));
+}
+
+// The streak that starts in stretch `column` of row `row` (`storm::streak`): where it starts (x, y), how long it is
+// (0 for none) and its half width, and in `phase` where its wandering begins.
+struct Streak {
+    head: vec2<f32>,
+    length: f32,
+    half: f32,
+    phase: f32,
+}
+
+fn streak_of(column: i32, row: i32, heads: f32) -> Streak {
+    var streak: Streak;
+    let random = hash4(vec2<i32>(column, row), STREAK_SALT);
+    if (random.x >= heads) {
+        return streak;
+    }
+    let own = random.x / heads;
+    streak.head = vec2<f32>(
+        (f32(column) * STREAK_CELLS_ALONG + floor(random.y * STREAK_CELLS_ALONG) + 0.5) * CAP_CELL,
+        (f32(row) + 0.5 + (random.z - 0.5) * 2.0 * STREAK_ASIDE) * CAP_CELL,
+    );
+    streak.length = STREAK_SHORTEST + random.w * (STREAK_LONGEST - STREAK_SHORTEST) * world.storm.z;
+    streak.half = mix(STREAK_HALF_LEAST, STREAK_HALF_MOST, own);
+    streak.phase = own * 3.0 * TAU;
+    return streak;
+}
+
+fn streak_heads() -> f32 {
+    return STREAK_HEADS * pow(world.storm.z, 0.7);
+}
+
+// The foam blown down the wind (`storm::streaks`): short broken streaks in rows that wander, each starting where a
+// white horse is thrown and widening and fading down the wind, and in a gale a thin veil of shreds over wide patches
+// between them. Where a streak is too thin for the screen it is the tone they make together (`storm::streak_mean`).
+// Returns how white the point is.
 fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let amount = world.storm.z;
-    let frame = down_wind(point) - vec2<f32>(CURRENT_SHARE * view.wind.w, 0.0);
-    // the lines where a noise drawn out down the wind is one half: they wander and join
-    let uv = vec2<f32>(frame.x / (8.0 * FOAM_STREAK_LONG), frame.y / (8.0 * STREAKS_APART));
-    // (a smaller copy of the picture than the screen needs, or the lines are jagged)
-    let read = textureSampleLevel(storm_foam, storm_tiles, uv, max(log2(footprint * FOAM_TEXELS / (8.0 * STREAKS_APART)), 3.0));
-    let band = 1.0 - smoothstep(0.0, 0.2, abs(read.y - 0.5));
-    let there = smoothstep(0.7 - 0.55 * amount, 1.0 - 0.4 * amount, read.z);
-    // thin foam, mostly holes and strands: in the bands, and in shreds over the veil's patches
-    let veil = amount * amount * smoothstep(0.5, 0.95, 1.0 - read.z);
-    let thin = foam_cover(frame, max(0.6 * band * there, 0.45 * veil), footprint);
-    return max(thin, 0.2 * band * there) * smoothstep(0.0, 0.35, amount);
+    let frame = foam_frame(point);
+    let heads = streak_heads();
+    let mean = heads * (STREAK_SHORTEST + 0.5 * (STREAK_LONGEST - STREAK_SHORTEST) * amount)
+        / (STREAK_CELLS_ALONG * CAP_CELL) * 1.5 * (STREAK_HALF_LEAST + STREAK_HALF_MOST) / CAP_CELL * STREAK_FILL;
+    let veil = amount * amount * smoothstep(0.55, 0.95, storm_noise(frame * vec2<f32>(0.4, 1.0), 22.0, footprint).x);
+    let seen = detail_seen(STREAK_HALF_LEAST + STREAK_HALF_MOST, footprint);
+    var here = 0.0;
+    if (seen > 0.0) {
+        let stretch = STREAK_CELLS_ALONG * CAP_CELL;
+        let column = i32(floor(frame.x / stretch));
+        let row = i32(floor(frame.y / CAP_CELL));
+        // no streak is longer than three stretches
+        for (var back = 0; back < 4; back = back + 1) {
+            let streak = streak_of(column - back, row, heads);
+            let along = frame.x - streak.head.x;
+            if (along < -2.0 || along >= streak.length) {
+                continue;
+            }
+            let part = max(along, 0.0) / streak.length;
+            let middle = streak.head.y + STREAK_WANDER * sin(along * TAU / STREAK_WANDER_LONG + streak.phase);
+            let half = streak.half * (1.0 + part + 0.8 * exp(-max(along, 0.0) / 7.0));
+            let across = 1.0 - smoothstep(0.4 * half, half, abs(frame.y - middle));
+            here = max(here, across * (1.0 - part * part) * smoothstep(-2.0, 2.0, along));
+        }
+        if (here > 0.0) {
+            // broken along its length, and lace inside
+            let ragged = storm_noise(frame * vec2<f32>(0.6, 1.0), 4.0, footprint);
+            here = here * smoothstep(0.22, 0.6, ragged.y) * (0.6 + 0.4 * ragged.x);
+            here = foam_cover(frame, 0.9 * here, footprint);
+        }
+    }
+    let thin = max(mix(mean, here, seen), foam_cover(frame, 0.45 * veil, footprint));
+    return thin * smoothstep(0.0, 0.35, amount);
 }
 
 // The foam the bores of a storm's surf leave between them: patches carried up the slope with the waves, two
@@ -194,7 +273,9 @@ fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_
     // more of the surface the nearer the shore
     let inshore = 1.0 - smoothstep(0.3, 2.2, depth);
     let there = smoothstep(0.62 - 0.22 * inshore, 0.95 - 0.2 * inshore, patches.x);
-    let amount = broken * there * (0.35 + 0.4 * patches.y + 0.45 * inshore * inshore);
+    // a higher sea leaves more of it (`storm::highness`)
+    let amount = broken * there * (0.35 + 0.4 * patches.y + 0.45 * inshore * inshore)
+        * (0.45 + 0.9 * storm_highness(point));
     if (amount <= 0.02) {
         return 0.0;
     }

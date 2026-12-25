@@ -235,7 +235,7 @@ fn far_crown_main(crown: FarCrown) -> FarCrownOut {
     let normal = normalize(offset / squared);
     var colour = crown.crown.rgb;
     if (dot(normal, view.light.xyz) > view.light.w) {
-        colour = mix(colour, WARM * view.sun.rgb, LIGHT_MIX);
+        colour = mix(colour, WARM * view.sun.rgb, LIGHT_MIX * view.sun.w);
     } else if (normal.z < view.tones.z) {
         colour = colour * SHADE;
     }
@@ -1073,7 +1073,9 @@ fn leaf_tone(colour: vec3<f32>, normal: vec3<f32>, on_rim: bool, own: bool) -> v
     let lit = 0.5 + 0.5 * dot(normal, view.light.xyz);
     var tone = colour;
     if (lit > LIT_FROM) {
-        tone = select(mix(colour, WARM * view.sun.rgb, LIGHT_MIX), colour * OWN_LEAF_LIT * view.sun.rgb, own);
+        // (in the twilight there is no beam and a leaf keeps its own colour: `sun::beam`)
+        let warmed = select(mix(colour, WARM * view.sun.rgb, LIGHT_MIX), colour * OWN_LEAF_LIT * view.sun.rgb, own);
+        tone = mix(colour, warmed, view.sun.w);
     } else if (lit < SHADE_BELOW) {
         tone = colour * SHADE;
     }
