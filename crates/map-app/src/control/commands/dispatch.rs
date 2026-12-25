@@ -114,7 +114,7 @@ pub fn description(tool: Tool) -> &'static str {
             without moving the person's. width and height choose another size headless; a window draws at its own size.",
         Tool::Probe => "What is at a point of the ground, given as east and north (metres) or as a pixel x, y of the \
             current view: the tile (row, column, kind, lift), the ground height, for water its kind, depth, flow, \
-            wetness and sea share as the shader is given them, and the chunk it is in. With to_east and to_north as well \
+            wetness and sea share as the shader is given them, the fence, post, gate, stile or bridge there, and the chunk it is in. With to_east and to_north as well \
             it answers for every point of the line from east, north to there, step metres apart (1 if not said), a short \
             row each: one call for a profile of the bed or the ground.",
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
@@ -133,7 +133,8 @@ pub fn description(tool: Tool) -> &'static str {
         Tool::Map => "The map: size, seed, file, the number of tiles of each kind, the ways drawn on it and whether it has the \
             path the generator makes, and a list of water features with \
             their positions (each mouth, each place a line meets open water, a pond or another line, each closed lake, \
-            each pond), and what the generator's public surface did not let it find.",
+            each pond), where the landmarks stand and the timber (fences as runs of bays, gates, stiles, bridges, lone posts), \
+            and what the generator's public surface did not let it find.",
         Tool::Paint => "Apply a palette tool or a kind (raise, lower, level, erase, pasture, lake, ...) at a tile, as a \
             click does, given as row and column or as east and north. In a window the person sees it happen.",
         Tool::Undo => "Undo the last edit of the map.",
@@ -335,6 +336,7 @@ pub fn schema(tool: Tool) -> Value {
                 "vsync": {"type": "boolean", "description": "the window's frames wait for the screen's refresh (on, as it starts); off it draws as fast as it can, so its frames a second are what a frame costs (the window's U); refused headless"},
                 "world_scale": {"type": "number", "minimum": crate::scene::WORLD_SCALE_LEAST, "maximum": 1.0, "description": "the share of the window's pixels each way the world is drawn at, then stretched over them, the palette and the panels sharp: 1 all of them; the window starts at 1.5 pixels a point on a retina screen (0.75)"},
                 "trees": {"type": "boolean", "description": "the trees and their shadows"},
+                "timber": {"type": "boolean", "description": "the fences, gates, stiles and bridges (the J key); `map` lists them and `probe` names the one under a point"},
                 "birds": {"type": "boolean", "description": "the gulls that come into the view while the map is seen from afar"},
                 "hour": {"description": "the hour of the day the light is the sun's of, from 0 up to 24, or \"drawn\" for the drawing's own light", "anyOf": [{"type": "number", "minimum": 0, "exclusiveMaximum": 24}, {"type": "string", "enum": ["drawn"]}]},
                 "tide": {"type": "number", "minimum": 0, "exclusiveMaximum": crate::tide::PERIOD_HOURS, "description": "the tide, in hours after high water: 0 is high water, where the drawing has the sea, and half a tide (6.21) low water, 1.4 m lower, with the bed it uncovers wet sand; the answer's tide_fall says how far below high water the sea is"},
