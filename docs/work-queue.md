@@ -971,7 +971,7 @@ For Pascal to decide, nothing approved or blessed:
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
 thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
-(2026-12-24). Open: clouds cost 0.6 to 0.9 ms against 0.5 aimed at.
+(2026-12-24). Read from a baked picture since, they cost 0.06 to 0.2 ms over a clear sky (0.5 aimed at).
 
 ## Rain (2026-12-24, on top of the clouds)
 
@@ -979,9 +979,9 @@ Rain from drizzle to a downpour: streaks in the walk and a veil from above, ring
 that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
 picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
 In `look-all`; Pascal approved the three rain scenarios and, for now, the four cloud pictures redrawn since
-(2026-12-25). Open: the cloud shadows are fainter in those four than before the baked noise (another place in
-the field, or less contrast: not yet looked at); a drizzle sky in a walk has bright patches; puddles, drips and
-snow are not drawn.
+(2026-12-25). Measured 2026-12-25: the baked noise casts the computed one's shadows (share, darkness and edge; README,
+"Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
+drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
 ## Parked
 
