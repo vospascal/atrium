@@ -181,6 +181,9 @@ pub struct Screen {
     /// Whether birds come into the window while the map is seen from afar, and those that have
     /// (`birds::Sky`): brought to the frame's moment and view when the frame's draws are asked for.
     sky_birds: bool,
+    /// The animals of the chunks that are shown (`animals`), and whether they are drawn.
+    animals: crate::animals::Animals,
+    animals_on: bool,
     sky: std::sync::Mutex<crate::birds::Sky>,
     /// The one species that comes by the clock, or each as the ground under the window says.
     only_bird: Option<crate::birds::Species>,
@@ -213,6 +216,8 @@ pub struct Screen {
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
     sheltered: Sheltered,
+    /// The crowns' shade on the dew (`dew_shade.rs`) as it was last made, with the quarter hour of the day it is for.
+    dew_shade: std::sync::Mutex<Option<(i64, Option<Arc<crate::dew_shade::ShadeMap>>)>>,
     /// The ground's shadow by the sun, from the chunks that have arrived (`ground_shadow.rs`).
     ground_shadows: GroundShadows,
     fog_grounds: FogGrounds,
@@ -292,6 +297,10 @@ impl Screen {
         self.landmarks = std::sync::OnceLock::new();
         self.lamps = std::sync::OnceLock::new();
         self.casters = std::sync::OnceLock::new();
+        *self
+            .dew_shade
+            .get_mut()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.walls.forget();
         self.surroundings.forget();
     }
@@ -317,6 +326,8 @@ impl Screen {
             props: crate::props::Placed::default(),
             birds: Vec::new(),
             sky_birds: false,
+            animals: crate::animals::Animals::default(),
+            animals_on: true,
             only_bird: None,
             underfoot: crate::birds::Underfoot::default(),
             sky: std::sync::Mutex::default(),
@@ -334,6 +345,7 @@ impl Screen {
             stats_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
+            dew_shade: std::sync::Mutex::new(None),
             ground_shadows: GroundShadows::default(),
             fog_grounds: FogGrounds::default(),
             living: true,
@@ -640,6 +652,40 @@ impl Screen {
         }
     }
 
+    /// The animals are drawn from now on, or not.
+    pub fn set_animals(&mut self, on: bool) {
+        self.animals_on = on;
+    }
+
+    pub fn animals_on(&self) -> bool {
+        self.animals_on
+    }
+
+    /// One animal put down by hand, to do one thing (a scenario's `animal:` line).
+    pub fn place_animal(&mut self, placed: &crate::animals::Placed) {
+        self.animals.place(placed);
+    }
+
+    /// The animals put down by hand are taken away.
+    pub fn clear_placed_animals(&mut self) {
+        self.animals.clear_placed();
+    }
+
+    /// The animal at a point of the ground at this moment, if one is there.
+    pub fn animal_at(&self, east: f64, north: f64) -> Option<crate::animals::Found> {
+        self.animals
+            .at(east, north, f64::from(self.seconds), self.animal_sky())
+            .filter(|_| self.animals_on)
+    }
+
+    /// The hour and the tide, as the animals go by them.
+    fn animal_sky(&self) -> crate::animals::Sky {
+        crate::animals::Sky {
+            fall: crate::tide::fall(self.tide),
+            hour: self.hour,
+        }
+    }
+
     /// Whether birds come into the window while the map is seen from afar.
     pub fn sky_birds(&self) -> bool {
         self.sky_birds
@@ -706,6 +752,14 @@ impl Screen {
             || !self.birds.is_empty()
             || self.sky.lock().is_ok_and(|sky| sky.any())
             || self.sky_birds && self.sky_view().is_some_and(|view| view.afar())
+            || self.animals_on
+                && self.camera.as_ref().is_some_and(|camera| {
+                    let camera = camera.scaled(self.world_scale);
+                    self.animals
+                        .any_seen(&camera.eye(), &self.steps, |east, north| {
+                            self.terrain.height_or_paper(east, north)
+                        })
+                })
             || self.living
                 && self.camera.as_ref().is_some_and(|camera| {
                     let sight = camera.sight();
@@ -1135,6 +1189,7 @@ impl Screen {
         self.ground_shadows.page(on_page);
         for piece in &dropped {
             self.terrain.remove(*piece);
+            self.animals.remove(*piece);
             self.props.changed(*piece);
             self.forget_what_stands_on_the_chunks();
             self.waters.remove(piece);
@@ -1185,6 +1240,7 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            self.animals.insert(piece, land.habitat.clone());
             self.props.changed(piece);
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
@@ -1728,6 +1784,42 @@ impl Screen {
         self.palette_size.is_none()
     }
 
+    /// The crowns' shade on the dew now, made again when the day is a quarter of an hour on or a chunk changes; `None`
+    /// without an hour, before sunrise, or while shade and sun have the same dew.
+    fn dew_shaded(&self) -> Option<Arc<crate::dew_shade::ShadeMap>> {
+        let hour = self.hour?;
+        if self.weather().shade_dew() - self.weather().dew() < 0.001 {
+            return None;
+        }
+        let slot = (hour * 4.0).floor() as i64;
+        let mut held = self
+            .dew_shade
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((of, map)) = held.as_ref() {
+            if *of == slot {
+                return map.clone();
+            }
+        }
+        let crowns: Vec<crate::dew_shade::Crown> = self
+            .terrain
+            .every_tree()
+            .map(|tree| {
+                let standing = crate::trees::Standing::of(tree, 0.0);
+                crate::dew_shade::Crown {
+                    east: tree.east(),
+                    north: tree.north(),
+                    middle: standing.crown_middle,
+                    radius: standing.crown_radius,
+                    half_height: standing.crown_half_height,
+                }
+            })
+            .collect();
+        let map = crate::dew_shade::shade_map(&crowns, slot as f64 / 4.0).map(Arc::new);
+        *held = Some((slot, map.clone()));
+        map
+    }
+
     /// What to draw. `single_piece` is the page in one piece, for `--seams`, drawn
     /// where it says instead of the chunks.
     pub fn draws(
@@ -1765,6 +1857,20 @@ impl Screen {
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
         };
+        let animals = camera
+            .as_ref()
+            .filter(|_| self.animals_on)
+            .map(|camera| {
+                self.animals.frame(
+                    f64::from(self.seconds),
+                    &camera.eye(),
+                    &self.steps,
+                    |east, north| self.terrain.height_or_paper(east, north),
+                    self.animal_sky(),
+                )
+            })
+            .filter(|drawing| !drawing.is_empty())
+            .map(Arc::new);
         let light = self.hour.map(Light::at);
         let [east, north, up] = crate::trees::light_direction();
         let clouds = CloudWords::of(
@@ -1794,6 +1900,7 @@ impl Screen {
                 .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
             props: &self.props,
             birds: &birds,
+            animals: animals.as_ref(),
             sight: sight.as_ref(),
             ground_sight: ground_sight.as_ref(),
             walls: &walls,
@@ -1871,6 +1978,15 @@ impl Screen {
                     Some(self.sky_colours().horizon),
                     lamps,
                     clouds,
+                    // (shade keeps at least as much dew as the sun)
+                    (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
+                        let [full, gone, ..] = self.steps.detail_words();
+                        passes::DewOnGrass {
+                            shaded: self.dew_shaded(),
+                            shade: self.weather().shade_dew() as f32,
+                            detail: [full, gone],
+                        }
+                    }),
                     self.weather(),
                 )
                 .map(|plan| {
@@ -2546,6 +2662,8 @@ pub(crate) mod tests {
         let mut screen = screen_with_relief();
         let (east, north) = sea_in_the_west();
         screen.look_at(east, north, 60.0, 60.0, 0.0);
+        // an animal in sight moves the picture too, and there is one near this shore
+        screen.set_animals(false);
         assert!(screen.animating(), "water in sight, the key on");
         screen.water_toggled();
         assert!(!screen.animating(), "the key off");

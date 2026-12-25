@@ -19,11 +19,12 @@ pub enum Quantity {
     SeaFog,
     FogFront,
     Dew,
+    ShadeDew,
     Wetness,
 }
 
 impl Quantity {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
 
     pub const ALL: [Quantity; Quantity::COUNT] = [
         Quantity::WindSpeed,
@@ -41,14 +42,16 @@ impl Quantity {
         Quantity::SeaFog,
         Quantity::FogFront,
         Quantity::Dew,
+        Quantity::ShadeDew,
         Quantity::Wetness,
     ];
 
     /// What follows from the others and is worked out from them unless a hand holds it.
-    pub const DERIVED: [Quantity; 4] = [
+    pub const DERIVED: [Quantity; 5] = [
         Quantity::Visibility,
         Quantity::FogDepth,
         Quantity::Dew,
+        Quantity::ShadeDew,
         Quantity::Wetness,
     ];
 
@@ -69,6 +72,7 @@ impl Quantity {
             Quantity::SeaFog => "sea_fog",
             Quantity::FogFront => "fog_front",
             Quantity::Dew => "dew",
+            Quantity::ShadeDew => "shade_dew",
             Quantity::Wetness => "wetness",
         }
     }
@@ -115,7 +119,8 @@ impl Quantity {
             Quantity::FogFront => {
                 "how many metres in from the coast the front of the bank off the sea stands (sea_fog)"
             }
-            Quantity::Dew => "the dew on the grass, in mm of water",
+            Quantity::Dew => "the dew on the grass in the sun, in mm of water (held, it is held in shade too)",
+            Quantity::ShadeDew => "the dew on grass in shadow, in mm of water, which stays longer in the morning",
             Quantity::Wetness => {
                 "how wet the land is, 0 dry to 1; not held, rain wets it and it dries after the rain (at once in a headless world)"
             }
@@ -143,7 +148,7 @@ impl Quantity {
             // the Met Office: a fret comes several miles inland
             Quantity::FogFront => [0.0, 100_000.0],
             // the most a night can give is about 0.8 mm
-            Quantity::Dew => [0.0, 0.8],
+            Quantity::Dew | Quantity::ShadeDew => [0.0, 0.8],
         }
     }
 
@@ -184,6 +189,7 @@ impl Quantity {
             | Quantity::SeaFog
             | Quantity::FogFront
             | Quantity::Dew
+            | Quantity::ShadeDew
             | Quantity::Wetness => 0.0,
         }
     }

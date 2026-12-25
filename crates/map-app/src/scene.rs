@@ -205,6 +205,8 @@ pub enum Draw {
     /// Opaque triangles of the models of a kind of landmark or of bird, painted with its picture (`landmarks`,
     /// `birds`).
     Modelled(Pictured, Arc<[ModelledVertex]>),
+    /// The animals of the map in view (`animals`), their instances and their shadows.
+    Animals(Arc<crate::animals::Drawing>),
     /// A chunk's timber props (`props`), drawn instanced.
     Props {
         piece: Piece,
@@ -309,6 +311,8 @@ pub struct Frame<'a> {
     pub props: &'a Placed,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
+    /// The animals in view at this frame's moment (`animals::Animals::frame`), if any is.
+    pub animals: Option<&'a Arc<crate::animals::Drawing>>,
     /// The ground the camera sees up to its far end, which decides whose trees are drawn (a tree is
     /// hundreds of triangles) and how coarse a chunk's mesh is. `None` draws every chunk's trees, in full.
     pub sight: Option<&'a Sight>,
@@ -521,6 +525,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             draws.extend(frame.birds.iter().map(|(species, triangles)| {
                 Draw::Modelled(Pictured::Bird(*species), triangles.clone())
             }));
+            draws.extend(
+                frame
+                    .animals
+                    .map(|animals| Draw::Animals(Arc::clone(animals))),
+            );
             if !frame.surroundings.is_empty() {
                 draws.push(Draw::Solid(frame.surroundings.clone()));
             }
@@ -681,7 +690,12 @@ fn standing_in_sight(frame: &Frame, camera: &Camera) -> Vec<StandInSight> {
     let sun = frame
         .light
         .and_then(|light| Some((light.towards?, light.shade?)))
-        .map(|(towards, _)| towards);
+        .map(|(towards, _)| towards)
+        // with dew the trees are given to the pass with no shadow to cast, by an upright sun: it needs where the sky
+        // is hidden
+        .or_else(|| {
+            (frame.light.is_some() && frame.weather.shade_dew() > 0.0).then_some([0.0, 0.0, 1.0])
+        });
     let drawing_light = frame.light.is_none();
     let eye = camera.eye();
     // a tree on a tile that is of another kind now is gone, though its chunk has it until the blueprint comes:
@@ -1187,6 +1201,7 @@ mod tests {
             casters: &NO_CASTERS,
             props: &NO_PROPS,
             birds: &[],
+            animals: None,
             walls: &[],
             sight: None,
             ground_sight: None,
@@ -1250,7 +1265,9 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) | Draw::Modelled(..) | Draw::Props { .. } => Thing::Wall,
+                Draw::Solid(_) | Draw::Modelled(..) | Draw::Animals(_) | Draw::Props { .. } => {
+                    Thing::Wall
+                }
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
                 Draw::Shadows { .. } | Draw::Casters(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
@@ -1375,6 +1392,7 @@ mod tests {
             None,
             [[0.0; 4]; crate::landmarks::LAMP_WORDS * crate::landmarks::MOST_LAMPS],
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         );
         let draws = draw_list(&with);

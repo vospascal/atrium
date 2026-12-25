@@ -201,6 +201,11 @@ impl Terrain {
             .flat_map(|grid| grid.landmarks.iter().copied())
     }
 
+    /// The trees of every chunk, in no order.
+    pub fn every_tree(&self) -> impl Iterator<Item = &StandingTree> {
+        self.grids.values().flat_map(|grid| grid.trees.iter())
+    }
+
     /// The trees whose feet are on a chunk, if it is held.
     pub fn trees(&self, piece: Piece) -> Option<&[StandingTree]> {
         self.grids.get(&piece).map(|grid| &*grid.trees)

@@ -1,0 +1,12 @@
+shows:  A flock of sheep on a pasture from the usual height of the map: grazing the same way, some walking, some lying to ruminate, a body length or two apart
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+camera: view=48,-12,70 tilt=45 turn=0
+wind:   4,225
+hour:   15
+times:  20

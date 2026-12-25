@@ -27,6 +27,17 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## Animals on the map (2026-12-25, built)
+
+Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
+cows, mallards, mute swans and geese, and the rest of his sketches: heron, standing
+stork, hare, fox, roe deer and grey seal (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
+`art/map/animals/`), bench scenarios `animals-*`, all approved, in `look-all`. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal walks through a
+gate, nothing flees or reacts to the person or to the weather, no seal swims, the walking stork is not the flying
+one. Still off to the eye: the cows' black patches read grey-mauve, the animals' soft shadows are faint, a grazing
+flock hardly moves seen from map height, a pair of ducks paddles in lockstep, a swan's neck has a notch when it
+dabbles, the fox walks straight across rather than along its edge, the hare's and fox's legs are stiff close up.
+
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 
 Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
@@ -983,20 +994,33 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, step 1 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 and 3 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
 the figures and their sources in `docs/realistic-weather-research.md`.
 
-Step 1 is built (map-app README, "The weather over time") and step 2, fog and mist (map-app README, "Fog and
-mist"): on `claude/weather-fog`, six new scenarios whose pictures wait for approval. Next: dew (step 3, being built
-beside it). For Pascal to judge: whether the days feel right and how the fog looks, both largely by eye.
+Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
+hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
+its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"): on
+`claude/weather-fog`, seven new scenarios (one with fog and dew together) whose pictures wait for approval. For
+Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
 
-Found reading a week's forecast, still open: dew falls only on the dampest clear nights (grass is colder than the air
-by some degrees on a clear calm night, so it should fall on most of them); dew is gone within the hour after sunrise
-(it stays one to three hours); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering
-front on a fast clock pays in most frames.
+Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
+nothing); the shade since sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once
+a quarter of an hour of the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike
+is not counted; some glints run together into short dashes; the walker's glow has no shadow of the head in its
+middle.
+
+Found reading a week's forecast, still open: each degree the wind turns makes the shelter of the map again (4.5 ms),
+which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
+orange-brown, dew or not.
+
+## Sound on the map (2026-12-25, planned)
+
+The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
+the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
+where one stands, on headphones, proved by a measured render). Nothing of it is built.
 
 ## Parked
 
@@ -1063,7 +1087,7 @@ The target is `docs/sketches/eendenkooi-swans-tile.png` and, since the second ro
 `dutch-3d-layouts`). Built: the pasture, the sketches' measured colours on all grass and fresh water, a trodden path,
 sheaves of reed, a muddy bank, the map's edge of earth (map-app README, "Grass and flowers", "One water across a join").
 Pascal approved the look and its bench pictures on 2026-12-24. Still in the sketches and not on
-the map: swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
+the map: reed screens and the bird hide, pollard willows (ask first: he
 chose weeping ones for the lanes).
 
 ## Timber props (2026-12-25, in `look-all`, pictures approved)

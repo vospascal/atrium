@@ -20,7 +20,7 @@ pub fn forecast(moment: Moment, hours: u32, pins: &Pins) -> String {
             day = Some(at.day);
             let _ = writeln!(text, "day {}: {}", at.day, called(at.seed, at.day));
             text.push_str(
-                " time  sky                 wind          gusts  rain  air   dew pt  damp  one sees  fog    dew   ground\n",
+                " time  sky                 wind          gusts  rain  air   dew pt  damp  one sees  fog    dew  shade  ground\n",
             );
         }
         let _ = writeln!(
@@ -44,7 +44,7 @@ fn line(weather: &Weather) -> String {
     };
     let foggy = weather.visibility() < 1000.0 && weather.fog_extinction() > 0.0;
     format!(
-        "{:<19} {:>4.1} m/s {:<4} {:>5.1}  {:>4}  {:>4.1}  {:>5.1}  {:>3.0} %  {:>8}  {:>5}  {:>4}  {:>4}",
+        "{:<19} {:>4.1} m/s {:<4} {:>5.1}  {:>4}  {:>4.1}  {:>5.1}  {:>3.0} %  {:>8}  {:>5}  {:>4}  {:>5}  {:>4}",
         sky(weather),
         wind.speed(),
         wind.compass_point(),
@@ -64,6 +64,11 @@ fn line(weather: &Weather) -> String {
             format!("{:.0} m", weather.fog_depth())
         ),
         some(weather.dew(), 0.005, format!("{:.2}", weather.dew())),
+        some(
+            weather.shade_dew(),
+            0.005,
+            format!("{:.2}", weather.shade_dew())
+        ),
         some(
             weather.wetness(),
             0.005,

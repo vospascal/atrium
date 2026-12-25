@@ -375,6 +375,12 @@ impl ApplicationHandler<Event> for App {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
                     }
+                    // `A`: the animals of the map on and off
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("a") {
+                        if let Ok(on) = keys::toggle_animals(self) {
+                            println!("animals: {}", if on { "on" } else { "off" });
+                        }
+                    }
                     // `J`: the joinery, the fences, gates, stiles and bridges, on and off
                     if !command && !event.repeat && character.eq_ignore_ascii_case("j") {
                         if let Ok(on) = keys::toggle_timber(self) {
@@ -464,8 +470,8 @@ impl ApplicationHandler<Event> for App {
                             println!("{weather}");
                         }
                     }
-                    // `A`: the weather follows the day again, whatever was held of it
-                    if !command && !event.repeat && character.eq_ignore_ascii_case("a") {
+                    // `X`: the weather follows the day again, whatever was held of it
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("x") {
                         if let Ok(weather) = keys::release_weather(self) {
                             println!("nothing of the weather is held: {weather}");
                         }

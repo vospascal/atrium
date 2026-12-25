@@ -4,7 +4,7 @@
 //! soarer's thermal and glide and a crow's way across (`course.rs`). The birds of the sky come into the window
 //! while the map is seen from afar (`sky.rs`), the species by what is under it (`choice.rs`), and a scenario of
 //! the bench may put one over a place by hand. Every frame a bird's model is posed for that moment and its
-//! points worked out on the processor (`skeleton.rs`). Each species' model and numbers are in a file of its
+//! points worked out on the processor (`crate::skeleton`). Each species' model and numbers are in a file of its
 //! own; this one places them. Pure: the triangles are a function of the birds, the wind and the time.
 
 mod buzzard;
@@ -14,12 +14,11 @@ mod course;
 mod flight;
 mod habit;
 mod herring_gull;
-mod skeleton;
 mod sky;
 mod white_stork;
 
+use crate::skeleton::Rigged;
 pub use choice::Underfoot;
-pub use skeleton::Rigged;
 use sky::InSight;
 pub use sky::{Called, Comes, Sky, View};
 

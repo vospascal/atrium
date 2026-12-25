@@ -1,0 +1,23 @@
+//! Mute swans: 1.2 m bill to tail (they stretch to 1.5). A pair on a large water; it keeps to the water.
+
+use super::species::{Home, Species};
+
+pub const SPECIES: Species = Species {
+    name: "swan",
+    near: include_bytes!("../../../../art/map/animals/swan.glb"),
+    far: include_bytes!("../../../../art/map/animals/swan-far.glb"),
+    length: 1.2,
+    shadow: [0.5, 0.26],
+    walk_speed: 0.4,
+    graze_speed: 0.0,
+    swim_speed: 0.6,
+    turn_rate: 45.0,
+    spacing: 2.4,
+    wander: 0.5,
+    size_spread: 0.04,
+    home: Home::Pairs {
+        least_square_metres: 1200.0,
+        square_metres_a_pair: 40_000.0,
+        share: 0.7,
+    },
+};

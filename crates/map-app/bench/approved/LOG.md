@@ -657,3 +657,19 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `tulip-field-edge-by-pasture-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `wheat-by-a-dike-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `a-day-of-weather-tiles@0.png`: new: a moment of the weather worked out over time; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-across-a-wide-land-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-cows-in-a-pasture-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-geese-by-the-water-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-on-a-pond-and-a-lake-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-sheep-in-a-pasture-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-fox-along-an-edge-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-grey-seals-on-the-sand-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-hare-on-open-land-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-heron-by-a-ditch-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-roe-deer-at-a-wood-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-stork-on-a-meadow-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-wild-ones-together-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-glow-round-a-walker-s-shadow-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-left-in-the-shade-of-a-wood-edge-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-on-a-pasture-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-on-tufts-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25

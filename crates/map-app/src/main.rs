@@ -5,6 +5,7 @@
 // the `world` tool's schema is one `json!` of many properties
 #![recursion_limit = "256"]
 
+mod animals;
 mod app;
 mod bench;
 mod birds;
@@ -24,6 +25,7 @@ mod day_panel_svg;
 mod daytime;
 mod debug_view;
 mod detail;
+mod dew_shade;
 mod dike;
 mod dunes;
 mod extent;
@@ -91,6 +93,7 @@ mod shelter;
 mod shortcut;
 mod shown_page;
 mod sight;
+mod skeleton;
 mod sky;
 mod spots;
 mod stats;

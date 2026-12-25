@@ -1,0 +1,34 @@
+shows:  Several hundred animals over a wide land of pasture, lakes, ponds and a canal: what they cost, and that each keeps to its own field or water
+scene:  tiles
+animals: on
+map:
+  wo wo wo pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   wo wo wo pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  wo wo wo pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa po pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa la la la pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa la la la la la pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa po pa pa pa pa
+  pa pa pa pa pa la la la la la pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa la la la la la pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa la la la pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa po pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa po pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa la la la pa pa pa pa pa pa pa cn pa pa pa pa pa la la la pa pa pa pa pa pa pa pa
+   pa pa pa pa pa la la la pa pa pa pa pa pa pa cn pa pa pa pa la la la la la pa pa pa pa pa pa pa
+  pa pa pa pa pa la la la pa pa pa pa pa pa pa cn pa pa pa pa la la la la la pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa la la la la la pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa la la la pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa po pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa cn pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa pa
+camera: view=520,-340,800 tilt=45 turn=0
+wind:   4,225
+hour:   15
+times:  20

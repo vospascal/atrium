@@ -147,6 +147,11 @@ pub(super) fn answer(
     if let (Some((x, y)), Some(object)) = (pixel, answer.as_object_mut()) {
         object.insert("pixel".into(), json!({"x": x, "y": y}));
     }
+    if let Some(object) = answer.as_object_mut() {
+        let animal = serde_json::to_value(world.animal_at(east, north))
+            .map_err(|why| ToolError::failed(why.to_string()))?;
+        object.insert("animal".into(), animal);
+    }
     Ok(answer)
 }
 

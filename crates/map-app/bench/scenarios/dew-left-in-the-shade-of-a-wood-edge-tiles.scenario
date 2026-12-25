@@ -1,0 +1,12 @@
+shows:  A pasture beside trees an hour and a half after sunrise: the dew gone in the sun and left in the shade, none on or under the crowns
+scene:  tiles
+map:
+  pa pa pa pa pa pa wo
+   pa pa pa pa pa pa wo
+  pa pa pa pa pa pa wo
+   pa pa pa pa pa pa wo
+camera: view=125,-45,160 tilt=30 turn=0
+hour:   5.4
+pins:   dew=0.0,shade_dew=0.2
+wind:   1,45
+times:  0

@@ -92,6 +92,8 @@ pub struct WorldState {
     pub timber: bool,
     /// Whether birds come into the window while the map is seen from afar (`birds/sky.rs`).
     pub birds: bool,
+    /// Whether the map's animals are drawn (`animals`).
+    pub animals: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
@@ -145,6 +147,7 @@ pub struct StateChange {
     pub trees: Option<bool>,
     pub timber: Option<bool>,
     pub birds: Option<bool>,
+    pub animals: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
     /// The tide in hours after high water.
@@ -336,4 +339,6 @@ pub trait World {
     fn show_stats(&mut self, on: bool) -> Result<(), String>;
     /// Brings what was asked for to life at the world's moment, and says where it is and for how long.
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String>;
+    /// The animal at a point of the ground at this moment, with what it is doing.
+    fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found>;
 }

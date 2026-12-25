@@ -144,7 +144,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
   scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds"). What a key sets of
-  the wind and the weather is held at that; `A` lets go of all of it ("The weather over time").
+  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time").
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -1270,6 +1270,137 @@ feathering are thin close to. The gull's wingbeat rate is from a search result's
 Condor (1948), its speeds remembered from Alerstam and others (2007), and its numbers otherwise by eye. The
 gull's body is 0.75 m long at its wingspan, where a herring gull is about 0.57 m: the scan's own proportions.
 
+### Animals: sheep, cows, mallards, swans and geese (2026-12-25)
+
+Sheep and cows graze the pastures, mallards and a pair of mute swans live on the waters, geese graze beside water
+and swim on it (`animals/`: which live where in `herds.rs`, on what ground in `habitat.rs`, what each does in
+`behaviour.rs`, the baked poses in `pose.rs`, what a frame draws in `view.rs` and `gpu.rs`, the shader in
+`animals.wgsl`; a species is one file of numbers plus its two models). Pascal made the models and asked for the
+animals to be in the game, moving so that they look natural, with everything still smooth.
+
+- **The models** are made from his scans in Blender, by script: `scripts/optimize-model.py` makes a scan light
+  (the sheep's and goose's wool and feathers come out as shreds, so `scripts/animal-shape.py` gives them a clean
+  shape to bake onto), `scripts/rig-animal.py` turns each to face forward at its real size
+  (`scripts/animal_align.py`), gives it bones and its loops (Stand, Walk, Graze, GrazeWalk, Look, LieDown, Lie;
+  birds also Swim, Float, Dabble, Preen, Sleep) and writes `art/map/animals/<species>.glb` (500 triangles) and
+  `<species>-far.glb` (120), each with a picture of 512 pixels. The model says how far its own steps carry it and
+  how deep it floats.
+- **The animals belong to the map**, not to the view (the birds do): which live where follows from the ground and
+  the seed, and what each does from that and the clock, so a bench picture of them can be approved. A field or a
+  water that runs over several chunks is one (`herds::join`); painting a tile remakes the herds only of the
+  chunks whose ground, fields or waters changed.
+- **What each does** is a function of herd, animal and time (`behaviour::state`), with no memory: time is cut
+  into rounds of 90 to 300 s, and each round is worked out from where the last one ended and where this one
+  ends. So a herd can be asked about at any moment without stepping up to it, and a herd out of view costs
+  nothing. A grazer walks with its herd to another spot, then grazes (short walks of a few centimetres a second
+  with the head down, standing between, a look up now and then) or lies down to ruminate, a quarter of the
+  rounds, most of the flock together with stragglers. A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few
+  metres together, up to three legs a round, and back.
+  A walking step is as long as the model's own (the feet do not slide), turns are limited.
+- **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
+  place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
+  far between them, size and coat, and the vertex shader blends. Nothing is skinned on the processor, unlike the
+  birds.
+- **Keys and tools:** `A` in the window and the bench, `world {"animals": false}`, `--no-animals` on a
+  `--picture`; the window, the headless world and a `--picture` have them, the drawing's layer does not. In a
+  scenario `animals: on`, and one put down by hand with `animal: <species> at=east,north [heading=degrees]
+  [doing=loop]` (a compass heading). `probe` says which animal is under a point and what it does, `map` how many
+  of each species there are.
+
+Numbers, and where they are from:
+
+| | stocking | size | speed: walking, grazing, swimming (m/s) |
+|---|---|---|---|
+| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.12 |
+| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.15 |
+| mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45 |
+| mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6 |
+| greylag goose | on 35 in 100 fields of 0.15 ha or more beside 1500 m² of water, 12 to 18 a hectare | 76 cm (74 to 91) | 0.55, 0.1, swims 0.45 |
+
+By eye: the walking and swimming speeds, the mallards' and geese's densities, how often a field has geese, how
+often a herd lies (a ewe grazes 8.6 of 14 daylight hours, ruminates 1.4 and idles 3.2:
+[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a quarter of the
+rounds are spent lying), spacing and how far each strays, turn rates, every angle of every loop, the sizes from
+which the near form (45 px) and the shadow (5 px) are drawn, and that sizes differ by a few percent.
+
+Decisions that look wrong and are right:
+
+- **A field's small slivers keep no animals of their own.** A part of a field under 3500 m² (where it runs over a
+  chunk's side) hands its share to the field's largest part; without it a lone sheep stood 30 m from its flock.
+- **A clear disk is measured with the whole half diagonal of a sample** (0.71 m). With less, one mallard in a few
+  thousand floated on the bank.
+- **A goose may be on grass or water, at any depth of it**: afloat against a steep bank its nearest sample can
+  be grass. A sheep or a swan has one ground only.
+- **A group on the water paddles one route for all of it,** each bird keeping its own place in it: with a route
+  each, two of a pair ran into each other. How far it may go is half of what parts it from everywhere the next
+  group gets to, ways between spots too (a duck swam through another on 1 map in 160 when only spots counted).
+- **A closed gate and an open one stop an animal alike:** none walks through a gate yet. Fences, gates and
+  stiles take the pasture within 0.75 m of their line, and a bridge takes the water under it, so no duck swims
+  through a deck. The generator's fences run along field edges almost everywhere, so the checks over many maps
+  seldom meet one: that a line at any slant parts a pasture is its own test (`animals/habitat.rs`).
+- **The flocks are thrown down at random with a least distance**, not set on a lattice: nine cows on a lattice
+  stood in a diamond.
+- **The heads of grazing sheep and cows are not brought down by the neck alone.** The body tips forward a little,
+  the neck blends over a wide band, and a cow's neck also stretches: turning the neck as far as the scans ask
+  folds it into the chest.
+
+Checked (`animals/tests.rs`, ignored, four sizes and forty seeds, the three coasts in turn): every animal on its
+own ground at eight times, none inside another, one kind to a field, the stocking within the published range,
+and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals.
+
+**What it costs** (2026-12-25, M-series Mac, 2560x1720, `animals-across-a-wide-land-tiles`, 590 animals
+drawn): 0.08 ms a frame on the processor and 0.03 ms or less on the graphics card, which is the noise of the
+measurement. The program of each animal's round is worked out once and kept: without that the same frame spent
+0.44 ms on behaviour alone. With no animal in view the frame's list takes 0.005 ms longer at most. A chunk's ground for animals is read where the chunk is made, 0.2 to 0.5 ms each; after a
+paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remakes a chunk's herds in 0.03 ms.
+The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
+that have been seen.
+
+Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
+night, and seen very close the swan's neck shows a notch where it leaves the body as it dabbles.
+
+### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
+
+The other six of Pascal's animals. Each is a species file as above, with a home of its own,
+`Home::Territory`: which ground it needs (a flag of `habitat.rs` each), how rare it is, what it does and how
+often. Of each `span` by `span` pieces one, picked by where the pieces are, may hold a group of a species, if it
+has enough of its ground; a piece looks only at itself, so painting changes only its own.
+
+| | ground (metres by eye) | how rare | what it does |
+|---|---|---|---|
+| heron | fresh water up to 0.3 m deep, and the bank 2 m round it | alone, 1 of 3 by 3 pieces in 7 of 10 | stands, draws its neck in, watches, a few slow steps, a stab |
+| white stork | pasture, meadow, hay and damp ground | one or two, 1 of 4 by 4 in 6 of 10 | walks slowly with its head down, stops, looks up |
+| brown hare | pasture, crops and the dunes' grass (tall meadow grass hides it) | one or two, 1 piece in 5 | sits low and feeds, sits up, hops, seldom runs |
+| red fox | open land within 14 m of a wood, fence, dike or dune | alone, 1 of 5 by 5 in 8 of 10 | trots on, stops, looks, sits |
+| roe deer | open land within 25 m of a wood or carr | one to three, 1 of 3 by 3 in 8 of 10 | grazes, looks up, steps, sometimes lies |
+| grey seal | a sandbank the tide uncovers, or a beach within 30 m of the sea | two to four, 1 piece in 4 | lies, lifts its head, shuffles |
+
+- **Seen or not.** A seal on a bank is gone while the tide covers it (`behaviour::presence`, from the depth of its
+  place and the tide's fall). Two of three foxes and three of ten roe deer are not to be seen at noon; all are
+  from 20:00 to 6:00 (by eye). The drawn light (no hour) shows all.
+- **The models** are made from the scans by `scripts/optimize-model.py` onto `animal-shape.py`'s shape (all but
+  the seal; a plain decimation baked black patches) and rigged by `scripts/rig-wild.py`: 500 triangles close and
+  120 far, from 228 to 920 thousand in the scans. `Strike` is the one new loop.
+- **Figures** (read on Wikipedia): heron 84 to 102 cm long, stork 100 to 115 cm, hare head and body 55 to 65 cm,
+  fox 70 to 90 cm with a tail of 70 %, roe 63 to 67 cm at the shoulder, grey seal 1.6 to 2.3 m. The fox's trot
+  and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander's dynamic similarity, recalled and not read again); every other speed, rate, angle and
+  density is by eye, the hare set rare against 5 to 9 on 100 ha in Polish fields.
+- **The walking stork is not the flying one** (`birds/white_stork.rs`): it lives on the same kinds of land, but
+  one does not land to become the other.
+- **A seal plants no foot**, so the check that walking feet do not slide leaves it out; it heaves along on its
+  belly.
+
+Checked with the rest (`animals/tests.rs`): every animal on its ground, the heron never in water over 0.35 m,
+none inside another or a fence, and the most of each on a map (one fox on a 30 by 26 map, at most eight on 70 by
+70).
+
+**Cost** (2026-12-25, M-series Mac, 2560x1720, best of five, load 4 to 7): within the noise, 0.0 to 0.1 ms a
+frame on `animals-across-a-wide-land-tiles` and 0.0 to 0.3 ms over the whole start map at 560 m, all animals
+against none (`--bench-profile`). Their poses take graphics memory only once a species has been seen.
+
+Not there yet: no seal swims, nothing flees from the person, a fox walks straight from spot to spot and not
+along its edge, the heron's strike does not splash, and the legs of the hare and the fox are stiff close up.
+
 ## Living water (2026-12-10)
 
 Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath
@@ -1990,6 +2121,9 @@ herring-gull at=east,north up=metres radius=metres` (`birds::Bird::parse`): that
 of that radius over the place at that height, drifts with the scenario's `wind`, flies on and comes again; the
 `times` say where in its flight it is, and it first comes into sight at time 0.
 
+A scene of tiles has the map's animals with `animals: on` (none otherwise), and either kind may have one put
+down by hand, `animal: <species> at=east,north [heading=degrees] [doing=loop]` ("Animals").
+
 `times` are the clock's seconds; every one gets an approved picture. `weather` (optional) is the cloud cover and
 rain, as `weather: 0.45`; without it the sky is clear. `pins` (optional)
 holds other values of the weather, as `pins: temperature=9,humidity=1`. `weather-at: seed,day,hour` (optional) works the
@@ -1999,7 +2133,8 @@ the sun at that hour of the day ("Day and night"); without it the light is the d
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
 generator's page does not begin at 0: print `Staged::extent`, or use the numbers of a scenario that is
-near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east).
+near), with `tilt` (0 looks straight down) and `turn` (0 looks north, 90 east). `walk=east,north` in place of
+`view=` stands a walker there, looking along `turn`.
 
 ### The two kinds of scene, and the seam between them
 
@@ -3651,8 +3786,8 @@ The weather is one state worked out for a moment: `weather_at(Moment { seed, day
 and without allocating. Wind (speed, direction, gustiness), cloud (cover, base, layered or heaped), rain (and how
 showery), the air's temperature and humidity come from the kind of day; how far one sees, the fog, the dew and the
 wet of the land follow from those, each in its own function. Everything drawn reads that one state. This is step 1 of
-`docs/realistic-weather-plan.md`; fog is drawn from it ("Fog and mist"). Dew, gustiness, heaped cloud and showers are
-told and forecast and not yet drawn.
+`docs/realistic-weather-plan.md`; fog ("Fog and mist") and dew ("Morning dew") are drawn from it. Gustiness, heaped
+cloud and showers are told and forecast and not yet drawn.
 
 - **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
   westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
@@ -3660,7 +3795,7 @@ told and forecast and not yet drawn.
 - **In the window it goes on by itself** with the day's clock, from the map's seed, and stands when the clock stands
   (then only the land dries). A map started again starts its weather again.
 - **A hand holds a value** (a pin) until it is let go, and the rest follows the day, what is worked out from the held
-  value included. `K` holds the cover, the wind's keys the wind, `A` lets go of all of it. The same from the `world` tool
+  value included. `K` holds the cover, the wind's keys the wind, `X` lets go of all of it. The same from the `world` tool
   (every value by its name, `release`, `weather_seed`, `weather_day`) and the command line (`--wind`, `--weather`,
   `--pin temperature=9,humidity=1`, `--weather-at seed,day,hour`).
 - **A forecast** as text: `atrium-map --seed 2 --forecast 7`, or `world {"forecast": 24}`.
@@ -3680,8 +3815,7 @@ told and forecast and not yet drawn.
 | Extinction from it | 3.912 / visibility (Koschmieder, a contrast of 2 %) | `docs/realistic-weather-research.md` |
 
 **By eye**: the course and hours of each kind of day, how often each comes and what follows it, the gustiness, how
-fog thickens towards the dew point (`fog.rs`) and how high it stands, how much colder than the air grass gets and
-how fast dew falls (set so that a good night gives the 0.1 to 0.3 mm measured on Dutch grass). The sun stays at the first of June, so
+fog thickens towards the dew point (`fog.rs`) and how high it stands (the dew's: "Morning dew"). The sun stays at the first of June, so
 the temperatures are June's whatever the day's number.
 
 ### Decisions that look wrong and are right
@@ -3718,6 +3852,78 @@ other work, 7 to 100).
   shower comes and goes while the clouds hardly move.
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
+
+## Morning dew (2026-12-25)
+
+Dew falls on a clear calm night and the sun and the dry morning air take it off (`weather/dew.rs`), and the pass over
+the frame draws it (`dew.wgsl`, in `passes.wgsl`'s compose): a pale grey-silver sheen on grass and low plants, glints
+of drops toward a low sun, and, walking, a faint white patch round the point straight opposite the sun (the
+heiligenschein round the walker's own head shadow).
+
+- **The amount** is followed from the evening before, twice: for ground in the sun and for ground in shadow
+  (`dew` and `shade_dew`, both pinnable; a held `dew` is held in shade too). Night: it falls for each degree the grass is
+  under the dew point, the grass being up to 5 degrees colder than the air under a clear sky in a calm. Day: the sun dries
+  what it warms beyond what the ground radiates away, and the air takes a little for each degree over its dew point,
+  which is all that shade has. Over forty seeds, 388 of 392 clear calm nights give 0.05 mm or more at sunrise, 0.17 mm on
+  average; the sun has it gone within about three hours of rising; shade keeps it for some hours longer.
+- **Where it lies** is told by the colour of each pixel: green and olive of a middling brightness is grass and low
+  plants; sand, paths, soil, rock and water are not. The hour's light tint is divided out first.
+- **Under a tree and on it** there is none: the pass that casts the trees' shadows writes a second channel, where the sky
+  is hidden (the mask is `Rg8Unorm`). With dew it runs even when the sun casts no shadow, with the boxes upright.
+- **After sunrise it goes by how long the sun has been on a place** (`dew_shade.rs`), not by the shadow of this moment:
+  a shadow's edge moves tens of metres while the dew dries. Every quarter hour of the day the crowns' shadows of each
+  quarter hour since sunrise (four hours at most) are stamped on a grid of 4 m, each weighted by the sun's strength,
+  and smoothed over its eight neighbours. A 15 m tree's shade is then a soft band over 20 m and more, and the stripes
+  between trunks are gone (tests). The pass reads the share of the sun lost and mixes the two amounts by it.
+- **The sheen** is mixed in Oklab: the grass's own colour, paler by `dew_lighten`, less green and greyer by
+  `dew_less_green` and `dew_greyer`. It scales each pixel's colour and keeps its hue's side, so the ground's patches
+  stay and it never turns blue.
+- **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
+  eye looks near the sun's mirrored ray or straight away from the sun.
+- **Cost**: without dew nothing (the pass asks one number of its uniform). With it, **not measured since the sheen went
+  to Oklab and the glints to blade tips**: the machine's load stayed far above 20. The plainer first drawing took 0.1
+  to 0.4 ms more than no dew at 2560x1720, so whether 0.1 ms is kept is open.
+  The shade grid is made on the CPU, 10 ms for 2000 trees and about 40 ms for 20000, once a quarter hour of the day
+  and only while shade and sun have different dew (mornings).
+
+| what | figure | source |
+|---|---|---|
+| Dew on grass | 0.14 +- 0.12 mm a night on temperate grasslands, 0.5 to 0.6 the most measured | [HESS 23, 1179 (2019)](https://hess.copernicus.org/articles/23/1179/2019/) |
+| Dew in a Dutch year | 37 mm on grass at Wageningen, against 830 of rain; 0.8 mm a night the theoretical most | [Jacobs and others](https://studio.m-anage.com/ams/pdfpapers/109491.pdf) |
+| How often | 250 nights a year with over 0.05 mm at Wageningen (the abstract as a search gave it, the paper not read) | [Jacobs and others, 2006](https://doi.org/10.1029/2005WR004055) |
+| Gone after sunrise | tropical grassland's dew ends about 2 h after sunrise (no figure for a Dutch summer morning found) | HESS 2019 |
+| Heiligenschein | a bright spot round the shadow of one's head on dewy grass, the drops as lenses | [Wikipedia](https://en.wikipedia.org/wiki/Heiligenschein) |
+
+**By eye**: how much colder than the air the grass gets (5 degrees in a clear calm; search summaries give 1 to 6, no
+page could be read to settle it), the wind from which it no longer cools, the rate of fall and its most, how fast the air takes dew, the
+sheen's strength, the glints' density, brightness and lobes, the glow's width and strength (`frame.look`), the colour
+test for grass, how long the drying takes (1 to 3 hours is what was asked for).
+
+### Decisions that look wrong and are right
+
+- **The dew is drawn over the finished frame and not in the plants' and ground's shaders.** Only there are the
+  shadows known (the trees' are drawn into a mask after the world), and dew must stay in them. The price is that the
+  material is read from the colour and not from what the ground's shader knows of the place.
+- **The shade is worked out on the CPU** and not read from the shadow mask: the mask knows only this moment, and
+  only what is on screen.
+- **A tip is found in the picture** (a pixel that stands out from those two to each side, and the one above it less):
+  the plants are drawn after the depth the passes read is taken.
+- **Glints are placed by world cells**, so moving the eye changes which show, and none is drawn where a pixel is wider
+  than a few centimetres.
+- **The glow is on all dewy grass at that angle**, though the walker casts no shadow to stand in its middle.
+
+### Known gaps
+
+- Grass-coloured things that are not grass (a painted hull, a moss-green wall) would get the sheen; straw-yellow grass
+  and heather in flower get little or none.
+- The shade grid takes the ground level under each tree and leaves out the ground's own shadow (cliffs, dikes), so
+  those keep no dew longer. Making it takes a frame's time or more on a big map; on a fast clock that shows.
+- Glints may show on any thin light or dark thing on grass, not only on tips.
+- No crown mask without an hour (the drawing's own light), so crowns take the sheen in a picture with pinned dew and no
+  `hour`.
+- Not built: tracks where dew was brushed off, drops on webs. The sheen is the same at any angle.
+- A fog lies over it (`dew-and-ground-fog-at-sunrise-tiles`): the sheen and glints are dimmed by the fog in front of
+  them and the glints by the sun the fog takes as well. The ditch does not show as a ribbon of its own in that view.
 
 ## Weather and clouds (2026-12-24)
 
@@ -4363,6 +4569,7 @@ change rebuilds nothing; a debug view is drawn whether the living water is on or
 | `slope` | the local slope of the bed over 6 m, black = flat to white = 1 in 20; sea only |
 | `phase` | where in its cycle the wave is at time 0, black to white, the crest where it falls back; blue = not a beach proper (floor, bank, mostly fresh); sea only |
 | `near` | white = a beach (rows made from the depth), black = a floor (plane wave); sea only |
+| `dew` | not the water's: the dew on each place, grey none, blue little to white 0.2 mm; dark where the sky is hidden |
 | `detail` | the smallest detail a shader draws in full at each place ("A shader's detail goes by the same rule"): white = 3 cm, orange = 1 m, dark blue = 30 m and more, a dark line at 10 cm, 1 m and 10 m |
 | `circle` | not the water's: the depth of field's circle of confusion, black sharp, orange in front of the focus, blue behind; the mild mode's when the mode is off |
 | `occlusion` | not the water's: the ambient occlusion's term alone, white open to black closed in (the water draws as the look) |

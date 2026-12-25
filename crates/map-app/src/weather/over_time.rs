@@ -117,14 +117,21 @@ struct Course<'a> {
 impl Course<'_> {
     fn weather(&self, hours: f64) -> Weather {
         let mut weather = self.at_the_moment(hours);
+        let held = self.pins.get(Quantity::Dew);
+        let dew = held.unwrap_or_else(|| self.dew(hours, false));
+        weather.set(Quantity::Dew, dew);
+        // a held dew is held in shade too; in shade it stays longer than in the sun, never shorter
+        let shaded = self
+            .pins
+            .get(Quantity::ShadeDew)
+            .unwrap_or_else(|| held.unwrap_or_else(|| self.dew(hours, true).max(dew)));
+        weather.set(Quantity::ShadeDew, shaded);
         // the fog there has been is still there, thinned by what the sun has taken of it since
         let held = [Quantity::FogDepth, Quantity::Visibility].map(|held| self.pins.get(held));
         if held.iter().any(Option::is_none) {
             let (amount, age) = self.fog(hours);
             self.set_fog(&mut weather, amount, age);
         }
-        let dew = self.pins.get(Quantity::Dew);
-        weather.set(Quantity::Dew, dew.unwrap_or_else(|| self.dew(hours)));
         let wetness = self.pins.get(Quantity::Wetness);
         weather.set(
             Quantity::Wetness,
@@ -252,11 +259,12 @@ impl Course<'_> {
         (fog::after(followed, &now, 0.0, 0.0), age)
     }
 
-    /// The dew at `hours`, followed from the evening before.
-    fn dew(&self, hours: f64) -> f64 {
+    /// The dew at `hours` in the sun or in shade, followed from the evening before.
+    fn dew(&self, hours: f64, in_shade: bool) -> f64 {
         let evening = (hours - DEW_FROM).div_euclid(24.0) * 24.0 + DEW_FROM;
         self.followed(evening, hours, DEW_STEP, 0.0, |dew, weather, at, step| {
-            dew::after(dew, weather, Sun::at(at.rem_euclid(24.0)).elevation, step)
+            let elevation = Sun::at(at.rem_euclid(24.0)).elevation;
+            dew::after(dew, weather, elevation, step, in_shade)
         })
     }
 

@@ -1,0 +1,35 @@
+shows:  Grey seals hauled out at low water on the sand by the sea: lying, lifting their heads, shuffling
+scene:  tiles
+animals: on
+map:
+  se  se  se  se  se  sa  sa  he+ he+ wo+ pa  bu  ha  ha  ha  da  da  me  cn  me  pa  wo  me  st  me  wo  wo  wo  wo+ wo
+    se  se  se  se  sa  sa  he+ he+ wo+ wo+ pa  ha  la  la  ha  da  da  cn  me  me  wo+ ca  st  me  wo  st  wo  wo  wo  wo
+  se  se  se  se  sa  sa  sa+ sa+ sa+ wo+ pa  ha  la  la  la  ha  da  cn  di  me  me  wo+ me  st  wo  wo  po  wo  wo  wo
+    se  se  se  se  sa  sa  sa+ sa+ wo+ wo+ pa  ha  la  la  ha  da  cn  da  di  me  wo+ ca  st  me  wo  wo  st  wo  he  he
+  se  se  se  se  sa  sa  sa  sa+ sa+ wo+ di  pa  ha  ha  ha  bu  cn  bu  bu  di  me  ca  st  me  he+ wo  wo  wo  he  he
+    se  se  se  se  sa  sa  sa- sa+ wo+ wo+ di  pa  pa  bu  bu  cn  di  bu  bu  di  ca  st  me  he+ he+ he  he  he  he  he
+  se  se  se  se  sa  sa  sa- sa  sa  wo+ me  di  pa  pa  bu  cn  bu  di  bu  bu  di  ca  st  me  he  he  he+ he+ he+ he
+    se  se  se  se  sa  sa  sa- sa  wo+ wo+ me  di  pa  pa  cn  bu  bu  di  bu  pa  he  me  st  me  bo  bo  bo  he+ he+ he
+  se  se  se  se  sa  sa  po  sa  sa  wo+ pa  pa  di  bu  cn  bu  bu  dk  dk  dk  dk  me  st  me  bo  bo  bo  bo  wo+ he
+    se  se  se  se  sa  dk  dk  he+ wo+ wo+ po  pa  di  cn  dk  dk  dk  pa  pa  pa  me  st  me  wo  bo  bo  bo  wo+ wo+ he+
+  se  se  se  se  sa  ma  ma  dk  dk  dk  dk  pa  pa  cn  dk  da  da  da  pa  pa  pa  me  st  me  bo  bo  bo  bo  wo+ he+
+    se  se  se  se  sa  ma  ma  ma  ma  ma  dk  dk  cn  da  da  pa  pa  la  la  la  la  la  me  me  me  bo  wo+ wo+ wo+ he+
+  se  se  se  se  se  ma  ma  ma  ma  ma  pa  pa  cn  pa  pa  la  la  la  la  la  la  la  la  la  la  me  me  me  wo  wo+
+    se  se  se  se  se  se  ma  ma  ma  ma  pa  cn  pa  la  la  la  la  pa  pa  da  da  me  la  la  la  la  la  me  me  wo
+  se  se  se  se  se  se  se  se  la  la  la  la  la  la  la  pa  pa  pa  pa  da  da  me  me  me  la  la  la  la  la  me
+    se  se  se  se  se  se  se  la  la  la  la  la  la  pa  pa  pa  pa  dk  dk  dk  dk  he+ he+ me  me  me  la  la  la  la
+  se  se  se  se  se  se  se  se  la  la  la  la  pa  pa  pa  dk  dk  dk  di  di  di  he+ he+ he+ he+ he+ me  me  me  la
+    se  se  se  se  se  se  se  la  la  la  pa  pa  pa  dk  dk  bu  ha  ha  ha  da  he  he  he+ sa  sa  he  wo  wo  me  me
+  se  se  se  se  se  se  se  se  la  la  pa  pa  dk  dk  bu  bu  bu  ha  ha  ha  da  he  he  sa  sa  sa  wo  wo  wo  wo+
+    se  se  se  se  se  se  se  la  wo  pa  dk  dk  ha  bu  or  or  di  di  di  di  he+ he+ he+ sa  sa  he  wo  wo  wo  wo+
+  se  se  se  se  se  se  se  sa+ sa+ wo  dk  ha  ha  ha  or  or  or  bu  ha  ha  ha  he+ he+ he+ he  he  he  wo  wo  wo
+    se  se  se  se  se  he+ sa+ sa+ wo  wo  ha  ha  ha  ha  or  or  bu  bu  ha  ha  he+ he+ he+ he  he  he  he  he  he  he+
+  se  se  se  se  sa  sa  he+ sa+ sa  wo  di  di  di  di  di  di  di  di  di  di  di  he+ he+ he+ he  he  he  he  he+ he+
+    se  se  se  sa  sa  he+ he+ sa  wo  wo  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he+ he  he  he  he  he+ he+ he+ he+ he+
+  se  se  se  se  sa  sa  he+ sa  sa  wo  pa  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he  he  he  he  he+ he+ he+ he+ he+
+    se  se  se  sa  sa  sa+ sa  sa  wo  wo  di  di  di  di  di  di  di  di  di  di  he  he  he  he+ he+ he+ he+ he+ he+ he+
+camera: view=51,-596,18 tilt=45 turn=0
+wind:   4,225
+hour:   14.0
+tide:   6.2
+times:  20

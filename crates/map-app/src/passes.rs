@@ -169,6 +169,15 @@ pub struct PassUniform {
     pub seconds: [f32; 4],
     /// The air near the ground, for fog and dew (`PassPlan::in_weather`).
     pub air: AirWords,
+    /// The dew (`dew.wgsl`): the mm on grass in shadow, the two numbers of `detail_seen` and 1 walking.
+    pub dew: [f32; 4],
+    /// The sun's direction for the dew's glints, whether or not its shadows show; all 0 when it is down.
+    pub dew_sun: [f32; 4],
+    /// The hour's light tint, which the dew's colour takes and its grass is told apart through.
+    pub dew_tint: [f32; 4],
+    /// Where the crowns' shade on the dew is (`dew_shade.rs`): its west and north edge and one over its width and
+    /// height, in metres; all 0 when there is none.
+    pub dew_map: [f32; 4],
     /// The fog and the damp's haze (`fog.rs`).
     pub fog: FogWords,
     /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
@@ -202,6 +211,10 @@ pub struct PassPlan {
     pub lamps: bool,
     /// The clouds are seen: in the sky of a walk, or from above them.
     pub clouds: bool,
+    /// Dew is drawn (`dew.wgsl`): the shadows' mask is made for it, under a sun or not.
+    pub dew: bool,
+    /// The crowns' shade on the dew, when some is kept.
+    pub dew_shade: Option<Arc<crate::dew_shade::ShadeMap>>,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -216,6 +229,7 @@ impl PassPlan {
             || self.fog
             || self.lamps
             || self.clouds
+            || self.dew
     }
 
     /// The plan with the air of `weather`: its rain in the walk's haze (`rain::haze`); its damp and fog are
@@ -273,6 +287,17 @@ impl PassPlan {
     }
 }
 
+/// What the dew's drawing needs besides the air (`PassPlan::in_weather` puts the dew in the sun there).
+#[derive(Debug, Clone)]
+pub struct DewOnGrass {
+    /// The dew on grass in shadow, in mm.
+    pub shade: f32,
+    /// How long the crowns have kept the sun off each place (`dew_shade.rs`).
+    pub shaded: Option<Arc<crate::dew_shade::ShadeMap>>,
+    /// The two numbers of `detail_seen` (`by_size::Steps::detail_words`).
+    pub detail: [f32; 2],
+}
+
 /// The plan for a frame of `size` pixels seen from `view` in `light` (the drawing's own when `None`), with the
 /// lighthouses' `lamps` as they are told at this moment, or `None` if nothing is to be done: both passes off, no debug view of one and no sun's shadow to see, or a debug view of
 /// the water, which shows what the shader is given and is not blurred or shaded. A debug view of a pass turns its
@@ -290,6 +315,7 @@ pub fn plan(
     haze: Option<[f32; 3]>,
     lamps: LampsTold,
     clouds: CloudWords,
+    dew: Option<DewOnGrass>,
     weather: &Weather,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
@@ -323,6 +349,7 @@ pub fn plan(
         && haze.is_none()
         && !lamps_show
         && !clouds_seen
+        && dew.is_none()
     {
         return None;
     }
@@ -374,13 +401,18 @@ pub fn plan(
             match debug {
                 DebugView::Circle => 1.0,
                 DebugView::Occlusion => 2.0,
-                DebugView::Fog => 3.0,
+                DebugView::Dew => 3.0,
+                DebugView::Fog => 4.0,
                 _ => 0.0,
             },
             blur * height / 900.0,
             if occlusion { 1.0 } else { 0.0 },
         ],
-        sun: sun.map_or([0.0; 4], |([east, north, up], _)| [east, north, up, 1.0]),
+        // the trees' mask is made for the dew even where no shadow shows, and its boxes then stand upright
+        sun: sun.map_or(
+            [0.0, 0.0, if dew.is_some() { 1.0 } else { 0.0 }, 0.0],
+            |([east, north, up], _)| [east, north, up, 1.0],
+        ),
         shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
         ground: [0.0; 4],
         haze: haze.map_or([0.0; 4], |[red, green, blue]| {
@@ -400,6 +432,32 @@ pub fn plan(
         carried: CarriedWords::default(),
         seconds: [0.0; 4],
         air: AirWords::default(),
+        dew: dew.as_ref().map_or([0.0; 4], |dew| {
+            let walking = if view.view.walking { 1.0 } else { 0.0 };
+            [dew.shade, dew.detail[0], dew.detail[1], walking]
+        }),
+        dew_sun: light
+            .and_then(|light| light.towards)
+            .map_or([0.0; 4], |[east, north, up]| [east, north, up, 0.0]),
+        dew_map: dew
+            .as_ref()
+            .and_then(|dew| dew.shaded.as_ref())
+            .map_or([0.0; 4], |map| {
+                let wide = map.cell * f64::from(map.across);
+                let high = map.cell * f64::from(map.down);
+                [
+                    map.west as f32,
+                    map.north as f32,
+                    (1.0 / wide) as f32,
+                    (1.0 / high) as f32,
+                ]
+            }),
+        dew_tint: [
+            tint[0],
+            tint[1],
+            tint[2],
+            if dew.is_some() { 1.0 } else { 0.0 },
+        ],
         fog,
         clouds,
         lamps,
@@ -416,6 +474,8 @@ pub fn plan(
         fog_ground: None,
         lamps: lamps_show,
         clouds: clouds_seen,
+        dew: dew.is_some(),
+        dew_shade: dew.and_then(|dew| dew.shaded),
         look: frame_look.clone(),
     })
 }
@@ -470,6 +530,7 @@ pub fn shader_text() -> String {
     text.push_str(&crate::tree_species::wgsl());
     text.push_str(include_str!("wind.wgsl"));
     text.push_str(include_str!("air.wgsl"));
+    text.push_str(include_str!("dew.wgsl"));
     text.push_str(include_str!("fog.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
@@ -520,7 +581,7 @@ mod tests {
         assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
-            shade, ground, haze, sky, wind, carried, seconds, air, fog, clouds, lamps);
+            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps);
         assert_eq!(read, written);
     }
 
@@ -632,6 +693,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                None,
                 &crate::weather::Weather::default(),
             )
         };
@@ -682,6 +744,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -698,6 +761,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                None,
                 &crate::weather::Weather::default(),
             )
             .is_none());
@@ -713,6 +777,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .is_some());
@@ -733,6 +798,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .is_none());
@@ -747,6 +813,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .is_none());
@@ -760,6 +827,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -775,6 +843,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -805,6 +874,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                None,
                 &crate::weather::Weather::default(),
             )
         };
@@ -867,6 +937,7 @@ mod tests {
             Some(haze),
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .expect("the haze is a pass of its own");
@@ -887,6 +958,7 @@ mod tests {
             Some(haze),
             NO_LAMPS,
             CloudWords::default(),
+            None,
             &crate::weather::Weather::default(),
         )
         .is_none());

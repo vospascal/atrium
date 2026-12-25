@@ -1,0 +1,169 @@
+//! What of the animals a frame draws: the herds in view, each animal large enough on the screen, as instances of
+//! its species' near or far form with the poses it is between. An animal too small to see is not drawn, and it
+//! fades out as it gets there rather than popping. Pure.
+
+use bytemuck::{Pod, Zeroable};
+
+use super::behaviour::{self, Sky, State};
+use super::herds::Herd;
+use super::pose;
+use super::species::ALL;
+use crate::by_size::Steps;
+use crate::camera::Eye;
+
+/// From this many pixels nose to tail the near form is drawn.
+const NEAR_FROM: f64 = 45.0;
+/// From this many pixels an animal has its shadow.
+const SHADOW_FROM: f64 = 5.0;
+/// How far round a herd's reach its animals' bodies go, in metres.
+const BODY: f64 = 3.0;
+
+/// One animal as the GPU is given it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Instance {
+    /// East, north and up of its feet.
+    pub position: [f32; 3],
+    /// Radians counter-clockwise from east.
+    pub heading: f32,
+    /// The poses it is coming from and going to, two of each.
+    pub keys: [u16; 4],
+    /// How far between each two, how far from the first pair to the second, and how much of it is drawn.
+    pub mix: [u8; 4],
+    /// Its size (`size_byte`) and how light its coat is.
+    pub look: [u8; 4],
+}
+
+/// The soft shadow under an animal.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Shadow {
+    pub position: [f32; 3],
+    pub heading: f32,
+    /// Half its length and half its width.
+    pub size: [f32; 2],
+    pub strength: f32,
+}
+
+/// The animals of a frame: for each species its near and far instances, and the shadows of all.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawing {
+    /// By `species * 2 + far`.
+    pub batches: Vec<Vec<Instance>>,
+    pub shadows: Vec<Shadow>,
+}
+
+impl Drawing {
+    pub fn is_empty(&self) -> bool {
+        self.batches.iter().all(Vec::is_empty)
+    }
+}
+
+/// An animal's size as a byte, sizes from 0.8 to 1.2.
+pub fn size_byte(size: f32) -> u8 {
+    ((size - 0.8) / 0.4 * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
+fn share_byte(share: f32) -> u8 {
+    (share.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// How much of an animal `pixels` long is drawn.
+pub fn seen(steps: &Steps, pixels: f64) -> f32 {
+    let share =
+        ((pixels - steps.detail_from) / (steps.detail_full - steps.detail_from)).clamp(0.0, 1.0);
+    (share * share * (3.0 - 2.0 * share)) as f32
+}
+
+/// The depth of a herd's near side, if it is in view and its largest animal would be drawn there.
+pub fn herd_seen(
+    herd: &Herd,
+    eye: &Eye,
+    steps: &Steps,
+    ground: &impl Fn(f64, f64) -> f64,
+) -> Option<f64> {
+    let (east, north) = herd.origin;
+    let reach = f64::from(herd.reach) + BODY;
+    let depth = eye.depth_of_ball([east, north, ground(east, north)], reach)?;
+    // nothing of it can be larger on the screen than at its near side
+    let longest = herd
+        .members
+        .iter()
+        .map(|member| ALL[member.species].length)
+        .fold(0.0, f32::max);
+    let near = (depth - reach).max(1.0);
+    (f64::from(longest) * eye.pixels_per_metre_at(near) > steps.detail_from).then_some(near)
+}
+
+/// The frame's animals at `time`: of `herds`, what `eye` sees, on the ground `ground` says.
+pub fn frame<'a>(
+    herds: impl Iterator<Item = &'a Herd>,
+    time: f64,
+    eye: &Eye,
+    steps: &Steps,
+    ground: impl Fn(f64, f64) -> f64,
+    sky: Sky,
+) -> Drawing {
+    let mut drawing = Drawing {
+        batches: vec![Vec::new(); ALL.len() * 2],
+        shadows: Vec::new(),
+    };
+    for herd in herds {
+        if herd_seen(herd, eye, steps, &ground).is_none() {
+            continue;
+        }
+        for member in 0..herd.members.len() {
+            let state = behaviour::state(herd, member, time);
+            let member = &herd.members[member];
+            let species = ALL[member.species];
+            let surface = ground(state.east, state.north);
+            let length = species.length * member.size;
+            let Some(depth) =
+                eye.depth_of_ball([state.east, state.north, surface], f64::from(length))
+            else {
+                continue;
+            };
+            let pixels = f64::from(length) * eye.pixels_per_metre_at(depth.max(1.0));
+            let alpha = seen(steps, pixels) * behaviour::presence(herd, &state, sky);
+            if alpha <= 0.0 {
+                continue;
+            }
+            let sink = species.measures().waterline * state.wet * member.size;
+            let position = [state.east as f32, state.north as f32, surface as f32 - sink];
+            let far = pixels < NEAR_FROM;
+            drawing.batches[member.species * 2 + usize::from(far)].push(instance(
+                &state,
+                position,
+                member.size,
+                member.tint,
+                alpha,
+            ));
+            if pixels >= SHADOW_FROM && state.wet < 1.0 {
+                drawing.shadows.push(Shadow {
+                    position: [position[0], position[1], surface as f32],
+                    heading: state.heading,
+                    size: species.shadow.map(|half| half * member.size),
+                    strength: alpha * (1.0 - state.wet),
+                });
+            }
+        }
+    }
+    drawing
+}
+
+fn instance(state: &State, position: [f32; 3], size: f32, tint: f32, alpha: f32) -> Instance {
+    let (from_first, from_second, from_share) = pose::keys_at(state.from, state.from_phase);
+    let (first, second, share) = pose::keys_at(state.clip, state.phase);
+    Instance {
+        position,
+        heading: state.heading,
+        keys: [from_first, from_second, first, second],
+        mix: [
+            share_byte(from_share),
+            share_byte(share),
+            share_byte(state.blend),
+            share_byte(alpha),
+        ],
+        look: [size_byte(size), share_byte(tint * 0.5 + 0.5), 0, 0],
+    }
+}
