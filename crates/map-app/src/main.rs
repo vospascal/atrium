@@ -34,6 +34,7 @@ mod fixtures;
 mod fog;
 mod fog_field;
 mod frame_rate;
+mod frame_spans;
 mod geometry;
 mod gesture;
 mod gpu;

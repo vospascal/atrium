@@ -366,6 +366,16 @@ impl Show {
         self.size
     }
 
+    /// The screen and the renderer apart, for a loop that drives both (`bench/hitch.rs`).
+    pub fn parts(&mut self) -> (&mut Screen, &mut Renderer) {
+        (&mut self.screen, &mut self.renderer)
+    }
+
+    /// The shown map's sides.
+    pub fn rim(&self) -> &[crate::rim::Side] {
+        &self.rim
+    }
+
     /// What to draw now.
     pub fn draws(&self) -> Vec<Draw> {
         self.screen.draws(&[], &[], &self.rim, None)

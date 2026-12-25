@@ -572,8 +572,8 @@ impl Screen {
 
     /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`).
     pub fn advance_day(&mut self, hours: f64) {
-        self.weather.pass(hours);
-        self.follow_the_wind(false);
+        crate::frame_spans::timed("weather", || self.weather.pass(hours));
+        crate::frame_spans::timed("follow the wind", || self.follow_the_wind(false));
         let (hour, tide) = crate::daytime::advanced(self.hour, self.tide, hours);
         self.hour = Some(hour);
         self.tide = tide;
@@ -1839,9 +1839,11 @@ impl Screen {
         let spots = if walking { &[] } else { spots };
         let walls = self
             .walls
-            .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
+            .of(rim.to_vec(), || {
+                crate::frame_spans::timed("walls", || crate::walls::triangles(rim, &self.terrain))
+            });
         let hover_light = self.hover_light();
-        let birds = {
+        let birds = crate::frame_spans::timed("birds", || {
             let (seconds, wind) = (f64::from(self.seconds), self.wind_blows());
             let mut sky = self
                 .sky
@@ -1856,18 +1858,20 @@ impl Screen {
                 sky.keep(seconds, &view, comes, &self.underfoot, wind);
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
-        };
+        });
         let animals = camera
             .as_ref()
             .filter(|_| self.animals_on)
             .map(|camera| {
-                self.animals.frame(
-                    f64::from(self.seconds),
-                    &camera.eye(),
-                    &self.steps,
-                    |east, north| self.terrain.height_or_paper(east, north),
-                    self.animal_sky(),
-                )
+                crate::frame_spans::timed("animals", || {
+                    self.animals.frame(
+                        f64::from(self.seconds),
+                        &camera.eye(),
+                        &self.steps,
+                        |east, north| self.terrain.height_or_paper(east, north),
+                        self.animal_sky(),
+                    )
+                })
             })
             .filter(|drawing| !drawing.is_empty())
             .map(Arc::new);
@@ -1879,7 +1883,17 @@ impl Screen {
             light.as_ref(),
             [east, north, up],
         );
-        scene::draw_list(&scene::Frame {
+        let landmarks = self.landmarks.get_or_init(|| {
+            crate::frame_spans::timed("landmarks", || {
+                crate::landmarks::placed_on(&self.terrain)
+            })
+        });
+        let casters = self.casters.get_or_init(|| {
+            crate::frame_spans::timed("landmarks' shadows", || {
+                crate::landmarks::casters_on(&self.terrain).into()
+            })
+        });
+        let frame = scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
             chunks: &self
@@ -1892,12 +1906,8 @@ impl Screen {
                 })
                 .collect::<Vec<_>>(),
             terrain: &self.terrain,
-            landmarks: self
-                .landmarks
-                .get_or_init(|| crate::landmarks::placed_on(&self.terrain)),
-            casters: self
-                .casters
-                .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
+            landmarks,
+            casters,
             props: &self.props,
             birds: &birds,
             animals: animals.as_ref(),
@@ -1938,7 +1948,9 @@ impl Screen {
                 );
                 self.surroundings
                     .of((rim.to_vec(), land, sea), || {
-                        crate::surroundings::triangles(rim, &self.terrain, land, sea)
+                        crate::frame_spans::timed("surroundings", || {
+                            crate::surroundings::triangles(rim, &self.terrain, land, sea)
+                        })
                     })
                     .to_vec()
             } else {
@@ -1954,7 +1966,9 @@ impl Screen {
                 carried: self.carried,
                 debug: self.debug.for_water(),
                 look: self.look.clone(),
-                shelter: self.sheltered.under(self.carried.wind().towards()),
+                shelter: crate::frame_spans::timed("shelter", || {
+                    self.sheltered.under(self.carried.wind().towards())
+                }),
                 tides: self.map_sea.tides,
                 days_since_storm: self.map_sea.days_since_storm,
             }),
@@ -1982,7 +1996,7 @@ impl Screen {
                     (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
                         let [full, gone, ..] = self.steps.detail_words();
                         passes::DewOnGrass {
-                            shaded: self.dew_shaded(),
+                            shaded: crate::frame_spans::timed("dew shade", || self.dew_shaded()),
                             shade: self.weather().shade_dew() as f32,
                             detail: [full, gone],
                         }
@@ -1997,17 +2011,23 @@ impl Screen {
                     let plan = if plan.fog {
                         let fall = crate::tide::fall(self.tide) as f32;
                         let air = self.carried.air(f64::from(self.seconds));
-                        plan.with_fog_ground(self.fog_grounds.under(fall), air)
+                        let ground = crate::frame_spans::timed("fog ground", || {
+                            self.fog_grounds.under(fall)
+                        });
+                        plan.with_fog_ground(ground, air)
                     } else {
                         plan
                     };
                     plan.with_ground_shadow(towards.and_then(|towards| {
-                        self.ground_shadows
-                            .under(towards, crate::tide::fall(self.tide) as f32)
+                        crate::frame_spans::timed("ground shadow", || {
+                            self.ground_shadows
+                                .under(towards, crate::tide::fall(self.tide) as f32)
+                        })
                     }))
                 })
             }),
-        })
+        };
+        crate::frame_spans::timed("draw list", || scene::draw_list(&frame))
     }
 }
 

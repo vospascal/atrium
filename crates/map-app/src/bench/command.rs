@@ -2,6 +2,8 @@
 
 use std::path::PathBuf;
 
+use crate::bench::hitch::Hitch;
+
 use crate::debug_view::DebugView;
 use crate::weather::{Moment, Pins};
 use crate::wind::Wind;
@@ -29,6 +31,11 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    what a frame of each costs, and each part of it (plants,
                                                    trees, their shadows, water, the passes over the frame):
                                                    the median of n frames (15), whole and without the part
+  atrium-map --bench-hitch <scenario>|dutch|chalk|cornish [--start <columns>x<rows>] [--hours <from>..<to>]
+                                                   [--speed <hours of the day a second>] [--walk] [--day <seed>,<day>]
+                                                   [--size <w>x<h>]
+                                                   the day's clock run fast over it without a window, and the
+                                                   slowest frames of the frame's thread with what ran in them
   atrium-map --bench-check [<scenario>...]         draws each scenario at each of its times and compares it
                                                    with its approved picture; fails if one differs
   atrium-map --bench-approve <scenario>|all --reason \"why it is right\"
@@ -75,6 +82,7 @@ pub enum Command {
         /// The hour of the light instead of each scenario's (`Scenario::seen`).
         hour: Option<f64>,
     },
+    Hitch(Box<Hitch>),
     Check {
         only: Vec<String>,
     },
@@ -165,6 +173,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 hour,
             })
         }
+        "--bench-hitch" => hitch_of(rest).map_err(fail),
         "--bench-check" => {
             if rest.iter().any(|word| word.starts_with("--")) {
                 return Err(fail("--bench-check takes scenario names only".into()));
@@ -367,6 +376,64 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
         "--bench-help" => Err(USAGE.into()),
         other => Err(fail(format!("`{other}` is not a bench command"))),
     }
+}
+
+/// `--bench-hitch`'s words.
+fn hitch_of(rest: Vec<String>) -> Result<Command, String> {
+    let mut words = rest.into_iter();
+    let target = words
+        .next()
+        .filter(|word| !word.starts_with("--"))
+        .ok_or("--bench-hitch needs a scenario or a coast")?;
+    let mut hitch = Hitch {
+        target,
+        start: crate::command_line::DEFAULT_START,
+        hours: [0.0, 24.0],
+        speed: 1.0,
+        walk: false,
+        day: None,
+        size: (1440, 900),
+    };
+    while let Some(word) = words.next() {
+        if word == "--walk" {
+            hitch.walk = true;
+            continue;
+        }
+        let text = words.next().ok_or(format!("{word} needs a value"))?;
+        match word.as_str() {
+            "--start" => {
+                let (columns, rows) =
+                    size_of(&text).ok_or(format!("--start wants <columns>x<rows>, not `{text}`"))?;
+                hitch.start = (columns as usize, rows as usize);
+            }
+            "--hours" => {
+                hitch.hours = text
+                    .split_once("..")
+                    .and_then(|(from, to)| Some([from.parse().ok()?, to.parse().ok()?]))
+                    .filter(|[from, to]| 0.0 <= *from && from < to && *to <= 48.0)
+                    .ok_or(format!("--hours wants <from>..<to>, not `{text}`"))?;
+            }
+            "--speed" => {
+                hitch.speed = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|speed| speed.is_finite() && *speed > 0.0)
+                    .ok_or(format!("--speed wants hours a second, not `{text}`"))?;
+            }
+            "--day" => {
+                hitch.day = Some(
+                    Moment::parse(&format!("{text},0"))
+                        .map_err(|_| format!("--day wants <seed>,<day from 0>, not `{text}`"))?,
+                );
+            }
+            "--size" => {
+                hitch.size = size_of(&text)
+                    .ok_or(format!("--size wants <width>x<height>, not `{text}`"))?;
+            }
+            other => return Err(format!("unknown argument `{other}`")),
+        }
+    }
+    Ok(Command::Hitch(Box::new(hitch)))
 }
 
 /// `<width>x<height>`, both from 1.

@@ -2870,11 +2870,17 @@ impl Renderer {
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
             if let Some(field) = &plan.ground_shadow {
-                passes.hold_ground(&self.gpu.device, &self.gpu.queue, field);
+                crate::frame_spans::timed("upload ground shadow", || {
+                    passes.hold_ground(&self.gpu.device, &self.gpu.queue, field)
+                });
             }
-            passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref());
+            crate::frame_spans::timed("upload dew shade", || {
+                passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref())
+            });
             if let Some(field) = &plan.fog_ground {
-                passes.hold_fog(&self.gpu.device, &self.gpu.queue, field);
+                crate::frame_spans::timed("upload fog ground", || {
+                    passes.hold_fog(&self.gpu.device, &self.gpu.queue, field)
+                });
             }
         }
         let samples = self
