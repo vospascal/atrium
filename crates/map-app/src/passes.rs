@@ -28,7 +28,7 @@ use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::rain;
-use crate::sun::{self, Light};
+use crate::sun::Light;
 use crate::weather::{AirWords, Bolt, ShowerWords, Weather, BOLT_POINTS};
 
 /// Depth of field up to this tilt from straight above is nothing.
@@ -122,8 +122,7 @@ pub fn dof_strength(tilt_degrees: f64, metres_across: f64) -> f64 {
 }
 
 /// How far below the lower of a tree's foot and the paper its shadow is looked for, in metres: the beds of
-/// ditches and canals lie under the paper, and a shadow on water falls on its bed (`BELOW_THE_FOOT` in
-/// `passes.wgsl`).
+/// ditches and canals lie under the paper, and a shadow on water falls on its bed.
 pub const SHADOW_BELOW_THE_FOOT: f64 = 3.0;
 
 /// The grid over the frame that the showers' veils are worked out on (`vs_veil`).
@@ -556,7 +555,7 @@ pub fn plan(
             blur * height / 900.0,
             if occlusion { 1.0 } else { 0.0 },
         ],
-        // the trees' mask is made for the dew and for wet ground even where no shadow shows, and its boxes then stand upright
+        // the trees' mask is made for the dew and for wet ground even where no shadow shows, and its sun then stands upright
         sun: sun.map_or(
             [
                 0.0,
@@ -678,11 +677,7 @@ pub fn shader_text() -> String {
     ));
     text.push_str(&format!(
         "// the tangent of the sun's angular radius (`sun::ANGULAR_RADIUS_DEGREES`): the penumbra's spread\nconst SUN_SPREAD: f32 = {:?};\n",
-        sun::ANGULAR_RADIUS_DEGREES.to_radians().tan() as f32
-    ));
-    text.push_str(&format!(
-        "// how far below the lower of a tree's foot and the paper its shadow is looked for (`passes::SHADOW_BELOW_THE_FOOT`)\nconst BELOW_THE_FOOT: f32 = {:?};\n",
-        SHADOW_BELOW_THE_FOOT as f32
+        crate::sun_grid::sun_spread()
     ));
     text.push_str(&format!(
         "// the ground's shadow's field (`ground_shadow.rs`): the least distance from what casts it and its codes a doubling, the metres a unit of the water's surface, and the surface where there is no water\nconst GROUND_AWAY_LEAST: f32 = {:?};\nconst GROUND_AWAY_STEPS: f32 = {:?};\nconst GROUND_WATER_UNIT: f32 = {:?};\nconst GROUND_DRY: i32 = {};\n",
@@ -786,8 +781,11 @@ mod tests {
             "fs_occlusion",
             "fs_compose",
             "fs_blur",
-            "vs_shadow",
             "fs_shadow",
+            "fs_shadow_count",
+            "count_casters",
+            "give_places",
+            "list_casters",
         ] {
             assert!(names.contains(&wanted), "{wanted} in {names:?}");
         }

@@ -5,8 +5,8 @@
 //! records the passes after it, each a full-screen triangle:
 //!
 //! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples), before the plants are drawn;
-//! 2. if there is a sun: the trees' shadows, a box round each tree's drawn into a mask (R8Unorm, the greatest of all),
-//!    and the ground's over the whole frame into the same mask, from the field `ground_shadow.rs` makes;
+//! 2. if there is a sun: the trees' shadows into a mask (Rg8Unorm), each pixel asking the casters its way to the sun
+//!    passes near (`sun_grid.rs`), and the ground's into the same mask, from the field `ground_shadow.rs` makes;
 //! 3. if occlusion is on: the horizon-based occlusion at half resolution, with the depth of the pixel of its block it
 //!    stands for (Rg32Float), so the blur reads one texel where it worked out the block again;
 //! 4. if occlusion is on: its depth-aware blur at half resolution, across into a second texture and down back again;
@@ -24,6 +24,9 @@ use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
 use crate::renderer::CloudMap;
+use crate::shadow_count::{self, ShadowCount};
+use crate::sun_grid::{Listing, Sought};
+use crate::sun_grid_gpu::{self, SunGridGpu};
 use crate::trees::TreeInstance;
 
 /// The textures that depend on the target's size.
@@ -55,7 +58,14 @@ pub struct PassGpu {
     no_depth: wgpu::TextureView,
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
+    trees_layout: wgpu::BindGroupLayout,
+    grid_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    /// What casts the trees' shadows, listed as the sun sees it (`sun_grid.rs`).
+    sun_grid: SunGridGpu,
+    /// The trees' shadows counted (`shadow_count.rs`): how many casters each pixel asked.
+    count_pipeline: wgpu::RenderPipeline,
+    count: Option<ShadowCount>,
     animal_shadow_pipeline: wgpu::RenderPipeline,
     ground_layout: wgpu::BindGroupLayout,
     ground_pipeline: wgpu::RenderPipeline,
@@ -245,16 +255,38 @@ impl PassGpu {
                 sampler_entry(8),
             ],
         );
-        let shadow_layout = layout(
-            "pass shadows",
+        let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
+        let [casters, cells, listed] = sun_grid_gpu::entries(wgpu::ShaderStages::FRAGMENT);
+        let trees_layout = layout(
+            "pass trees' shadows",
             &[
                 uniform_entry(0),
                 texture_entry(3, false),
-                // (a tree sways in the gust ahead of a shower, whose cell is read from the clouds' noise)
-                smooth_entry(7, wgpu::ShaderStages::VERTEX),
-                sampler_entry(8),
+                casters,
+                cells,
+                listed,
             ],
         );
+        let grid_layout = {
+            let compute = wgpu::ShaderStages::COMPUTE;
+            let [casters, cells, listed] = sun_grid_gpu::entries(compute);
+            let made = |entry| wgpu::BindGroupLayoutEntry {
+                visibility: compute,
+                ..entry
+            };
+            layout(
+                "pass sun grid",
+                &[
+                    made(uniform_entry(0)),
+                    // (a tree sways in the gust ahead of a shower, whose cell is read from the clouds' noise)
+                    smooth_entry(7, compute),
+                    made(sampler_entry(8)),
+                    casters,
+                    cells,
+                    listed,
+                ],
+            )
+        };
         let ground_layout = layout(
             "pass ground's shadow",
             &[uniform_entry(0), texture_entry(3, false), words_entry(6)],
@@ -303,61 +335,10 @@ impl PassGpu {
                 cache: None,
             })
         };
-        // a box for each tree, from the tree's own instance: its foot and radius, and its four sizes
-        let [foot, sizes] = wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4];
-        let growth = wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32,
-            offset: std::mem::offset_of!(TreeInstance, growth) as u64,
-            shader_location: 2,
-        };
-        let shadow_attributes = [foot, sizes, growth];
-        let shadow_pipeline = {
-            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                label: Some("pass shadows"),
-                bind_group_layouts: &[Some(&shadow_layout)],
-                immediate_size: 0,
-            });
-            let greatest = wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::One,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Max,
-            };
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("pass shadows"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_shadow"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<TreeInstance>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &shadow_attributes,
-                    })],
-                },
-                // the far sides of each box: a pixel once, and a box the camera is in is still drawn
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: Some(wgpu::Face::Front),
-                    ..wgpu::PrimitiveState::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_shadow"),
-                    compilation_options: wgpu::PipelineCompilationOptions::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: SHADOW_FORMAT,
-                        blend: Some(wgpu::BlendState {
-                            color: greatest,
-                            alpha: greatest,
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+        let greatest = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Max,
         };
         let animal_shadow_pipeline = {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -521,7 +502,27 @@ impl PassGpu {
                 format,
                 None,
             ),
-            shadow_pipeline,
+            shadow_pipeline: pipeline(
+                "pass trees' shadows",
+                &trees_layout,
+                ["vs_full", "fs_shadow"],
+                SHADOW_FORMAT,
+                Some(wgpu::BlendState {
+                    color: greatest,
+                    alpha: greatest,
+                }),
+            ),
+            count_pipeline: pipeline(
+                "shadows counted",
+                &trees_layout,
+                ["vs_full", "fs_shadow_count"],
+                shadow_count::FORMAT,
+                None,
+            ),
+            count: None,
+            sun_grid: SunGridGpu::new(device, &module, &grid_layout),
+            trees_layout,
+            grid_layout,
             animal_shadow_pipeline,
             shadow_layout,
             ground_pipeline,
@@ -601,7 +602,7 @@ impl PassGpu {
             .as_ref()
             .map_or(0, |(map, _)| map.share.len() as u64);
         let fog = u64::from(self.fog.size.0) * u64::from(self.fog.size.1) * 16;
-        frame + ground + fog + shade
+        frame + ground + fog + shade + self.sun_grid.bytes()
     }
 
     fn shade_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
@@ -872,20 +873,88 @@ impl PassGpu {
         );
     }
 
-    /// Records the shadows into the mask, from the depth `read_depth` took: the trees of `instances` at the places of
-    /// each of `casting` cast one, and the ground casts its own when `ground` (the field `hold_ground` was given).
+    /// Gives the GPU what casts a shadow in a frame of `plan`: `casters`, the trees and the landmarks asked for.
+    pub fn hold_casters(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        plan: &PassPlan,
+        casters: &[TreeInstance],
+    ) {
+        let place = |[east, north, up, _]: [f32; 4]| [east, north, up];
+        let listing = Listing::of(
+            casters,
+            &Sought {
+                towards: place(plan.uniform.sun),
+                wet: plan.uniform.seconds[1] > 0.5,
+                eye: place(plan.uniform.position),
+                forward: place(plan.uniform.forward),
+                pixel: place(plan.uniform.right)
+                    .map(|part| part * part)
+                    .iter()
+                    .sum::<f32>()
+                    .sqrt(),
+            },
+        );
+        self.sun_grid.hold(device, queue, listing.as_ref());
+    }
+
+    /// Records the shadows into the mask, from the depth `read_depth` took: those of what `hold_casters` was given, the
+    /// animals', and the ground's when `ground` (the field `hold_ground` was given).
     pub fn draw_shadows(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        trees: Option<(&wgpu::Buffer, Vec<std::ops::Range<u32>>)>,
         animals: Option<(&wgpu::Buffer, u32)>,
         ground: bool,
-        timer: Option<&mut PassTimer>,
+        mut timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
             return;
         };
+        let group = |layout, entries: &[wgpu::BindGroupEntry]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("pass shadows"),
+                layout,
+                entries,
+            })
+        };
+        let uniform = wgpu::BindGroupEntry {
+            binding: 0,
+            resource: self.uniform.as_entire_binding(),
+        };
+        let depth = wgpu::BindGroupEntry {
+            binding: 3,
+            resource: wgpu::BindingResource::TextureView(&textures.view_depth),
+        };
+        let trees =
+            self.sun_grid
+                .bound()
+                .filter(|_| self.sun_grid.any())
+                .map(|[casters, cells, listed]| {
+                    let making = group(
+                        &self.grid_layout,
+                        &[
+                            uniform.clone(),
+                            wgpu::BindGroupEntry {
+                                binding: 7,
+                                resource: wgpu::BindingResource::TextureView(&self.cloud_map),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 8,
+                                resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                            },
+                            casters.clone(),
+                            cells.clone(),
+                            listed.clone(),
+                        ],
+                    );
+                    self.sun_grid.make(encoder, &making, timer.as_deref_mut());
+                    group(
+                        &self.trees_layout,
+                        &[uniform.clone(), depth.clone(), casters, cells, listed],
+                    )
+                });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("pass shadows"),
             timestamp_writes: timer.and_then(|timer| timer.writes("pass shadows")),
@@ -900,40 +969,14 @@ impl PassGpu {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
-        // the layout of the trees and the animals: a tree sways in a gust read from the clouds' noise
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("pass shadows"),
-            layout: &self.shadow_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: wgpu::BindingResource::TextureView(&textures.view_depth),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: wgpu::BindingResource::TextureView(&self.cloud_map),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 8,
-                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
-                },
-            ],
-        });
-        if let Some((instances, casting)) = trees {
+        if let Some(trees) = &trees {
             pass.set_pipeline(&self.shadow_pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.set_vertex_buffer(0, instances.slice(..));
-            for trees in casting.into_iter().filter(|trees| !trees.is_empty()) {
-                pass.draw(0..36, trees);
-            }
+            pass.set_bind_group(0, trees, &[]);
+            pass.draw(0..3, 0..1);
         }
         if let Some((instances, count)) = animals {
             pass.set_pipeline(&self.animal_shadow_pipeline);
-            pass.set_bind_group(0, &bind, &[]);
+            pass.set_bind_group(0, &group(&self.shadow_layout, &[uniform, depth]), &[]);
             pass.set_vertex_buffer(0, instances.slice(..));
             pass.draw(0..36, 0..count);
         }
@@ -947,6 +990,38 @@ impl PassGpu {
             pass.set_bind_group(0, &bind, &[]);
             pass.draw(0..3, 0..1);
         }
+        drop(pass);
+        if let (Some(count), Some(trees)) = (&self.count, &trees) {
+            full_screen(
+                encoder,
+                None,
+                "shadows counted",
+                &self.count_pipeline,
+                trees,
+                &count.view,
+            );
+        }
+    }
+
+    /// Has the trees' shadows counted from the next frame, or no longer (`shadow_count.rs`).
+    pub fn count_shadows(&mut self, device: &wgpu::Device, on: bool) {
+        self.count = self
+            .textures
+            .as_ref()
+            .filter(|_| on)
+            .map(|textures| ShadowCount::new(device, textures.size));
+    }
+
+    /// How many casters a pixel of the last frame asked for its shadow, in the mean; none when not counted.
+    pub fn shadows_a_pixel(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Option<f64>, String> {
+        self.count
+            .as_ref()
+            .map(|count| count.a_pixel(device, queue))
+            .transpose()
     }
 
     /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the depth

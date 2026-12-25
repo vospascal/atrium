@@ -3759,7 +3759,7 @@ both built with.
   (`Shape::curve`), a willow's strands are carried downwind and swing. At the wood's edge of `windy-wood-edge-tiles` (17.45 pixels a
   metre at 960x640) the edge of whole crowns goes to and fro 0.3 pixels (0.02 m) at 4 m/s, 8 to 16 (0.4 to 0.9 m)
   at 10 and 18 to 30 (1.1 to 1.7 m) at 18.
-- **The sun's shadows sway with their crowns** (`vs_shadow`): the shadow's crown is moved as far as the tree
+- **The sun's shadows sway with their crowns** (`count_casters`): the shadow's crown is moved as far as the tree
   shader moves the crown's middle. The pass is told the wind and the time (`PassPlan::in_wind`); a landmark's
   caster has a growth of -1 and stands still.
 
@@ -3822,16 +3822,22 @@ is there. By the drawing's own light the shadow is the drawing's disc, as before
 an hour is the same bytes.
 
 - **A pass over the frame, not a mesh.** A shadow is not made of triangles on the ground. After the world is
-  drawn and its depth read (the same split as for the occlusion, before the plants), each tree whose shadow is
-  asked for draws a slanted box round where its shadow can fall (`vs_shadow` in `passes.wgsl`): from behind the
-  crown to past where the shadow of its top meets the ground 3 m under the lower of its foot and the paper
-  (`passes::SHADOW_BELOW_THE_FOOT`: the beds of ditches and canals lie under the paper). For each pixel in it
-  (`fs_shadow`), the point the pixel shows is taken from the depth, and it is in the shadow when the way from it
-  towards the sun passes through the crown (an ellipsoid of the crown's radius and half height) or the trunk
-  (an upright cylinder). The greatest of all the trees' is kept in a mask (R8, `Max` blending: a point in two
-  shadows is in one), and the compose pass multiplies the colour by the shade where the mask says. So a
-  shadow falls on the ground, a dike, the water's bed, a wall and another tree's crown, over the sides of
-  chunks, with no heights to look up and nothing made again when the hour changes.
+  drawn and its depth read (the same split as for the occlusion, before the plants), each pixel's point is taken
+  from the depth (`fs_shadow` in `passes.wgsl`), and it is in a tree's shadow when the way from it towards the sun
+  passes through the crown (an ellipsoid of the crown's radius and half height) or the trunk (an upright cylinder).
+  The greatest of all the trees' is kept in a mask, and the compose pass multiplies the colour by the shade where the
+  mask says. So a shadow falls on the ground, a dike, the water's bed, a wall and another tree's crown, over the
+  sides of chunks, with no heights to look up and nothing made again when the hour changes.
+- **A pixel asks the trees of one cell of a grid seen from the sun** (`sun_grid.rs`, since 2026-12-25). Seen along
+  the light a shadow has no length: a tree and all its shadow are one silhouette. So the frame's casters (the trees
+  asked for, the landmarks and the timber) are listed in a grid of 2 m cells across the sun's way, by three short
+  compute steps (they sway, and the view changes which there are), and a pixel asks the list of its own cell: the
+  trees in line with it and the sun. A shadow is looked for down to 3 m under the lower of the foot and the paper
+  (`passes::SHADOW_BELOW_THE_FOOT`: the beds of ditches and canals lie under the paper).
+  What it cost to learn: until then each tree drew a slanted box as long as its shadow, and every pixel the box
+  stood over was shaded, though what it showed lay before the box, beyond it or was the sky. The trees hardly grow
+  as the sun sinks (2,325 at noon, 3,551 at 19:48) but the boxes do, and in a walk they lie across the whole
+  view: of 395 shadings a pixel 31 could shade it. A depth test on the boxes would have left about 100.
 - **A crown is not in its own shadow**, nor a trunk: the tree shader gives them their own tones. A point
   within 1.15 of a crown's size (from when the simpler forms of the ball stood out of it at their corners) or 1.5 of a trunk's radius is left to the tree.
 - **The grass takes the shadow of the ground under it**: the plants are not in the depth a pass reads, so a
@@ -3851,12 +3857,29 @@ an hour is the same bytes.
 - **Trees out of sight cast into it**: a chunk whose trees are off the screen but whose shadows reach in, by
   the tallest thing and the sun, has its shadows asked for and not its trees (`scene::standing_in_sight`).
 - **By night there are none**, and none to see in the last minutes before sunset.
-- **What it costs**, 1440x900, release, median of 30 frames with the occlusion on as the app starts:
-  the whole 70x70 map 10.4 ms by the drawing's light, 10.2 at noon, 10.8 at 16:00, 12.8 at 19:00 and 13.3
-  at 19:36 (4.5 degrees up), so a low sun adds 2 to 3 ms with every tree on the map in view and its
-  shadows hundreds of metres long; a close view of an orchard adds under 0.6 ms at any hour. Only the far
-  sides of a box are drawn, so each pixel once (both sides cost up to 3.5 ms more at a low sun). The mask is
-  1.3 MB.
+- **What it costs** follows the trees in line with the sun, not the length of their shadows. The shadows' passes in
+  the walk of `thunderstorm-at-dusk-walk-tiles` beside its wood, 2560x1720, ms, the least of five rounds of the two builds in
+  turn (load 4 to 15), and how often a pixel was shaded or asks a tree now:
+
+  | hour | boxes, ms | a pixel | grid, ms | a pixel |
+  |---|---|---|---|---|
+  | 12:00 | 1.7 | 12 | 0.2 | 1 |
+  | 17:00 | 3.4 | 23 | 0.5 | 2 |
+  | 19:24 | 12.1 | 90 | 1.0 | 7 |
+  | 19:48, 3.6 degrees up | 47.2 | 395 | 4.3 | 47 |
+  | 19:48, a dry day | 46.7 | 395 | 1.5 | 15 |
+
+  On dry ground a pixel stops at the first tree that shades it wholly; on wet ground and in dew it asks them all,
+  since it is told too whether it is under a crown. From above at noon nothing is dearer (`ao-trees-on-a-dike-tiles`
+  0.1 to 0.2 ms of the frame both ways, `grass-at-a-wood-under-the-passes-tiles` 0.4 then 0.2,
+  `pasture-round-a-pond-tiles` has no trees); the 70x70 map at 1440x900 0.7 both ways, and at 19:36 3.6 then 0.8.
+- **A post thinner than a pixel is not given a pixel's width of shadow** (`Caster::of`). A crown's shadow is
+  looked for as wide as its soft edge, half a pixel at least; the same for a post of 15 cm seen at 2 m a pixel drew
+  its shadow as a line several times too dark.
+- **The check of its cost counts, it does not time**: `a_low_sun_asks_no_pixel_for_many_trees` (`sun_grid.rs`, needs a
+  GPU) walks the sun from noon to 19:48 beside a wood, in a walk and from above, and fails when a pixel asks 60
+  trees or more in the mean; the pure `a_shadow_has_no_length_in_the_grid_however_low_the_sun` holds the cause. The
+  profile's line of a scenario says the count too (`shadow_count.rs`).
 - **Checked by** `a_shadow_is_lit_by_the_sky_alone_so_it_is_bluer_and_fades_as_the_sun_sinks` (`sun.rs`),
   `a_sun_that_casts_shadows_is_a_pass_with_both_settings_off_and_the_drawing_s_light_is_not` (`passes.rs`),
   `a_tree_out_of_sight_casts_its_shadow_into_it_from_the_sun_s_side_and_by_night_none_does` (`scene.rs`), and on

@@ -291,10 +291,6 @@ enum Run {
         drawn: Drawn,
         first: u32,
     },
-    /// Trees that cast the sun's shadow, at these places in the frame's trees.
-    SunShadows {
-        trees: Range<u32>,
-    },
     /// The small plants of a chunk, in the colours of its picture: the draw's own index, whose
     /// blocks say which tufts.
     Plants {
@@ -2592,6 +2588,27 @@ impl Renderer {
         self.tufts.seen(&self.gpu)
     }
 
+    /// How many casters a pixel of a frame of `draws` asks for its shadow, in the mean (`shadow_count.rs`): the frame
+    /// drawn once more for it, 0 when it has no such shadows.
+    pub fn shadows_a_pixel(
+        &mut self,
+        target: &wgpu::TextureView,
+        (width, height): (u32, u32),
+        draws: &[Draw],
+    ) -> Result<f64, String> {
+        let Some(passes) = &mut self.passes else {
+            return Ok(0.0);
+        };
+        passes.count_shadows(&self.gpu.device, true);
+        self.draw(target, width, height, draws);
+        let Some(passes) = &mut self.passes else {
+            return Ok(0.0);
+        };
+        let counted = passes.shadows_a_pixel(&self.gpu.device, &self.gpu.queue);
+        passes.count_shadows(&self.gpu.device, false);
+        Ok(counted?.unwrap_or(0.0))
+    }
+
     /// What the renderer holds of the GPU's memory, by holder, in bytes: what it made itself and
     /// knows the size of. Not in it: the copies the uploads pass through, the pipelines, and what
     /// the driver keeps for itself.
@@ -2745,6 +2762,7 @@ impl Renderer {
             screen: screen_vertices,
             world: world_vertices,
             trees: frame_trees,
+            casting,
             runs,
             view,
         } = self.vertices_and_runs((world_width, world_height), (width, height), draws);
@@ -2974,6 +2992,11 @@ impl Renderer {
             });
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
+            if plan.masks_the_trees() {
+                crate::frame_spans::timed("list shadow casters", || {
+                    passes.hold_casters(&self.gpu.device, &self.gpu.queue, plan, &casting)
+                });
+            }
             if let Some(field) = &plan.ground_shadow {
                 crate::frame_spans::timed("upload ground shadow", || {
                     passes.hold_ground(&self.gpu.device, &self.gpu.queue, field)
@@ -3261,7 +3284,6 @@ impl Renderer {
                             }
                         }
                     }
-                    Run::SunShadows { .. } => {}
                     Run::Plants { surface, draw } => {
                         let image = match surface {
                             Surface::Chunk(key) => self.chunks.get(key),
@@ -3343,20 +3365,9 @@ impl Renderer {
                     self.timer.as_mut(),
                 );
                 if plan.masks_the_trees() {
-                    // the trees whose shadows are asked for, in the frame's trees, and the ground's
-                    let casting = runs
-                        .iter()
-                        .filter_map(|run| match run {
-                            Run::SunShadows { trees } => Some(trees.clone()),
-                            _ => None,
-                        })
-                        .collect();
                     passes.draw_shadows(
                         &self.gpu.device,
                         &mut encoder,
-                        self.frame_trees
-                            .as_ref()
-                            .map(|(buffer, _)| (buffer, casting)),
                         runs.iter()
                             .any(|run| matches!(run, Run::Animals))
                             .then(|| self.animals.shadows())
@@ -3465,6 +3476,7 @@ impl Renderer {
         let mut screen = Vec::new();
         let mut world = Vec::new();
         let mut trees = Vec::new();
+        let mut casting = Vec::new();
         let mut walking = false;
         let mut runs = Vec::new();
         let mut view = None;
@@ -3632,22 +3644,14 @@ impl Renderer {
                 }),
                 Draw::Animals(_) => runs.push(Run::Animals),
                 Draw::Casters(casters) => {
-                    let first = trees.len() as u32;
-                    trees.extend(casters.iter().copied());
-                    runs.push(Run::SunShadows {
-                        trees: first..trees.len() as u32,
-                    });
+                    casting.extend(casters.iter().copied());
                 }
                 Draw::Shadows {
                     piece,
                     cast: Cast::Trees(order),
                 } => {
                     if let Some(stand) = self.stands.get(piece) {
-                        let first = trees.len() as u32;
-                        trees.extend(taken(&stand.instances, order));
-                        runs.push(Run::SunShadows {
-                            trees: first..trees.len() as u32,
-                        });
+                        casting.extend(taken(&stand.instances, order));
                     }
                 }
                 Draw::Light(light) => {
@@ -3764,6 +3768,7 @@ impl Renderer {
             screen,
             world,
             trees,
+            casting,
             runs,
             view,
         }
@@ -3776,6 +3781,8 @@ struct Listed {
     screen: Vec<ScreenVertex>,
     world: Vec<WorldGpuVertex>,
     trees: Vec<TreeInstance>,
+    /// The trees and the landmarks that cast a shadow by the sun.
+    casting: Vec<TreeInstance>,
     runs: Vec<Run>,
     view: Option<ViewUniform>,
 }

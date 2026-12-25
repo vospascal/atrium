@@ -81,7 +81,7 @@ impl Part {
 }
 
 /// How much a frame draws: tufts of plants, and trees by how they are drawn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Counts {
     pub tufts: u64,
     /// Of the tufts, those that are seen and so are drawn: the GPU's own count.
@@ -93,13 +93,18 @@ pub struct Counts {
     pub trees_with_few_leaves: u64,
     pub trees_as_balls: u64,
     pub chunks: u64,
+    /// How many trees and landmarks a pixel asks whether it is in their shadow, in the mean (`shadow_count.rs`).
+    pub casters_asked: f64,
 }
 
 /// What `draws` at `size` draw, which are drawn once for it.
 pub fn counts(renderer: &mut Renderer, size: (u32, u32), draws: &[Draw]) -> Result<Counts, String> {
-    renderer.draw(&target(renderer, size), size.0, size.1, draws);
+    let into = target(renderer, size);
+    renderer.draw(&into, size.0, size.1, draws);
+    let casters_asked = renderer.shadows_a_pixel(&into, size, draws)?;
     let mut counts = Counts {
         tufts_seen: renderer.tufts_seen()?,
+        casters_asked,
         ..Counts::default()
     };
     for draw in draws {
