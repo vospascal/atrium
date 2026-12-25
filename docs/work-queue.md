@@ -27,6 +27,55 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## Left over from 2026-12-25, to pick up later
+
+Pascal, 2026-12-25: "we should not start new things, try finish off what we have made now, record any left over
+task so we can pick it up later". Everything of that day is on the branch `look-all` (pushed; `main` untouched).
+This list is the hand-over: each line names the section or the document that holds the rest.
+
+**First, for Pascal (nobody has done these):**
+
+- Watch the weather, the animals, the dew and the fog in the live window. All of it was judged from bench pictures
+  and clips only.
+- Run `atrium-map --sound` once, on headphones: the window's sound thread has never played on a sound device.
+- Decide: the voices that are missing (buzzard, crow, stork and every animal; only gull, four songbirds, frog and
+  crickets have recordings), how thunder and rain sound (parked), and whether a dike or a wood should shadow sound.
+
+**In flight when this was written (each on its own pushed branch; the sections below say what came of them):**
+
+- Showers and wet ground, weather step 4: `claude/weather-showers`.
+- The stormy sea's old faults and the tree colour before sunrise: `claude/weather-old-faults`.
+- Hitches off the frame's thread and a table of where a frame goes: `claude/smooth-frames`.
+
+**Not started:**
+
+1. The thunderstorm, weather step 5 (`docs/realistic-weather-plan.md`, row 5): a dark cell, the gust front,
+   lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
+2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
+   own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
+3. A round of GPU savings, from the frame table of `claude/smooth-frames`. A mixed-land frame is 13 ms at
+   2560x1720 against 5.4 for a pasture.
+4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
+
+**Open on what is built (each section has the whole list):**
+
+- Animals ("Animals on the map"): the hare's and fox's legs bend stiffly close up; the heron's neck keeps a slit;
+  no water bird but the goose walks ashore; nothing flees or reacts to a person or the weather; no seal swims; the
+  walking stork is not the flying one; the grazing drift and several speeds are by eye; the cost with shadows
+  (0.2 ms a frame for 590 animals) was taken on a loaded machine.
+- Timber props ("Timber props"): no shadows; a fence reads as bare posts from afar; nobody walks on a bridge's
+  deck; the reed screen.
+- Birds ("Birds over the map"): no shadows, no landing, the gull's roll-out.
+- The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 to 0.3 ms against a budget of 0.1;
+  ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
+- Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
+  offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
+  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`.
+- The slate coast ("The rocky foot of the Cornish coast"): see-through gaps and black slivers between slate blocks
+  at a walker's height.
+- The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
+  with "Address already in use" and passes alone: its "free port" is not safe when test runs overlap.
+
 ## Animals on the map (2026-12-25, built)
 
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
