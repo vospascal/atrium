@@ -193,10 +193,11 @@ pub fn description(tool: Tool) -> &'static str {
             the window stands for a second or two. `panel` shows or hides the panel in the window. `says` is the \
             panel's lines.",
         Tool::Sound => "What is heard where the listener is (the walker, or the point the camera looks at, at ear height, \
-            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind), compass bearing, width, \
-            distance and A-weighted level. With `seconds` or `path` it also plays them on headphones with no sound device \
+            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, rain), compass bearing, width, \
+            distance and A-weighted level, and `air`: the mean wind, the wind of the moment (its gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
             into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
-            louder the right is than the left in each octave. It never opens a device and never plays aloud; the person \
+            louder the right is than the left in each octave; with `hours` so much of the day goes by in it, and `by_hour` \
+            has each hour's forecast beside the level said and measured. It never opens a device and never plays aloud; the person \
             hears the window only with `world`'s `sound` true (or the Y key, or --sound).",
         Tool::Bench => "The shader bench, in this process: action list (the scenarios), draw (one scenario as a picture \
             under the write root), check (compare scenarios with their approved pictures; writes nothing) or sheet \
@@ -273,7 +274,9 @@ pub fn schema(tool: Tool) -> Value {
                 "at": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2, "description": "[east, north] in metres: where the listener is; the point the camera looks at if not said"},
                 "facing": {"type": "number", "description": "the compass bearing the listener faces; the camera's turn if not said"},
                 "waves": {"type": "number", "minimum": 0, "maximum": 10, "description": "the sea's significant wave height at the shore in metres, in place of what the wind raises"},
-                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": crate::sound::MOST_RENDER_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
+                "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": sound::MOST_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
+                "hours": {"type": "integer", "minimum": 1, "maximum": crate::sound::MOST_RENDER_HOURS, "description": "the hours of the day that go by, evenly, in a render; the day stands still if not said"},
+                "only": {"type": "string", "enum": crate::sound::KIND_NAMES, "description": "render this kind of bed alone"},
                 "path": {"type": "string", "description": "the .wav to write, under the write root"},
             },
             "additionalProperties": false,

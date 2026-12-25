@@ -1,0 +1,30 @@
+# The field wind with its own gusts, swells and lulls taken out.
+#
+# For a place whose weather brings the gusts (the map app): it blows at the wind given, evenly, and whoever plays
+# it moves its level. Everything else is `field-wind.yaml`'s generator at its own settings.
+name: Even wind
+group: Weather
+synth: field_wind
+
+# With all of its range kept for gusts and gusts of no strength, the wind blows at `min_speed`.
+min_speed: 2.0
+max_speed: 25.0
+gust_strength: 1.0
+behaviour:
+  rest: [60, 60]
+  repertoire:
+    - { move: gust, strength: [0, 0], seconds: [3, 3] }
+
+low_gain: 0.12
+body_gain: 1.0
+mid_gain: 0.40
+presence_gain: 1.10
+air_gain: 0.08
+master_gain: 1.0
+
+reference_spl: 48.0
+spread: 1.0
+
+# The wind's condition is 0 at 2 m/s and 1 at 12 m/s (`src/plan/conditions.rs`).
+follows:
+  - { condition: wind, setting: min_speed, from: 2, to: 12 }

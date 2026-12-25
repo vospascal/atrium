@@ -560,6 +560,12 @@ impl World for Headless {
         self.screen.rain_on(east, north, falls_on)
     }
 
+    fn sky(&mut self) -> crate::sound::Sky {
+        self.lay_out();
+        self.screen.set_seconds(self.clock.seconds(0.0) as f32);
+        self.screen.sky()
+    }
+
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
         self.lay_out();
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);

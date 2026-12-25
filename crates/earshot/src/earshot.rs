@@ -6,7 +6,7 @@ use atrium_tiles::{Place, TileKind, TileMap};
 
 use crate::api::{Air, Bed, Listener, Sea};
 use crate::shore::{self, Segment};
-use crate::{surf, wind};
+use crate::{rain, surf, wind};
 
 /// A bed quieter than this at the listener is not worth playing: a quiet countryside is 25 to
 /// 35 dB(A).
@@ -35,6 +35,7 @@ impl Earshot {
         let mut beds: Vec<Bed> = [
             surf::heard(&self.shore, listener, air, sea),
             wind::heard(&self.tiles, listener, air),
+            rain::heard(&self.tiles, listener, air),
         ]
         .into_iter()
         .flatten()

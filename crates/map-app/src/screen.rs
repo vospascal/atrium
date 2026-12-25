@@ -459,6 +459,11 @@ impl Screen {
         RainOn::of(&showers, [east, north], water, falls_on)
     }
 
+    /// The weather as the sound asks it: at a place, with its gusts and its showers where they are drawn.
+    pub(crate) fn sky(&self) -> crate::sound::Sky {
+        crate::sound::Sky::new(self.weather.clone(), self.carried, f64::from(self.seconds))
+    }
+
     fn clouds_drift(&self) -> [f32; 4] {
         self.carried.clouds(f64::from(self.seconds))
     }

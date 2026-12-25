@@ -19,7 +19,7 @@ const LEVEL_STEP_DECIBELS: f64 = 0.5;
 const ANGLE_STEP_DEGREES: f64 = 2.0;
 
 /// The kinds of bed there are, in the order their changes are given.
-const KINDS: [BedKind; 2] = [BedKind::Surf, BedKind::Wind];
+const KINDS: [BedKind; 3] = [BedKind::Surf, BedKind::Wind, BedKind::Rain];
 
 /// One thing to tell the engine. A level is the bed's own, in dB(A).
 #[derive(Debug, Clone, Copy, PartialEq)]

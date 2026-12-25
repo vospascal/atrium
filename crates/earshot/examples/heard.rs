@@ -1,4 +1,4 @@
-//! `cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --waves 1.0`
+//! `cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --waves 1.0 --rain 3`
 //! prints the start map as text with a few listener places marked, and under it what is heard at each.
 
 use std::collections::HashMap;
@@ -67,8 +67,11 @@ fn main() {
         .split_once(',')
         .expect("--wind <metres per second>,<degrees>");
     let air = Air {
-        wind_speed: speed.parse().expect("a wind speed"),
-        wind_from_degrees: from.parse().expect("a bearing"),
+        rain: option("--rain", "0").parse().expect("--rain <mm an hour>"),
+        ..Air::steady(
+            speed.parse().expect("a wind speed"),
+            from.parse().expect("a bearing"),
+        )
     };
     let sea = Sea {
         significant_wave_height: option("--waves", "1.0").parse().expect("--waves <metres>"),
@@ -160,7 +163,7 @@ fn main() {
         coast.name(),
         sea.significant_wave_height
     );
-    println!("place      tile      shore m  surf from  width  surf dB(A)  wind dB(A)");
+    println!("place      tile      shore m  surf from  width  surf dB(A)  wind dB(A)  rain dB(A)");
     for (name, place) in places {
         let (east, north) = place.centre();
         let beds = earshot.heard(
@@ -174,6 +177,7 @@ fn main() {
         );
         let surf = beds.iter().copied().find(|bed| bed.kind == BedKind::Surf);
         let wind = beds.iter().copied().find(|bed| bed.kind == BedKind::Wind);
+        let rain = beds.iter().copied().find(|bed| bed.kind == BedKind::Rain);
         let (distance, bearing, width) =
             surf.map_or(("-".to_owned(), "-".to_owned(), "-".to_owned()), |bed| {
                 (
@@ -183,10 +187,11 @@ fn main() {
                 )
             });
         println!(
-            "{name:<10} {:<9} {distance:>7}  {bearing:>9}  {width:>5}  {:>10}  {:>10}",
+            "{name:<10} {:<9} {distance:>7}  {bearing:>9}  {width:>5}  {:>10}  {:>10}  {:>10}",
             tiles[&place].name(),
             level_text(surf),
             level_text(wind),
+            level_text(rain),
         );
     }
 }

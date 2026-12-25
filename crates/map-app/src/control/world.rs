@@ -347,4 +347,6 @@ pub trait World {
     fn animal_at(&mut self, east: f64, north: f64) -> Option<crate::animals::Found>;
     /// The rain on a point of the ground now, which is `falls_on`.
     fn rain_on(&mut self, east: f64, north: f64, falls_on: Option<FallsOn>) -> RainOn;
+    /// The weather as it is heard, at the world's moment.
+    fn sky(&mut self) -> crate::sound::Sky;
 }

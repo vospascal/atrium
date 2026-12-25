@@ -7,7 +7,7 @@ let earshot = Earshot::new(&map);              // once for each map
 let beds = earshot.heard(listener, air, sea);  // loudest first; under 20 dB(A) left out
 ```
 
-`cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --waves 1.0`
+`cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --rain 2 --waves 1.0`
 prints a start map as text with listener places and what is heard at each. Levels are A-weighted equivalent dB SPL.
 
 ## Decisions that look wrong and are right
@@ -28,6 +28,14 @@ prints a start map as text with listener places and what is heard at each. Level
 - **The wind is one bed all round** (360), bearing = where the wind comes from, level = each cover's intensity
   weighted by its share of the tiles within 100 m. Bare sand and water are silent; chalk and slate tiles count as
   their turf, not as rock.
+- **The air has two winds.** `wind_speed`, the mean, decides whether the wind is heard at all; `wind_now`, the wind
+  of the moment near the listener, gives its level. One wind for both would drop the bed in every lull of a light
+  wind. The gusts are the caller's: this crate makes none.
+- **The rain is one bed all round** (360), its level what the rain makes on the tiles within 100 m, leaves and open
+  ground each by its share. There is no threshold rate: the law itself puts a drizzle under 20 dB(A) on open ground
+  (0.10 mm/h), and nothing falling (0 or less) gives no bed.
+- **Rain on grass, crops, sand, water and rock is heard as rain on gravel.** Only leaves and a bare gravel lot were
+  measured; a level invented for each of the others would say more than anyone knows.
 
 ## The laws and their sources
 
@@ -43,6 +51,9 @@ prints a start map as text with listener places and what is heard at each. Level
 | Wood: 52 dB(A) at 5 m/s, 30 log10(v) | Fégeant (1999) and Bolin, as in Bolin's licentiate thesis (KTH 2006): 47 to 59 dB(A) at 5 to 6 m/s at wood edges, exponents 23 to 54 | the thesis; not the 1999 or 2009 papers |
 | Wind at the plants by the logarithmic profile with a roughness for each cover | textbook | roughness and heights by choice |
 | Crop +4, salt marsh (reed, rush) +3, turf and heath -3, willows -4, orchard -6 dB against grass or wood | none | **by ear** |
+| Rain on leaves (wood, carr, willows, orchard): `L_Aeq = 45.4 + 8.37 log10(R)`, R in mm/h | Sato, Kurisu, Morimoto and Maeda, Applied Acoustics 172 (2021) 107616, figure 9, site 1 (a campus with many trees), at night, the dry background taken off | the paper |
+| Rain on everything else: `L_Aeq = 32.6 + 12.8 log10(R)` | the same figure, site 3 (a vacant gravel lot, 1.5 m up) | the paper; that gravel stands for all other ground is **by choice** |
+| Rain under 1.3 and over about 41 mm/h, by the same lines | not measured | by choice |
 | Under 1 m/s at 10 m nothing rustles; bed threshold 20 dB(A) (quiet countryside 25 to 35) | Beaufort scale | by choice |
 
 With no wind a 1 m sea on 1.5 km of coast is dropped about 3.5 km inland and a 3 m sea about 5.5 km (on flat land
@@ -54,5 +65,6 @@ with nothing in the way; tested under 5 km for 1 m). Real dunes and dikes would 
 - One surf bed for the whole coast: a far second coast is folded into its bearing and width.
 - The tide does not move the shore, and the breaker type (spilling, plunging) and the kind of shore do not change the
   level or the spectrum.
-- Woods and reeds are not directional beds of their own yet; rain and animals are not here. Each is a file beside
-  `surf.rs` and `wind.rs`, asked in `earshot.rs`.
+- Rain dripping from a wood after it stopped, and rain on a roof or an umbrella, are not here. Hail and snow neither.
+- Woods and reeds are not directional beds of their own yet; animals are not here. Each is a file beside
+  `surf.rs`, `wind.rs` and `rain.rs`, asked in `earshot.rs`.

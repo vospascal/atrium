@@ -15,6 +15,8 @@ const BIG_SEEDS: u64 = 8;
 const CALM: Air = Air {
     wind_speed: 0.0,
     wind_from_degrees: 0.0,
+    wind_now: 0.0,
+    rain: 0.0,
 };
 const METRE_SEA: Sea = Sea {
     significant_wave_height: 1.0,
@@ -55,10 +57,7 @@ fn surf(earshot: &Earshot, listener: Listener, air: Air, sea: Sea) -> Option<Bed
 }
 
 fn wind(speed: f64, from: f64) -> Air {
-    Air {
-        wind_speed: speed,
-        wind_from_degrees: from,
-    }
+    Air::steady(speed, from)
 }
 
 fn angle_between(first: f64, second: f64) -> f64 {
@@ -276,13 +275,77 @@ fn the_wind_rises_with_its_speed_is_loudest_in_a_wood_silent_on_sand_and_in_a_ca
 }
 
 #[test]
+fn the_wind_of_the_moment_moves_the_level_and_a_lull_does_not_end_it() {
+    let earshot = Earshot::new(&plain("pa"));
+    let (east, north) = Place::new(6, 6).centre();
+    let level = |wind_now: f64| {
+        let air = Air {
+            wind_now,
+            ..wind(6.0, 225.0)
+        };
+        bed(
+            &earshot.heard(at(east, north), air, METRE_SEA),
+            BedKind::Wind,
+        )
+        .expect("the wind is heard")
+        .level_db_spl
+    };
+    let steady = bed(
+        &earshot.heard(at(east, north), wind(6.0, 225.0), METRE_SEA),
+        BedKind::Wind,
+    );
+    assert_eq!(steady.unwrap().level_db_spl, level(6.0));
+    assert!(level(0.7) < level(3.0) && level(3.0) < level(6.0) && level(6.0) < level(9.0));
+}
+
+/// The measured lines (`rain.rs`): what a tenfold of the rate adds, and trees over open ground.
+#[test]
+fn the_rain_rises_with_its_rate_by_the_law_and_is_louder_among_trees() {
+    let (east, north) = Place::new(6, 6).centre();
+    let level = |code: &str, rain: f64| {
+        let air = Air { rain, ..CALM };
+        bed(
+            &Earshot::new(&plain(code)).heard(at(east, north), air, METRE_SEA),
+            BedKind::Rain,
+        )
+        .map(|bed| {
+            assert_eq!((bed.width_degrees, bed.distance_metres), (360.0, 0.0));
+            bed.level_db_spl
+        })
+    };
+    for code in ["pa", "wo", "sa", "la"] {
+        assert_eq!(level(code, 0.0), None, "{code}: a dry sky");
+        let mut before = 0.0;
+        for step in 0..=60 {
+            let now = level(code, 0.2 * 1.1f64.powi(step)).expect("rain is heard");
+            assert!(now > before && (before == 0.0 || now - before < 0.6));
+            before = now;
+        }
+    }
+    let near = |found: Option<f64>, wanted: f64| {
+        let found = found.expect("rain is heard");
+        assert!((found - wanted).abs() < 0.05, "{found}, not {wanted}");
+    };
+    near(level("pa", 1.0), 32.6);
+    near(level("pa", 10.0), 45.4);
+    near(level("wo", 1.0), 45.4);
+    near(level("wo", 10.0), 53.77);
+    // a rate that is no number is no rain
+    assert_eq!(level("pa", f64::NAN), None);
+}
+
+#[test]
 fn every_bed_on_every_start_map_is_in_range_loudest_first() {
     for (name, map) in start_maps() {
         let earshot = Earshot::new(&map);
         let places: Vec<Place> = map.places().map(|(place, _)| place).collect();
         for place in places.iter().step_by(1 + places.len() / 40) {
             let (east, north) = place.centre();
-            let beds = earshot.heard(at(east, north), wind(14.0, 250.0), STORM_SEA);
+            let air = Air {
+                rain: 40.0,
+                ..wind(14.0, 250.0)
+            };
+            let beds = earshot.heard(at(east, north), air, STORM_SEA);
             assert!(
                 beds.windows(2)
                     .all(|pair| pair[0].level_db_spl >= pair[1].level_db_spl),
