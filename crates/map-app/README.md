@@ -1383,7 +1383,7 @@ has enough of its ground; a piece looks only at itself, so painting changes only
   120 far, from 228 to 920 thousand in the scans. `Strike` is the one new loop.
 - **Figures** (read on Wikipedia): heron 84 to 102 cm long, stork 100 to 115 cm, hare head and body 55 to 65 cm,
   fox 70 to 90 cm with a tail of 70 %, roe 63 to 67 cm at the shoulder, grey seal 1.6 to 2.3 m. The fox's trot
-  and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander); every other speed, rate, angle and
+  and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander's dynamic similarity, recalled and not read again); every other speed, rate, angle and
   density is by eye, the hare set rare against 5 to 9 on 100 ha in Polish fields.
 - **The walking stork is not the flying one** (`birds/white_stork.rs`): it lives on the same kinds of land, but
   one does not land to become the other.
