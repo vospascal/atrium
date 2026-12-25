@@ -64,16 +64,6 @@ fn amiss(map: &Peopled, herd: &Herd, states: &[State]) -> Vec<String> {
     wrong
 }
 
-/// What is wrong with how a bird went from one look to the next. A float between two paddles may be shorter than its
-/// fade, which is so for every bird on the water (README).
-fn steps(herd: &Herd, index: usize, before: &State, now: &State, slid: &mut bool) -> Vec<String> {
-    let mut wrong = snaps(herd, index, before, now, STEP, slid);
-    if before.wet == 1.0 && now.wet == 1.0 {
-        wrong.retain(|why| !why.starts_with("snaps"));
-    }
-    wrong
-}
-
 fn live(map: &Peopled, herd: &Herd, tally: &Mutex<Tally>) -> Vec<String> {
     let count = herd.members.len();
     let look = |time: f64| -> Vec<State> {
@@ -100,7 +90,14 @@ fn live(map: &Peopled, herd: &Herd, tally: &Mutex<Tally>) -> Vec<String> {
         };
         wrong.extend(amiss(map, herd, &now).into_iter().map(|why| what(0) + &why));
         for index in 0..count {
-            for why in steps(herd, index, &before[index], &now[index], &mut slid[index]) {
+            for why in snaps(
+                herd,
+                index,
+                &before[index],
+                &now[index],
+                STEP,
+                &mut slid[index],
+            ) {
                 wrong.push(what(index) + &why);
             }
             if now[index].wet == 1.0 {
@@ -199,7 +196,7 @@ fn meet(map: &Peopled, herd: &Herd, tally: &Mutex<Tally>) -> Vec<String> {
                 wrong.push(what() + "is off its ground");
             }
             if let Some(before) = &before {
-                for why in steps(herd, index, &before[index], state, &mut slid[index]) {
+                for why in snaps(herd, index, &before[index], state, STEP, &mut slid[index]) {
                     wrong.push(what() + &why);
                 }
             }

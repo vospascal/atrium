@@ -76,7 +76,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 - Animals ("Animals on the map"): only the stork takes wing: heron, goose, mallard (drake and duck) and swan need a flying model from Pascal
   (what each needs: README, "A stork takes wing"); no animal flees out of its chunk on the ground; several
-  flight distances and every fleeing speed are by eye; no seal swims; a bird afloat cuts a very short loop short; the grazing drift and several speeds are by eye; the cost with shadows
+  flight distances and every fleeing speed are by eye; no seal swims; a grazing cow's muzzle and the trailing foot of a walking water bird go into the ground; the grazing drift and several speeds are by eye; the cost with shadows
   (0.2 ms a frame for 590 animals) was taken on a loaded machine.
 - Timber props ("Timber props"): a fence reads as bare posts from afar; nobody walks on a bridge's
   deck; the reed screen.
@@ -119,6 +119,11 @@ A fifth round (2026-12-25): the stork takes wing from a walker, comes back and l
 flying stork being one bird; mallards and swans walk ashore where a bank lets them (README, "A stork takes wing" and
 "Animals"; checks over 160 maps in `animals/wing_tests.rs` and `shore_tests.rs`; scenarios
 `animals-storks-take-wing-tiles`, `animals-swans-walk-ashore-tiles`). Open: the five flying models listed there.
+
+Four small faults (2026-12-25), each with a check that finds every animal with it: nothing that lies or sits is in the ground
+(`animals/ground_tests.rs`), no pose jumps from one frame to the next in any animal's life (`animals/smooth_tests.rs`), a stork
+points into a crosswind (`birds/tests.rs`). Open: a grazing cow's muzzle and a walking water bird's trailing foot go into the
+ground, and a lying cow's tail is one straight bone (README, "Lying and sitting").
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 

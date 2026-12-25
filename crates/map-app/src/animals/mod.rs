@@ -16,6 +16,8 @@ mod foul;
 mod fox;
 mod goose;
 mod gpu;
+#[cfg(test)]
+mod ground_tests;
 mod habitat;
 mod hare;
 mod herds;
@@ -33,6 +35,8 @@ mod sheep;
 mod shore_tests;
 #[cfg(test)]
 mod skin_tests;
+#[cfg(test)]
+mod smooth_tests;
 mod species;
 mod stork;
 mod swan;

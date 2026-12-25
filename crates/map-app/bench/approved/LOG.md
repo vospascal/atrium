@@ -797,3 +797,13 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-swans-walk-ashore-tiles@130.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
 - 2026-12-25 `animals-swans-walk-ashore-tiles@142.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
 - 2026-12-25 `animals-swans-walk-ashore-tiles@279.png`: New: a pair of swans afloat, one on the bank with its shadow and the other still swimming, both grazing, and both on their way back to the water
+- 2026-12-25 `animals-grey-seals-on-the-sand-tiles@20.png`: the seals' hind flippers and chest lie on the sand, no longer in it
+- 2026-12-25 `animals-storks-take-wing-tiles@31.2.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storks-take-wing-tiles@33.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storks-take-wing-tiles@33.6.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storks-take-wing-tiles@34.2.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storks-take-wing-tiles@126.6.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storks-take-wing-tiles@128.png`: a stork in the air points through the air, partly into a wind from the side
+- 2026-12-25 `animals-storm-sheep-tiles@0.png`: lying sheep rest on the ground with their legs folded, no longer in it
+- 2026-12-25 `animals-storm-sheep-tiles@25.png`: lying sheep rest on the ground with their legs folded, no longer in it
+- 2026-12-25 `animals-storm-sheep-tiles@60.png`: lying sheep rest on the ground with their legs folded, no longer in it

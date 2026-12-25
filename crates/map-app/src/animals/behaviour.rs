@@ -219,10 +219,13 @@ impl Program {
         }
     }
 
+    /// A step takes at least as long as its loop needs to take over from the last: the next one goes over from the whole of
+    /// it.
     fn push(&mut self, clip: Clip, motion: Motion, to: (f32, f32), facing: f32, seconds: f32) {
         if self.count == STEPS || seconds <= 0.0 {
             return;
         }
+        let seconds = seconds.max(CROSSFADE);
         self.steps[self.count] = Step {
             starts: self.now,
             ends: self.now + seconds,
@@ -239,7 +242,15 @@ impl Program {
         self.facing = facing;
     }
 
+    /// Stays where it is. A wait too short for a loop of its own is spent in the step before.
     fn stay(&mut self, clip: Clip, seconds: f32) {
+        if let Some(last) = self.steps[..self.count].last_mut() {
+            if (0.0..CROSSFADE).contains(&seconds) {
+                last.ends += seconds;
+                self.now += seconds;
+                return;
+            }
+        }
         self.push(clip, Motion::Stay, self.at, self.facing, seconds);
     }
 
@@ -533,7 +544,7 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
     if let (Some(route), Home::Territory { deeds, .. }) = (&herd.route, &species.home) {
         let mut program = keep_to_its_edge(herd, member, route, deeds, round);
         let left = round.length - program.now;
-        program.stay(rest_clip(species, false), left.max(0.01));
+        program.stay(rest_clip(species, false), left.max(CROSSFADE));
         return program;
     }
     let from = place(herd, member, number - 1);
@@ -555,11 +566,9 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
     // to where the herd goes, each a moment after the other
     if here != there && !drifts {
         let (old, new) = (herd.stations[here], herd.stations[there]);
-        // a bird between land and water starts from the whole of what it did
-        let least = if species.swims() { CROSSFADE } else { 0.0 };
         program.stay(
             if old.water { Clip::Float } else { Clip::Look },
-            (random.unit() as f32 * 1.6).max(least),
+            random.unit() as f32 * 1.6,
         );
         let across = (
             from.0 + (new.shift.0 - old.shift.0) as f32,
@@ -618,7 +627,7 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
         }
     }
     let left = round.length - program.now;
-    program.stay(rest_clip(species, water), left.max(0.01));
+    program.stay(rest_clip(species, water), left.max(CROSSFADE));
     program
 }
 
@@ -961,7 +970,15 @@ fn phase(step: &Step, species: &Species, member: &Member, into: f32, time: f64) 
         Motion::Stay => match step.clip {
             // these start from a quiet pose, so they go from the step's start
             Clip::Dabble | Clip::Preen | Clip::Look | Clip::Strike => {
-                (f64::from(into) / step.clip.period()).rem_euclid(1.0) as f32
+                let period = step.clip.period() as f32;
+                let lasts = step.ends - step.starts;
+                let whole = (lasts / period).floor().max(1.0) * period;
+                // what is left after the last round is too short to begin another in: it holds that quiet pose
+                if into >= whole && lasts - whole < CROSSFADE {
+                    0.0
+                } else {
+                    (into / period).rem_euclid(1.0)
+                }
             }
             clip => around(clip.period()),
         },
