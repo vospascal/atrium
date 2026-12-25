@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use atrium_tiles::Piece;
 
-use super::behaviour::Kept;
+use super::behaviour::{Kept, PADDLE_REACH};
 use super::habitat::{mix, Habitat, Part, ACROSS, GRAZE, SWIM};
 use super::species::{Clip, Home, Species, ALL};
 
@@ -228,6 +228,8 @@ pub struct Herd {
     pub seed: u64,
     /// How far from the origin any of it gets.
     pub reach: f32,
+    /// How far the group may paddle off together from its places, clear of the other groups.
+    pub room: f32,
     /// What it does instead of living: one loop, facing one way (an `animal:` line of a scenario).
     pub fixed: Option<(Clip, f32)>,
 }
@@ -253,6 +255,7 @@ impl Herd {
             }],
             seed,
             reach: 1.0,
+            room: 0.0,
             fixed: Some((clip, heading)),
         }
     }
@@ -287,24 +290,48 @@ fn rounded(value: f64, chance: f64) -> usize {
     value.floor() as usize + usize::from(chance < value.fract())
 }
 
-/// A disk some animal of the piece goes in, which others keep out of.
-type Taken = Vec<((f64, f64), f32)>;
+/// The way of one animal from its home to one of its stations (a spot, for home itself), and how far round it
+/// must be clear.
+type Way = ((f64, f64), (f64, f64), f32);
+/// The ways of the animals of the piece, which others keep out of.
+type Taken = Vec<Way>;
 
 fn keeps_off(taken: &Taken, from: (f64, f64), to: (f64, f64), radius: f32) -> bool {
-    taken.iter().all(|&(centre, other)| {
-        let (along, to_centre) = (
-            (to.0 - from.0, to.1 - from.1),
-            (centre.0 - from.0, centre.1 - from.1),
-        );
-        let length = along.0 * along.0 + along.1 * along.1;
-        let share = if length > 0.0 {
-            ((to_centre.0 * along.0 + to_centre.1 * along.1) / length).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let off = (to_centre.0 - along.0 * share).hypot(to_centre.1 - along.1 * share);
-        off >= f64::from(radius + other + APART)
+    taken.iter().all(|&(theirs_from, theirs_to, other)| {
+        between_ways((from, to), (theirs_from, theirs_to)) >= f64::from(radius + other + APART)
     })
+}
+
+/// How near two straight ways come to each other.
+fn between_ways(one: ((f64, f64), (f64, f64)), other: ((f64, f64), (f64, f64))) -> f64 {
+    // which side of the way from `from` to `to` a point is on
+    let side = |from: (f64, f64), to: (f64, f64), at: (f64, f64)| {
+        (to.0 - from.0) * (at.1 - from.1) - (to.1 - from.1) * (at.0 - from.0)
+    };
+    let crosses = side(one.0, one.1, other.0) * side(one.0, one.1, other.1) < 0.0
+        && side(other.0, other.1, one.0) * side(other.0, other.1, one.1) < 0.0;
+    if crosses {
+        return 0.0;
+    }
+    off_way(one.0, other.0, other.1)
+        .min(off_way(one.1, other.0, other.1))
+        .min(off_way(other.0, one.0, one.1))
+        .min(off_way(other.1, one.0, one.1))
+}
+
+/// How far a point is off the straight way from one place to another.
+fn off_way(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+    let (along, to_point) = (
+        (to.0 - from.0, to.1 - from.1),
+        (point.0 - from.0, point.1 - from.1),
+    );
+    let length = along.0 * along.0 + along.1 * along.1;
+    let share = if length > 0.0 {
+        ((to_point.0 * along.0 + to_point.1 * along.1) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (to_point.0 - along.0 * share).hypot(to_point.1 - along.1 * share)
 }
 
 /// How far round an animal's own place must be clear: what it strays, and half its length on land, where
@@ -455,7 +482,7 @@ fn herd_of(
         for station in &stations {
             let at = (home.0 + station.shift.0, home.1 + station.shift.1);
             reach = reach.max((at.0 - origin.0).hypot(at.1 - origin.1));
-            taken.push((at, radius));
+            taken.push((*home, at, radius));
         }
     }
     let members = homes
@@ -481,6 +508,7 @@ fn herd_of(
         stations,
         seed: mix(random.0),
         reach: reach as f32 + main.length + main.wander,
+        room: 0.0,
         fixed: None,
     }
 }
@@ -542,6 +570,50 @@ fn head_count(species: &Species, whole: Whole, part: &Part, largest: bool) -> us
         false => part.samples,
     };
     rounded(f64::from(samples) / 10_000.0 * rate, unit(part.key, 31))
+}
+
+/// Gives each group on the water its room to paddle off in: half of what parts its places from everywhere the
+/// nearest other group gets to, its places and the ways between them, so that two can never meet, and no more
+/// than its kind paddles.
+fn make_room(herds: &mut [Herd]) {
+    // the way of each animal of each group from home to every one of its stations, and how much it takes
+    let ways: Vec<Vec<Way>> = herds
+        .iter()
+        .map(|herd| {
+            let radius = clear_radius(ALL[herd.members[0].species], true);
+            herd.stations
+                .iter()
+                .flat_map(|station| {
+                    herd.members.iter().map(move |member| {
+                        let home = (herd.origin.0 + member.home.0, herd.origin.1 + member.home.1);
+                        let there = (home.0 + station.shift.0, home.1 + station.shift.1);
+                        (home, there, radius)
+                    })
+                })
+                .collect()
+        })
+        .collect();
+    for (index, herd) in herds.iter_mut().enumerate() {
+        let main = ALL[herd.members[0].species];
+        if !main.swims() {
+            continue;
+        }
+        let mut room = f64::from(main.wander * PADDLE_REACH);
+        for (other, theirs) in ways.iter().enumerate() {
+            if other == index {
+                continue;
+            }
+            // a group paddles off only from a station, the far end of a way
+            for &(_, mine, radius) in &ways[index] {
+                for &(from, to, other_radius) in theirs {
+                    let free = off_way(mine, from, to) - f64::from(radius + other_radius + APART);
+                    room = room.min((free / 2.0).max(0.0));
+                }
+            }
+        }
+        herd.room = room as f32;
+        herd.reach += herd.room;
+    }
 }
 
 /// The herds of a piece.
@@ -680,5 +752,6 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
             }
         }
     }
+    make_room(&mut herds);
     herds
 }

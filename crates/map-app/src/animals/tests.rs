@@ -343,6 +343,37 @@ fn nothing_jumps_spins_or_slides() {
 
 #[test]
 #[ignore = "lays maps out with the generator: cargo test --release -p atrium-map -- --ignored"]
+fn groups_with_room_on_the_water_paddle_somewhere() {
+    let (mut groups, mut still) = (0, Vec::new());
+    for map in followed() {
+        for (herd, index) in map.animals() {
+            let species = ALL[herd.members[index].species];
+            // one of each group that lives on the water and has a few metres to go
+            if index != 0 || herd.room < 2.0 || !herd.stations[0].water {
+                continue;
+            }
+            groups += 1;
+            let start = behaviour::state(herd, index, 0.0);
+            let far = (1..600)
+                .map(|second| behaviour::state(herd, index, f64::from(second)))
+                .map(|state| (state.east - start.east).hypot(state.north - start.north))
+                .fold(0.0, f64::max);
+            if far < 1.0 {
+                still.push(format!("{}: a {} got {far:.2} m", map.name, species.name));
+            }
+        }
+    }
+    assert!(groups > 10, "{groups} groups with room");
+    assert!(
+        still.len() * 20 <= groups,
+        "{} of {groups} groups stayed put, among them: {:?}",
+        still.len(),
+        &still[..still.len().min(10)]
+    );
+}
+
+#[test]
+#[ignore = "lays maps out with the generator: cargo test --release -p atrium-map -- --ignored"]
 fn the_same_map_and_time_give_the_same_animals() {
     let states = || -> Vec<State> {
         followed()

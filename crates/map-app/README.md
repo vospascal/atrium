@@ -1262,7 +1262,8 @@ animals to be in the game, moving so that they look natural, with everything sti
   ends. So a herd can be asked about at any moment without stepping up to it, and a herd out of view costs
   nothing. A grazer walks with its herd to another spot, then grazes (short walks of a few centimetres a second
   with the head down, standing between, a look up now and then) or lies down to ruminate, a quarter of the
-  rounds, most of the flock together with stragglers. A water bird floats, paddles, dabbles, preens or sleeps.
+  rounds, most of the flock together with stragglers. A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few
+  metres together, up to three legs a round, and back.
   A walking step is as long as the model's own (the feet do not slide), turns are limited.
 - **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
   place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
@@ -1298,6 +1299,9 @@ Decisions that look wrong and are right:
   thousand floated on the bank.
 - **A goose may be on grass or water, at any depth of it**: afloat against a steep bank its nearest sample can
   be grass. A sheep or a swan has one ground only.
+- **A group on the water paddles one route for all of it,** each bird keeping its own place in it: with a route
+  each, two of a pair ran into each other. How far it may go is half of what parts it from everywhere the next
+  group gets to, ways between spots too (a duck swam through another on 1 map in 160 when only spots counted).
 - **The flocks are thrown down at random with a least distance**, not set on a lattice: nine cows on a lattice
   stood in a diamond.
 - **The heads of grazing sheep and cows are not brought down by the neck alone.** The body tips forward a little,

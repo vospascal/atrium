@@ -16,7 +16,7 @@
 use std::f64::consts::TAU;
 use std::sync::{Mutex, PoisonError};
 
-use super::habitat::mix;
+use super::habitat::{mix, SWIM};
 use super::herds::{unit, Herd, Member, Random};
 use super::species::{Clip, Species, ALL};
 
@@ -30,6 +30,13 @@ const RESTS: f64 = 0.25;
 const STRAGGLERS: f64 = 0.2;
 /// The share of rounds a group of water birds sleeps through.
 const SLEEPS: f64 = 0.12;
+/// How far a pair or group on the water paddles off together, as a share of how far each strays, where
+/// there is room for it.
+pub(super) const PADDLE_REACH: f32 = 8.0;
+/// The most places a group paddles to in a round, one after the other.
+const LEGS: usize = 3;
+/// How often the way of a leg is looked at for water, in metres.
+const LOOK_EVERY: f32 = 0.2;
 /// How long lying down takes, and getting up.
 const LIE_DOWN: f32 = 3.0;
 /// The most steps one round's program has.
@@ -38,10 +45,14 @@ const STEPS: usize = 64;
 const SECONDS_A_STEP: f32 = 11.0;
 const MOST_WALKS: usize = 18;
 
-/// The program of the round each animal of a herd is in, kept from when it was first asked for so that a frame
-/// only reads it. It follows from the herd and the round alone, so a copy of a herd starts without.
+/// What a herd is doing this round, kept from when it was first asked for so that a frame only reads it: each
+/// animal's program, and on the water the route the group paddles. It follows from the herd and the round alone,
+/// so a copy of a herd starts without.
 #[derive(Debug, Default)]
-pub(super) struct Kept(Mutex<Vec<Option<Programmed>>>);
+pub(super) struct Kept {
+    programs: Mutex<Vec<Option<Programmed>>>,
+    tour: Mutex<Option<(i64, Tour)>>,
+}
 
 /// A round's number and its steps.
 type Programmed = (i64, Box<[Step]>);
@@ -60,7 +71,7 @@ impl Kept {
         round: Round,
         make: impl FnOnce() -> Program,
     ) -> (Step, Option<Step>) {
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
         if kept.len() <= index {
             kept.resize_with(index + 1, || None);
         }
@@ -77,6 +88,15 @@ impl Kept {
             .partition_point(|step| step.ends <= round.into)
             .min(steps.len() - 1);
         (steps[at], at.checked_sub(1).map(|before| steps[before]))
+    }
+
+    /// The route of round `number`, worked out by the first of the group to ask.
+    fn tour(&self, number: i64, make: impl FnOnce() -> Tour) -> Tour {
+        let mut held = self.tour.lock().unwrap_or_else(PoisonError::into_inner);
+        match *held {
+            Some((kept, tour)) if kept == number => tour,
+            _ => held.insert((number, make())).1,
+        }
     }
 }
 
@@ -349,7 +369,7 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
             species,
             &mut random,
             round,
-            (centre, to),
+            to,
             end_facing,
         );
     } else {
@@ -458,49 +478,147 @@ fn lie(
     program.stay(Clip::Stand, 2.0);
 }
 
-/// On the water: floating, paddling about, dabbling, preening, or asleep.
+/// The legs a group paddles together in a round, as offsets from where each of them ends up: the same for all,
+/// so that they stay as they are to each other. A leg is taken only if every one of them has water there and all
+/// the way, and if it can be made and the way back before the round is over.
+#[derive(Debug, Clone, Copy)]
+struct Tour {
+    offsets: [(f32, f32); LEGS],
+    count: usize,
+    /// From the start of one leg's time to the next's.
+    slot: f32,
+}
+
+impl Tour {
+    fn of(herd: &Herd, species: &Species, round: Round, back: f32) -> Tour {
+        let mut tour = Tour {
+            offsets: [(0.0, 0.0); LEGS],
+            count: 0,
+            slot: (round.length - back) / (LEGS + 1) as f32,
+        };
+        let Some(habitat) = &herd.habitat else {
+            return tour;
+        };
+        // not after a move to another station, which may have taken much of the round
+        if station(herd, round.number - 1) != station(herd, round.number) || herd.room < 0.6 {
+            return tour;
+        }
+        // from one offset to another, or from where each ended the last round
+        let water = |from: Option<(f32, f32)>, to: (f32, f32)| {
+            herd.members.iter().all(|member| {
+                let home = place(herd, member, round.number);
+                let start = from.map_or_else(
+                    || place(herd, member, round.number - 1),
+                    |offset| (home.0 + offset.0, home.1 + offset.1),
+                );
+                let end = (home.0 + to.0, home.1 + to.1);
+                let steps = ((end.0 - start.0).hypot(end.1 - start.1) / LOOK_EVERY).ceil() as usize;
+                (0..=steps.max(1)).all(|step| {
+                    let share = step as f32 / steps.max(1) as f32;
+                    // a disk is measured with half a sample more, so this keeps well off the bank
+                    habitat.clear(
+                        herd.origin.0 + f64::from(start.0 + (end.0 - start.0) * share),
+                        herd.origin.1 + f64::from(start.1 + (end.1 - start.1) * share),
+                        0.1,
+                        SWIM,
+                    )
+                })
+            })
+        };
+        let mut random = Random(mix(
+            herd.seed ^ (round.number as u64).wrapping_mul(0x9E37_79B1)
+        ));
+        let (mut at, mut free_from) = ((0.0, 0.0), 0.0f32);
+        for _ in 0..LEGS * 8 {
+            if tour.count == LEGS {
+                break;
+            }
+            let way = random.unit() * TAU;
+            let far = herd.room * (0.4 + 0.6 * random.unit() as f32);
+            let to = (way.cos() as f32 * far, way.sin() as f32 * far);
+            // the legs end a little off where each starts, a few seconds more than the way takes
+            let seconds = (to.0 - at.0).hypot(to.1 - at.1) / (species.swim_speed * 0.6) + 4.0;
+            let ends = (tour.slot * (tour.count + 1) as f32).max(free_from) + seconds;
+            let home = far / species.swim_speed;
+            let from = (tour.count > 0).then_some(at);
+            if ends + home + back < round.length && water(from, to) && water(Some(to), (0.0, 0.0)) {
+                tour.offsets[tour.count] = to;
+                tour.count += 1;
+                (at, free_from) = (to, ends);
+            }
+        }
+        tour
+    }
+}
+
+/// A round on the water: asleep, or floating, dabbling and preening, and between those the group paddles off
+/// together to another part of the water and in the end back.
 fn swim(
     program: &mut Program,
     herd: &Herd,
     species: &Species,
     random: &mut Random,
     round: Round,
-    (centre, end): ((f32, f32), (f32, f32)),
+    end: (f32, f32),
     end_facing: f32,
 ) {
     // the time kept back to get to where the round ends
-    let back = species.wander * 3.0 / species.swim_speed + 360.0 / species.turn_rate + 3.0;
+    let back = species.wander * 4.0 / species.swim_speed + 360.0 / species.turn_rate + 3.0;
     if herd_unit(herd, round.number, 8) < SLEEPS {
         program.go(end, Clip::Swim, species.swim_speed);
         program.turn(end_facing, Clip::Swim);
         program.stay(Clip::Sleep, round.length - program.now - 3.0);
         return;
     }
-    while program.count + 8 < STEPS && round.length - program.now > back + 20.0 {
-        let spare = round.length - program.now - back;
-        let what = random.unit();
-        if what < 0.35 {
-            program.stay(Clip::Float, (6.0 + random.unit() as f32 * 12.0).min(spare));
-        } else if what < 0.62 {
-            let way = random.unit() * TAU;
-            let far = random.unit().sqrt() * f64::from(species.wander) * 0.9;
-            let to = (
-                centre.0 + (way.cos() * far) as f32,
-                centre.1 + (way.sin() * far) as f32,
-            );
-            program.go(to, Clip::Swim, species.swim_speed * 0.6);
-            program.stay(Clip::Float, 2.0);
-        } else if what < 0.82 {
-            let times = 1.0 + (random.unit() * 3.0).floor() as f32;
-            program.stay(Clip::Dabble, Clip::Dabble.period() as f32 * times);
-            program.stay(Clip::Float, 3.0);
-        } else {
-            let times = 1.0 + (random.unit() * 2.0).floor() as f32;
-            program.stay(Clip::Preen, Clip::Preen.period() as f32 * times);
-        }
+    let tour = herd
+        .kept
+        .tour(round.number, || Tour::of(herd, species, round, back));
+    // the longest a turn on the spot takes
+    let turning = 180.0 / species.turn_rate + 0.3;
+    for (leg, offset) in tour.offsets[..tour.count].iter().enumerate() {
+        let starts = tour.slot * (leg + 1) as f32;
+        potter(program, random, starts - turning);
+        let to = (end.0 + offset.0, end.1 + offset.1);
+        let (east, north) = (to.0 - program.at.0, to.1 - program.at.1);
+        program.turn(north.atan2(east), Clip::Swim);
+        program.stay(Clip::Float, starts - program.now);
+        program.go(to, Clip::Swim, species.swim_speed * 0.6);
     }
+    let home = tour.offsets[..tour.count]
+        .last()
+        .map_or(0.0, |offset| offset.0.hypot(offset.1) / species.swim_speed);
+    potter(program, random, round.length - back - home);
     program.go(end, Clip::Swim, species.swim_speed);
     program.turn(end_facing, Clip::Swim);
+}
+
+/// What a bird on the water does where it is, up to `until` in its round: it floats, comes about a little,
+/// dabbles or preens.
+fn potter(program: &mut Program, random: &mut Random, until: f32) {
+    while program.count + 16 < STEPS && until - program.now > 4.0 {
+        let spare = until - program.now;
+        let what = random.unit();
+        if what < 0.4 {
+            program.stay(Clip::Float, (4.0 + random.unit() as f32 * 7.0).min(spare));
+        } else if what < 0.55 {
+            let by = (random.unit() as f32 - 0.5) * 2.4;
+            program.turn(program.facing + by, Clip::Swim);
+        } else {
+            let (clip, most) = if what < 0.8 {
+                (Clip::Dabble, 3.0)
+            } else {
+                (Clip::Preen, 2.0)
+            };
+            let times = 1.0 + (random.unit() * most).floor() as f32;
+            let seconds = clip.period() as f32 * times;
+            if seconds <= spare {
+                program.stay(clip, seconds);
+            } else {
+                program.stay(Clip::Float, spare);
+            }
+        }
+    }
+    program.stay(Clip::Float, until - program.now);
 }
 
 /// How far round a loop a step is, `into` seconds of it, at the herd's clock `time`.

@@ -2463,6 +2463,8 @@ pub(crate) mod tests {
         let mut screen = screen_with_relief();
         let (east, north) = sea_in_the_west();
         screen.look_at(east, north, 60.0, 60.0, 0.0);
+        // an animal in sight moves the picture too, and there is one near this shore
+        screen.set_animals(false);
         assert!(screen.animating(), "water in sight, the key on");
         screen.water_toggled();
         assert!(!screen.animating(), "the key off");
