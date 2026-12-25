@@ -991,7 +991,8 @@ the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
 hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"): four
-new scenarios wait for approval. Next: fog (step 2). For Pascal to judge: whether the days feel right and whether
+new scenarios wait for approval. It goes
+by how long the trees' shade has kept the sun off a place; the ground's own shade is not counted yet. Next: fog (step 2). For Pascal to judge: whether the days feel right and whether
 the dew's look is right; both are partly by eye.
 
 Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and

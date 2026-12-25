@@ -3737,13 +3737,19 @@ heiligenschein round the walker's own head shadow).
   plants; sand, paths, soil, rock and water are not. The hour's light tint is divided out first.
 - **Under a tree and on it** there is none: the pass that casts the trees' shadows writes a second channel, where the sky
   is hidden (the mask is `Rg8Unorm`). With dew it runs even when the sun casts no shadow, with the boxes upright.
-- **After sunrise** it goes from the sun first because the pass mixes the two amounts by the shadow it already has (the
-  ground's and the trees', "The ground's shadow by the sun"). There is no second shadow.
-- **Cost**: without dew nothing (the pass asks one number of its uniform); with it, measured at 2560x1720 against the
-  same scene with none, on a machine that was busy with other builds: a pasture seen close 4.2 against 4.1 ms, from above
-  6.0 against 6.1, best of seven, and as much as 0.4 ms more in a run under a heavier load. The times are printed to
-  0.1 ms, so this does not show whether 0.1 ms is kept. Scenes with no hour came out as before (2.8 and 2.8, 12.8
-  and 13.0).
+- **After sunrise it goes by how long the sun has been on a place** (`dew_shade.rs`), not by the shadow of this moment:
+  a shadow's edge moves tens of metres while the dew dries. Every quarter hour of the day the crowns' shadows of each
+  quarter hour since sunrise (four hours at most) are stamped on a grid of 4 m, each weighted by the sun's strength,
+  and smoothed over its eight neighbours. A 15 m tree's shade is then a soft band over 20 m and more, and the stripes
+  between trunks are gone (tests). The pass reads the share of the sun lost and mixes the two amounts by it.
+- **The sheen** is mixed in Oklab: the grass's own colour, paler by `dew_lighten`, less green and greyer by
+  `dew_less_green` and `dew_greyer`. It scales each pixel's colour and keeps its hue's side, so the ground's patches
+  stay and it never turns blue.
+- **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
+  eye looks near the sun's mirrored ray or straight away from the sun.
+- **Cost**: without dew nothing (the pass asks one number of its uniform); with it COSTLINE
+  The shade grid is made on the CPU, 10 ms for 2000 trees and about 40 ms for 20000, once a quarter hour of the day
+  and only while shade and sun have different dew (mornings).
 
 | what | figure | source |
 |---|---|---|
@@ -3755,29 +3761,32 @@ heiligenschein round the walker's own head shadow).
 
 **By eye**: how much colder than the air the grass gets (5 degrees in a clear calm; search summaries give 1 to 6, no
 page could be read to settle it), the wind from which it no longer cools, the rate of fall and its most, how fast the air takes dew, the
-sheen's colour and strength, the glints' density, size and lobes, the glow's width and strength (`frame.look`), the
-colour test for grass.
+sheen's strength, the glints' density, brightness and lobes, the glow's width and strength (`frame.look`), the colour
+test for grass, how long the drying takes (1 to 3 hours is what was asked for).
 
 ### Decisions that look wrong and are right
 
 - **The dew is drawn over the finished frame and not in the plants' and ground's shaders.** Only there are the
   shadows known (the trees' are drawn into a mask after the world), and dew must stay in them. The price is that the
   material is read from the colour and not from what the ground's shader knows of the place.
-- **Shade keeps its dew by the shadow there is now**, not by how long the place was in shadow: a spot the sun has just
-  left looks as dewy as one that never had it.
-- **The sheen keeps each pixel's light and dark** and only greys its hue and lifts it: mixed toward a flat colour the
-  tufts washed out.
-- **Glints are fixed in the world** (a hash of a cell of 12 cm), not twinkling: moving the eye moves which of them show,
-  as with real drops. Drawn no smaller than most of a pixel and gone where a pixel is 10 cm.
+- **The shade is worked out on the CPU** and not read from the shadow mask: the mask knows only this moment, and
+  only what is on screen.
+- **A tip is found in the picture** (a pixel that stands out from those two to each side, and the one above it less):
+  the plants are drawn after the depth the passes read is taken.
+- **Glints are placed by world cells**, so moving the eye changes which show, and none is drawn where a pixel is wider
+  than a few centimetres.
 - **The glow is on all dewy grass at that angle**, though the walker casts no shadow to stand in its middle.
 
 ### Known gaps
 
 - Grass-coloured things that are not grass (a painted hull, a moss-green wall) would get the sheen; straw-yellow grass
   and heather in flower get little or none.
+- The shade grid takes the ground level under each tree and leaves out the ground's own shadow (cliffs, dikes), so
+  those keep no dew longer. Making it takes a frame's time or more on a big map; on a fast clock that shows.
+- Glints may show on any thin light or dark thing on grass, not only on tips.
 - No crown mask without an hour (the drawing's own light), so crowns take the sheen in a picture with pinned dew and no
   `hour`.
-- Not built: tracks where dew was brushed off, drops on webs. The sheen is one colour at any angle.
+- Not built: tracks where dew was brushed off, drops on webs. The sheen is the same at any angle.
 - Fog does not yet lie over it; a dawn with both waits for step 2.
 
 ## Weather and clouds (2026-12-24)
