@@ -717,3 +717,21 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-storm-sheep-tiles@0.png`: new: sheep in a gale with rain draw together, tails to the wind
 - 2026-12-25 `animals-storm-sheep-tiles@25.png`: new: sheep in a gale with rain draw together, tails to the wind
 - 2026-12-25 `animals-storm-sheep-tiles@60.png`: new: sheep in a gale with rain draw together, tails to the wind
+- 2026-12-25 `animals-cows-in-a-pasture-tiles@20.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
+- 2026-12-25 `animals-flee-geese-tiles@11.png`: the far form is one closed skin: no dark specks where it was cracked along its picture's seams
+- 2026-12-25 `animals-flee-geese-tiles@24.png`: the far form is one closed skin: no dark specks where it was cracked along its picture's seams
+- 2026-12-25 `animals-flee-geese-tiles@45.png`: the far form is one closed skin: no dark specks where it was cracked along its picture's seams
+- 2026-12-25 `animals-flee-hare-tiles@24.png`: the hare's run: legs that fold at stifle, hock and wrist, the rump tucked under and thrown back
+- 2026-12-25 `animals-flee-hare-tiles@27.5.png`: the hare's run: legs that fold at stifle, hock and wrist, the rump tucked under and thrown back
+- 2026-12-25 `animals-flee-roe-deer-tiles@16.png`: the wild animals' legs fold at stifle, hock and wrist, and their far forms are closed skins
+- 2026-12-25 `animals-flee-roe-deer-tiles@34.5.png`: the wild animals' legs fold at stifle, hock and wrist, and their far forms are closed skins
+- 2026-12-25 `animals-fox-along-an-edge-tiles@20.png`: the fox trots with legs of four bones and its brush held up; it dragged through the ground
+- 2026-12-25 `animals-geese-by-the-water-tiles@20.png`: the far form is one closed skin: no dark specks where it was cracked along its picture's seams
+- 2026-12-25 `animals-heron-by-a-ditch-tiles@20.png`: the heron's neck is closed at the back
+- 2026-12-25 `animals-roe-deer-at-a-wood-tiles@20.png`: the wild animals' legs fold at stifle, hock and wrist, and their far forms are closed skins
+- 2026-12-25 `animals-sheep-in-a-pasture-tiles@20.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
+- 2026-12-25 `animals-stork-on-a-meadow-tiles@20.png`: the far form is one closed skin: no dark specks where it was cracked along its picture's seams
+- 2026-12-25 `animals-storm-sheep-tiles@0.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
+- 2026-12-25 `animals-storm-sheep-tiles@25.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
+- 2026-12-25 `animals-storm-sheep-tiles@60.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
+- 2026-12-25 `animals-wild-ones-together-tiles@20.png`: the wild animals' legs fold at stifle, hock and wrist, and their far forms are closed skins

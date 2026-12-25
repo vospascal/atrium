@@ -29,6 +29,8 @@ mod roe_deer;
 mod route;
 mod seal;
 mod sheep;
+#[cfg(test)]
+mod skin_tests;
 mod species;
 mod stork;
 mod swan;

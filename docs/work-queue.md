@@ -63,8 +63,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 **Open on what is built (each section has the whole list):**
 
-- Animals ("Animals on the map"): the hare's and fox's legs bend stiffly close up; the heron's neck keeps a slit;
-  no water bird but the goose walks ashore; no bird takes wing from a walker and none flees out of its chunk; several
+- Animals ("Animals on the map"): no water bird but the goose walks ashore; no bird takes wing from a walker and none flees out of its chunk; several
   flight distances and every fleeing speed are by eye; no seal swims; the
   walking stork is not the flying one; the grazing drift and several speeds are by eye; the cost with shadows
   (0.2 ms a frame for 590 animals) was taken on a loaded machine.
@@ -89,14 +88,18 @@ cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer an
 0.2 ms a frame for 590 animals, was taken on a loaded machine and wants measuring again):
 black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
 paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
-goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, the hare's and fox's legs still bend stiffly close
-up, the heron keeps a slit at the back of its neck, and no slow-motion film was watched for the gaits.
+goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, and no slow-motion film was watched for the gaits.
 
 A third round (2026-12-25, in `look-all`): an animal notices a person who walks near, lifts its head,
 moves off or flees and comes back; in a gale or heavy rain with wind the grazers bunch with their tails to it, the birds
 sit it out and hare and fox are gone (README, "What an animal does when somebody comes", with the distances and their
 sources; checks over 160 maps in `animals/reaction_tests.rs`; scenarios `animals-flee-*` and `animals-storm-sheep-tiles`).
 Not done: no bird flies up, none leaves its chunk, nothing hears thunder.
+
+A fourth round (2026-12-25): the animals seen close. The hare, fox and roe deer have legs of four bones that fold as
+theirs do, the heron's neck is closed, the bellies of sheep and cow no longer hang on their legs, the cow's front knees
+bend the right way in its run, and every far form is one closed skin (README, "The skin and the legs seen close"; checks
+over every pose of all species in `animals/skin_tests.rs`). Open: what is listed at the end of that section.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 

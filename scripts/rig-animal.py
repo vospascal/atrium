@@ -4,6 +4,8 @@ Run with Blender, headless, on a model `optimize-model.py` made light onto a sha
 
     /Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/rig-animal.py -- <light.glb> <output.glb> <species> [<triangles>]
 
+The light model may also be one this script made: it is given its skeleton anew.
+
 With <triangles> the light mesh is first decimated to about that many, keeping its texture coordinates: the far
 form of the same animal, drawn when it is small on the screen.
 
@@ -25,11 +27,12 @@ import math
 import os
 import sys
 
+import bmesh
 import bpy
 from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from animal_align import align  # noqa: E402
+from animal_align import light_model  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
 source, target, species = arguments[0], arguments[1], arguments[2]
@@ -49,7 +52,7 @@ QUADRUPEDS = {
         "ear_x": 0.11, "ear_z": 0.77,
         "front": {"hip": (0.08, 0.45), "knee": (0.09, 0.20), "hoof": (0.09, 0.0), "x": 0.13},
         "hind": {"hip": (-0.36, 0.46), "knee": (-0.41, 0.20), "hoof": (-0.39, 0.0), "x": 0.13},
-        "legs_under": 0.33, "stride_walk": 0.62, "stride_graze": 0.30, "nose_down": 0.07,
+        "legs_under": 0.33, "leg_thick": 0.09, "stride_walk": 0.62, "stride_graze": 0.30, "nose_down": 0.07,
     },
     "cow": {
         "neck": (0.34, 1.17), "head": (0.72, 1.43), "nose": (1.20, 1.23), "band": 0.11, "neck_band": 0.22,
@@ -58,7 +61,7 @@ QUADRUPEDS = {
         "ear_x": 0.21, "ear_z": 1.40,
         "front": {"hip": (0.20, 0.92), "knee": (0.18, 0.45), "hoof": (0.21, 0.0), "x": 0.26},
         "hind": {"hip": (-0.86, 0.98), "knee": (-0.95, 0.50), "hoof": (-0.92, 0.0), "x": 0.26},
-        "legs_under": 0.70, "stride_walk": 1.20, "stride_graze": 0.55, "nose_down": 0.12, "hoof_tall": 0.11,
+        "legs_under": 0.70, "leg_thick": 0.17, "tuft_from": -1.05, "stride_walk": 1.20, "stride_graze": 0.55, "nose_down": 0.12, "hoof_tall": 0.11,
     },
 }
 BIRDS = {
@@ -94,23 +97,39 @@ shape = QUADRUPEDS[species] if quadruped else BIRDS[species]
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.fps = FRAMES_A_SECOND
-bpy.ops.import_scene.gltf(filepath=source)
-body_mesh = next(item for item in bpy.data.objects if item.type == "MESH")
-body_mesh.name = species
-bpy.ops.object.select_all(action="DESELECT")
-body_mesh.select_set(True)
-bpy.context.view_layer.objects.active = body_mesh
-bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
-align(body_mesh, species)
+body_mesh, rigged_before = light_model(source, species)
+FOOT_TALL = 0.15 if quadruped else 0.04
+
+
+def corner_of(point):
+    """Which leg stands under a point: its side and, of a quadruped, its pair."""
+    middle = (shape["front"]["hip"][0] + shape["hind"]["hip"][0]) / 2 if quadruped else -math.inf
+    return point.x > 0.0, point.y > middle
+
+
 if far_triangles is not None:
+    stood = {}
+    for vertex in body_mesh.data.vertices:
+        corner = corner_of(vertex.co)
+        stood[corner] = max(0.0, min(stood.get(corner, math.inf), vertex.co.z))
+    # the points along the picture's seams joined: apart, the collapse opens the skin into cracks along them
+    welded = bmesh.new()
+    welded.from_mesh(body_mesh.data)
+    bmesh.ops.remove_doubles(welded, verts=welded.verts, dist=1e-5)
+    welded.to_mesh(body_mesh.data)
+    welded.free()
     body_mesh.data.calc_loop_triangles()
     modifier = body_mesh.modifiers.new("far", "DECIMATE")
     modifier.ratio = min(1.0, far_triangles / len(body_mesh.data.loop_triangles))
     modifier.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=modifier.name)
-    # a collapsed edge can put a point under the feet
-    for vertex in body_mesh.data.vertices:
-        vertex.co.z = max(vertex.co.z, 0.0)
+    # the collapse takes a foot's lowest points or puts one under the ground: each foot is set where it stood
+    for corner, height in stood.items():
+        foot = [vertex.co for vertex in body_mesh.data.vertices if corner_of(vertex.co) == corner]
+        low = min(point.z for point in foot)
+        for point in foot:
+            if point.z < low + FOOT_TALL:
+                point.z += (height - low) * (1.0 - (point.z - low) / FOOT_TALL)
 
 
 def eased(start, end, value):
@@ -133,17 +152,18 @@ def forward_weight(point):
     return eased(-shape["band"], shape["band"] * 2.0, side)
 
 
-front_most = max(body_mesh.data.vertices, key=lambda vertex: vertex.co.y if forward_weight(vertex.co) > 0.9 else -1e9)
-tip = [v.co for v in body_mesh.data.vertices if forward_weight(v.co) > 0.9 and v.co.y > front_most.co.y - shape["band"]]
-tip_x = sum(point.x for point in tip) / len(tip)
-turned_by = math.atan2(tip_x, front_most.co.y - shape["neck"][0])
-for vertex in body_mesh.data.vertices:
-    weight = forward_weight(vertex.co)
-    if weight > 0.0:
-        pivot = Vector((0.0, shape["neck"][0], vertex.co.z))
-        vertex.co = pivot + Matrix.Rotation(turned_by * weight, 3, "Z") @ (vertex.co - pivot)
-body_mesh.data.update()
-print(f"{species}: head turned back by {math.degrees(turned_by):.0f} degrees")
+if not rigged_before:
+    front_most = max(body_mesh.data.vertices, key=lambda vertex: vertex.co.y if forward_weight(vertex.co) > 0.9 else -1e9)
+    tip = [v.co for v in body_mesh.data.vertices if forward_weight(v.co) > 0.9 and v.co.y > front_most.co.y - shape["band"]]
+    tip_x = sum(point.x for point in tip) / len(tip)
+    turned_by = math.atan2(tip_x, front_most.co.y - shape["neck"][0])
+    for vertex in body_mesh.data.vertices:
+        weight = forward_weight(vertex.co)
+        if weight > 0.0:
+            pivot = Vector((0.0, shape["neck"][0], vertex.co.z))
+            vertex.co = pivot + Matrix.Rotation(turned_by * weight, 3, "Z") @ (vertex.co - pivot)
+    body_mesh.data.update()
+    print(f"{species}: head turned back by {math.degrees(turned_by):.0f} degrees")
 
 # ---- the bones
 skeleton_data = bpy.data.armatures.new(species + " skeleton")
@@ -220,6 +240,8 @@ def point_weights(point):
         share = eased(shape["tail_from"] + band, shape["tail_from"] - band, point.y)
         if share > 0.0:
             return {"Body": 1.0 - share, "Tail": share}
+    if point.y < shape.get("tuft_from", -math.inf) and point.z > shape["hind"]["knee"][1] * 0.6:
+        return {"Tail": 1.0}
     if quadruped:
         neck_at, head_at, nose_at = at(shape["neck"]), at(shape["head"]), at(shape["nose"])
         in_front = point.y > shape["neck"][0] - shape["neck_band"] and point.z > shape["neck"][1] - band * 4
@@ -235,12 +257,9 @@ def point_weights(point):
             pair = "front" if point.y > (shape["front"]["hip"][0] + shape["hind"]["hip"][0]) / 2 else "hind"
             leg = shape[pair]
             side = "R" if point.x > 0 else "L"
-            # the udder and the belly between the legs stay with the body
-            if point.z > leg["knee"][1] + band and abs(point.x) < leg["x"] * 0.45:
-                return {"Body": 1.0}
             name = pair.capitalize()
             tall = shape.get("hoof_tall", 0.0)
-            if point.z < tall * 1.8:
+            if tall > 0.0 and point.z < tall * 1.8:
                 level = eased(tall * 1.8, tall, point.z)
                 if level >= 1.0:
                     return {f"{name}Foot{side}": 1.0}
@@ -251,6 +270,11 @@ def point_weights(point):
             if below > 0.0:
                 return {f"{name}Upper{side}": 1.0 - below, f"{name}Lower{side}": below}
             into = eased(shape["legs_under"] + band, shape["legs_under"] - band, point.z)
+            # the belly hangs as low as the legs begin: only what is round a leg goes with it
+            hip, knee = leg["hip"], leg["knee"]
+            down = min(1.0, max(0.0, (hip[1] - point.z) / (hip[1] - knee[1])))
+            off = math.hypot(point.y - hip[0] - (knee[0] - hip[0]) * down, abs(point.x) - leg["x"])
+            into *= eased(shape["leg_thick"] * 1.7, shape["leg_thick"], off)
             if into >= 1.0:
                 return {f"{name}Upper{side}": 1.0}
             return {"Body": 1.0 - into, f"{name}Upper{side}": into} if into > 0.0 else {"Body": 1.0}
