@@ -1,0 +1,18 @@
+shows:  The same polder at sunrise, seen by a person in the fog: the land fades to the fog's white and the sky goes with it at the horizon
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa wo pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa pa pa pa dk la la
+camera: walk=100,-60 tilt=87 turn=330
+wind:   0.8,100
+pins:   visibility=200,fog_depth=15,humidity=0.98,temperature=9
+hour:   4.6
+times:  0

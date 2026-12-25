@@ -1,0 +1,18 @@
+shows:  A polder with two ditches beside a dike and a lake at sunrise in a radiation fog of 200 m: a pale veil lies in the low ground, thicker over the ditches, and the dike stands out of it
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa wo pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa pa pa pa dk la la
+camera: view=100,-110,380 tilt=45 turn=20
+wind:   0.8,100
+pins:   visibility=200,fog_depth=15,humidity=0.98,temperature=9
+hour:   4.6
+times:  0

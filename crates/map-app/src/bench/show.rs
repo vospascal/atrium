@@ -151,7 +151,7 @@ impl Show {
         self.screen.set_steps(scenario.quality.steps());
         let camera = scenario.camera;
         self.screen.open_with(Opening {
-            tilt_degrees: camera.tilt_degrees,
+            tilt_degrees: camera.tilt_degrees.min(crate::camera::MOST_TILT_DEGREES),
             turn_degrees: camera.turn_degrees,
             metres_across: Some(camera.metres_across),
         });
@@ -171,13 +171,24 @@ impl Show {
     /// Puts the camera where the scenario says.
     pub fn look_at_start(&mut self, scenario: &Scenario) {
         let camera = scenario.camera;
-        self.screen.look_at(
-            camera.east,
-            camera.north,
-            camera.metres_across,
-            camera.tilt_degrees,
-            camera.turn_degrees,
-        );
+        if camera.walking {
+            self.screen.show(crate::camera::CameraView {
+                east: camera.east,
+                north: camera.north,
+                metres_across: camera.metres_across,
+                tilt_degrees: camera.tilt_degrees,
+                turn_degrees: camera.turn_degrees,
+                walking: true,
+            });
+        } else {
+            self.screen.look_at(
+                camera.east,
+                camera.north,
+                camera.metres_across,
+                camera.tilt_degrees,
+                camera.turn_degrees,
+            );
+        }
     }
 
     /// The living water at `seconds` of its clock under `wind`.
@@ -206,17 +217,21 @@ impl Show {
         Ok(())
     }
 
-    /// The shown scenario through the whole day of `day`, midnight to midnight, in `frames` pictures given to `each`: the
+    /// The shown scenario through the day of `day` from the first of `hours` to the second, in `frames` pictures given to `each`: the
     /// weather and the light go on with the day, as in the map's window while the day's clock runs, and the world's
     /// own time `rate` pictures a second.
     pub fn day(
         &mut self,
         day: Moment,
+        hours: [f64; 2],
         frames: u32,
         rate: f32,
         mut each: impl FnMut(u32, crate::image::Image) -> Result<(), String>,
     ) -> Result<(), String> {
-        let start = Moment { hour: 0.0, ..day };
+        let start = Moment {
+            hour: hours[0],
+            ..day
+        };
         self.screen.set_seconds(0.0);
         self.screen.set_hour(Some(start.hour));
         self.screen
@@ -225,7 +240,8 @@ impl Show {
         for frame in 0..frames {
             self.screen.set_seconds(frame as f32 / rate);
             if frame > 0 {
-                self.screen.advance_day(24.0 / f64::from(frames));
+                self.screen
+                    .advance_day((hours[1] - hours[0]) / f64::from(frames));
             }
             let draws = self.draws();
             let image = crate::offscreen::draw_to_image(&mut self.renderer, width, height, &draws)?;

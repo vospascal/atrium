@@ -29,6 +29,8 @@ mod dunes;
 mod extent;
 #[cfg(test)]
 mod fixtures;
+mod fog;
+mod fog_field;
 mod frame_rate;
 mod geometry;
 mod gesture;

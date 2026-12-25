@@ -1,0 +1,20 @@
+shows:  A bank of sea fog coming in on the slate headland in the morning: its front stands a couple of hundred metres in from the coast, the headland's tops and the fields behind it clear
+scene:  tiles
+seed:   1
+map:
+  pa pa pa sl sl sl sl sl sl pa pa pa pa
+   pa pa sl sl sl sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl se se se se
+   se se se se sl sl sl se se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se sl+ sl+ se sl+ sl+ se se se se se
+   se se se sl+ se se se sl+ se se se se
+  se se se se se se se se se se se se se
+camera: view=170,-170,520 tilt=50 turn=20
+wind:   3,225
+pins:   visibility=220,fog_depth=60,humidity=0.98,temperature=12,sea_fog=1,fog_front=150
+hour:   7.5
+times:  0

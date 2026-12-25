@@ -660,7 +660,7 @@ mod tools {
         assert_eq!(off["state"]["debug"], "off");
         assert!(off.get("legend").is_none());
         let why = context
-            .call(Tool::World, json!({"debug": "fog"}))
+            .call(Tool::World, json!({"debug": "smoke"}))
             .unwrap_err();
         assert!(
             why.message().contains("depth, flow, kind"),

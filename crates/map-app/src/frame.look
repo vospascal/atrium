@@ -219,3 +219,27 @@ cloud_in_the_sky = 0.92
 # the land under a thick one hides.
 # range: 0 to 0.6
 cloud_over_the_land = 0.22
+
+# ---- the air (`fog.rs`, `fog.wgsl`): how much fog there is and how far one sees is the weather's; these are how it looks
+
+# The fog's colour under a high sun, and what it goes to towards a low sun and away from it. By eye.
+# range: 0 to 1
+fog_white = 0.87 0.88 0.89
+
+# range: 0 to 1
+fog_warm = 0.99 0.90 0.77
+
+# range: 0 to 1
+fog_cool = 0.76 0.81 0.89
+
+# How much of the hour's tint the fog takes: it is white and lit by the whole sky, so it darkens less than the land.
+# range: 0 to 1
+fog_tint = 0.2
+
+# The share of a dense, deep fog that is in banks and thin places; a thin or shallow one is all patches.
+# range: 0 to 1
+fog_patches = 0.4
+
+# The height in metres over which the haze of damp air (not a fog) thins, seen from above.
+# range: 10 to 1000
+fog_haze_metres = 100

@@ -22,6 +22,8 @@ use crate::camera::PassView;
 use crate::carried::{Carried, CarriedWords};
 use crate::clouds::{self, CloudWords};
 use crate::debug_view::DebugView;
+use crate::fog::{self, FogWords};
+use crate::fog_field::FogField;
 use crate::ground_shadow::{self, GroundShadow};
 use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
@@ -167,6 +169,8 @@ pub struct PassUniform {
     pub seconds: [f32; 4],
     /// The air near the ground, for fog and dew (`PassPlan::in_weather`).
     pub air: AirWords,
+    /// The fog and the damp's haze (`fog.rs`).
+    pub fog: FogWords,
     /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
     pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
@@ -188,6 +192,9 @@ pub struct PassPlan {
     pub ground_shadow: Option<Arc<GroundShadow>>,
     /// The far land fading into the sky's haze, from eye height.
     pub haze: bool,
+    /// The fog or a damp haze over the map (`fog.rs`), and the ground it lies on once it is given (`with_fog_ground`).
+    pub fog: bool,
+    pub fog_ground: Option<Arc<FogField>>,
     /// The light of a lighthouse in the haze: a lamp shows.
     pub lamps: bool,
     /// The clouds are seen: in the sky of a walk, or from above them.
@@ -203,11 +210,13 @@ impl PassPlan {
             || self.occlusion
             || self.shadows
             || self.haze
+            || self.fog
             || self.lamps
             || self.clouds
     }
 
-    /// The plan with the air of `weather`, and its rain in the walk's haze (`rain::haze`).
+    /// The plan with the air of `weather`: its rain in the walk's haze (`rain::haze`); its damp and fog are
+    /// `plan`'s.
     pub fn in_weather(mut self, weather: &Weather) -> PassPlan {
         self.uniform.air = AirWords::of(weather);
         let rain = weather.rain();
@@ -215,6 +224,22 @@ impl PassPlan {
             let [red, green, blue, visibility] = self.uniform.haze;
             let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
             self.uniform.haze = [colour[0], colour[1], colour[2], visibility as f32];
+        }
+        self
+    }
+
+    /// The plan with the ground the fog lies on, its banks drifted as far as the air has gone.
+    pub fn with_fog_ground(mut self, field: Option<Arc<FogField>>, air: [f32; 2]) -> PassPlan {
+        if let Some(field) = field.filter(|_| self.fog) {
+            let [west, north, cell] = field.place();
+            self.uniform.fog.place = [west, north, cell, 1.0];
+            self.uniform.fog.drift[0] = air[0];
+            self.uniform.fog.drift[1] = air[1];
+            // with no sea on the map a bank off it is a fog everywhere
+            if !field.has_sea() {
+                self.uniform.fog.drift[3] = 0.0;
+            }
+            self.fog_ground = Some(field);
         }
         self
     }
@@ -256,6 +281,7 @@ pub fn plan(
     haze: Option<[f32; 3]>,
     lamps: LampsTold,
     clouds: CloudWords,
+    weather: &Weather,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
         return None;
@@ -275,7 +301,11 @@ pub fn plan(
     let words = crate::landmarks::LAMP_WORDS;
     let lamps_show = (0..lamps.len() / words).any(|index| lamps[words * index][3] > 0.0);
     let clouds_seen = clouds::seen(&clouds, view.view.walking, view.position[2]);
+    let fog = fog::words(weather, light, frame_look);
+    let fog_view = debug == DebugView::Fog;
     if !depth_of_field
+        && !fog.any()
+        && !fog_view
         && !occlusion
         && sun.is_none()
         && haze.is_none()
@@ -332,6 +362,7 @@ pub fn plan(
             match debug {
                 DebugView::Circle => 1.0,
                 DebugView::Occlusion => 2.0,
+                DebugView::Fog => 3.0,
                 _ => 0.0,
             },
             blur * height / 900.0,
@@ -357,6 +388,7 @@ pub fn plan(
         carried: CarriedWords::default(),
         seconds: [0.0; 4],
         air: AirWords::default(),
+        fog,
         clouds,
         lamps,
     };
@@ -367,6 +399,8 @@ pub fn plan(
         shadows: sun.is_some(),
         ground_shadow: None,
         haze: haze.is_some(),
+        fog: fog.any() || fog_view,
+        fog_ground: None,
         lamps: lamps_show,
         clouds: clouds_seen,
         look: frame_look.clone(),
@@ -423,6 +457,7 @@ pub fn shader_text() -> String {
     text.push_str(&crate::tree_species::wgsl());
     text.push_str(include_str!("wind.wgsl"));
     text.push_str(include_str!("air.wgsl"));
+    text.push_str(include_str!("fog.wgsl"));
     text.push_str(include_str!("passes.wgsl"));
     text
 }
@@ -472,7 +507,7 @@ mod tests {
         assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
-            shade, ground, haze, sky, wind, carried, seconds, air, clouds, lamps);
+            shade, ground, haze, sky, wind, carried, seconds, air, fog, clouds, lamps);
         assert_eq!(read, written);
     }
 
@@ -584,6 +619,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                &crate::weather::Weather::default(),
             )
         };
         assert!(at(None, DebugView::Off).is_none(), "the drawing's light");
@@ -633,6 +669,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .unwrap();
         assert!(planned.depth_of_field && planned.occlusion);
@@ -648,6 +685,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                &crate::weather::Weather::default(),
             )
             .is_none());
         }
@@ -662,6 +700,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .is_some());
     }
@@ -681,6 +720,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .is_none());
         // a water debug view is not a pass
@@ -694,6 +734,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .is_none());
         let circle = plan(
@@ -706,6 +747,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .unwrap();
         assert!(circle.depth_of_field && !circle.occlusion);
@@ -720,6 +762,7 @@ mod tests {
             None,
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .unwrap();
         assert!(occlusion.occlusion && !occlusion.depth_of_field);
@@ -749,6 +792,7 @@ mod tests {
                 None,
                 NO_LAMPS,
                 CloudWords::default(),
+                &crate::weather::Weather::default(),
             )
         };
         let mild_900 = at(mild, &close, 900).unwrap();
@@ -810,6 +854,7 @@ mod tests {
             Some(haze),
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .expect("the haze is a pass of its own");
         assert!(planned.any() && planned.haze);
@@ -829,6 +874,7 @@ mod tests {
             Some(haze),
             NO_LAMPS,
             CloudWords::default(),
+            &crate::weather::Weather::default(),
         )
         .is_none());
         // Koschmieder: at the visibility a thing keeps 2 % of its own colour

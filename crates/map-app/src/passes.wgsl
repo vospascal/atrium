@@ -54,6 +54,8 @@ struct Params {
     seconds: vec4<f32>,
     // the air near the ground, for fog and dew (`air.wgsl`)
     air: Air,
+    // the fog and the damp's haze (`fog.wgsl`)
+    fog: Fog,
     // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
     // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
     // way; how bright its white is (candela) and the root mean square slope of the sea's waves
@@ -73,6 +75,8 @@ struct Params {
 // the clouds' noise (`cloud.wgsl`)
 @group(0) @binding(7) var cloud_map: texture_2d<f32>;
 @group(0) @binding(8) var cloud_sampler: sampler;
+// the ground the fog lies on (`fog_field.rs`)
+@group(0) @binding(9) var fog_field: texture_2d<f32>;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached
@@ -117,9 +121,8 @@ fn world_at(pixel: vec2<i32>, z: f32) -> vec3<f32> {
 
 // ---- depth ----
 
-@fragment
-fn fs_linear(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    let at = vec2<i32>(frag.xy);
+// How far off the nearest of a pixel's samples is along the way the camera looks.
+fn sampled_depth(at: vec2<i32>) -> f32 {
     // the depth is near / z, greater the nearer: the nearest of the samples is the greatest
     var nearest = 0.0;
     for (var sample_index = 0; sample_index < MSAA_SAMPLES; sample_index = sample_index + 1) {
@@ -129,7 +132,18 @@ fn fs_linear(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if (nearest > 0.0) {
         z = params.position.w / nearest;
     }
-    return vec4<f32>(z, 0.0, 0.0, 1.0);
+    return z;
+}
+
+// The same of two of the four samples, which is as near as the air needs it.
+fn air_depth(at: vec2<i32>) -> f32 {
+    let nearest = max(textureLoad(depth_samples, at, 0), textureLoad(depth_samples, at, 2));
+    return select(FAR, params.position.w / nearest, nearest > 0.0);
+}
+
+@fragment
+fn fs_linear(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return vec4<f32>(sampled_depth(vec2<i32>(frag.xy)), 0.0, 0.0, 1.0);
 }
 
 // ---- ambient occlusion ----
@@ -339,37 +353,95 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         return base;
     }
     let z = depth_at(at);
+    let eye = params.position.xyz;
+    let foggy = params.fog.layer.x > 0.0 || params.fog.layer.z > 0.0;
+    // how far off what is seen is to the air: with a fog the samples as they are when all is drawn, so that a
+    // blade of grass too is as far off as it is, which the other passes take for its ground
+    var seen_z = z;
+    if (foggy || params.ao.y > 2.5) {
+        seen_z = air_depth(at);
+    }
+    // the way from the eye through this pixel
+    let way = normalize(world_at(at, select(seen_z, 1.0, seen_z >= FAR_FROM)) - eye);
     // the sky, where nothing was drawn: its own colour for the hour, not darkened with the land, with the lamps'
     // glow and beams on it (seen walking, a lantern and its beams stand against the sky)
-    if (z >= FAR_FROM && params.sky.w > 0.5) {
-        let sky = min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0));
-        return vec4<f32>(min(clouds_over(sky, at, z) + lamp_light(at, z), vec3<f32>(1.0)), base.a);
+    if (seen_z >= FAR_FROM && params.sky.w > 0.5) {
+        var sky = min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0));
+        sky = clouds_over(sky, at, seen_z);
+        if (params.ao.y > 2.5) {
+            return vec4<f32>(fog_false_colour(fog_depth_to_sky(eye, way)), 1.0);
+        }
+        if (foggy) {
+            let depths = fog_depth_to_sky(eye, way);
+            sky = mix(fog_colour(way), sky, exp(-(depths.x + depths.y)));
+        }
+        return vec4<f32>(min(sky + lamp_light(at, z), vec3<f32>(1.0)), base.a);
     }
     var term = 1.0;
     if (z < FAR_FROM && params.ao.w > 0.5) {
         term = blurred_occlusion(at, z);
     }
-    if (params.ao.y > 1.5) {
+    if (params.ao.y > 1.5 && params.ao.y < 2.5) {
         return vec4<f32>(vec3<f32>(term), 1.0);
+    }
+    // what the pixel shows: under water the depth is the bed's, and what is seen through the air is the surface
+    var shown = world_at(at, seen_z);
+    var fog_depths = vec2<f32>(0.0);
+    if (seen_z < FAR_FROM && (foggy || params.ao.y > 2.5)) {
+        let water = fog_ground(shown.xy).y;
+        if (shown.z < water && eye.z > water) {
+            shown = eye + (shown - eye) * ((eye.z - water) / (eye.z - shown.z));
+        }
+        if (foggy) {
+            fog_depths = fog_depth_to(eye, shown);
+        }
+    }
+    if (params.ao.y > 2.5) {
+        return vec4<f32>(fog_false_colour(fog_depths), 1.0);
     }
     var colour = base.rgb * (1.0 - frame_ao_strength() * (1.0 - term));
     if (params.sun.w > 0.5) {
-        // no sun is stopped by a tree where a cloud has stopped it already
-        let shadowed = textureLoad(shadow_mask, at, 0).x * (1.0 - cloud_lost(world_at(at, z), params.clouds));
+        // no sun is stopped by a tree where a cloud has stopped it already, and in a fog there is little to stop
+        var shadowed = textureLoad(shadow_mask, at, 0).x;
+        if (shadowed > 0.0) {
+            shadowed = shadowed * (1.0 - cloud_lost(world_at(at, z), params.clouds)) * fog_sun_kept(shown);
+        }
         colour = colour * mix(vec3<f32>(1.0), params.shade.rgb, shadowed);
     }
     if (z < FAR_FROM) {
         colour = colour * (vec3<f32>(1.0) + lamps_falling(at, z) / frame_lamp_night_lux());
     }
-    // Koschmieder's law: what is d away keeps exp(-3.912 d / V) of its own colour and is the air's for the rest,
-    // V the visibility, at which a black thing has 2 % of its contrast left. The sky is drawn, not faded.
-    if (params.haze.w > 0.0 && z < FAR_FROM) {
-        let distance = length(world_at(at, z) - params.position.xyz);
-        let kept = exp(-3.912 * distance / params.haze.w);
-        colour = mix(params.haze.rgb, colour, kept);
+    // Koschmieder's law: what is seen through air of optical depth t keeps exp(-t) of its own colour and is the
+    // air's for the rest, 3.912 / V a metre of air in which one sees V metres (`fog.rs`). A walk's clear haze is
+    // one part (its damp and rain in it), the damp's haze over the map and the fog the others, each its own
+    // colour. The sky is drawn, not faded.
+    if (seen_z < FAR_FROM) {
+        var walk = 0.0;
+        if (params.haze.w > 0.0) {
+            walk = 3.912 * length(shown - eye) / params.haze.w;
+        }
+        let fog_part = fog_depths.x + fog_depths.y;
+        let total = walk + fog_part;
+        if (total > 0.0) {
+            var air_colour = params.haze.rgb;
+            if (fog_part > 0.0) {
+                air_colour = (params.haze.rgb * walk + fog_colour(way) * fog_part) / total;
+            }
+            colour = mix(air_colour, colour, exp(-total));
+        }
     }
     colour = clouds_over(colour, at, z) + lamp_light(at, z);
     return vec4<f32>(min(colour, vec3<f32>(1.0)), base.a);
+}
+
+// The optical depth of the fog and the haze (`--debug fog`): black none, blue 0.1, green 0.3, yellow 1, red 3 and
+// more.
+fn fog_false_colour(depths: vec2<f32>) -> vec3<f32> {
+    let depth = depths.x + depths.y;
+    var colour = mix(vec3<f32>(0.0), vec3<f32>(0.1, 0.3, 0.95), smoothstep(0.0, 0.1, depth));
+    colour = mix(colour, vec3<f32>(0.1, 0.75, 0.3), smoothstep(0.1, 0.3, depth));
+    colour = mix(colour, vec3<f32>(0.98, 0.85, 0.15), smoothstep(0.3, 1.0, depth));
+    return mix(colour, vec3<f32>(0.9, 0.15, 0.1), smoothstep(1.0, 3.0, depth));
 }
 
 // ---- the lighthouses' light ----

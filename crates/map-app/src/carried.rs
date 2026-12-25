@@ -32,6 +32,8 @@ struct Gone {
     way_seconds: [f64; 2],
     /// Waves of the sea.
     waves: f64,
+    /// How far the air near the ground has gone, east and north, in metres: what the fog's banks drift by.
+    air: [f64; 2],
     /// The clouds' drift (`clouds::carried_by`).
     clouds: [f64; 4],
     /// What the changes about a point took off a place's metres down the wind and across it, and the waves they put
@@ -87,6 +89,9 @@ impl Carried {
         let passed = seconds - self.since;
         let mut gone = self.gone;
         gone.metres += self.wind.speed() * passed;
+        for (sum, way) in gone.air.iter_mut().zip(self.wind.towards()) {
+            *sum += way * self.wind.speed() * passed;
+        }
         for (sum, way) in gone.way_seconds.iter_mut().zip(self.wind.towards()) {
             *sum += way * passed;
         }
@@ -100,6 +105,11 @@ impl Carried {
     /// The wind's words for the shaders at `seconds`: its speed, its way and the metres its air has gone.
     pub fn wind_words(&self, seconds: f64) -> [f32; 4] {
         self.wind.words(self.gone_by(seconds).metres as f32)
+    }
+
+    /// How far the air near the ground has gone, east and north.
+    pub fn air(&self, seconds: f64) -> [f32; 2] {
+        self.gone_by(seconds).air.map(|part| part as f32)
     }
 
     /// How far the clouds have drifted (`clouds::field`).
@@ -198,6 +208,7 @@ mod tests {
             }
             let [before, after] = [carried, next].map(|carried| carried.clouds(seconds));
             assert_eq!(before, after);
+            assert_eq!(carried.air(seconds), next.air(seconds));
             carried = next;
             seconds += 40.0;
         }

@@ -101,6 +101,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
             scenario,
             folder,
             at,
+            hours,
             frames,
             size,
         } => {
@@ -112,7 +113,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 .map_err(|why| format!("{} is not made: {why}", folder.display()))?;
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
-            show.day(day, frames, 25.0, |frame, image| {
+            show.day(day, hours, frames, 25.0, |frame, image| {
                 image.write_png(&folder.join(format!("frame-{frame:04}.png")))
             })
         }
@@ -345,6 +346,7 @@ mod tests {
                     metres_across: 650.0,
                     tilt_degrees: 40.0,
                     turn_degrees: 0.0,
+                    walking: false,
                 };
                 show.load(&scenario).unwrap();
                 let picture = show.picture(0.0, scenario.wind).unwrap();
@@ -422,6 +424,7 @@ mod tests {
                 metres_across: 110.0,
                 tilt_degrees: 70.0,
                 turn_degrees: 40.0,
+                walking: false,
             };
             // from straight above a face of 75 degrees is a strip a quarter of its height wide: the 100 m one
             let mut from_above = named("chalk-cliff-tiles");
@@ -431,6 +434,7 @@ mod tests {
                 metres_across: 200.0,
                 tilt_degrees: 0.0,
                 turn_degrees: 0.0,
+                walking: false,
             };
             let views = [
                 named("chalk-cliff-tiles"),
