@@ -186,74 +186,101 @@ pub fn parts(
     })
 }
 
-/// The median frame of `draws`, as a window draws them.
-pub fn whole(
-    renderer: &mut Renderer,
-    size: (u32, u32),
-    draws: &[Draw],
-    frames: usize,
-) -> Result<Duration, String> {
-    as_in_a_window(renderer, size, draws, |renderer| {
-        frame_time(renderer, size, draws, frames)
-    })
-}
-
 /// What each of `functions` of the shaders costs in each scenario: the frame of `scenarios` whole, then with each
 /// function doing nothing (`shaders::empty_function`), row by row. What it feeds is then worked out from nothing,
-/// which may cost more or less than from something: it says where to look, as a part left out does. The whole is
-/// drawn first and again last, and the lesser is its row: the GPU's first frames are its slowest.
+/// which may cost more or less than from something: it says where to look, as a part left out does. A function costs
+/// tenths of a millisecond and the GPU's clock moves a frame by more, so a row is the least frame of `ROUNDS` rounds
+/// through all of them in turn.
 pub fn functions(
     show: &mut Show,
     scenarios: &[Scenario],
     frames: usize,
     functions: &[String],
     directory: Option<&Path>,
-) -> Result<Vec<Vec<Duration>>, String> {
-    let mut rows = Vec::with_capacity(functions.len() + 1);
-    let emptied = functions.iter().map(|name| Some(name.as_str()));
-    for emptied in std::iter::once(None).chain(emptied).chain([None]) {
-        show.use_shaders(directory, emptied)?;
-        let mut row = Vec::with_capacity(scenarios.len());
-        for scenario in scenarios {
-            show.load(scenario)?;
-            show.set_clock(scenario.times[0], scenario.wind);
-            let draws = show.draws();
-            let size = show.size();
-            row.push(whole(&mut show.renderer, size, &draws, frames)?);
+) -> Result<Vec<Vec<Least>>, String> {
+    let emptied: Vec<Option<&str>> = std::iter::once(None)
+        .chain(functions.iter().map(|name| Some(name.as_str())))
+        .collect();
+    let mut rows = vec![vec![Least::default(); scenarios.len()]; emptied.len()];
+    for _ in 0..ROUNDS {
+        for (emptied, row) in emptied.iter().zip(&mut rows) {
+            show.use_shaders(directory, *emptied)?;
+            for (scenario, least) in scenarios.iter().zip(row) {
+                show.load(scenario)?;
+                show.set_clock(scenario.times[0], scenario.wind);
+                let draws = show.draws();
+                let size = show.size();
+                let times = as_in_a_window(&mut show.renderer, size, &draws, |renderer| {
+                    frame_times(renderer, size, &draws, frames)
+                })?;
+                let passes = pass_times(&mut show.renderer, size, &draws, frames)?;
+                least.lessen(times.into_iter().min().unwrap_or(Duration::MAX), &passes);
+            }
         }
-        rows.push(row);
-    }
-    let again = rows.pop().unwrap_or_default();
-    for (first, last) in rows[0].iter_mut().zip(again) {
-        *first = last.min(*first);
     }
     Ok(rows)
 }
 
-/// The rows of `functions` as words: a column a scenario, the whole frame first and then what each function costs.
-pub fn says_functions(
-    scenarios: &[Scenario],
-    functions: &[String],
-    rows: &[Vec<Duration>],
-) -> String {
+/// How many times `functions` goes through them all.
+const ROUNDS: usize = 3;
+
+/// The least time a frame took, and each of its passes on the GPU.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Least {
+    pub frame: Option<Duration>,
+    pub passes: Vec<(&'static str, Duration)>,
+}
+
+impl Least {
+    fn lessen(&mut self, frame: Duration, passes: &[(&'static str, Duration)]) {
+        self.frame = Some(self.frame.map_or(frame, |least| least.min(frame)));
+        for (label, time) in passes {
+            match self.passes.iter_mut().find(|(held, _)| held == label) {
+                Some((_, least)) => *least = (*least).min(*time),
+                None => self.passes.push((label, *time)),
+            }
+        }
+    }
+}
+
+/// The rows of `functions` as words: a column a scenario, the whole frame and its passes first and then what each
+/// function costs, of the frame and of each pass it is seen in.
+pub fn says_functions(scenarios: &[Scenario], functions: &[String], rows: &[Vec<Least>]) -> String {
     let milliseconds = |time: Duration| time.as_secs_f64() * 1000.0;
     let mut text = String::new();
     for (column, scenario) in scenarios.iter().enumerate() {
-        let whole = rows[0][column];
+        let whole = &rows[0][column];
+        let frame = whole.frame.unwrap_or_default();
         text.push_str(&format!(
-            "\n{}: {:.1} ms a frame",
+            "\n{}: {:.2} ms a frame",
             scenario.name,
-            milliseconds(whole)
+            milliseconds(frame)
         ));
-        for (name, row) in functions.iter().zip(&rows[1..]) {
+        for (label, time) in &whole.passes {
             text.push_str(&format!(
-                "\n  {name:<24} costs {:>6.1} ms",
-                milliseconds(whole) - milliseconds(row[column])
+                "\n    {label:<22} {:>6.2} ms",
+                milliseconds(*time)
             ));
+        }
+        for (name, row) in functions.iter().zip(&rows[1..]) {
+            let without = &row[column];
+            text.push_str(&format!(
+                "\n  {name:<24} costs {:>6.2} ms",
+                milliseconds(frame) - milliseconds(without.frame.unwrap_or_default())
+            ));
+            for ((label, time), (_, less)) in whole.passes.iter().zip(&without.passes) {
+                let saved = milliseconds(*time) - milliseconds(*less);
+                if saved.abs() >= SEEN_IN_A_PASS {
+                    text.push_str(&format!(", {saved:.2} of {label}"));
+                }
+            }
         }
     }
     text
 }
+
+/// What a function must save of a pass to be said, ms: a pass's least time is the same to a few hundredths.
+const SEEN_IN_A_PASS: f64 = 0.03;
 
 /// Measures with each chunk drawn by its own looks, as a window draws it once its versions of the shaders are built.
 fn as_in_a_window<Measured>(
@@ -405,13 +432,23 @@ pub fn says(lines: &[Line]) -> String {
     text
 }
 
-/// The median of `frames` frames of `draws`, each waited for, after a few that are not counted.
+/// The median of `frames` frames of `draws`.
 fn frame_time(
+    renderer: &mut Renderer,
+    size: (u32, u32),
+    draws: &[Draw],
+    frames: usize,
+) -> Result<Duration, String> {
+    Ok(median(frame_times(renderer, size, draws, frames)?))
+}
+
+/// `frames` frames of `draws`, each waited for, after a few that are not counted.
+fn frame_times(
     renderer: &mut Renderer,
     (width, height): (u32, u32),
     draws: &[Draw],
     frames: usize,
-) -> Result<Duration, String> {
+) -> Result<Vec<Duration>, String> {
     let target = target(renderer, (width, height));
     let mut times = Vec::with_capacity(frames);
     for frame in 0..frames + 3 {
@@ -425,7 +462,7 @@ fn frame_time(
             times.push(started.elapsed());
         }
     }
-    Ok(median(times))
+    Ok(times)
 }
 
 #[cfg(test)]

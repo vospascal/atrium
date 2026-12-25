@@ -112,24 +112,26 @@ impl PassTimer {
             })
     }
 
-    /// Records the copy of the frame's timestamps to where they are read, at the end of the frame. Live,
-    /// only while no frame's are on their way: then this frame's go, and `submitted` sends them.
+    /// Live, records the copy of the frame's timestamps to where they are read, at the end of the frame, while no
+    /// frame's are on their way: then this frame's go, and `submitted` sends them. (`read` records its own.)
     pub fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        let count = self.labels.len() as u32 * 2;
-        if count == 0 {
+        if !self.live {
             return;
         }
-        if self.live {
-            let labels = std::mem::take(&mut self.labels);
-            if self.in_flight.is_some() {
-                return;
-            }
-            self.in_flight = Some(InFlight {
-                labels,
-                ready: Arc::new(AtomicBool::new(false)),
-                mapped: false,
-            });
+        let labels = std::mem::take(&mut self.labels);
+        if labels.is_empty() || self.in_flight.is_some() {
+            return;
         }
+        self.copy(encoder, labels.len());
+        self.in_flight = Some(InFlight {
+            labels,
+            ready: Arc::new(AtomicBool::new(false)),
+            mapped: false,
+        });
+    }
+
+    fn copy(&self, encoder: &mut wgpu::CommandEncoder, passes: usize) {
+        let count = passes as u32 * 2;
         encoder.resolve_query_set(&self.set, 0..count, &self.resolved, 0);
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.read, 0, u64::from(count) * 8);
     }
@@ -171,12 +173,25 @@ impl PassTimer {
     }
 
     /// Each pass of the frame that was submitted and how long the GPU took for it, in order; the timer is
-    /// then ready for the next frame.
-    pub fn read(&mut self, device: &wgpu::Device) -> Result<Vec<(&'static str, Duration)>, String> {
+    /// then ready for the next frame. The timestamps are copied once the frame is done: copied in the frame's own
+    /// commands, those of its last passes, which nothing in it waits for, read as nothing.
+    pub fn read(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Result<Vec<(&'static str, Duration)>, String> {
         let labels = std::mem::take(&mut self.labels);
         if labels.is_empty() {
             return Ok(Vec::new());
         }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|why| format!("the graphics device did not finish: {why}"))?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("pass timer"),
+        });
+        self.copy(&mut encoder, labels.len());
+        queue.submit([encoder.finish()]);
         let bytes = labels.len() as u64 * 16;
         let (sender, receiver) = std::sync::mpsc::channel();
         self.read

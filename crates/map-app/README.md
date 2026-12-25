@@ -2487,7 +2487,8 @@ to make (under 0.05 ms; the first one of a scenario takes about 5, once). Pascal
 `--quality low` measures what a window shows at first. The wide heath is 4.3 ms at high and 2.5 at low.
 
 **Inside a shader** (2026-12-25): `--function carried_foam,swell` draws the frame again with each named WGSL function
-returning nothing (`shaders::empty_function`), and says what that saves. `--from-source` takes the shaders from
+returning nothing (`shaders::empty_function`), and says what that saves, in the frame and in each pass it is seen in, from
+the least of three rounds. The functions of the passes (`passes.wgsl`, `dew.wgsl`, `fog.wgsl`) can be named too. `--from-source` takes the shaders from
 `src/*.wgsl` as they are on disk, so a changed shader is measured, and checked with `--bench-check --from-source`, without
 a build. Two traps: the first scenario of a run reads up to 2.7 ms too dear while the GPU's clock comes up, so compare
 the least of several runs; and what an emptied function saves is its cost only if nothing else is skipped with it.
@@ -2532,10 +2533,11 @@ once after the timing.
 
 **Where a frame's GPU time goes, pass by pass.** The profiles also list the GPU's own time for each render pass
 (`pass_timer.rs`: a timestamp at the start and the end of each, while profiling only; the device asks for
-`TIMESTAMP_QUERY` where the adapter has it). It is how the compose pass's blur was not found: on this Mac (M3
-Max, Metal) a pass that draws into the frame's own target reads 0, which the profile says as "not timed", and the
-GPU overlaps passes, so a pass's time may hold some of the next's. What leaving a part out saves is the surer
-number; the pass times say where inside a part to look.
+`TIMESTAMP_QUERY` where the adapter has it). The profile resolves them when the frame is done (`PassTimer::read`):
+asked for in the frame's own commands, the last passes read 0, and the compose pass was "not timed" until 2026-12-25. The
+GPU overlaps passes, so a pass's time may hold some of the next's. But a pass's least time repeats to a few hundredths
+of a millisecond while other programs use the GPU, where the whole frame's time moves by whole ones: compare two builds,
+or a scenario and its twin without the thing, by the passes.
 
 (The next lines are of 2026-12-13, when a tuft's points were most of its cost. Since they are not, the `discard` is what
 counts: "A tuft's colours are worked out once", under "Grass and flowers".)
@@ -4156,6 +4158,10 @@ an hour is the same bytes.
   compute steps (they sway, and the view changes which there are), and a pixel asks the list of its own cell: the
   trees in line with it and the sun. A shadow is looked for down to 3 m under the lower of the foot and the paper
   (`passes::SHADOW_BELOW_THE_FOOT`: the beds of ditches and canals lie under the paper).
+- **What is under a crown is asked of a second grid, seen from above** (`Grid::above`, 4 m cells), and only on wet ground
+  and in dew; on a dry day it is not made. Seen from above only the crowns over a place are in its cell, so each question
+  stops at its first whole answer. While one grid served both, a wet pixel had to ask every tree in line with a low sun,
+  because any of them could be the one it stood under: 46 at 19:48, 4.4 ms.
   What it cost to learn: until then each tree drew a slanted box as long as its shadow, and every pixel the box
   stood over was shaded, though what it showed lay before the box, beyond it or was the sky. The trees hardly grow
   as the sun sinks (2,325 at noon, 3,551 at 19:48) but the boxes do, and in a walk they lie across the whole
@@ -4180,27 +4186,26 @@ an hour is the same bytes.
   the tallest thing and the sun, has its shadows asked for and not its trees (`scene::standing_in_sight`).
 - **By night there are none**, and none to see in the last minutes before sunset.
 - **What it costs** follows the trees in line with the sun, not the length of their shadows. The shadows' passes in
-  the walk of `thunderstorm-at-dusk-walk-tiles` beside its wood, 2560x1720, ms, the least of five rounds of the two builds in
-  turn (load 4 to 15), and how often a pixel was shaded or asks a tree now:
+  the walk of `thunderstorm-at-dusk-walk-tiles` beside its wood, 2560x1720, ms, the least of five rounds or more of the
+  builds in turn (load 4 to 25), and how often a pixel was shaded or asks a tree now:
 
   | hour | boxes, ms | a pixel | grid, ms | a pixel |
   |---|---|---|---|---|
   | 12:00 | 1.7 | 12 | 0.2 | 1 |
   | 17:00 | 3.4 | 23 | 0.5 | 2 |
   | 19:24 | 12.1 | 90 | 1.0 | 7 |
-  | 19:48, 3.6 degrees up | 47.2 | 395 | 4.3 | 47 |
-  | 19:48, a dry day | 46.7 | 395 | 1.5 | 15 |
+  | 19:48, 3.6 degrees up | 47.2 | 395 | 1.5 | 14 |
+  | 19:48, a dry day | 46.7 | 395 | 1.5 | 12 |
 
-  On dry ground a pixel stops at the first tree that shades it wholly; on wet ground and in dew it asks them all,
-  since it is told too whether it is under a crown. From above at noon nothing is dearer (`ao-trees-on-a-dike-tiles`
+  From above at noon nothing is dearer (`ao-trees-on-a-dike-tiles`
   0.1 to 0.2 ms of the frame both ways, `grass-at-a-wood-under-the-passes-tiles` 0.4 then 0.2,
   `pasture-round-a-pond-tiles` has no trees); the 70x70 map at 1440x900 0.7 both ways, and at 19:36 3.6 then 0.8.
 - **A post thinner than a pixel is not given a pixel's width of shadow** (`Caster::of`). A crown's shadow is
   looked for as wide as its soft edge, half a pixel at least; the same for a post of 15 cm seen at 2 m a pixel drew
   its shadow as a line several times too dark.
 - **The check of its cost counts, it does not time**: `a_low_sun_asks_no_pixel_for_many_trees` (`sun_grid.rs`, needs a
-  GPU) walks the sun from noon to 19:48 beside a wood, in a walk and from above, and fails when a pixel asks 60
-  trees or more in the mean; the pure `a_shadow_has_no_length_in_the_grid_however_low_the_sun` holds the cause. The
+  GPU) walks the sun from noon to 19:48 beside a wood, in a walk and from above, and fails when a pixel asks 20
+  trees or more in the mean, wet or dry; the pure `a_shadow_has_no_length_in_the_grid_however_low_the_sun` holds the cause. The
   profile's line of a scenario says the count too (`shadow_count.rs`).
 - **Checked by** `a_shadow_is_lit_by_the_sky_alone_so_it_is_bluer_and_fades_as_the_sun_sinks` (`sun.rs`),
   `a_sun_that_casts_shadows_is_a_pass_with_both_settings_off_and_the_drawing_s_light_is_not` (`passes.rs`),
@@ -4441,7 +4446,8 @@ heiligenschein round the walker's own head shadow).
 - **Where it lies** is told by the colour of each pixel: green and olive of a middling brightness is grass and low
   plants; sand, paths, soil, rock and water are not. The hour's light tint is divided out first.
 - **Under a tree and on it** there is none: the pass that casts the trees' shadows writes a second channel, where the sky
-  is hidden (the mask is `Rg8Unorm`). With dew it runs even when the sun casts no shadow, with the boxes upright.
+  is hidden (the mask is `Rg8Unorm`), from the grid of crowns seen from above. With dew it runs even when the sun casts no
+  shadow.
 - **After sunrise it goes by how long the sun has been on a place** (`dew_shade.rs`), not by the shadow of this moment:
   a shadow's edge moves tens of metres while the dew dries. Every quarter hour of the day the crowns' shadows of each
   quarter hour since sunrise (four hours at most) are stamped on a grid of 4 m, each weighted by the sun's strength,
@@ -4452,9 +4458,11 @@ heiligenschein round the walker's own head shadow).
   stay and it never turns blue.
 - **Glints** are on the tips of blades and tufts, warm at a low sun, most faint and a few bright, and only where the
   eye looks near the sun's mirrored ray or straight away from the sun.
-- **Cost**: without dew nothing (the pass asks one number of its uniform). With it, **not measured since the sheen went
-  to Oklab and the glints to blade tips**: the machine's load stayed far above 20. The plainer first drawing took 0.1
-  to 0.4 ms more than no dew at 2560x1720, so whether 0.1 ms is kept is open.
+- **Cost**: without dew nothing (the pass asks one number of its uniform). With it 0.2 ms of the compose pass at 2560x1720
+  (`dew-on-tufts-at-sunrise-tiles` 0.22, `dew-on-a-pasture-at-sunrise-tiles` 0.18, against the same scenes with no dew), and
+  **the 0.1 that was asked is not reached**. It is no one thing: built up in steps on the tufts, 0.02 for having it in the
+  pass at all, 0.04 for the ray and the call for its light, 0.04 for where it lies and its patches, 0.06 for the sheen's
+  Oklab, 0.06 for the glints, half of it looking for tips. Without both the sheen and the glints it would be the 0.1. What did not pay (0.01 ms or less): a square for the 2.2 curve of the colours, multiplications for the powers.
   The shade grid is made on the CPU, 22 to 47 ms on a 100x100 map, once a quarter hour of the day and only while
   shade and sun have different dew (mornings), on the worker ("What never runs on the frame's thread").
 
@@ -4708,9 +4716,9 @@ once from the noise. A cell's edge comes in over some hundred metres where it le
 Ahead of it the wind rises and turns (`outflow_at`, up to 3 m/s) for the crops, the trees and their shadows. Steady rain,
 and weather held by hand with no showers, is even: exactly what was drawn before.
 
-**Seen from afar** (`vs_veil`, `veiled` in `passes.wgsl`): the light the rain takes along the way from the eye
-(0.25 R^0.63 a kilometre) is added up at the corners of a 128 by 80 grid over the frame, at eight distances, and mixed
-between them, so no pixel walks through the rain. From above 0.6 of it is shown.
+**Seen from afar** (`make_veils`, `veiled` in `passes.wgsl`, `veil_gpu.rs`): the light the rain takes along the way from
+the eye (0.25 R^0.63 a kilometre) is added up at the corners of a 128 by 80 grid over the frame, at eight distances, in a
+small 3D texture that a pixel reads once. No pixel walks through the rain. From above 0.6 of it is shown.
 
 **The water on the ground** (`wet_ground.rs`, `weather/ground_water.rs`). A cell of 16 m holds five numbers in mm: what
 wets the surface, what stands on the soil, what stands where it is trodden, what the leaves over it hold and how wet it is
@@ -4748,8 +4756,15 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
 - **The wetness of the state is not used on a showery day** (`Running::wets_the_ground`). It is one number for the map. A
   wetness that a hand holds, and a picture's plain weather, still have it.
 - **A picture with a held shower has had an hour of it**, on dry ground: there is no day before a held weather.
-- **The veil is worked out at vertices.** A pixel that marched through the rain cost over a millisecond on paper; the veil is soft
-  for hundreds of metres, and the pixel only finds how far along its own way the land is.
+- **The veil is a texture made by a compute step, not a mesh.** A pixel that marched through the rain cost over a
+  millisecond on paper, and the veil is soft for hundreds of metres. As a mesh over the frame, with the eight distances
+  handed from its corners to each pixel, it cost the compose pass 0.2 to 0.3 ms; the texture and its one read cost 0.1.
+- **The rain on the ground is worked out at the ground mesh's corners** (`vertex_ground`), 1 to 8 m apart, where the rain
+  changes over tens of metres. `no_pixel_works_out_the_rain_itself` (`shaders.rs`) refuses it in a pixel.
+- **A hollow's bays are not asked for where they cannot change the answer** (`puddle_depth`): on most of the ground the
+  broad noise alone says dry or drowned.
+- **The clouds are asked for a shadow only where a tree throws one** (the compose pass): the reads of the clouds' picture
+  were made for every pixel of the frame on a showery day.
 - **The wet is undone under a crown, not left out.** The ground is drawn before the trees' mask exists.
 - **The clouds go at most a minute a second**, however fast the day's clock runs: at an hour a second they would be somewhere
   else in each frame. The rain that falls is still the state's.
@@ -4761,14 +4776,22 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
 - Bridges keep no ground dry under them; what lies there is water.
 - A veil fades out from 1.5 to 4.5 km: further off the grid is too coarse for it, and a shower stood on the horizon as a
   square block. So a cloud that rains far off shows no shaft.
-- **It costs more than the 0.5 ms that was asked.** Measured (release, this Mac, `--bench-profile --frames 60`, 2560x1720,
-  best of three or four in turn, load 3 to 9), the frame in ms before and with it: `pasture-round-a-pond-tiles` (dry) 5.3
-  and 5.5; `rain-over-mixed-land-tiles` (even rain) 13.2 and 13.9; `shower-crossing-mixed-land-tiles` 8.9 and 10.2;
-  `rain-on-a-path-close-tiles` 3.8 and 4.8; `puddles-on-a-track-and-a-gateway-tiles` 4.5 and 5.3. Before is the same
-  scenario in the even rain of before. The puddles are not it: without them the frame took as long. Nor did it help to
-  leave the ground's part out of the shader as a look of its own (`looks.rs`), to skip the cells where the clouds are whole
-  already, or to leave the gust out of trees too far to be seen swaying. Not tried to the end: the cells' two reads for each
-  pixel's cloud shade, and the wet of the leaves. A step of the water takes 0.05 ms of CPU, 0.1 at most, on 100 by 100 tiles.
+- **What it costs**, `--bench-profile` at 2560x1720, the passes' times added up, ms, the median of nine rounds (load 8 to 19)
+  over the same scenario in even rain (`showery = 0`), before and after the work of 2026-12-25 on it; 0.5 was asked:
+
+  | scenario | before | now |
+  |---|---|---|
+  | `shower-crossing-mixed-land-tiles` | 0.6 | 0.45 |
+  | `rain-on-a-path-close-tiles` | 1.0 | 0.55 |
+  | `puddles-on-a-track-and-a-gateway-tiles` | 0.6 | 0.3 |
+
+  Close to a wet path it is still a little over: of the 0.55, 0.35 is the ground (reading its water, the puddles and the
+  splashes on bare ground that fills the view), 0.1 the compose pass and 0.06 the veil's making, which costs the same
+  however little rain is far off. The same land on a dry day with the same clouds takes 0.3 ms less than before, and a clear
+  day (`pasture-round-a-pond-tiles`) 0.02 ms more, for the rain's place among what the ground's corners hand on.
+  Tried and no gain: leaving the ground's part out of the shader as a look of its own (`looks.rs`), skipping the cells
+  where the clouds are whole already, leaving the gust out of trees too far to be seen swaying. A step of the water takes
+  0.05 ms of CPU, 0.1 at most, on 100 by 100 tiles.
 
 ## The thunderstorm (2026-12-25)
 

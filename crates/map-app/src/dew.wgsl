@@ -23,6 +23,8 @@ const DEW_PATCH: f32 = 0.7;
 const DEW_PATCH_SHARE: f32 = 0.45;
 // the sun's height, as a sine, from which it throws no glow back round the walker's shadow
 const DEW_GLOW_HIGH: f32 = 0.55;
+// how far out the glow is drawn, as the square of its own sizes: beyond it is under a thousandth of its middle
+const DEW_GLOW_ENDS: f32 = 7.0;
 
 // The rule of `detail_seen` in `shader.wgsl`, with its two numbers from this pass's uniform.
 fn dew_detail_seen(metres: f32, footprint: f32) -> f32 {
@@ -149,13 +151,13 @@ fn dew_tip(at: vec2<i32>) -> bool {
 }
 
 // The light the drops send to the eye from the sun: glints, and, walking, the pale patch round the point opposite
-// the sun. `point` is what the pixel shows and `pixel` how many metres a pixel is across at its distance.
-fn dew_light(at: vec2<i32>, point: vec3<f32>, pixel: f32, dew: Dew) -> vec3<f32> {
+// the sun. `point` is what the pixel shows, `ray` the way to it from the eye and `footprint` how many metres a pixel
+// is across the ground there, the larger way.
+fn dew_light(at: vec2<i32>, point: vec3<f32>, ray: vec3<f32>, footprint: f32, dew: Dew) -> vec3<f32> {
     let sun = params.dew_sun.xyz;
     if (dew.cover <= 0.0 || sun.z <= 0.0) {
         return vec3<f32>(0.0);
     }
-    let ray = normalize(point - params.position.xyz);
     // towards the sun the drops throw its light on (the ground mirrors the ray up to it); away from it they send it
     // back
     let onwards = max(dot(vec3<f32>(ray.xy, -ray.z), sun), 0.0);
@@ -163,12 +165,15 @@ fn dew_light(at: vec2<i32>, point: vec3<f32>, pixel: f32, dew: Dew) -> vec3<f32>
     let warm = params.dew_tint.rgb / max(params.dew_tint.g, 0.05);
     var light = vec3<f32>(0.0);
     if (params.dew.w > 0.5) {
-        let off = acos(clamp(dot(ray, -sun), -1.0, 1.0)) / radians(frame_dew_glow_degrees());
-        let low = 1.0 - smoothstep(0.5 * DEW_GLOW_HIGH, DEW_GLOW_HIGH, sun.z);
-        light += vec3<f32>(frame_dew_glow() * exp(-off * off) * low * dew.cover);
+        // (the square of a small angle is twice what its cosine is short of one; far out the glow is less than a
+        // colour's step, and the clouds need not be asked whether the sun is there)
+        let size = radians(frame_dew_glow_degrees());
+        let off = 2.0 * (1.0 - back) / (size * size);
+        if (off < DEW_GLOW_ENDS) {
+            let low = 1.0 - smoothstep(0.5 * DEW_GLOW_HIGH, DEW_GLOW_HIGH, sun.z);
+            light += vec3<f32>(frame_dew_glow() * exp(-off) * low * dew.cover);
+        }
     }
-    // the metres a pixel is across the ground, the larger way
-    let footprint = pixel / max(abs(ray.z), 0.15);
     let seen = dew_detail_seen(DEW_GLINT_CELL, footprint);
     let low = 1.0 - smoothstep(DEW_GLINT_LOW, DEW_GLINT_HIGH, sun.z);
     // (away from both lobes, and with no glint to be seen, no tip is looked for)

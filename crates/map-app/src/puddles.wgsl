@@ -21,16 +21,19 @@ const PUDDLE_COVERS: f32 = 0.80;
 // in a field the grass stands in it. By eye.
 const PUDDLE_COVERS_GRASS: f32 = 0.55;
 
-fn hollow_depth(world: vec2<f32>, across: f32, salt: u32) -> f32 {
-    let turned = vec2<f32>(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x);
-    return mix(pasture_noise(world / across, salt), pasture_noise(turned / (across * HOLLOW_FINER), salt + 1u), HOLLOW_FINER_SHARE);
-}
-
-// How deep the water of a hollow is, under 0 outside it, for `share` of the ground under water.
-fn puddle_depth(world: vec2<f32>, across: f32, share: f32, salt: u32) -> f32 {
+// How deep the water of a hollow is, under 0 outside it, for `share` of the ground under water; where it is no higher
+// than `-dry` or no lower than `full` it may be told as any depth past that, for no more is asked there.
+fn puddle_depth(world: vec2<f32>, across: f32, share: f32, salt: u32, dry: f32, full: f32) -> f32 {
     // the depth that `share` of a bell curve lies over (Tocher's logistic for it)
     let over = 0.5513 * log((1.0 - share) / share);
-    return hollow_depth(world, across, salt) - 0.5 - HOLLOW_SPREAD * over;
+    let level = 0.5 + HOLLOW_SPREAD * over;
+    let broad = (1.0 - HOLLOW_FINER_SHARE) * pasture_noise(world / across, salt) - level;
+    // (its bays, from 0 to their share, change nothing on most of the ground)
+    if (broad + HOLLOW_FINER_SHARE <= -dry || broad >= full) {
+        return broad + HOLLOW_FINER_SHARE * step(full, broad);
+    }
+    let turned = vec2<f32>(0.8 * world.x + 0.6 * world.y, 0.8 * world.y - 0.6 * world.x);
+    return broad + HOLLOW_FINER_SHARE * pasture_noise(turned / (across * HOLLOW_FINER), salt + 1u);
 }
 
 struct Puddle {
@@ -47,10 +50,11 @@ fn puddle_at(world: vec2<f32>, across: f32, share: f32, salt: u32, footprint: f3
     if (seen <= 0.0) {
         return Puddle(0.6 * share, share);
     }
-    let depth = puddle_depth(world, across, share, salt);
     let soft = PUDDLE_EDGE + 0.6 * footprint / across;
+    let rim_out = PUDDLE_RIM + 0.4 * footprint / across;
+    let depth = puddle_depth(world, across, share, salt, rim_out, soft);
     let water = smoothstep(0.0, soft, depth);
-    let rim = smoothstep(-PUDDLE_RIM - 0.4 * footprint / across, 0.0, depth);
+    let rim = smoothstep(-rim_out, 0.0, depth);
     return Puddle(mix(0.6 * share, water, seen), mix(share, rim, seen));
 }
 
@@ -66,10 +70,16 @@ const SPLASH_LIGHT: f32 = 0.26;
 // from afar the crowns are a paler tone over it all, at most this
 const SPLASH_HAZE: f32 = 0.035;
 
-fn splashes(world: vec2<f32>, footprint: f32, rain: f32) -> f32 {
-    // drops over 2 mm on a square metre in a second, falling at 7.5 m/s
+// The drops over 2 mm that fall on a square metre in a second, at 7.5 m/s, in a rain of so many mm an hour.
+fn large_drops(rain: f32) -> f32 {
+    if (rain <= 0.05) {
+        return 0.0;
+    }
     let slope = 4.1 * pow(max(rain, 0.1), -0.21);
-    let falling = 8000.0 / slope * exp(-2.0 * slope) * 7.5;
+    return 8000.0 / slope * exp(-2.0 * slope) * 7.5;
+}
+
+fn splashes(world: vec2<f32>, footprint: f32, falling: f32) -> f32 {
     let seen = detail_seen(0.03, footprint);
     let haze = SPLASH_HAZE * min(sqrt(falling / 400.0), 1.5) * (1.0 - seen);
     if (seen <= 0.0) {
@@ -94,6 +104,9 @@ fn splashes(world: vec2<f32>, footprint: f32, rain: f32) -> f32 {
         let width = max(0.004, 0.5 * footprint);
         let out = turned - centre;
         let off = abs(length(out) - radius);
+        if (off >= 1.5 * width) {
+            continue;
+        }
         // the crown breaks up into a few drops
         let round = atan2(out.y, out.x);
         let torn = sin(2.0 * round + 6.2831853 * at.x) + sin(3.0 * round + 6.2831853 * at.y);
@@ -129,14 +142,14 @@ fn rained_ground(colour: vec3<f32>, fragment: GroundFragment, footprint: f32, de
         result = mix(result, wet_look(colour, 1.0) * PUDDLE_RIM_DARK, rim);
         result = mix(result, sky, mix(PUDDLE_COVERS_GRASS, PUDDLE_COVERS, bare) * open_water);
     }
-    let rain = rain_here(vec3<f32>(world, fragment.elevation));
+    let rain = fragment.footing_and_rain.y;
     if (rain > 0.05) {
         if (open_water > 0.0) {
             result = mix(result, rain_on_water(result, world, footprint, rain), open_water);
         }
         let hard = max(bare, deck) * (1.0 - open_water);
         if (hard > 0.0) {
-            result += vec3<f32>(hard * splashes(world, footprint, rain));
+            result += vec3<f32>(hard * splashes(world, footprint, fragment.footing_and_rain.z));
         }
     }
     return saturate(result);

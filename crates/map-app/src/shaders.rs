@@ -55,25 +55,25 @@ const SHARED: File = File {
 };
 
 /// The gusts and a tree's sway, which the pass that casts the trees' shadows is built with too.
-const WIND: File = File {
+pub const WIND: File = File {
     name: "wind.wgsl",
     compiled_in: include_str!("wind.wgsl"),
 };
 
 /// What the weather makes of the air near the ground, which the passes over the frame are given too.
-const AIR: File = File {
+pub const AIR: File = File {
     name: "air.wgsl",
     compiled_in: include_str!("air.wgsl"),
 };
 
 /// The clouds every surface is shaded by.
-const CLOUDS: File = File {
+pub const CLOUDS: File = File {
     name: "cloud.wgsl",
     compiled_in: include_str!("cloud.wgsl"),
 };
 
 /// Where it rains on a showery day, and how wet a colour is, which the passes over the frame are given too.
-const SHOWER: File = File {
+pub const SHOWER: File = File {
     name: "shower.wgsl",
     compiled_in: include_str!("shower.wgsl"),
 };
@@ -260,12 +260,14 @@ impl Shader {
 
     /// The shader with its files read from `directory` (the source folder, for the bench).
     pub fn parts_in_directory(&self, directory: &Path) -> Result<Vec<Part>, String> {
-        self.parts(&|file| {
-            let path = directory.join(file.name);
-            std::fs::read_to_string(&path)
-                .map_err(|why| format!("{} does not read: {why}", path.display()))
-        })
+        self.parts(&|file| read_in(directory, file))
     }
+}
+
+/// A file's text as `directory` has it now.
+pub fn read_in(directory: &Path, file: &File) -> Result<String, String> {
+    let path = directory.join(file.name);
+    std::fs::read_to_string(&path).map_err(|why| format!("{} does not read: {why}", path.display()))
 }
 
 /// The names of a WGSL struct's members, each with the bytes from its start, and last the whole: what a test holds
@@ -566,6 +568,56 @@ mod tests {
         };
         assert_eq!(of("tuft_main"), (false, false));
         assert_eq!(of("near_tuft_main"), (true, false));
+    }
+
+    /// The names of the functions that are called from an entry point or a function, by it or by what it calls.
+    fn called_from(module: &wgpu::naga::Module, name: &str) -> Vec<String> {
+        use wgpu::naga::Expression;
+        let entries = module.entry_points.iter();
+        let first = entries
+            .map(|entry| (Some(entry.name.as_str()), &entry.function))
+            .chain((module.functions.iter()).map(|(_, other)| (other.name.as_deref(), other)))
+            .find(|(other, _)| *other == Some(name))
+            .unwrap_or_else(|| panic!("no function {name}"))
+            .1;
+        let mut names = Vec::new();
+        let mut to_look_at = vec![first];
+        while let Some(function) = to_look_at.pop() {
+            for (_, expression) in function.expressions.iter() {
+                let Expression::CallResult(called) = expression else {
+                    continue;
+                };
+                let called = &module.functions[*called];
+                let name = called.name.clone().unwrap_or_default();
+                if !names.contains(&name) {
+                    names.push(name);
+                    to_look_at.push(called);
+                }
+            }
+        }
+        names
+    }
+
+    /// What changes over tens or hundreds of metres is asked for at few places and mixed between them: the rain on the
+    /// ground at the corners of its mesh, the rain on the way from the eye in the veils' texture. A pixel that asked
+    /// for either itself was most of what a shower cost (2026-12-25).
+    #[test]
+    fn no_pixel_works_out_the_rain_itself() {
+        let water = check(&ShaderId::Water.shader().compiled_in()).unwrap();
+        assert!(called_from(&water, "vertex_ground").contains(&"rain_here".to_string()));
+        for entry in ["ground_main", "ground_water_main"] {
+            let called = called_from(&water, entry);
+            assert!(called.contains(&"rained_ground".to_string()), "{entry}");
+            assert!(!called.contains(&"rain_here".to_string()), "{entry}");
+        }
+        let passes = check(&[Part {
+            name: "passes.wgsl".into(),
+            text: crate::passes::shader_text(),
+        }])
+        .unwrap();
+        let walks = "shower_rain".to_string();
+        assert!(called_from(&passes, "make_veils").contains(&walks));
+        assert!(!called_from(&passes, "veiled").contains(&walks));
     }
 
     #[test]

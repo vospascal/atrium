@@ -127,6 +127,7 @@ mod tree_species;
 mod trees;
 mod trees_shader;
 mod tufts_gpu;
+mod veil_gpu;
 mod walk;
 mod walls;
 mod water_field;

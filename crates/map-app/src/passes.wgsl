@@ -120,14 +120,22 @@ struct Caster {
     upwards: vec2<f32>,
 }
 
-struct Casters {
-    // the grid's least corner, aside and upwards in metres, and the side of a cell
+// A grid of cells: its least corner and the side of a cell in metres, and which of all the cells is its first.
+struct Plane {
     corner: vec2<f32>,
     cell: f32,
-    count: u32,
     columns: u32,
     rows: u32,
-    padding: vec2<u32>,
+    first: u32,
+}
+
+struct Casters {
+    // the grid seen from the sun, aside and upwards, and the one seen from above, east and north, which has no cells
+    // where nobody asks what is under a crown
+    sun: Plane,
+    above: Plane,
+    count: u32,
+    padding: array<u32, 3>,
     list: array<Caster>,
 }
 
@@ -138,6 +146,10 @@ struct Casters {
 @group(0) @binding(13) var<storage, read> cells: array<u32>;
 @group(0) @binding(14) var<storage, read_write> listed_made: array<u32>;
 @group(0) @binding(14) var<storage, read> listed: array<u32>;
+
+// The showers' veils (`make_veils`, `veil_gpu.rs`): how much the rain takes from the eye to each distance.
+@group(0) @binding(15) var veil_map: texture_3d<f32>;
+@group(0) @binding(16) var veil_made: texture_storage_3d<rgba16float, write>;
 
 const MSAA_SAMPLES: i32 = 4;
 // what the depth is where nothing was drawn: far beyond anything, and not to be reached
@@ -408,19 +420,13 @@ fn blurred_occlusion(at: vec2<i32>, z: f32) -> f32 {
 
 @fragment
 fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
-    return composed(frag, Dimmed(vec4<f32>(0.0), vec4<f32>(0.0)));
+    return composed(frag, false);
 }
 
-// The same with the veils of showers in it, which `vs_veil` worked out at the corners of a grid.
+// The same with the veils of showers in it, which `make_veils` worked out at the corners of a grid.
 @fragment
-fn fs_compose_showers(in: VeilOut) -> @location(0) vec4<f32> {
-    return composed(in.clip, Dimmed(in.nearer, in.farther));
-}
-
-// How much the rain takes before what lies one to eight eighths of the way along a pixel's stretch (`rain_span`).
-struct Dimmed {
-    nearer: vec4<f32>,
-    farther: vec4<f32>,
+fn fs_compose_showers(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    return composed(frag, true);
 }
 
 // Whether the fog's debug view is drawn (`DebugView::Fog`).
@@ -428,7 +434,7 @@ fn fog_view() -> bool {
     return params.ao.y > 3.5 && params.ao.y < 4.5;
 }
 
-fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
+fn composed(frag: vec4<f32>, showers: bool) -> vec4<f32> {
     let at = vec2<i32>(frag.xy);
     let base = textureLoad(colour_map, at, 0);
     if (!inside_area_i(at)) {
@@ -457,7 +463,10 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
             let depths = fog_depth_to_sky(eye, way);
             sky = mix(fog_colour(way), sky, exp(-(depths.x + depths.y)));
         }
-        return vec4<f32>(min(veiled(sky, at, seen_z, dimmed) + lamp_light(at, z), vec3<f32>(1.0)), base.a);
+        if (showers) {
+            sky = veiled(sky, at, seen_z);
+        }
+        return vec4<f32>(min(sky + lamp_light(at, z), vec3<f32>(1.0)), base.a);
     }
     var term = 1.0;
     if (z < FAR_FROM && params.ao.w > 0.5) {
@@ -487,7 +496,6 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
         return vec4<f32>(shower_debug(colour, world_at(at, z)), base.a);
     }
     var mask = vec2<f32>(0.0);
-    var clouded = 0.0;
     var dew = Dew(0.0, 0.0);
     var seen_point = vec3<f32>(0.0);
     let dewy = params.dew_tint.w > 0.5 && z < FAR_FROM;
@@ -495,7 +503,6 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
     if (params.sun.w > 0.5 || dewy || covered) {
         mask = textureLoad(shadow_mask, at, 0).xy;
         seen_point = world_at(at, z);
-        clouded = cloud_lost(seen_point, params.clouds);
     }
     if (covered) {
         // (the mask tells the ground under a crown from the crown: `fs_shadow`)
@@ -505,17 +512,22 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
             colour = mix(colour, under_a_crown(colour, seen_point, z * length(params.right.xyz)), under);
         }
     }
-    // (no sun is stopped by a tree where a cloud has stopped it already)
-    let hidden_from_sun = select(0.0, mask.x * (1.0 - clouded), params.sun.w > 0.5);
+    // (no sun is stopped by a tree where a cloud has stopped it already; and the clouds are asked only where it counts)
+    var hidden_from_sun = 0.0;
+    if (params.sun.w > 0.5 && mask.x > 0.0) {
+        hidden_from_sun = mask.x * (1.0 - cloud_lost(seen_point, params.clouds));
+    }
     // in a fog there is little sun to stop, and little to glint
     var sun_kept = 1.0;
     if (foggy && seen_z < FAR_FROM && (hidden_from_sun > 0.0 || dewy)) {
         sun_kept = fog_sun_kept(shown);
     }
     let shadowed = hidden_from_sun * sun_kept;
+    var ray = vec3<f32>(0.0);
+    var footprint = 0.0;
     if (dewy) {
-        let pixel = z * length(params.right.xyz);
-        let footprint = pixel / max(abs(normalize(seen_point - params.position.xyz).z), 0.15);
+        ray = normalize(seen_point - params.position.xyz);
+        footprint = z * length(params.right.xyz) / max(abs(ray.z), 0.15);
         dew = dew_at(colour, seen_point, footprint, mask.y);
         if (params.ao.y > 2.5 && params.ao.y < 3.5) {
             return vec4<f32>(dew_debug(colour, dew), base.a);
@@ -527,8 +539,10 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
     }
     if (dewy) {
         // glints and glow only where the sun reaches
-        colour = colour
-            + dew_light(at, seen_point, z * length(params.right.xyz), dew) * ((1.0 - hidden_from_sun) * (1.0 - clouded) * sun_kept);
+        let glint = dew_light(at, seen_point, ray, footprint, dew);
+        if (any(glint > vec3<f32>(0.0))) {
+            colour += glint * ((1.0 - hidden_from_sun) * (1.0 - cloud_lost(seen_point, params.clouds)) * sun_kept);
+        }
     }
     if (params.ao.y > 2.5 && params.ao.y < 3.5) {
         return vec4<f32>(vec3<f32>(dot(colour, vec3<f32>(0.299, 0.587, 0.114)) * 0.6), base.a);
@@ -559,7 +573,10 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
             colour = mix(flash_in_the_air(air_colour * storm_gloom(eye.xy), shown), colour, exp(-total));
         }
     }
-    colour = clouds_over(veiled(colour, at, seen_z, dimmed), at, z) + lamp_light(at, z);
+    if (showers) {
+        colour = veiled(colour, at, seen_z);
+    }
+    colour = clouds_over(colour, at, z) + lamp_light(at, z);
     return vec4<f32>(min(colour, vec3<f32>(1.0)), base.a);
 }
 
@@ -790,7 +807,8 @@ fn clip_of(point: vec3<f32>) -> vec4<f32> {
 }
 
 // Which trees a point asks: the grid across the sun's way lists for each cell the casters whose shadow passes through it
-// (`sun_grid.rs`), so a point asks those between it and the sun, and those in line behind it, and no others.
+// (`sun_grid.rs`), so a point asks those between it and the sun, and those in line behind it, and no others. Which crowns
+// are over it is asked of a second grid, seen from above.
 
 // The two ways across the sun's: level, and upwards.
 struct Across {
@@ -808,17 +826,33 @@ fn across_the_sun() -> Across {
     return Across(vec3<f32>(-away.y, away.x, 0.0), vec3<f32>(away * towards.z, level));
 }
 
-// The cells from the least corner to the greatest that a caster's shadow passes through, the grid's own at its sides.
-fn cells_of(caster: Caster, across: Across, corner: vec2<f32>, cell: f32, last: vec2<f32>) -> vec4<u32> {
-    let middle = caster.foot.xyz + vec3<f32>(caster.lean, caster.sizes.x);
-    let at = vec2<f32>(dot(middle, across.aside), dot(middle, across.upwards)) - corner;
-    let least = clamp(floor((at + vec2<f32>(-caster.aside, caster.upwards.x)) / cell), vec2<f32>(0.0), last);
-    let most = clamp(floor((at + vec2<f32>(caster.aside, caster.upwards.y)) / cell), vec2<f32>(0.0), last);
-    return vec4<u32>(vec2<u32>(least), vec2<u32>(most));
+// The cells of `plane` from `least` to `most` (its own at its sides) in the metres it is laid in: the first column and
+// row, and the last.
+fn cells_of(plane: Plane, least: vec2<f32>, most: vec2<f32>) -> vec4<u32> {
+    let last = vec2<f32>(f32(plane.columns), f32(plane.rows)) - 1.0;
+    let first_cell = clamp(floor((least - plane.corner) / plane.cell), vec2<f32>(0.0), last);
+    let last_cell = clamp(floor((most - plane.corner) / plane.cell), vec2<f32>(0.0), last);
+    return vec4<u32>(vec2<u32>(first_cell), vec2<u32>(last_cell));
 }
 
-fn last_cell() -> vec2<f32> {
-    return vec2<f32>(f32(casters_made.columns), f32(casters_made.rows)) - 1.0;
+// Those a caster's shadow passes through, seen from the sun.
+fn cells_shaded(caster: Caster) -> vec4<u32> {
+    let across = across_the_sun();
+    let middle = caster.foot.xyz + vec3<f32>(caster.lean, caster.sizes.x);
+    let at = vec2<f32>(dot(middle, across.aside), dot(middle, across.upwards));
+    return cells_of(casters_made.sun, at + vec2<f32>(-caster.aside, caster.upwards.x), at + vec2<f32>(caster.aside, caster.upwards.y));
+}
+
+// How far out a crown covers what is under it, in its radii: wholly, and not at all.
+fn cover_reach() -> vec2<f32> {
+    return select(DEW_COVERS, WET_COVERS, params.seconds.y > 0.5);
+}
+
+// Those its crown covers, seen from above.
+fn cells_covered(caster: Caster) -> vec4<u32> {
+    let middle = caster.foot.xy + caster.lean;
+    let reach = cover_reach().y * caster.foot.w;
+    return cells_of(casters_made.above, middle - reach, middle + reach);
 }
 
 // First: where the wind has each caster now, and how many casters each cell has.
@@ -837,10 +871,16 @@ fn count_casters(@builtin(global_invocation_id) id: vec3<u32>) {
         caster.lean = sway.offset * pow(clamp(caster.sizes.x / height, 0.0001, 1.1), bend.y);
         casters_made.list[id.x].lean = caster.lean;
     }
-    let within = cells_of(caster, across_the_sun(), casters_made.corner, casters_made.cell, last_cell());
+    count_in(casters_made.sun, cells_shaded(caster));
+    if (casters_made.above.columns > 0u) {
+        count_in(casters_made.above, cells_covered(caster));
+    }
+}
+
+fn count_in(plane: Plane, within: vec4<u32>) {
     for (var row = within.y; row <= within.w; row = row + 1u) {
         for (var column = within.x; column <= within.z; column = column + 1u) {
-            atomicAdd(&cells_made[2u + 2u * (row * casters_made.columns + column)], 1u);
+            atomicAdd(&cells_made[2u + 2u * (plane.first + row * plane.columns + column)], 1u);
         }
     }
 }
@@ -848,7 +888,8 @@ fn count_casters(@builtin(global_invocation_id) id: vec3<u32>) {
 // Second: each cell is given its places in the list. It keeps where they end, and the third counts down from there.
 @compute @workgroup_size(64)
 fn give_places(@builtin(global_invocation_id) id: vec3<u32>) {
-    if (id.x >= casters_made.columns * casters_made.rows) {
+    let above = casters_made.above;
+    if (id.x >= casters_made.sun.columns * casters_made.sun.rows + above.columns * above.rows) {
         return;
     }
     let count = atomicLoad(&cells_made[2u + 2u * id.x]);
@@ -861,11 +902,18 @@ fn list_casters(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= casters_made.count) {
         return;
     }
-    let within = cells_of(casters_made.list[id.x], across_the_sun(), casters_made.corner, casters_made.cell, last_cell());
+    let caster = casters_made.list[id.x];
+    list_in(casters_made.sun, cells_shaded(caster), id.x);
+    if (casters_made.above.columns > 0u) {
+        list_in(casters_made.above, cells_covered(caster), id.x);
+    }
+}
+
+fn list_in(plane: Plane, within: vec4<u32>, number: u32) {
     for (var row = within.y; row <= within.w; row = row + 1u) {
         for (var column = within.x; column <= within.z; column = column + 1u) {
-            let place = atomicSub(&cells_made[1u + 2u * (row * casters_made.columns + column)], 1u) - 1u;
-            listed_made[place] = id.x;
+            let place = atomicSub(&cells_made[1u + 2u * (plane.first + row * plane.columns + column)], 1u) - 1u;
+            listed_made[place] = number;
         }
     }
 }
@@ -916,6 +964,22 @@ struct TreesShade {
     asked: u32,
 }
 
+// Whether `at` is over a grid with cells, or so near its side that a caster the wind has out of it is listed there.
+fn over_the_grid(plane: Plane, at: vec2<f32>) -> bool {
+    let cells = (at - plane.corner) / plane.cell;
+    return plane.columns > 0u && all(cells > vec2<f32>(-1.0))
+        && all(cells < vec2<f32>(f32(plane.columns), f32(plane.rows)) + 1.0);
+}
+
+// Where the list of the cell over `at` begins and ends, `at` in the metres `plane` is laid in.
+fn listed_at(plane: Plane, at: vec2<f32>) -> vec2<u32> {
+    let last = vec2<f32>(f32(plane.columns), f32(plane.rows)) - 1.0;
+    let cell = vec2<u32>(clamp(floor((at - plane.corner) / plane.cell), vec2<f32>(0.0), last));
+    let words = 1u + 2u * (plane.first + cell.y * plane.columns + cell.x);
+    let first = cells[words];
+    return vec2<u32>(first, first + cells[words + 1u]);
+}
+
 fn trees_shade(at: vec2<i32>) -> TreesShade {
     var found = TreesShade(vec2<f32>(0.0), 0u);
     let z = depth_at(at);
@@ -925,57 +989,53 @@ fn trees_shade(at: vec2<i32>) -> TreesShade {
     let point = world_at(at, z);
     let towards = params.sun.xyz;
     let pixel = z * length(params.right.xyz);
-    let across = across_the_sun();
-    let wet = params.seconds.y > 0.5;
-    // what is under a crown is asked by wet ground and by dew alone
-    let covers = wet || params.dew_tint.w > 0.5;
-    let place = (vec2<f32>(dot(point, across.aside), dot(point, across.upwards)) - casters.corner) / casters.cell;
-    let last = vec2<f32>(f32(casters.columns), f32(casters.rows)) - 1.0;
-    let cell = vec2<u32>(clamp(floor(place), vec2<f32>(0.0), last));
-    let words = 1u + 2u * (cell.y * casters.columns + cell.x);
-    let first = cells[words];
-    let end = first + cells[words + 1u];
-    for (var next = first; next < end; next = next + 1u) {
-        found.asked = found.asked + 1u;
-        let caster = &casters.list[listed[next]];
-        let foot = (*caster).foot;
-        let sizes = (*caster).sizes;
-        let middle = foot.xyz + vec3<f32>((*caster).lean, sizes.x);
-        let from_middle = point - middle;
-        let along = -dot(from_middle, towards);
-        let upwards = dot(from_middle, across.upwards);
-        if (along < (*caster).along.x || along > (*caster).along.y || upwards < (*caster).upwards.x
-            || upwards > (*caster).upwards.y || abs(dot(from_middle, across.aside)) > (*caster).aside) {
-            continue;
-        }
+    if (params.sun.w > 0.5) {
+        let across = across_the_sun();
+        let within = listed_at(casters.sun, vec2<f32>(dot(point, across.aside), dot(point, across.upwards)));
         // (a point wholly in one shadow is in no more of another)
-        if (found.mask.x < 1.0) {
-            found.mask.x = max(found.mask.x, crown_shadow(point, middle, foot.w, sizes.y, towards, pixel));
-        }
-        if (found.mask.x < 1.0) {
-            found.mask.x = max(found.mask.x, trunk_shadow(point, foot.xyz, sizes.z, sizes.w, towards, pixel));
-        }
-        if (!covers) {
-            if (found.mask.x >= 1.0) {
-                break;
+        for (var next = within.x; next < within.y && found.mask.x < 1.0; next = next + 1u) {
+            found.asked = found.asked + 1u;
+            let caster = &casters.list[listed[next]];
+            let foot = (*caster).foot;
+            let sizes = (*caster).sizes;
+            let middle = foot.xyz + vec3<f32>((*caster).lean, sizes.x);
+            let from_middle = point - middle;
+            let along = -dot(from_middle, towards);
+            let upwards = dot(from_middle, across.upwards);
+            if (along < (*caster).along.x || along > (*caster).along.y || upwards < (*caster).upwards.x
+                || upwards > (*caster).upwards.y || abs(dot(from_middle, across.aside)) > (*caster).aside) {
+                continue;
             }
-            continue;
+            found.mask.x = max(found.mask.x, crown_shadow(point, middle, foot.w, sizes.y, towards, pixel));
+            if (found.mask.x < 1.0) {
+                found.mask.x = max(found.mask.x, trunk_shadow(point, foot.xyz, sizes.z, sizes.w, towards, pixel));
+            }
         }
-        // on a crown or under it the sky is hidden, and no dew falls there
-        let radius = max(foot.w, 0.01);
-        // (a crown's leaves reach a little past its ball)
-        // (dew falls from the whole sky and wants more of it than rain does)
-        let reaches = select(vec2<f32>(1.1, 1.35), vec2<f32>(0.75, 1.15), wet) * radius;
-        var under = (1.0 - smoothstep(reaches.x, reaches.y, distance(point.xy, middle.xy)))
-            * step(point.z, middle.z + 1.3 * sizes.y + 0.3);
-        if (wet) {
-            // where the ground is wet the crown itself is told from what it covers (`composed`): it is up to a half
-            let below = step(point.z, foot.z + max(0.8, 0.6 * (sizes.x - sizes.y)));
-            under = select(0.5 * under, 0.5 + 0.5 * under, below > 0.5 && under > 0.0);
+    }
+    // what is under a crown is asked by wet ground and by dew alone
+    if (over_the_grid(casters.above, point.xy)) {
+        let within = listed_at(casters.above, point.xy);
+        for (var next = within.x; next < within.y && found.mask.y < 1.0; next = next + 1u) {
+            found.asked = found.asked + 1u;
+            let caster = &casters.list[listed[next]];
+            found.mask.y = max(found.mask.y, under_crown(point, (*caster).foot, (*caster).sizes, (*caster).lean));
         }
-        found.mask.y = max(found.mask.y, under);
     }
     return found;
+}
+
+// How much of a point is under a crown or on it: there the sky is hidden, and no dew falls.
+fn under_crown(point: vec3<f32>, foot: vec4<f32>, sizes: vec4<f32>, lean: vec2<f32>) -> f32 {
+    let reaches = cover_reach() * max(foot.w, 0.01);
+    let middle = foot.z + sizes.x;
+    let under = (1.0 - smoothstep(reaches.x, reaches.y, distance(point.xy, foot.xy + lean)))
+        * step(point.z, middle + 1.3 * sizes.y + 0.3);
+    if (params.seconds.y <= 0.5) {
+        return under;
+    }
+    // where the ground is wet the crown itself is told from what it covers (`composed`): it is up to a half
+    let below = step(point.z, foot.z + max(0.8, 0.6 * (sizes.x - sizes.y)));
+    return select(0.5 * under, 0.5 + 0.5 * under, below > 0.5 && under > 0.0);
 }
 
 @fragment
@@ -1350,9 +1410,8 @@ fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
 // A shower seen from outside is a grey veil from its cloud to the ground, slanted with the wind: along the way from
 // the eye the rain takes 0.25 R^0.63 of the light a kilometre (Atlas 1953, as `rain::visibility_metres`). It is soft
 // for hundreds of metres on end, so the rain is added up at the corners of a grid over the frame, at eight
-// distances, and mixed between them: a pixel reads no rain at all.
+// distances, and mixed between them: a pixel reads no rain at all, but one place of a picture (`veil_map`).
 
-const VEIL_GRID: vec2<u32> = vec2<u32>(VEIL_ACROSS, VEIL_DOWN);
 const VEIL_SAMPLES: i32 = 3;
 // how far a veil is looked for from under the clouds, m
 const VEIL_FAR: f32 = 4500.0;
@@ -1361,12 +1420,6 @@ const VEIL_FADES: f32 = 1500.0;
 
 // how much darker a veil is where no light comes through it, and less so from above. By eye.
 const VEIL_HEART_DARK: f32 = 0.24;
-
-struct VeilOut {
-    @builtin(position) clip: vec4<f32>,
-    @location(0) nearer: vec4<f32>,
-    @location(1) farther: vec4<f32>,
-}
 
 // From where along `way` the rain is added up, m, and over how much further. From under the clouds that is the same
 // for every way, through the ground too: a stretch that ended at the ground would jump at the horizon, and the corners
@@ -1394,48 +1447,36 @@ fn veil_along(share: f32) -> f32 {
     return first + clamp((share - start) / (veil_eased((first + 1.0) / 8.0) - start), 0.0, 1.0);
 }
 
-@vertex
-fn vs_veil(@builtin(vertex_index) index: u32) -> VeilOut {
-    let quad = index / 6u;
-    var corners = array<vec2<u32>, 6>(vec2<u32>(0u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 0u),
-        vec2<u32>(1u, 0u), vec2<u32>(0u, 1u), vec2<u32>(1u, 1u));
-    let share = vec2<f32>(vec2<u32>(quad % VEIL_GRID.x, quad / VEIL_GRID.x) + corners[index % 6u]) / vec2<f32>(VEIL_GRID);
-    var out: VeilOut;
-    out.clip = vec4<f32>(share.x * 2.0 - 1.0, 1.0 - share.y * 2.0, 0.0, 1.0);
+@compute @workgroup_size(8, 8)
+fn make_veils(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (any(id.xy >= VEIL_CORNERS.xy)) {
+        return;
+    }
+    let share = vec2<f32>(id.xy) / vec2<f32>(VEIL_CORNERS.xy - 1u);
     let off = share * params.size.xy - params.centre.xy;
     let way = normalize(params.forward.xyz + params.right.xyz * off.x - params.up.xyz * off.y);
     let span = rain_span(way);
-    if (span.x >= 1.0e6) {
-        return out;
-    }
     var sum = 0.0;
+    textureStore(veil_made, vec3<u32>(id.xy, 0u), vec4<f32>(0.0));
     for (var eighth = 0; eighth < 8; eighth += 1) {
         let start = span.y * veil_eased(f32(eighth) / 8.0);
         let stretch = (span.y * veil_eased(f32(eighth + 1) / 8.0) - start) / f32(VEIL_SAMPLES);
-        for (var sample = 0; sample < VEIL_SAMPLES; sample += 1) {
+        for (var sample = 0; sample < VEIL_SAMPLES && span.x < VEIL_FAR; sample += 1) {
             let along = span.x + start + (f32(sample) + 0.5) * stretch;
             let point = params.position.xyz + way * along;
             // (its cloud's base is no plane)
             let under = clamp((params.shower.rain.w - point.z) / 400.0 + 0.5, 0.0, 1.0);
-            if (under > 0.0) {
+            if (under > 0.0 && along < VEIL_FAR) {
                 let rain = shower_rain(vec3<f32>(point.xy, max(point.z, 0.0)), params.shower);
                 sum += under * (1.0 - smoothstep(VEIL_FADES, VEIL_FAR, along)) * stretch * 0.00025 * pow(max(rain, 0.0), 0.63);
             }
         }
-        if (eighth < 4) {
-            out.nearer[eighth] = sum;
-        } else {
-            out.farther[eighth - 4] = sum;
-        }
+        textureStore(veil_made, vec3<u32>(id.xy, u32(eighth) + 1u), vec4<f32>(sum));
     }
-    return out;
 }
 
 // A colour behind what rain there is before it.
-fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32, dimmed: Dimmed) -> vec3<f32> {
-    if (dimmed.farther.w <= 0.0) {
-        return colour;
-    }
+fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
     let sky = z >= FAR_FROM;
     let way = world_at(at, select(z, 1.0, sky)) - params.position.xyz;
     let distance = length(way);
@@ -1444,10 +1485,13 @@ fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32, dimmed: Dimmed) -> vec3<f32>
     if (!sky) {
         along = veil_along(clamp((distance - span.x) / span.y, 0.0, 1.0));
     }
-    var held = array<f32, 9>(0.0, dimmed.nearer.x, dimmed.nearer.y, dimmed.nearer.z, dimmed.nearer.w,
-        dimmed.farther.x, dimmed.farther.y, dimmed.farther.z, dimmed.farther.w);
-    let first = min(i32(along), 7);
-    let rain = mix(held[first], held[first + 1], along - f32(first));
+    // the grid's corners are its texels' middles
+    let corners = vec3<f32>(VEIL_CORNERS);
+    let place = vec3<f32>((vec2<f32>(at) + 0.5) * params.size.zw * (corners.xy - 1.0), along) + 0.5;
+    let rain = textureSampleLevel(veil_map, cloud_sampler, place / corners, 0.0).x;
+    if (rain <= 0.0) {
+        return colour;
+    }
     // little light comes through the heart of a shower: pale at its edge, it is darker the more rain one looks through
     let light = 1.0 - VEIL_HEART_DARK * params.veil.w * params.veil.w * (1.0 - exp(-0.4 * rain));
     let end = params.position.xyz + way / distance * min(distance, 0.5 * VEIL_FAR);

@@ -14,7 +14,7 @@ use crate::bench::{faked, tiles};
 use crate::by_size::Quality;
 use crate::debug_view::DebugView;
 use crate::gpu::Gpu;
-use crate::passes::{DepthOfField, Passes};
+use crate::passes::{self, DepthOfField, Passes};
 use crate::renderer::{Renderer, PICTURE_FORMAT};
 use crate::scene::Draw;
 use crate::screen::{Opening, Screen};
@@ -105,6 +105,13 @@ impl Show {
             self.renderer
                 .replace_shader(shader.id, &shaders::joined(&parts))?;
         }
+        let mut parts = passes::parts(&|file| match directory {
+            Some(directory) => shaders::read_in(directory, file),
+            None => Ok(file.compiled_in.to_string()),
+        })?;
+        found |= emptied.is_some_and(|name| shaders::empty_function(&mut parts, name));
+        shaders::check(&parts)?;
+        self.renderer.replace_passes(shaders::joined(&parts));
         if !found {
             return Err(format!(
                 "no shader has a function `{}`",

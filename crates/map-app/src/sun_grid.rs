@@ -3,6 +3,10 @@
 //! behind the other on its way to it. (A box as long as its shadow round every tree was asked by every pixel it stood
 //! over on the screen: 12 a pixel at noon, 395 at 3.6 degrees.)
 //!
+//! On wet ground and in dew a pixel is told too whether it is under a crown. That is asked of a second grid, laid over
+//! the ground and seen from above, whose cell lists the few crowns over it: the trees in line with the sun are others,
+//! and as many as the wood is deep.
+//!
 //! Pure: how far round its crown's middle a caster's shadow is looked for, the grid over all of them, and how long the
 //! lists can become. The lists are made on the GPU (`sun_grid_gpu.rs`), which knows where the wind has each tree.
 
@@ -17,8 +21,13 @@ use crate::trees::TreeInstance;
 const CELL_METRES: f32 = 2.0;
 const MOST_CELLS: f32 = 65_536.0;
 
-/// How far out a crown on wet ground keeps the ground dry, as a share of its radius (`trees_shade` in `passes.wgsl`).
-const COVERS: f32 = 1.15;
+/// The side of a cell of the grid seen from above: a crown's radius or so.
+const COVER_CELL_METRES: f32 = 4.0;
+
+/// How far out a crown covers the ground under it, in its radii: wholly to the first, and no more from the second. Its
+/// leaves reach a little past its ball, and dew, which falls from the whole sky, wants more of it than rain does.
+pub const WET_COVERS: [f32; 2] = [0.75, 1.15];
+pub const DEW_COVERS: [f32; 2] = [1.1, 1.35];
 
 /// `Caster` of `passes.wgsl`.
 #[repr(C)]
@@ -40,16 +49,81 @@ pub struct Caster {
     upwards: [f32; 2],
 }
 
-/// The head of `Casters` of `passes.wgsl`, before its list.
+/// `Plane` of `passes.wgsl`: a grid of cells, and which of all the cells is its first.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct Plane {
+    corner: [f32; 2],
+    cell: f32,
+    columns: u32,
+    rows: u32,
+    first: u32,
+}
+
+/// The least corner and the greatest of what a caster is listed for, in a grid's plane.
+type Rectangle = [[f32; 2]; 2];
+
+impl Plane {
+    /// Over all the `rectangles`, of cells of `cell` metres or larger.
+    fn over(rectangles: &[Rectangle], cell: f32, first: u32) -> Plane {
+        let mut least = [f32::INFINITY; 2];
+        let mut most = [f32::NEG_INFINITY; 2];
+        for [low, high] in rectangles {
+            for side in 0..2 {
+                least[side] = least[side].min(low[side]);
+                most[side] = most[side].max(high[side]);
+            }
+        }
+        let [wide, high] = [most[0] - least[0], most[1] - least[1]];
+        let mut cell = cell.max((wide * high / MOST_CELLS).sqrt());
+        let cells = |cell: f32| [(wide / cell).ceil().max(1.0), (high / cell).ceil().max(1.0)];
+        while cells(cell).iter().product::<f32>() > MOST_CELLS {
+            cell *= 1.05;
+        }
+        let [columns, rows] = cells(cell);
+        Plane {
+            corner: least,
+            cell,
+            columns: columns as u32,
+            rows: rows as u32,
+            first,
+        }
+    }
+
+    fn cells(&self) -> u32 {
+        self.columns * self.rows
+    }
+
+    /// The most places the lists of its cells take.
+    fn places(&self, rectangles: &[Rectangle]) -> u32 {
+        // a length lies over one cell more than it holds, at most; one a gust carries out of the grid is kept in the
+        // cells at its side, so the wind makes no list longer than this
+        let over = |length: f32, most: u32| ((length / self.cell).floor() as u32 + 2).min(most);
+        rectangles
+            .iter()
+            .map(|[low, high]| {
+                over(high[0] - low[0], self.columns) * over(high[1] - low[1], self.rows)
+            })
+            .sum()
+    }
+}
+
+/// The head of `Casters` of `passes.wgsl`, before its list: the grid seen from the sun, and the one seen from above,
+/// which has no cells where nobody asks what is under a crown.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct Grid {
-    corner: [f32; 2],
-    cell: f32,
+    sun: Plane,
+    above: Plane,
     pub casters: u32,
-    pub columns: u32,
-    pub rows: u32,
-    padding: [u32; 2],
+    padding: [u32; 3],
+}
+
+impl Grid {
+    /// The cells of both.
+    pub fn cells(&self) -> u32 {
+        self.sun.cells() + self.above.cells()
+    }
 }
 
 /// What a frame's shadows are looked for by.
@@ -57,8 +131,8 @@ pub struct Grid {
 pub struct Sought {
     /// The direction towards the sun: east, north, up.
     pub towards: [f32; 3],
-    /// Whether the ground is wet, and what is under a crown is asked too.
-    pub wet: bool,
+    /// How far out a crown covers the ground, in its radii, where what is under one is asked too.
+    pub covers: Option<f32>,
     /// Where the camera is, the way it looks, and the metres a pixel shows at one metre along it.
     pub eye: [f32; 3],
     pub forward: [f32; 3],
@@ -105,8 +179,7 @@ impl Ways {
 impl Caster {
     /// `tree` under the sun of `ways`: its shadow reaches from behind its crown to past where that of its top meets the
     /// height of `SHADOW_BELOW_THE_FOOT`; aside, as wide as the crown; and upwards, as deep as the crown seen from
-    /// the sun, down to the foot so that the trunk is in it. On `wet` ground what is under the crown is in it too, which the sun's
-    /// shadow may lie beside.
+    /// the sun, down to the foot so that the trunk is in it.
     fn of(tree: &TreeInstance, ways: &Ways, sought: &Sought) -> Caster {
         let (up, level) = (ways.towards[2], ways.level);
         let (radius, half_height) = (tree.radius, tree.crown_half_height);
@@ -121,8 +194,7 @@ impl Caster {
         let soft_upwards = soft * (half_height / radius.max(0.01)).clamp(1.0, 2.0);
         let deep = (radius * level).hypot(half_height * up);
         let tall = (radius * up).hypot(half_height * level);
-        let covers = if sought.wet { COVERS * radius } else { 0.0 };
-        let below = tall.max(tree.crown_middle * level + tree.trunk_radius.max(covers * up));
+        let below = tall.max(tree.crown_middle * level + tree.trunk_radius);
         Caster {
             foot: tree.foot,
             radius,
@@ -132,14 +204,14 @@ impl Caster {
             trunk_height: tree.trunk_height,
             lean: [0.0; 2],
             growth: tree.growth,
-            aside: (radius + soft).max(covers),
+            aside: radius + soft,
             along: [-deep - soft, deep + slant + soft],
             upwards: [-below - soft_upwards, tall + soft_upwards],
         }
     }
 
     /// Where its shadow is in the grid's plane with no wind: the least corner and the greatest.
-    fn across(&self, ways: &Ways) -> [[f32; 2]; 2] {
+    fn across(&self, ways: &Ways) -> Rectangle {
         let [east, north, foot] = self.foot;
         let aside = east * ways.aside[0] + north * ways.aside[1];
         let upwards = east * ways.upwards[0]
@@ -150,6 +222,13 @@ impl Caster {
             [aside + self.aside, upwards + self.upwards[1]],
         ]
     }
+
+    /// The ground its crown covers with no wind, `covers` of its radii out: the south west corner and the north east.
+    fn covered(&self, covers: f32) -> Rectangle {
+        let [east, north, _] = self.foot;
+        let reach = covers * self.radius;
+        [[east - reach, north - reach], [east + reach, north + reach]]
+    }
 }
 
 /// What the soft edge of a shadow widens by a metre from what casts it (`SUN_SPREAD` in `passes.wgsl`).
@@ -157,7 +236,7 @@ pub fn sun_spread() -> f32 {
     sun::ANGULAR_RADIUS_DEGREES.to_radians().tan() as f32
 }
 
-/// The casters of a frame, the grid over them and the most places its lists can take.
+/// The casters of a frame, the grids over them and the most places their lists can take.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listing {
     pub grid: Grid,
@@ -168,48 +247,32 @@ pub struct Listing {
 impl Listing {
     /// Of `trees`, or none if nothing casts.
     pub fn of(trees: &[TreeInstance], sought: &Sought) -> Option<Listing> {
+        if trees.is_empty() {
+            return None;
+        }
         let ways = Ways::of(sought.towards);
         let casters: Vec<Caster> = trees
             .iter()
             .map(|tree| Caster::of(tree, &ways, sought))
             .collect();
-        let mut least = [f32::INFINITY; 2];
-        let mut most = [f32::NEG_INFINITY; 2];
-        for caster in &casters {
-            let [low, high] = caster.across(&ways);
-            for side in 0..2 {
-                least[side] = least[side].min(low[side]);
-                most[side] = most[side].max(high[side]);
-            }
+        let shadows: Vec<Rectangle> = casters.iter().map(|caster| caster.across(&ways)).collect();
+        let sun = Plane::over(&shadows, CELL_METRES, 0);
+        let mut places = sun.places(&shadows);
+        let mut above = Plane::zeroed();
+        if let Some(covers) = sought.covers {
+            let covered: Vec<Rectangle> = casters
+                .iter()
+                .map(|caster| caster.covered(covers))
+                .collect();
+            above = Plane::over(&covered, COVER_CELL_METRES, sun.cells());
+            places += above.places(&covered);
         }
-        if casters.is_empty() {
-            return None;
-        }
-        let [wide, high] = [most[0] - least[0], most[1] - least[1]];
-        let mut cell = CELL_METRES.max((wide * high / MOST_CELLS).sqrt());
-        let cells = |cell: f32| [(wide / cell).ceil().max(1.0), (high / cell).ceil().max(1.0)];
-        while cells(cell).iter().product::<f32>() > MOST_CELLS {
-            cell *= 1.05;
-        }
-        let [columns, rows] = cells(cell);
-        // a length lies over one cell more than it holds, at most; one a gust carries out of the grid is kept in the
-        // cells at its side, so the wind makes no list longer than this
-        let over = |length: f32, most: f32| ((length / cell).floor() + 2.0).min(most) as u32;
-        let places = casters
-            .iter()
-            .map(|caster| {
-                over(2.0 * caster.aside, columns)
-                    * over(caster.upwards[1] - caster.upwards[0], rows)
-            })
-            .sum();
         Some(Listing {
             grid: Grid {
-                corner: least,
-                cell,
+                sun,
+                above,
                 casters: casters.len() as u32,
-                columns: columns as u32,
-                rows: rows as u32,
-                padding: [0; 2],
+                padding: [0; 3],
             },
             casters,
             places,
@@ -238,7 +301,7 @@ mod tests {
         let (up, level) = degrees.to_radians().sin_cos();
         Sought {
             towards: [-0.8 * level, 0.6 * level, up],
-            wet: true,
+            covers: Some(WET_COVERS[1]),
             eye: [0.0, -200.0, 1.7],
             forward: [0.0, 1.0, 0.0],
             pixel: 0.0005,
@@ -287,21 +350,27 @@ mod tests {
             let sought = sun_at(degrees);
             let ways = Ways::of(sought.towards);
             let listing = Listing::of(&trees, &sought).unwrap();
-            let grid = listing.grid;
-            assert_eq!(grid.casters as usize, trees.len());
-            assert!((grid.columns * grid.rows) as f32 <= MOST_CELLS);
+            let Grid { sun, above, .. } = listing.grid;
+            assert_eq!(listing.grid.casters as usize, trees.len());
+            assert_eq!([sun.first, above.first], [0, sun.cells()]);
             let mut listed = 0;
             for caster in &listing.casters {
-                // (as `cells_of` in `passes.wgsl` has it)
-                let [low, high] = caster.across(&ways);
-                let last = [grid.columns as f32 - 1.0, grid.rows as f32 - 1.0];
-                let cells = [0, 1].map(|side| {
-                    let at = |metres: f32| ((metres - grid.corner[side]) / grid.cell).floor();
-                    assert!(at(low[side]) >= -1.0 && at(high[side]) <= last[side] + 1.0);
-                    let cell = |metres: f32| at(metres).clamp(0.0, last[side]);
-                    (cell(high[side]) - cell(low[side])) as u32 + 1
-                });
-                listed += cells[0] * cells[1];
+                for (plane, rectangle) in [
+                    (sun, caster.across(&ways)),
+                    (above, caster.covered(WET_COVERS[1])),
+                ] {
+                    assert!(plane.cells() as f32 <= MOST_CELLS);
+                    // (as `cells_of` in `passes.wgsl` has it)
+                    let [low, high] = rectangle;
+                    let last = [plane.columns as f32 - 1.0, plane.rows as f32 - 1.0];
+                    let cells = [0, 1].map(|side| {
+                        let at = |metres: f32| ((metres - plane.corner[side]) / plane.cell).floor();
+                        assert!(at(low[side]) >= -1.0 && at(high[side]) <= last[side] + 1.0);
+                        let cell = |metres: f32| at(metres).clamp(0.0, last[side]);
+                        (cell(high[side]) - cell(low[side])) as u32 + 1
+                    });
+                    listed += cells[0] * cells[1];
+                }
             }
             assert!(listed <= listing.places, "{listed} in {}", listing.places);
         }
@@ -312,8 +381,25 @@ mod tests {
     fn ground_wide_enough_for_more_cells_than_the_most_has_larger_ones() {
         let far = [tree(0.0, 0.0, 4.0, 18.0), tree(9_000.0, 7_000.0, 4.0, 18.0)];
         let grid = Listing::of(&far, &sun_at(59.0)).unwrap().grid;
-        assert!(grid.cell > CELL_METRES);
-        assert!((grid.columns * grid.rows) as f32 <= MOST_CELLS);
+        for (plane, least) in [(grid.sun, CELL_METRES), (grid.above, COVER_CELL_METRES)] {
+            assert!(plane.cell > least);
+            assert!(plane.cells() as f32 <= MOST_CELLS);
+        }
+    }
+
+    /// Dry ground without dew pays nothing for what is under a crown.
+    #[test]
+    fn there_is_no_grid_seen_from_above_where_nobody_asks_what_is_under_a_crown() {
+        let sought = Sought {
+            covers: None,
+            ..sun_at(30.0)
+        };
+        let wet = Listing::of(&wood(), &sun_at(30.0)).unwrap();
+        let dry = Listing::of(&wood(), &sought).unwrap();
+        assert_eq!(dry.grid.above.cells(), 0);
+        assert_eq!(dry.grid.cells(), dry.grid.sun.cells());
+        assert_eq!(dry.casters, wet.casters);
+        assert!(dry.places < wet.places);
     }
 
     #[test]
@@ -329,13 +415,17 @@ mod tests {
             laid_out_in_rust!(Caster: foot, crown_middle, lean, growth, aside, along, upwards);
         written[1].0 = "sizes".into();
         assert_eq!(laid_out(&module, "Caster"), written);
-        let mut written = laid_out_in_rust!(Grid: corner, cell, casters, columns, rows, padding);
+        let mut written = laid_out_in_rust!(Grid: sun, above, casters, padding);
         written[2].0 = "count".into();
         let read = laid_out(&module, "Casters");
         assert_eq!(read[..written.len() - 1], written[..written.len() - 1]);
         assert_eq!(
             read[written.len() - 1],
             ("list".into(), std::mem::size_of::<Grid>())
+        );
+        assert_eq!(
+            laid_out(&module, "Plane"),
+            laid_out_in_rust!(Plane: corner, cell, columns, rows, first)
         );
     }
 
@@ -345,7 +435,7 @@ mod tests {
     mod gpu {
         use crate::bench::{headless_or_loud_skip, profile, scenario, scenarios_directory};
 
-        const MOST_ASKED: f64 = 60.0;
+        const MOST_ASKED: f64 = 20.0;
 
         #[test]
         #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
