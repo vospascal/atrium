@@ -32,7 +32,8 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
 cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer and grey seal (map-app README,
 "Animals"; `crates/map-app/src/animals/`, models in `art/map/animals/`), bench scenarios `animals-*`, in
-`look-all`. A second round (2026-12-25, on `claude/animals-polish`, its changed pictures waiting for approval):
+`look-all`. A second round (2026-12-25, in `look-all`, its seven changed pictures approved; its cost with shadows,
+0.2 ms a frame for 590 animals, was taken on a loaded machine and wants measuring again):
 black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
 paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
 goose, no herd leaves its chunk, no animal walks through a gate, nothing flees or reacts to the person or to the
