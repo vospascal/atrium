@@ -2,16 +2,15 @@
 //! and two clips, a glide and a wingbeat (`scripts/rig-bird.py`), drawn with its own picture as a landmark is.
 //! A bird flies a visit in the map's wind (`flight.rs`): the birds of the sky come into the window while the
 //! map is seen from afar (`sky.rs`), and a scenario of the bench may put one over a place by hand. Every frame
-//! a bird's model is posed for that moment and its points worked out on the processor (`skeleton.rs`): a gull
+//! a bird's model is posed for that moment and its points worked out on the processor (`crate::skeleton`): a gull
 //! is 600 triangles, and a flock of them is little work. Each species' model and numbers are in a file of its
 //! own; this one places them. Pure: the triangles are a function of the birds, the wind and the time.
 
 mod flight;
 mod herring_gull;
-mod skeleton;
 mod sky;
 
-pub use skeleton::Rigged;
+use crate::skeleton::Rigged;
 use sky::InSight;
 pub use sky::{Called, Sky, View};
 

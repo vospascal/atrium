@@ -87,6 +87,7 @@ mod shelter;
 mod shortcut;
 mod shown_page;
 mod sight;
+mod skeleton;
 mod sky;
 mod spots;
 mod stats;
