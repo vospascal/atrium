@@ -56,8 +56,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 2. Sound steps 4 to 6 (`docs/map-sound-plan.md`): birds and animals with the choosing of the sixteen sources; thunder;
    speakers. Steps 2 (rain and the weather over time) and 3 (woods, reeds and streams as their own beds) are built.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
-   2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built (`claude/far-ground-mesh-d70cb7`, not
-   merged): 100x100 from map height, the frame's pass 10.4 to 8.0 ms, the ground's meshes 357 to 36 MB (map-app README,
+   2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built too:
+   100x100 from map height, the frame's pass 10.4 to 8.0 ms, the ground's meshes 357 to 36 MB (map-app README,
    "Far ground, far grass and far trees drawn as far as they are").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
 
@@ -92,7 +92,7 @@ paddle each its own course, flocks drift, neck joins, planted feet. Not done: no
 goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, the hare's and fox's legs still bend stiffly close
 up, the heron keeps a slit at the back of its neck, and no slow-motion film was watched for the gaits.
 
-A third round (2026-12-25, on `claude/animals-react-ffb8ed`): an animal notices a person who walks near, lifts its head,
+A third round (2026-12-25, in `look-all`): an animal notices a person who walks near, lifts its head,
 moves off or flees and comes back; in a gale or heavy rain with wind the grazers bunch with their tails to it, the birds
 sit it out and hare and fox are gone (README, "What an animal does when somebody comes", with the distances and their
 sources; checks over 160 maps in `animals/reaction_tests.rs`; scenarios `animals-flee-*` and `animals-storm-sheep-tiles`).
