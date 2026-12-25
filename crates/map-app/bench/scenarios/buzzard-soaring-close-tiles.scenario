@@ -1,0 +1,13 @@
+shows:  A buzzard soaring in a wide circle over pasture on real tiles in still air, seen from above it under an afternoon sun: brown, the wings held in a shallow V with the tips up and the tail fanned, banked into its turn
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+bird:   buzzard at=45,-40 up=12 radius=15
+camera: view=44.7,-52.9,24 tilt=20 turn=0
+wind:   0,225
+hour:   15
+times:  4

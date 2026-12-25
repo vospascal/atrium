@@ -1,4 +1,5 @@
-//! Where a bird is at a time. One way of flying, a gull's over land, as a visit to a place: the bird comes into
+//! Where a bird is at a time. A flight is a gull's visit to a place (`Visit`, here) or a course of legs
+//! (`course.rs`: a buzzard's and a stork's thermal and glide, a crow's way across). A gull's visit: the bird comes into
 //! sight circling over the place, to the left or to the right, soars there on still wings while the wind
 //! carries it along as it does the air it circles in, then rolls level and flies straight on, flapping, and
 //! goes out of sight. It does not come from anywhere or go anywhere: it fades in and it fades out (Pascal,
@@ -11,19 +12,21 @@
 
 use std::f64::consts::TAU;
 
+use super::course::Course;
+
 /// The pull of the earth, in metres a second each second.
-const GRAVITY: f64 = 9.81;
+pub const GRAVITY: f64 = 9.81;
 
 /// How long a bird takes to roll out of its circle and begin to flap, in seconds (by eye: shorter and the
 /// wings jump, longer and it circles flapping for a quarter of a turn).
 const CHANGE: f64 = 0.8;
 
 /// How long a bird takes to come into sight and to go out of it, in seconds (by eye).
-const FADE: f64 = 1.5;
+pub const FADE: f64 = 1.5;
 
 /// How long a bird that comes again and again to one place is out of sight between two visits, in seconds, at
 /// least (by eye).
-const AWAY: f64 = 4.0;
+pub const AWAY: f64 = 4.0;
 
 /// How a species flies a visit.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +76,12 @@ pub struct Flying {
     pub bank: f64,
     /// How much of its pose is the wingbeat's, from 0 (gliding) to 1 (flapping).
     pub flapping: f64,
+    /// How far into its wingbeat it is, in seconds of the `Flap` clip: a burst of beats begins at the
+    /// clip's beginning.
+    pub beat: f64,
+    /// How much of its gliding pose is the soaring one, from 0 (wings for going somewhere) to 1 (wings and
+    /// tail spread to circle on). A species with no `Soar` clip has 0 throughout.
+    pub spread: f64,
     /// How much of it is seen, from 0 (not yet, or no more) to 1.
     pub seen: f64,
 }
@@ -91,7 +100,7 @@ pub fn chance(place: [f64; 2], number: i64, salt: u64) -> f64 {
     (hash >> 11) as f64 / (1u64 << 53) as f64
 }
 
-fn eased(share: f64) -> f64 {
+pub fn eased(share: f64) -> f64 {
     let share = share.clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
 }
@@ -187,6 +196,8 @@ impl Visit {
                 heading,
                 bank: self.side * banked * soaring,
                 flapping: 1.0 - soaring,
+                beat: into,
+                spread: 0.0,
                 seen: eased(into / FADE),
             });
         }
@@ -200,45 +211,70 @@ impl Visit {
             heading,
             bank: 0.0,
             flapping: 1.0,
+            beat: into,
+            spread: 0.0,
             seen: eased(into / FADE).min(eased((self.leaves_for - straight) / FADE)),
         })
     }
 }
 
-/// A bird that comes to soar over one place again and again: a bird put there by hand (a scenario's).
+/// A bird's flight: a gull's visit, or a course of legs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Flight {
+    Visit(Visit),
+    Course(Course),
+}
+
+impl Flight {
+    /// The bird `into` seconds into its flight, in a wind; nothing before it comes into sight and after it
+    /// has gone out of it.
+    pub fn at(&self, into: f64, wind: [f64; 2]) -> Option<Flying> {
+        match self {
+            Flight::Visit(visit) => visit.at(into, wind),
+            Flight::Course(course) => course.at(into, wind),
+        }
+    }
+
+    /// For how many seconds the bird is in sight.
+    pub fn lasts(&self) -> f64 {
+        match self {
+            Flight::Visit(visit) => visit.lasts(),
+            Flight::Course(course) => course.lasts(),
+        }
+    }
+
+    /// How many times life size its flight is.
+    pub fn larger(&self) -> f64 {
+        match self {
+            Flight::Visit(visit) => visit.larger(),
+            Flight::Course(course) => course.larger(),
+        }
+    }
+
+    /// The flight with the bird making off from `into` seconds into it.
+    pub fn leaving_from(&self, into: f64) -> Flight {
+        match self {
+            Flight::Visit(visit) => Flight::Visit(visit.leaving_from(into)),
+            Flight::Course(course) => Flight::Course(course.leaving_from(into)),
+        }
+    }
+}
+
+/// A bird that comes to one place again and again: a bird put there by hand (a scenario's). Each time it
+/// flies a flight of its own, made from the numbers of that visit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Returning {
     pub place: [f64; 2],
-    pub up: f64,
-    pub radius: f64,
-    pub manner: Manner,
+    /// From one coming into sight to the next, in seconds: the same for every visit, so which visit a moment
+    /// is in is a division. A visit that lasts less is out of sight the longer.
+    pub period: f64,
 }
 
 impl Returning {
-    /// From one coming into sight to the next, in seconds: the same for every visit, so which visit a moment
-    /// is in is a division. A visit that circles for less of its part of a turn is out of sight the longer.
-    fn period(&self) -> f64 {
-        self.manner.longest(self.radius) + AWAY
-    }
-
-    /// The visit of that number: each has its own heading to come on, way round and part of a turn more.
-    fn visit(&self, number: i64) -> Visit {
-        Visit::new(
-            self.place,
-            self.up,
-            self.radius,
-            &self.manner,
-            [1, 2, 3].map(|salt| chance(self.place, number, salt)),
-        )
-    }
-
-    /// The bird `seconds` into its flight, which begins as it first comes into sight, and how long it has
-    /// been in sight; nothing while it is out of sight.
-    pub fn at(&self, seconds: f64, wind: [f64; 2]) -> Option<(Flying, f64)> {
-        let period = self.period();
-        let number = (seconds / period).floor();
-        let into = seconds - number * period;
-        Some((self.visit(number as i64).at(into, wind)?, into))
+    /// Which visit a moment is in and how far into it, in seconds since the bird first came into sight.
+    pub fn now(&self, seconds: f64) -> (i64, f64) {
+        let number = (seconds / self.period).floor();
+        (number as i64, seconds - number * self.period)
     }
 }
 
@@ -249,28 +285,57 @@ mod tests {
     const STILL: [f64; 2] = [0.0, 0.0];
 
     /// How a gull flies, and one that comes to soar over a place.
+    #[derive(Debug, Clone, Copy)]
+    struct Over {
+        place: [f64; 2],
+        up: f64,
+        radius: f64,
+    }
+
+    impl Over {
+        fn returning(&self) -> Returning {
+            Returning {
+                place: self.place,
+                period: MANNER.longest(self.radius) + AWAY,
+            }
+        }
+
+        fn visit(&self, number: i64) -> Visit {
+            let own = [1, 2, 3].map(|salt| chance(self.place, number, salt));
+            Visit::new(self.place, self.up, self.radius, &MANNER, own)
+        }
+
+        fn period(&self) -> f64 {
+            self.returning().period
+        }
+
+        fn at(&self, seconds: f64, wind: [f64; 2]) -> Option<(Flying, f64)> {
+            let (number, into) = self.returning().now(seconds);
+            Some((self.visit(number).at(into, wind)?, into))
+        }
+    }
+
     const MANNER: Manner = Manner {
         soars_at: 10.0,
         travels_at: 12.0,
         turns: [0.5, 1.0],
         leaves_for: 6.0,
     };
-    const GULL: Returning = Returning {
+    const GULL: Over = Over {
         place: [100.0, -50.0],
         up: 30.0,
         radius: 25.0,
-        manner: MANNER,
     };
 
     /// The flights the rules are checked on, each with its wind: still air, a breeze, a gale, another place.
-    fn flights() -> Vec<(Returning, [f64; 2])> {
+    fn flights() -> Vec<(Over, [f64; 2])> {
         vec![
             (GULL, STILL),
             (GULL, [4.0, 0.0]),
             (GULL, [-3.0, 3.0]),
             (GULL, [20.0, 9.0]),
             (
-                Returning {
+                Over {
                     place: [-640.5, 311.25],
                     radius: 40.0,
                     ..GULL
@@ -469,7 +534,7 @@ mod tests {
             }
         }
         // and two birds over two places do not fly alike
-        let other = Returning {
+        let other = Over {
             place: [101.0, -50.0],
             ..GULL
         };

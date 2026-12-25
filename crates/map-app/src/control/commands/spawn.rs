@@ -63,7 +63,7 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
         "size": spawned.size,
         "seconds": rounded(spawned.lasts),
         "note": spawned.flies_on_at_once.then_some(
-            "the view has no room for its circle here, so it flies straight on out of it: zoom out and ask again to see it circle"
+            "the view has no room for birds here, so it makes off out of it: zoom out and ask again to see it fly"
         ),
     }))
 }

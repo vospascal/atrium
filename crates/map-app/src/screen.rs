@@ -173,6 +173,10 @@ pub struct Screen {
     /// (`birds::Sky`): brought to the frame's moment and view when the frame's draws are asked for.
     sky_birds: bool,
     sky: std::sync::Mutex<crate::birds::Sky>,
+    /// The one species that comes by the clock, or each as the ground under the window says.
+    only_bird: Option<crate::birds::Species>,
+    /// What the shown map's tiles are, which says which birds come over them.
+    underfoot: crate::birds::Underfoot,
     /// The walls along the rim and, walking, the land and sea past it, with what each was made from: made again
     /// only when that changes or a chunk comes or goes, where they were made for every frame.
     walls: Kept<Vec<Side>>,
@@ -300,6 +304,8 @@ impl Screen {
             casters: std::sync::OnceLock::new(),
             birds: Vec::new(),
             sky_birds: false,
+            only_bird: None,
+            underfoot: crate::birds::Underfoot::default(),
             sky: std::sync::Mutex::default(),
             walls: Kept::default(),
             surroundings: Kept::default(),
@@ -530,6 +536,16 @@ impl Screen {
         self.birds = birds;
     }
 
+    /// What the map's tiles are: which birds come over them.
+    pub fn set_underfoot(&mut self, underfoot: crate::birds::Underfoot) {
+        self.underfoot = underfoot;
+    }
+
+    /// Only birds of this species come by the clock, or each as the ground under the window says.
+    pub fn set_only_bird(&mut self, only: Option<crate::birds::Species>) {
+        self.only_bird = only;
+    }
+
     /// Birds come into the window while the map is seen from afar, or none do and those in it are gone.
     pub fn set_sky_birds(&mut self, on: bool) {
         self.sky_birds = on;
@@ -553,10 +569,11 @@ impl Screen {
         size: Option<f64>,
     ) -> Result<crate::birds::Called, String> {
         let view = self.sky_view().ok_or("there is no camera yet")?;
+        let wind = self.wind_blows();
         self.sky
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .call(species, size, at, f64::from(self.seconds), &view)
+            .call(species, size, at, f64::from(self.seconds), &view, wind)
     }
 
     /// What the window shows, as the birds of the sky need it (`birds::View`): the level they fly at, by the
@@ -585,7 +602,7 @@ impl Screen {
         };
         Some(crate::birds::View::of(
             self.terrain.height_or_paper(looks_at.east, looks_at.north),
-            camera.pass_view().position[2],
+            camera.pass_view().position,
             corners_at,
         ))
     }
@@ -1644,7 +1661,12 @@ impl Screen {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             if let Some(view) = self.sky_view() {
-                sky.keep(seconds, &view, self.sky_birds);
+                let comes = match (self.sky_birds, self.only_bird) {
+                    (false, _) => crate::birds::Comes::Nobody,
+                    (true, None) => crate::birds::Comes::Any,
+                    (true, Some(species)) => crate::birds::Comes::Only(species),
+                };
+                sky.keep(seconds, &view, comes, &self.underfoot, wind);
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
         };

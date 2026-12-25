@@ -86,6 +86,14 @@ const SCALE_ERROR: f32 = 1e-4;
 /// How far from nothing a node's transform may be and still count as none.
 const NO_TRANSFORM_ERROR: f32 = 1e-6;
 
+impl Clip {
+    /// How long once through it is, in seconds.
+    #[cfg(test)]
+    pub fn seconds(&self) -> f64 {
+        self.seconds
+    }
+}
+
 impl Rigged {
     /// The rigged model in a `.glb` file's bytes.
     pub fn read(bytes: &[u8]) -> Result<Rigged, String> {

@@ -1049,12 +1049,57 @@ Known gaps: no outline; no light leaks from the lantern below its beams (a real 
 no figure), so at the map's scale the light on the ground is not seen; seen from a map's width a post is under a pixel,
 as a real one is.
 
-### Birds: the herring gull (2026-12-17)
+### Birds (the herring gull 2026-12-17; the buzzard, the carrion crow and the white stork 2026-12-25)
 
 A bird that flies over the map is drawn from Pascal's model of it, as a landmark is, but its model moves
-(`birds/`: the placing in `mod.rs`, a visit's path in `flight.rs`, which birds are in the window in `sky.rs`,
+(`birds/`: the placing in `mod.rs`, a gull's visit in `flight.rs`, a course of legs in `course.rs`, how each
+species flies in `habit.rs`, which comes over what in `choice.rs`, which birds are in the window in `sky.rs`,
 the skeleton and clips in `skeleton.rs`, each species' model and numbers in a file of its own). Pascal: "the goal is to dont have them detailed in view just
 from above .. so we can see them when where looking top down flying around and doing animations on them".
+
+**The three, each as it is known from its flight alone:**
+
+| | buzzard | carrion crow | white stork |
+|---|---|---|---|
+| wingspan | 1.24 m | 0.91 m | 1.91 m |
+| flies | circles on spread wings, climbing, then glides off | straight across, beating all the way | circles, wider and slower, then glides with a few deep beats |
+| circles / glides or passes at | 8 / 11 m/s | 11 m/s | 9.5 / 13 m/s |
+| circle | 15 m, 2 to 3 times round | none | 21.7 m, 1.5 to 2.5 times |
+| wingbeats a second | 3.4 | 3.4 | 2.9 |
+| level | the gulls' | three quarters of it | the gulls' |
+
+- **The sources.** Wingspans and cruising speeds (buzzard 11.6, sd 2.7; crow 13.5, sd 2.6; stork 16.0 m/s) are
+  from Alerstam and others, "Flight speeds among bird species", PLoS Biology 5 (2007) e197, Protocol S1, read.
+  The stork's circle of 21.7 m is from GPS tracks (Ákos and others, PNAS 2008, as given in arXiv 1012.0434,
+  read), and its 9.5 m/s circling from a search result's summary of the same work. The crow's 3.4 beats is the
+  rook's, its twin in size (Ling and others, J. R. Soc. Interface 15, 2018, 20180653, as a search result
+  summarised it). The buzzard's 3.4 and the stork's 2.9 are worked out with Pennycuick's equation (J. exp.
+  Biol. 150, 1990, as quoted) from Alerstam's mass, span and wing area. The crow's and the stork's speeds are
+  the slow end of what they do, as the gull's is, so a bird can be followed. By eye: the buzzard's circle (the
+  rule that a circle goes with the wing loading would give 11 m from the stork's), its circling speed, the
+  climb of 1 m/s (a steppe buzzard's mean in a thermal is 1.9, from a search result) and sink of 0.8 m/s, the
+  turns, when the beats come, the crow's changes of course and how crows follow one another.
+- **A course is legs** (`course::Course`): each a turn, a speed, a climb and a wing posture, which pass into one
+  another over one or two seconds, and bursts of wingbeats that are taken up and let go in a quarter of a
+  second. The way is worked out once, and the bank is the angle that turn and speed ask, so the two cannot
+  disagree. A soarer flies two half circles of slightly different radius and then a glide; a crow legs of
+  2 to 4.5 s that stray at most 17 degrees from the way it came.
+- **The models** are made by the same two scripts (`800 512` triangles and pixels for the three). `rig-bird.py`
+  has each species' joints, wing postures and stroke: the buzzard two more bones, a half of the tail each,
+  to fan it; a soarer a third clip, `Soar`; the tip lags the shoulder in a beat, and the body rides against the
+  wings. A scan that came out belly up or nose down is turned and levelled there. The buzzard's and crow's
+  pictures are tinted (the scans' grey-brown read mauve and grey in the map's light), and colours are rounded
+  to tones, which also brought the buzzard from 600 KB under the budget: 402, 213 and 292 KB.
+- **Which comes is by what is under the window** (`choice.rs`: the share of each kind of tile at 48 points,
+  each kind a weight per species): gulls over sea and beach, buzzards over wood and open ground, crows over
+  fields and pasture, storks over wet meadow and polder at a tenth of their weight (over wet ground about one
+  arrival in eight). Crows come alone, in twos or in threes, 1 to 2.4 s apart, holding one course. A scenario's
+  `birds: buzzard` has only that one. A change of the map takes a table of its tiles' kinds again
+  (`birds::Underfoot`); the window over it is looked at when a bird comes, not every frame.
+- **A soaring bird drifts with the wind, slowly** (`habit::DRIFT_MOST`, 1.2 m/s): the circle is begun upwind
+  by half the drift of the circling. The gulls and crows fly in still air as before.
+- **A soarer begins at most 6 m under its level** and climbs on past it: from the whole climb (up to 18 m) one
+  put by hand at 12 m began under the ground.
 
 - **The model** is made in two steps in Blender, both scripts: `scripts/optimize-model.py <scan> <light> 600 512
   bake` makes it light, and `scripts/rig-bird.py <light> <output> herring-gull` lays it flat at the living
@@ -1071,9 +1116,9 @@ from above .. so we can see them when where looking top down flying around and d
   air and the air moves: its circle drifts with the map's wind, and flying on the wind is added to where its
   bill points. The gulls of the sky fly in still air (below).
 - **The birds belong to the view, not to the map** (`birds::Sky`). While the window has room for a gull's
-  circle and a half (54 m of the level the gulls fly at: the map seen from afar), a gull comes into sight
-  every twenty-four seconds or so, its circle somewhere inside the window: one or two in sight most of the
-  time, never more than four. The level they fly at rises with the eye (`sky::View::of`): as high under it as
+  circle and a half (54 m of the level the gulls fly at: the map seen from afar), a bird comes into sight
+  every twenty-four seconds or so, somewhere inside the window: one or two in sight most of the
+  time (a flock of crows three at once), never more than seven. The level they fly at rises with the eye (`sky::View::of`): as high under it as
   leaves the window 1.6 circles, which is 91 m under an eye that looks straight down, no lower than 25 m over
   the ground the camera looks at, and no higher than half the eye's height over it. From 150 m the gulls are
   58 m up at life-size flight. From an eye over 183 m up they are at half its height, and there the window
@@ -1104,7 +1149,9 @@ from above .. so we can see them when where looking top down flying around and d
 Decisions that look wrong and are right:
 
 - **The points are moved on the processor, not in a shader.** A gull is 619 points that follow at most two
-  bones; a hundred gulls are 62,000 matrix products a frame. It reuses the landmarks' pipeline and vertex
+  bones; a hundred gulls are 62,000 matrix products a frame. On an M3 Max posing, moving and lighting
+  one is 0.010 ms a frame for a gull and 0.014 to 0.016 for the three (800 triangles), five in sight 0.07 ms,
+  and keeping the sky under 0.0001 ms (2026-12-25, best of 40 rounds). It reuses the landmarks' pipeline and vertex
   whole. A shader's skinning needs a vertex of its own with joints and weights, and a buffer of bone matrices
   for each bird: worth it at thousands of birds, not before.
 - **There is no clip for a bank, and none for a flight with travel.** The model before this one had six clips
@@ -1113,7 +1160,7 @@ Decisions that look wrong and are right:
 - **The two clips do not share a pose at their ends.** A wingbeat that starts and ends in the glide's pose
   makes steady flapping pause at every beat. `Flap` is one beat of steady flapping, and the app mixes the two
   poses at a change (`Pose::mixed`).
-- **A gull is drawn one and a half to three and a half times life size, each its own** (`Form::drawn_at`),
+- **A gull is drawn one and a half to three and a half times life size, each its own** (`DRAWN_AT`, one range for all, so a stork stays as much larger than a crow as it is),
   the one thing here that is not at its real size.
   It is 1.36 m across and its circle 36 m: a window with room for the circle shows a life-size gull 21 pixels
   wide, at any zoom, so long as the gull can be that near the eye, and nearer the eye it crosses the window
@@ -1141,8 +1188,8 @@ Decisions that look wrong and are right:
 - **Something can be asked to come: the `spawn` tool and the `N` key** (`control/commands/spawn.rs`,
   `Sky::call`). `spawn {"what": "herring-gull", "at": [east, north], "size": 3}` brings one into sight now,
   round the place or the middle of the view, at a size if one is said, whether or not gulls come by
-  themselves; after that it is a bird of the sky as the others are. It was built to judge the size in the
-  game, one gull at a time. The tool takes a name and not a bird on purpose (Pascal: "try to think not just
+  themselves; after that it is a bird of the sky as the others are (a crow comes across the view and is over
+  the place six seconds later). It was built to judge the size in the game, one gull at a time. The tool takes a name and not a bird on purpose (Pascal: "try to think not just
   a gull but any other thing later as well"): what lives in the world later (another bird, an animal on the
   ground) adds its name to the same list, and `N` calls each in turn. Today the list is the birds' species,
   and `World::spawn` takes a species; the first thing that is not a bird is what gives it a wider type.
@@ -1155,7 +1202,7 @@ Decisions that look wrong and are right:
   back up the wind after every circle and turn the same way every time; seen from above for a moment, a gull
   that is there, circles and is gone is what a person sees of one.
 - **What is in the sky is worked out from the clock, and only where a bird came is kept.** The clock is cut
-  into slots of six seconds, and whether a bird comes in a slot, when, where in the window and how it flies
+  into slots of twelve seconds, and whether a bird comes in a slot, when, where in the window and how it flies
   are numbers that belong to the slot (`sky::arrival`). So a picture of a moment has the birds a window left
   open with a still camera has, and the bench's pictures of them can be approved. A bird's place is kept from
   the moment it came, as the window may have moved since; that is the one thing a picture cannot know, and a
@@ -1177,24 +1224,19 @@ Decisions that look wrong and are right:
 - **The bird's bill does not point the way it goes over the ground.** It points the way it flies through the
   air, and the wind is added: across the wind a real bird crabs, and from above that is what shows the wind.
 
-Known gaps: one species and one way of flying, at one height (a soaring bird climbs and a gliding one sinks),
-and the heading it flies on has nothing to do with the wind or with the map (a real gull goes somewhere: the
-shore, a field being ploughed), nor does where it comes (as likely over the sea as over a wood); no bird comes
-while the horizon is in the window, so none with the camera tilted far, and none walking; in a strong wind it
-still circles and is blown far along (a real gull then hangs on the wind or goes with it); a change of the
-wind moves a bird at once to where that wind's flight has it; a gull over ground higher than the ground the
-camera looks at by more than it flies up flies through it; a gull that came while the eye was higher is
-judged in or out of the window at the level the gulls fly at now, and is gone at once when the eye comes
-down past it quickly; the glide's wings are
-straighter than a gull holds them and its head rolls with its body; no shadow on the ground; a bird is not culled when out of sight and does not take the sun's light of the hour
-beyond what a landmark takes. The wingbeat's rate (2.5 a second) is from a search result's summary of a note in
-The Condor (1948), not read; Pennycuick's tables (J. exp. Biol. 150 and 199) could not be opened, and the
-cruising speed (near 12 m/s, of which the gull flies the slow end, 10) is remembered from Alerstam and others
-(2007), not looked up, and so is the range a gull soars at (8 to 10 m/s). The swing of the wings, the circle
-of 18 m, how a visit's 20 to 45 seconds are shared, the fade, how often a
-gull comes, the room it is left and the least it flies up are by eye. The wind is the map's at 10 m, taken as it
-is at the bird's height. The model's body is 0.75 m long at that wingspan, where a herring gull is about 0.57 m: the scan's
-own proportions. The crow, the buzzard and the stork have scans (`docs/sketches/`) and no light model yet.
+Known gaps: the herring gull has one way of flying at one height, and in the last second of its circle its
+bank eases off while it still turns at the full rate, then the turn stops and the speed jumps from 8 to
+10 m/s (the three later birds do not; the gull is left as its approved pictures have it). No bird goes
+anywhere in particular (a real one to the shore, a ploughed field, its nest), though which species comes
+follows the ground; a buzzard does not sit, a stork does not walk, crows do not land. A soarer's climb does
+not stop at a cloud and there are no thermals to see; two buzzards together do not happen. No bird comes while
+the horizon is in the window; in a strong wind a gull is blown far along; a change of wind moves a hand-put
+bird at once; ground higher than the bird flies is flown through; no shadow on the ground; birds do not take
+the hour's light beyond what a landmark takes. A crow's deep upstroke, seen with the camera tilted, hides the
+near wing for a frame or two, as geometry has it. The models are light scans: the stork's neck and the crow's
+feathering are thin close to. The gull's wingbeat rate is from a search result's summary of a note in The
+Condor (1948), its speeds remembered from Alerstam and others (2007), and its numbers otherwise by eye. The
+gull's body is 0.75 m long at its wingspan, where a herring gull is about 0.57 m: the scan's own proportions.
 
 ## Living water (2026-12-10)
 

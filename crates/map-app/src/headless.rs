@@ -154,6 +154,8 @@ impl Headless {
             .collect();
         self.screen
             .set_map_sea(crate::screen::MapSea::of(survey.pieces()));
+        self.screen
+            .set_underfoot(crate::birds::Underfoot::of(self.session.map()));
         let _ = self.screen.page_arrived(
             revision,
             extent::page_of(self.session.map()),
@@ -612,6 +614,9 @@ pub fn refresh(
     state
         .screen
         .set_map_sea(crate::screen::MapSea::of(&laid.pieces));
+    state
+        .screen
+        .set_underfoot(crate::birds::Underfoot::of(&refresh.map));
     for piece in &change.dropped {
         let piece = *piece;
         renderer.remove_chunk(piece);
