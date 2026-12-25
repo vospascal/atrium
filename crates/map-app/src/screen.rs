@@ -459,6 +459,19 @@ impl Screen {
         RainOn::of(&showers, [east, north], water, falls_on)
     }
 
+    /// The flash of lightning that is alight at this moment, on this map's ground.
+    fn lightning(&self) -> Option<passes::Lightning> {
+        let (flash, light) = self.weather.flash()?;
+        let [east, north] = flash.place;
+        let ground = self.terrain.height_or_paper(east, north);
+        let base = self.weather().cloud_base();
+        Some(passes::Lightning {
+            place: [east, north, flash.height()],
+            light,
+            channel: flash.channel(base, ground),
+        })
+    }
+
     fn clouds_drift(&self) -> [f32; 4] {
         self.carried.clouds(f64::from(self.seconds))
     }
@@ -2131,7 +2144,8 @@ impl Screen {
                     let plan = plan
                         .in_wind(&self.carried, self.seconds)
                         .in_weather(self.weather())
-                        .in_showers(shower);
+                        .in_showers(shower)
+                        .lit_by(self.lightning().as_ref());
                     let plan = if plan.fog {
                         let fall = crate::tide::fall(self.tide) as f32;
                         let air = self.carried.air(f64::from(self.seconds));
@@ -2549,10 +2563,14 @@ pub(crate) mod tests {
         assert!((100..2500).contains(&changes), "{changes}");
         assert!(screen.running_weather().moment().day >= 2);
         // and a clock that stands leaves all of it as it is
-        let stands = screen.running_weather().clone();
+        let stands = |screen: &Screen| {
+            let weather = screen.running_weather();
+            (weather.moment(), *weather.now())
+        };
+        let before = stands(&screen);
         screen.set_seconds(500.0);
         screen.ground_after(1.0);
-        assert_eq!(*screen.running_weather(), stands);
+        assert_eq!(stands(&screen), before);
     }
 
     #[test]

@@ -333,12 +333,6 @@ impl Weather {
             beside
         }
     }
-
-    /// The thunderstorm as `Clouds` and `Shower` in the shaders have it, all nothing with none near: the way it goes,
-    /// how far the edge of its rain has still to go, and how heavy it is.
-    pub fn storm_words(&self) -> [f32; 4] {
-        self.storm_near().map_or([0.0; 4], |storm| storm.words())
-    }
 }
 
 /// `Shower` in `shower.wgsl`.
@@ -353,7 +347,7 @@ pub struct ShowerWords {
     pub drift: [f32; 4],
     /// Where the water on the ground is held (`wet_ground::Seen::placed`): all nothing where the ground is alike.
     pub ground: [f32; 4],
-    /// The thunderstorm (`Weather::storm_words`).
+    /// The thunderstorm (`Thunderstorm::words`), all nothing with none near.
     pub storm: [f32; 4],
 }
 

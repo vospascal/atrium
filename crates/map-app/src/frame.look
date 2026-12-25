@@ -220,6 +220,17 @@ cloud_in_the_sky = 0.92
 # range: 0 to 0.6
 cloud_over_the_land = 0.22
 
+# How dark a thunderstorm's cloud makes what is under it at its darkest: what a colour of the land is multiplied by at
+# noon. The first rain was once drawn too dark; this one is meant to be darker than any shower and every kind of land is
+# still told apart.
+# range: 0.2 to 1
+storm_light = 0.62
+
+# How much of a flash of lightning's light is seen on the land, in the cloud and in the air; its channel too. 0 is no
+# lightning at all, for eyes that cannot bear a flicker.
+# range: 0 to 1
+lightning = 1.0
+
 # Morning dew (`dew.wgsl`): how much paler (the share the lightness is raised, in Oklab) grass wet with dew is.
 # range: 0 to 0.3
 dew_lighten = 0.09

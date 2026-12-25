@@ -7,6 +7,7 @@
 
 use std::fmt::Write;
 
+use super::bolt::{self, Bolt};
 use super::chance::{eased, Chance};
 use super::thunderstorm::{Thunderstorm, BURST, MEASURED_FROM};
 use super::Weather;
@@ -151,6 +152,7 @@ fn flash(own: Chance, turn: i64, at: f64, storm: &Thunderstorm) -> Flash {
 
 impl Flash {
     /// When each of its strokes is, in seconds after the first.
+    #[cfg(test)]
     pub fn strokes(&self) -> impl Iterator<Item = f64> + '_ {
         self.strokes[..self.count].iter().map(|(when, _)| *when)
     }
@@ -169,6 +171,14 @@ impl Flash {
             .fold(0.0, f64::max);
         // gone by its end and not cut off there
         light * (1.0 - eased(self.lasts - 0.5 * LAST_STROKE, self.lasts, since))
+    }
+
+    /// Its channel from the cloud's `base` to the `ground` under it, both heights in metres; none if it stays in the
+    /// cloud.
+    pub fn channel(&self, base: f64, ground: f64) -> Option<Bolt> {
+        let [east, north] = self.place;
+        self.to_the_ground
+            .then(|| bolt::channel(self.number, [east, north, ground], base))
     }
 
     /// Its height over the ground where its sound comes from, in metres.
@@ -337,7 +347,7 @@ mod tests {
     fn a_flash_is_in_the_burst_or_just_before_it_and_inside_the_cell() {
         let storm = storm(1.0);
         for flash in many() {
-            let [ahead, aside] = storm.from_the_edge(flash.place);
+            let [ahead, aside] = storm.edge_distance(flash.place);
             assert!((-BURST - 1e-6..=AHEAD + 1e-6).contains(&ahead), "{ahead}");
             assert!(aside.abs() <= ASIDE + 1e-6, "{aside}");
         }

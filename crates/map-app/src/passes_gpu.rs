@@ -73,6 +73,8 @@ pub struct PassGpu {
     compose_pipeline: wgpu::RenderPipeline,
     /// The same with the veils of showers, over a grid.
     compose_showers_pipeline: wgpu::RenderPipeline,
+    /// The channel of a flash of lightning, over the composed picture.
+    bolt_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     textures: Option<Textures>,
     /// The look the buffer holds after the uniform.
@@ -268,7 +270,8 @@ impl PassGpu {
         let pipeline = |label: &str,
                         layout: &wgpu::BindGroupLayout,
                         [vertex, fragment]: [&str; 2],
-                        target: wgpu::TextureFormat| {
+                        target: wgpu::TextureFormat,
+                        blend: Option<wgpu::BlendState>| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
                 bind_group_layouts: &[Some(layout)],
@@ -292,7 +295,7 @@ impl PassGpu {
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target,
-                        blend: None,
+                        blend,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -464,38 +467,60 @@ impl PassGpu {
                 &depth_layout,
                 ["vs_full", "fs_linear"],
                 DEPTH_FORMAT,
+                None,
             ),
             occlusion_pipeline: pipeline(
                 "pass occlusion",
                 &occlusion_layout,
                 ["vs_full", "fs_occlusion"],
                 OCCLUSION_FORMAT,
+                None,
             ),
             occlusion_across_pipeline: pipeline(
                 "pass occlusion across",
                 &occlusion_blur_layout,
                 ["vs_full", "fs_occlusion_across"],
                 OCCLUSION_FORMAT,
+                None,
             ),
             occlusion_down_pipeline: pipeline(
                 "pass occlusion down",
                 &occlusion_blur_layout,
                 ["vs_full", "fs_occlusion_down"],
                 OCCLUSION_FORMAT,
+                None,
             ),
             compose_pipeline: pipeline(
                 "pass compose",
                 &compose_layout,
                 ["vs_full", "fs_compose"],
                 format,
+                None,
             ),
             compose_showers_pipeline: pipeline(
                 "pass compose with showers",
                 &compose_layout,
                 ["vs_veil", "fs_compose_showers"],
                 format,
+                None,
             ),
-            blur_pipeline: pipeline("pass blur", &blur_layout, ["vs_full", "fs_blur"], format),
+            bolt_pipeline: pipeline(
+                "pass bolt",
+                &compose_layout,
+                ["vs_bolt", "fs_bolt"],
+                format,
+                Some(wgpu::BlendState {
+                    alpha: wgpu::BlendComponent::OVER,
+                    ..wgpu::BlendState::ALPHA_BLENDING
+                }),
+            ),
+            blur_pipeline: pipeline(
+                "pass blur",
+                &blur_layout,
+                ["vs_full", "fs_blur"],
+                format,
+                None,
+            ),
             shadow_pipeline,
             animal_shadow_pipeline,
             shadow_layout,
@@ -1002,6 +1027,8 @@ impl PassGpu {
                 ),
                 into,
                 vertices,
+                plan.bolt
+                    .then_some((&self.bolt_pipeline, passes::BOLT_VERTICES)),
             );
             colour = &textures.shaded_view;
         }
@@ -1096,10 +1123,11 @@ fn full_screen(
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
 ) {
-    over_the_frame(encoder, timer, label, pipeline, bind, into, 3);
+    over_the_frame(encoder, timer, label, pipeline, bind, into, 3, None);
 }
 
-/// One pass over the whole of `into`, of so many `vertices`.
+/// One pass over the whole of `into`, of so many `vertices`, and what is drawn `over` it with the same things bound.
+#[allow(clippy::too_many_arguments)]
 fn over_the_frame(
     encoder: &mut wgpu::CommandEncoder,
     timer: Option<&mut PassTimer>,
@@ -1108,6 +1136,7 @@ fn over_the_frame(
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
     vertices: u32,
+    over: Option<(&wgpu::RenderPipeline, u32)>,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -1126,6 +1155,10 @@ fn over_the_frame(
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind, &[]);
     pass.draw(0..vertices, 0..1);
+    if let Some((pipeline, vertices)) = over {
+        pass.set_pipeline(pipeline);
+        pass.draw(0..vertices, 0..1);
+    }
 }
 
 #[cfg(test)]
@@ -1266,6 +1299,33 @@ mod tests {
                 }
             }
             total / ((right - left) * (bottom - top)) as f32
+        }
+
+        /// A flash gives the land round it light, and the picture does not go white; before it and after it there
+        /// is nothing of it, at any rate of frames, and with `lightning` at 0 there is never any.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn a_flash_lights_the_land_round_it_and_never_turns_the_picture_white() {
+            let Some((mut show, scenario)) = shown("thunderstorm-at-dusk-tiles") else {
+                return;
+            };
+            let struck = scenario.times[0];
+            let mut at = |seconds: f32| show.picture(seconds, scenario.wind).unwrap();
+            let [before, lit, after] = [struck - 1.0, struck, struck + 0.6].map(&mut at);
+            let whole = |image: &Image| mean(image, 0, 0, image.width, image.height);
+            let [dark, light, again] = [&before, &lit, &after].map(whole);
+            println!("the mean grey {dark:.1} before, {light:.1} in the flash, {again:.1} after");
+            assert!(light > dark + 3.0 && (again - dark).abs() < 1.0);
+            let white = (0..lit.height)
+                .flat_map(|y| (0..lit.width).map(move |x| (x, y)))
+                .filter(|(x, y)| grey(&lit, *x, *y) > 215.0)
+                .count();
+            // the channel alone
+            assert!(
+                (white as f32) < 0.01 * (lit.width * lit.height) as f32,
+                "{white}"
+            );
+            assert!(white > 20, "{white}");
         }
 
         /// The trees' shadows lie away from the sun: of two hours as far from noon, the sun is as high and as

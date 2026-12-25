@@ -8,6 +8,7 @@
 //!
 //! The figures and their sources are in the README, "The weather over time".
 
+mod bolt;
 mod chance;
 mod damp;
 mod dew;
@@ -32,6 +33,7 @@ mod words;
 #[cfg(test)]
 mod tests;
 
+pub use bolt::{Bolt, BOLT_POINTS};
 pub use forecast::forecast;
 pub use ground_water::{dries, GroundWater, UNDER_WET};
 pub use lightning::{lightning_to_come, Flash, MOST_TOLD_SECONDS};

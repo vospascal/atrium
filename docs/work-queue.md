@@ -51,8 +51,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 **Not started:**
 
-1. The thunderstorm, weather step 5 (`docs/realistic-weather-plan.md`, row 5): a dark cell, the gust front,
-   lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
+1. What the thunderstorm (built, map-app README) left out on purpose: the sea's swell that stays after the wind, hail, and
+   its sound (sound step 5 reads `Flash::thunder_at`).
 2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
    own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
@@ -1049,7 +1049,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1 to 4 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 to 5 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1064,6 +1064,15 @@ days feel right and how the dew, the fog and the showers look, all partly by eye
 Step 4, showers and wet ground, is built (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
 Its seven scenarios are approved (2026-12-25, by the lead).
+
+Step 5, the thunderstorm, is built (map-app README, "The thunderstorm"): a cell with its gust front, burst and lighter rain
+that some cold fronts and most hot, humid days bring and `Z` holds; lightning that lights the land; thunder as an event with
+its delay and bearing, not heard yet. Its three scenarios are approved by the session that built them, for Pascal to judge: how
+dark it gets, how bright a flash is, how often a storm comes. Open: the flash rate has no source; the edge of its rain hardly
+shows from above; swell after the wind, hail and sound are not made.
+
+Found while measuring it, older than it: in a walk beside a wood under a low sun (19:48) a frame takes over 60 ms at 2560x1720, some 50
+of them the trees' shadows (`thunderstorm-at-dusk-walk-tiles`, the same in a plain shower and without the storm built).
 
 Left over on showers and wet ground:
 

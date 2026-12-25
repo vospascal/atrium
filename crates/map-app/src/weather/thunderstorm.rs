@@ -176,7 +176,7 @@ impl Thunderstorm {
 
     /// How far a place is ahead of the edge of the rain in metres, less than 0 in it, and how far to the side of the
     /// storm's middle line.
-    pub fn from_the_edge(&self, place: [f64; 2]) -> [f64; 2] {
+    pub fn edge_distance(&self, place: [f64; 2]) -> [f64; 2] {
         let [east, north] = [0, 1].map(|part| place[part] - MEASURED_FROM[part]);
         let aside = east * -self.way[1] + north * self.way[0];
         [
@@ -206,7 +206,7 @@ impl Thunderstorm {
 
     /// The rain at a place, whose edge `wanders` there (-1 to 1), in mm an hour.
     pub fn rain_at(&self, place: [f64; 2], wanders: f64) -> f64 {
-        let [ahead, aside] = self.from_the_edge(place);
+        let [ahead, aside] = self.edge_distance(place);
         self.heaviest() * rain_along(ahead + EDGE_WANDERS * wanders) * Thunderstorm::across(aside)
     }
 
@@ -232,7 +232,7 @@ impl Thunderstorm {
     /// The wind its cold air adds at a place, in m/s east and north: outwards from the arc of its front, ahead of the
     /// rain.
     pub fn outflow_at(&self, place: [f64; 2]) -> [f64; 2] {
-        let [ahead, aside] = self.from_the_edge(place);
+        let [ahead, aside] = self.edge_distance(place);
         let blows = self.gust() * gust_along(ahead) * Thunderstorm::across(aside);
         let turned = aside / BOWED;
         let long = 1.0_f64.hypot(turned);
@@ -248,8 +248,8 @@ impl Thunderstorm {
         GUST * self.strength
     }
 
-    /// `storm` of `Shower` and of `Clouds` in the shaders: the way it goes, how far the edge of its rain has still to
-    /// go, and how heavy it is.
+    /// `storm` of `Shower` in the shaders: the way it goes, how far the edge of its rain has still to go,
+    /// and how heavy it is.
     pub fn words(&self) -> [f32; 4] {
         let [east, north] = self.way;
         [
@@ -265,7 +265,7 @@ impl Thunderstorm {
 pub(super) fn constants() -> String {
     let [east, north] = MEASURED_FROM;
     format!(
-        "// a thunderstorm's cell (`weather/thunderstorm.rs`): the place its way is measured from, then metres along it: its burst, the lighter rain behind it, how far the edges ease and wander, its cloud, its darkness, its gust front and its sides\n\
+        "// a thunderstorm's cell (`weather/thunderstorm.rs`): the place its way is measured from, then metres along it: its burst, the lighter rain behind it, how far the edges ease and wander, its darkness, its gust front and its sides\n\
          const STORM_FROM: vec2<f32> = vec2<f32>({east:?}, {north:?});\n\
          const STORM_RAIN: f32 = {BURST_RAIN:?};\n\
          const STORM_LIGHTER: f32 = {LIGHTER:?};\n\
@@ -273,7 +273,6 @@ pub(super) fn constants() -> String {
          const STORM_TRAILS: f32 = {TRAILS:?};\n\
          const STORM_EDGE: vec2<f32> = vec2<f32>({EDGE:?}, {EDGE_WANDERS:?});\n\
          const STORM_EASES: vec2<f32> = vec2<f32>({EASES:?}, {ENDS_OVER:?});\n\
-         const STORM_CLOUD: vec3<f32> = vec3<f32>({CLOUD_FROM:?}, {CLOUD_WHOLE:?}, {CLOUD_GONE:?});\n\
          const STORM_DARK: vec3<f32> = vec3<f32>({DARK_FROM:?}, {DARKEST:?}, {DARK_BEHIND:?});\n\
          const STORM_GUST: vec4<f32> = vec4<f32>({GUST_FRONT:?}, {GUST_RISES:?}, {GUST_SPENT:?}, {GUST:?});\n\
          const STORM_SIDE: vec3<f32> = vec3<f32>({HALF_WIDE:?}, {SIDE_SOFT:?}, {BOWED:?});\n"
@@ -321,13 +320,13 @@ mod tests {
         for from in [0.0, 70.0, 225.0, 310.0] {
             let storm = Thunderstorm::held(0.8, 2300.0, from).unwrap();
             for at in [[0.0, 0.0], [800.0, -3000.0], [-5000.0, 3800.0]] {
-                let found = storm.from_the_edge(storm.place(at));
+                let found = storm.edge_distance(storm.place(at));
                 assert!((found[0] - at[0]).abs() < 1e-6 && (found[1] - at[1]).abs() < 1e-6);
             }
         }
         // from the west it is the east that still waits for it
         let storm = Thunderstorm::held(1.0, 0.0, 270.0).unwrap();
-        assert!(storm.from_the_edge([3000.0, -400.0])[0] > 2000.0);
+        assert!(storm.edge_distance([3000.0, -400.0])[0] > 2000.0);
     }
 
     #[test]
@@ -337,7 +336,7 @@ mod tests {
             for north in -100..100 {
                 let place = [f64::from(east) * 80.0, f64::from(north) * 80.0];
                 let [along, across] = HEAVIEST.outflow_at(place);
-                let [ahead, aside] = HEAVIEST.from_the_edge(place);
+                let [ahead, aside] = HEAVIEST.edge_distance(place);
                 most = most.max(along.hypot(across));
                 assert!(along >= 0.0 && across * aside >= 0.0);
                 assert!(ahead > -GUST_SPENT || along == 0.0);
@@ -361,6 +360,6 @@ mod tests {
         let far = Pins::parse("thunder=0.8,storm_front=30000,storm_from=270")
             .unwrap()
             .still();
-        assert_eq!((far.rain(), far.storm_words()), (0.0, [0.0; 4]));
+        assert_eq!((far.rain(), far.storm_near()), (0.0, None));
     }
 }
