@@ -1,11 +1,13 @@
 //! `probe`: what is at a point of the ground, or under a pixel, or at every step of a line over the ground.
 
+use atrium_tiles::{Place, PropKind};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{read, ToolError};
 use crate::control::probe::probe;
 use crate::control::world::World;
+use crate::weather::FallsOn;
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -142,6 +144,15 @@ pub(super) fn answer(
 ) -> Result<Value, ToolError> {
     let pieces = world.pieces()?;
     let found = probe(world.map(), &pieces, east, north);
+    let falls_on = FallsOn::of(
+        world.map().kind(Place::at(east, north)),
+        found.water.is_some(),
+        found
+            .prop
+            .as_ref()
+            .is_some_and(|prop| prop.kind == PropKind::Bridge.name()),
+    );
+    let rain = world.rain_on(east, north, falls_on);
     let mut answer =
         serde_json::to_value(found).map_err(|why| ToolError::failed(why.to_string()))?;
     if let (Some((x, y)), Some(object)) = (pixel, answer.as_object_mut()) {
@@ -151,6 +162,8 @@ pub(super) fn answer(
         let animal = serde_json::to_value(world.animal_at(east, north))
             .map_err(|why| ToolError::failed(why.to_string()))?;
         object.insert("animal".into(), animal);
+        let rain = serde_json::to_value(rain).map_err(|why| ToolError::failed(why.to_string()))?;
+        object.insert("rain".into(), rain);
     }
     Ok(answer)
 }

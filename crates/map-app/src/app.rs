@@ -1108,9 +1108,12 @@ impl App {
         let hours = self.screen.day().hours_in(passed);
         self.day_ticked = now;
         if hours > 0.0 {
-            self.screen.advance_day(hours);
+            let clouds = self.screen.day().clouds_in(passed);
+            self.screen.advance_day(hours, clouds);
+            self.screen.step_the_ground(hours);
         } else {
             self.screen.ground_after(passed / 3600.0);
+            self.screen.step_the_ground(passed / 3600.0);
         }
         let pointer = match self.screen.region_at(self.pointer.0, self.pointer.1) {
             Region::Map if Gesture::shows_hover(self.gesture.as_ref()) => {

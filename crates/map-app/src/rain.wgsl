@@ -125,6 +125,15 @@ fn rain_streak(@builtin(vertex_index) index: u32, @builtin(instance_index) insta
         streak.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
         return streak;
     }
+    // in a shower a drop is one of its heart's, and falls only as far as the rain here has as many
+    if (view.shower.rain.y > 0.0) {
+        let share = sqrt(shower_rain(vec3<f32>(head.xy, min(head.z, view.shower.rain.w)), view.shower)
+            / min(RAIN_FULL_FROM, view.weather.y * (1.0 + view.shower.rain.y * (CELL_WHOLE - 1.0))));
+        if (rain_hash(instance, 7u).x > share) {
+            streak.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+            return streak;
+        }
+    }
     let side = normalize(cross(tail - head, point - eye));
     streak.clip = project(point + side * (corner.x * 0.5 * RAIN_WIDTH * select(RAIN_VEIL_WIDER, 1.0, walking) * depth / view.plants.x));
     streak.place = corner;

@@ -1,0 +1,30 @@
+shows:  The same shower from a walk, coming over the fields from the right: its grey veil from the cloud to the ground, darker in its heart, and blue sky still beside it
+scene:  tiles
+map:
+  se se se se sa sa wo wo wo wo wo wo wo wo wo pa pa pa pa pa pa pa pa wo wo he he he
+   se se se se sa sa he wo wo wo wo wo wo wo pa pa pa pa pa pa pa pa wo wo wo he he he
+  se se se se se sa sa he wo wo wo wo wo wo wo pa pa pa pa pa pa pa wo wo wo wo wo wo
+   se se se se se sa sa he wo wo wo wo wo pa pa pa pa pa pa pa cr cr wo wo wo wo wo wo
+  se se se se se sa sa he cr cr wo wo wo pa pa pa pa pa pa pa cr cr cr cr wo wo wo wo
+   se se se se se sa sa cr cr cr cr wo pa pa pa pa pa pa pa cr cr cr cr cr me me me me
+  se se se se se sa sa cr cr cr cr wo wo pa pa pa pa pa pa cr cr cr cr cr pa me me me
+   se se se se se sa sa cr cr cr wo wo pa pa pa pa pa pa cr wo wo wo wo wo pa pa pa ha
+  se se se se se sa sa he cr cr wo wo wo pa pa pa pa pa wo wo wo wo wo wo pa pa pa ha
+   se se se se sa sa he he me wo wo wo wo pa pa pa la la la la wo wo wo wo pa pa ha ha
+  se se se se sa sa he he me me wo wo wo pa pa pa la la la la la wo wo wo wo pa ha ha
+   se se se sa sa he he he me me me wo wo pa pa la la la la la la wo wo wo wo wo ha ha
+  se se se sa sa he he he me me me me pa pa pa pa la la la la la wo wo wo wo wo wo wo
+   se se sa sa he he cr cr me me pa pa pa pa pa la la la la la la wo wo wo wo wo wo ha
+  se se se sa sa cr cr cr cr cr pa pa pa pa pa pa la la la la la pa cr wo wo wo wo ha
+   se se sa sa me cr cr cr cr cr pa pa pa pa pa pa pa pa pa pa pa cr cr wo wo wo ha ha
+  se se se sa sa me me cr cr cr cr cr cr cr cr cr pa pa pa pa pa pa cr cr wo wo wo ha
+   se se sa sa me me me cr cr cr cr cr cr cr cr cr pa pa pa pa pa cr cr cr wo wo wo wo
+  se se se sa sa me me me me cr cr cr cr cr cr cr cr pa pa pa pa cr cr cr cr wo wo wo
+   se se se sa sa me pa pa pa cr cr cr cr ha cr cr cr pa pa pa pa cr cr cr wo wo wo wo
+  se se se se sa sa pa pa pa pa pa pa pa ha ha ha ha pa pa pa pa pa pa cr cr wo wo wo
+   se se se se sa sa pa pa pa pa pa pa pa ha ha ha ha pa pa pa pa pa pa cr cr wo wo wo
+camera: walk=560,-400 tilt=88 turn=200
+wind:   3,250
+pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
+hour:   13
+times:  23160

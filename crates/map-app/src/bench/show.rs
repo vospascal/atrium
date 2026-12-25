@@ -20,6 +20,11 @@ use crate::screen::{Opening, Screen};
 use crate::weather::{Moment, Pins, Quantity, Running, Weather};
 use crate::wind::{Wind, WindStep};
 
+/// The most of the clouds' drift, in seconds, from one picture of a passing day to the next: further, and a cloud
+/// would be somewhere else each time.
+const CLOUDS_A_PICTURE: f64 = 15.0;
+const PICTURES_A_SECOND: f32 = 25.0;
+
 /// How long a scenario took to be put on the screen: made (by the generator or from shapes) and
 /// given to the renderer.
 #[derive(Debug, Clone, Copy)]
@@ -135,7 +140,21 @@ impl Show {
         // the same for the tide: a scenario that says none keeps the person's
         self.screen.set_tide(scenario.tide.unwrap_or(self.tide));
         self.screen.set_wind(wind);
-        self.set_weather(scenario.weather.unwrap_or(self.weather));
+        match scenario.weather_at {
+            // the weather of the hours before it is known, and so is the ground
+            Some(moment) => self
+                .screen
+                .set_running_weather(Running::from(moment, scenario.pins)),
+            None => {
+                self.set_weather(scenario.weather.unwrap_or(self.weather));
+                // showers wet the ground place by place, unless the scenario says how wet it is
+                if self.screen.weather().value(Quantity::Showery) > 0.0
+                    && scenario.pins.get(Quantity::Wetness).is_none()
+                {
+                    self.screen.release_weather(&[Quantity::Wetness], false);
+                }
+            }
+        }
         self.screen.set_birds(scenario.birds.clone());
         self.screen.set_sky_birds(scenario.sky_birds);
         self.screen
@@ -190,7 +209,9 @@ impl Show {
     /// The living water at `seconds` of its clock under `wind`.
     pub fn set_clock(&mut self, seconds: f32, wind: Wind) {
         self.screen.set_seconds(seconds);
-        self.screen.set_wind(wind);
+        if wind != self.screen.wind() {
+            self.screen.set_wind(wind);
+        }
     }
 
     pub fn wind_stepped(&mut self, step: WindStep) {
@@ -213,31 +234,32 @@ impl Show {
         Ok(())
     }
 
-    /// The shown scenario through the day of `day` from the first of `hours` to the second, in `frames` pictures given to `each`: the
-    /// weather and the light go on with the day, as in the map's window while the day's clock runs, and the world's
-    /// own time `rate` pictures a second.
+    /// The shown scenario from `start` to the hour `until` of that day, in `frames` pictures given to `each`: the
+    /// weather (but for `pins`) and the light go on with the day, as in the map's window while the day's clock runs,
+    /// and the world's own time goes on from `seconds`, `PICTURES_A_SECOND`.
     pub fn day(
         &mut self,
-        day: Moment,
-        hours: [f64; 2],
+        start: Moment,
+        pins: &Pins,
+        until: f64,
+        seconds: f32,
         frames: u32,
-        rate: f32,
         mut each: impl FnMut(u32, crate::image::Image) -> Result<(), String>,
     ) -> Result<(), String> {
-        let start = Moment {
-            hour: hours[0],
-            ..day
-        };
-        self.screen.set_seconds(0.0);
+        self.screen.set_seconds(seconds);
         self.screen.set_hour(Some(start.hour));
-        self.screen
-            .set_running_weather(Running::from(start, Pins::default()));
+        self.screen.set_running_weather(Running::from(start, *pins));
+        self.screen.settle_the_ground();
+        let step = (until - start.hour) / f64::from(frames);
         let (width, height) = self.size;
         for frame in 0..frames {
-            self.screen.set_seconds(frame as f32 / rate);
+            self.screen
+                .set_seconds(seconds + frame as f32 / PICTURES_A_SECOND);
             if frame > 0 {
                 self.screen
-                    .advance_day((hours[1] - hours[0]) / f64::from(frames));
+                    .advance_day(step, (3600.0 * step).min(CLOUDS_A_PICTURE));
+                self.screen.step_the_ground(step);
+                self.screen.catch_up_the_ground();
             }
             let draws = self.draws();
             let image = crate::offscreen::draw_to_image(&mut self.renderer, width, height, &draws)?;
@@ -377,7 +399,8 @@ impl Show {
     }
 
     /// What to draw now.
-    pub fn draws(&self) -> Vec<Draw> {
+    pub fn draws(&mut self) -> Vec<Draw> {
+        self.screen.settle_the_ground();
         self.screen.draws(&[], &[], &self.rim, None)
     }
 

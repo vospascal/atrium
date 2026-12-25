@@ -29,7 +29,7 @@ use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::rain;
 use crate::sun::{self, Light};
-use crate::weather::{AirWords, Weather};
+use crate::weather::{AirWords, ShowerWords, Weather};
 
 /// Depth of field up to this tilt from straight above is nothing.
 pub const TILT_NONE_BELOW: f64 = 8.0;
@@ -126,6 +126,15 @@ pub fn dof_strength(tilt_degrees: f64, metres_across: f64) -> f64 {
 /// `passes.wgsl`).
 pub const SHADOW_BELOW_THE_FOOT: f64 = 3.0;
 
+/// The grid over the frame that the showers' veils are worked out on (`vs_veil`).
+const VEIL_ACROSS: u32 = 128;
+const VEIL_DOWN: u32 = 80;
+/// The vertices that draw it.
+pub const VEIL_VERTICES: u32 = 6 * VEIL_ACROSS * VEIL_DOWN;
+/// How much of a shower's veil is shown over the map from above, where all of it would hide the land under a shower's
+/// heart. By eye.
+const VEIL_FROM_ABOVE: f32 = 0.6;
+
 /// What `passes.wgsl`'s uniform holds before the look's numbers: written once a frame.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -184,6 +193,10 @@ pub struct PassUniform {
     pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
     pub lamps: LampsTold,
+    /// The showers and the water on the ground (`PassPlan::in_showers`).
+    pub shower: ShowerWords,
+    /// What a shower seen from outside is: its colour in the hour's light, and the share of it that is shown.
+    pub veil: [f32; 4],
 }
 
 /// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
@@ -213,6 +226,12 @@ pub struct PassPlan {
     pub clouds: bool,
     /// Dew is drawn (`dew.wgsl`): the shadows' mask is made for it, under a sun or not.
     pub dew: bool,
+    /// It rains in showers, whose veils are seen (`vs_veil`).
+    pub veils: bool,
+    /// The ground is wet place by place: what is under a crown is told from the rest by the trees' mask.
+    pub covers: bool,
+    /// A debug view of the rain or the ground's water, which the last pass draws.
+    pub shows_rain: bool,
     /// The crowns' shade on the dew, when some is kept.
     pub dew_shade: Option<Arc<crate::dew_shade::ShadeMap>>,
     /// `frame.look`.
@@ -230,13 +249,61 @@ impl PassPlan {
             || self.lamps
             || self.clouds
             || self.dew
+            || self.veils
+            || self.covers
+            || self.shows_rain
+    }
+
+    /// Whether the pass that lays all the others together runs.
+    pub fn composes(&self) -> bool {
+        self.occlusion
+            || self.shadows
+            || self.haze
+            || self.fog
+            || self.lamps
+            || self.dew
+            || self.veils
+            || self.covers
+            || self.shows_rain
+    }
+
+    /// Whether the mask of the trees is made: for their shadows, or for where the sky is hidden.
+    pub fn masks_the_trees(&self) -> bool {
+        self.shadows || self.dew || self.covers
+    }
+
+    /// The plan with the showers of `words` and their water on the ground.
+    pub fn in_showers(mut self, words: ShowerWords) -> PassPlan {
+        self.uniform.shower = words;
+        self.uniform.seconds[1] = if self.covers { 1.0 } else { 0.0 };
+        if self.veils {
+            let shown = if self.haze { 1.0 } else { VEIL_FROM_ABOVE };
+            let [red, green, blue, _] = self.uniform.dew_tint;
+            // (walking, the sky at the horizon is its own colour and not the tinted one's)
+            let light = if self.haze {
+                [1.0; 3]
+            } else {
+                [red, green, blue]
+            };
+            let colour = [0, 1, 2].map(|at| rain::HAZE_GREY[at] * light[at]);
+            let mixed = [0, 1, 2].map(|at| {
+                if self.haze {
+                    0.5 * (colour[at] + self.uniform.haze[at])
+                } else {
+                    colour[at]
+                }
+            });
+            self.uniform.veil = [mixed[0], mixed[1], mixed[2], shown];
+        }
+        self
     }
 
     /// The plan with the air of `weather`: its rain in the walk's haze (`rain::haze`); its damp and fog are
     /// `plan`'s.
     pub fn in_weather(mut self, weather: &Weather) -> PassPlan {
         self.uniform.air = AirWords::of(weather);
-        let rain = weather.rain();
+        // (in a shower the veil is the rain's haze)
+        let rain = if self.veils { 0.0 } else { weather.rain() };
         if self.haze && rain > 0.0 {
             let [red, green, blue, visibility] = self.uniform.haze;
             let (colour, visibility) = rain::haze([red, green, blue], f64::from(visibility), rain);
@@ -271,7 +338,7 @@ impl PassPlan {
     pub fn in_wind(mut self, carried: &Carried, seconds: f32) -> PassPlan {
         self.uniform.wind = carried.wind_words(f64::from(seconds));
         self.uniform.carried = carried.words(f64::from(seconds));
-        self.uniform.seconds = [seconds, 0.0, 0.0, 0.0];
+        self.uniform.seconds[0] = seconds;
         self
     }
 
@@ -316,6 +383,7 @@ pub fn plan(
     lamps: LampsTold,
     clouds: CloudWords,
     dew: Option<DewOnGrass>,
+    (veils, covers): (bool, bool),
     weather: &Weather,
 ) -> Option<PassPlan> {
     if debug.for_water() != DebugView::Off {
@@ -335,6 +403,7 @@ pub fn plan(
     let tint = light.map_or([1.0; 3], |light| light.tint);
     let words = crate::landmarks::LAMP_WORDS;
     let lamps_show = (0..lamps.len() / words).any(|index| lamps[words * index][3] > 0.0);
+    let shows_rain = matches!(debug, DebugView::Rain | DebugView::Puddles);
     let clouds_seen = clouds::seen(&clouds, view.view.walking, view.position[2]);
     let fog = fog::words(weather, light, frame_look);
     let fog_view = debug == DebugView::Fog;
@@ -350,6 +419,9 @@ pub fn plan(
         && !lamps_show
         && !clouds_seen
         && dew.is_none()
+        && !veils
+        && !covers
+        && !shows_rain
     {
         return None;
     }
@@ -403,14 +475,21 @@ pub fn plan(
                 DebugView::Occlusion => 2.0,
                 DebugView::Dew => 3.0,
                 DebugView::Fog => 4.0,
+                DebugView::Rain => 5.0,
+                DebugView::Puddles => 6.0,
                 _ => 0.0,
             },
             blur * height / 900.0,
             if occlusion { 1.0 } else { 0.0 },
         ],
-        // the trees' mask is made for the dew even where no shadow shows, and its boxes then stand upright
+        // the trees' mask is made for the dew and for wet ground even where no shadow shows, and its boxes then stand upright
         sun: sun.map_or(
-            [0.0, 0.0, if dew.is_some() { 1.0 } else { 0.0 }, 0.0],
+            [
+                0.0,
+                0.0,
+                if dew.is_some() || covers { 1.0 } else { 0.0 },
+                0.0,
+            ],
             |([east, north, up], _)| [east, north, up, 1.0],
         ),
         shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
@@ -461,6 +540,8 @@ pub fn plan(
         fog,
         clouds,
         lamps,
+        shower: ShowerWords::default(),
+        veil: [0.0; 4],
     };
     Some(PassPlan {
         uniform,
@@ -475,6 +556,9 @@ pub fn plan(
         lamps: lamps_show,
         clouds: clouds_seen,
         dew: dew.is_some(),
+        veils,
+        covers,
+        shows_rain,
         dew_shade: dew.and_then(|dew| dew.shaded),
         look: frame_look.clone(),
     })
@@ -527,6 +611,11 @@ pub fn shader_text() -> String {
     text.push_str(&look::FRAME.wgsl());
     text.push_str(&clouds::constants());
     text.push_str(include_str!("cloud.wgsl"));
+    text.push_str(&crate::weather::shower_constants());
+    text.push_str(include_str!("shower.wgsl"));
+    text.push_str(&format!(
+        "// the grid the showers' veils are worked out on\nconst VEIL_ACROSS: u32 = {VEIL_ACROSS}u;\nconst VEIL_DOWN: u32 = {VEIL_DOWN}u;\n"
+    ));
     text.push_str(&crate::tree_species::wgsl());
     text.push_str(include_str!("wind.wgsl"));
     text.push_str(include_str!("air.wgsl"));
@@ -581,7 +670,8 @@ mod tests {
         assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
-            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps);
+            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps,
+            shower, veil);
         assert_eq!(read, written);
     }
 
@@ -694,6 +784,7 @@ mod tests {
                 NO_LAMPS,
                 CloudWords::default(),
                 None,
+                (false, false),
                 &crate::weather::Weather::default(),
             )
         };
@@ -745,6 +836,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -762,6 +854,7 @@ mod tests {
                 NO_LAMPS,
                 CloudWords::default(),
                 None,
+                (false, false),
                 &crate::weather::Weather::default(),
             )
             .is_none());
@@ -778,6 +871,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .is_some());
@@ -799,6 +893,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .is_none());
@@ -814,6 +909,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .is_none());
@@ -828,6 +924,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -844,6 +941,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .unwrap();
@@ -875,6 +973,7 @@ mod tests {
                 NO_LAMPS,
                 CloudWords::default(),
                 None,
+                (false, false),
                 &crate::weather::Weather::default(),
             )
         };
@@ -938,6 +1037,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .expect("the haze is a pass of its own");
@@ -959,6 +1059,7 @@ mod tests {
             NO_LAMPS,
             CloudWords::default(),
             None,
+            (false, false),
             &crate::weather::Weather::default(),
         )
         .is_none());

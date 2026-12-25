@@ -17,13 +17,14 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>] [--weather <cover>[,<rain>]]
                                                    [--pin <name>=<value>[,...]] (any value of the weather)
-                                                   [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion]
+                                                   [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion|
+                                                    dew|rain|puddles]
                                                    [--dof off|mild|tilt] [--ao on|off] [--hour <0 to 24>]
                                                    [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
                                                    one scenario as a picture of any size, at another hour or
                                                    from another camera if asked
-  atrium-map --bench-day <scenario> <folder> [--day <seed>,<day>] [--hours <from>,<to>] [--frames <n>] [--size <w>x<h>]
-                                                   the whole day passing over a scenario, its weather and light worked
+  atrium-map --bench-day <scenario> <folder> [--day <seed>,<day>] [--hours <from>,<to>] [--time <s>] [--frames <n>] [--size <w>x<h>]
+                                                   the whole day, or the hours asked for, passing over a scenario, its weather and light worked
                                                    out as the map's window does, as n pictures (300) to be shown 25 a
                                                    second: frame-0000.png ...; the scenario's own `weather-at:` day
                                                    unless one is given
@@ -70,8 +71,10 @@ pub enum Command {
         folder: PathBuf,
         /// The seed and the day; the scenario's own `weather-at:` without.
         at: Option<Moment>,
-        /// From which hour of the day to which.
-        hours: [f64; 2],
+        /// From which hour of it to which.
+        hours: std::ops::Range<f64>,
+        /// The world's time it begins at; the scenario's first without.
+        seconds: Option<f32>,
         frames: u32,
         size: (u32, u32),
     },
@@ -294,27 +297,41 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             let scenario = name("a scenario")?;
             let folder = PathBuf::from(name("a folder to write in")?);
             let (mut at, mut frames, mut size) = (None, 300, (1280, 800));
-            let mut hours = [0.0, 24.0];
+            let (mut hours, mut seconds) = (0.0..24.0, None);
             while let Some(word) = words.next() {
                 let text = words
                     .next()
                     .ok_or_else(|| fail(format!("{word} needs a value")))?;
                 match word.as_str() {
-                    "--hours" => {
-                        hours = text
-                            .split_once(',')
-                            .and_then(|(from, to)| Some([from.parse().ok()?, to.parse().ok()?]))
-                            .filter(|[from, to]| 0.0 <= *from && from < to && *to <= 24.0)
-                            .ok_or_else(|| {
-                                fail(format!(
-                                    "--hours wants <from>,<to> within 0 to 24, not `{text}`"
-                                ))
-                            })?;
-                    }
                     "--day" => {
                         at = Some(Moment::parse(&format!("{text},0")).map_err(|_| {
                             fail(format!("--day wants <seed>,<day from 0>, not `{text}`"))
                         })?)
+                    }
+                    "--time" => {
+                        seconds = Some(
+                            text.parse::<f32>()
+                                .ok()
+                                .filter(|seconds| *seconds >= 0.0)
+                                .ok_or_else(|| {
+                                    fail(format!("--time wants seconds from 0, not `{text}`"))
+                                })?,
+                        )
+                    }
+                    "--hours" => {
+                        hours = text
+                            .split_once(',')
+                            .and_then(|(from, to)| {
+                                Some(from.parse::<f64>().ok()?..to.parse::<f64>().ok()?)
+                            })
+                            .filter(|hours| {
+                                hours.start >= 0.0 && hours.end <= 24.0 && !hours.is_empty()
+                            })
+                            .ok_or_else(|| {
+                                fail(format!(
+                                    "--hours wants <from>,<to> in the day, not `{text}`"
+                                ))
+                            })?
                     }
                     "--frames" => {
                         frames = text
@@ -340,6 +357,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 folder,
                 at,
                 hours,
+                seconds,
                 frames,
                 size,
             })

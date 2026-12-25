@@ -1,0 +1,14 @@
+shows:  The same clump fifty minutes on, the rain nearly over: no dry ground left, the crowns drip in fewer, larger and slower drops than the rain
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa wo pa pa
+   pa pa pa pa pa
+  path off
+camera: view=66,-60,6 tilt=50 turn=0
+wind:   3,250
+pins:   rain=5,showery=1,cloud_cover=0.5,temperature=15,humidity=0.7
+hour:   13
+times:  26040

@@ -1047,7 +1047,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1, 2 and 3 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 to 4 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1056,8 +1056,26 @@ the figures and their sources in `docs/realistic-weather-research.md`.
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
 hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
 its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"), its seven scenarios
-approved (one with fog and dew together); it costs 0.2 ms a frame where there is fog. Next: showers and wet ground
-(step 4, on `claude/weather-showers`). For Pascal to judge: whether the days feel right and how the dew and the fog look, all partly by eye.
+approved (one with fog and dew together); it costs 0.2 ms a frame where there is fog. For Pascal to judge: whether the
+days feel right and how the dew, the fog and the showers look, all partly by eye.
+
+Step 4, showers and wet ground, is built (map-app README, "Showers and wet ground"): rain
+from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
+Its seven scenarios wait for the lead's eye.
+
+Left over on showers and wet ground:
+
+- Cost: a shower takes 0.8 to 1.3 ms a frame over the rain of before, even rain 0.7, a dry day up to 0.2; 0.5, 0.5 and 0
+  were asked. What was measured and tried is in the README's known gaps.
+- Under a bridge's deck the ground is not kept dry.
+- Shade does not slow the drying: a wood's edge dries as fast as its field.
+- The low corners of a field do not gather water: puddles lie where a noise has its hollows, not where the land is low.
+- No shaft is seen under a shower more than 4.5 km off, and it fades from 1.5 km.
+- The scenarios of dry ground under a crown show a clump of a wood, not one oak; no source was found for what an oak's crown
+  holds (1 mm is taken).
+- The puddles' scenario is partly under a cloud, not in full sun.
+- A map of more than 512 cells of 16 m (8 km) along has no water on the ground past them.
+- Seen in the bench's pictures and clips only; nobody has watched a shower in the window.
 
 Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
 nothing); the shade of a cliff or a dike is not counted; some glints run together into short dashes; the walker's glow

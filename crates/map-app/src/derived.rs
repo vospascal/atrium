@@ -56,7 +56,8 @@ impl Worker {
         self.device.as_ref()
     }
 
-    fn run<Made: Send + 'static>(
+    /// Does `job` after those asked for before it.
+    pub fn run<Made: Send + 'static>(
         &self,
         job: impl FnOnce() -> Made + Send + 'static,
     ) -> Receiver<Made> {

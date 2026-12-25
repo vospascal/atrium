@@ -148,7 +148,10 @@ fn measure(
         timed("walk", || screen.walk_on(Duration::from_secs_f64(seconds)));
         // the clock stands while the frames that are not counted are drawn
         if number >= WARM_UP {
-            timed("clock", || screen.advance_day(hitch.speed * FRAME));
+            let hours = hitch.speed * FRAME;
+            let clouds = screen.day().clouds_in(FRAME);
+            timed("clock", || screen.advance_day(hours, clouds));
+            timed("water on the ground", || screen.step_the_ground(hours));
         }
         timed("scale's picture", || {
             crate::scale_bar_svg::keep_current(screen, renderer)

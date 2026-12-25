@@ -42,7 +42,8 @@ use crate::terrain::{Terrain, WorldVertex};
 use crate::tree_forms::Counted;
 use crate::trees::Stand;
 use crate::walk;
-use crate::weather::{Moment, Pins, Quantity, Running, Weather};
+use crate::weather::{FallsOn, Moment, Pins, Quantity, RainOn, Running, Showers, Weather};
+use crate::wet_ground::{Seen, Stretch, WetGround};
 use crate::wind::{Wind, WindStep};
 
 /// One line of a mouse wheel is this much zoom: a notch is a tenth.
@@ -256,6 +257,8 @@ pub struct Screen {
     /// The wind that is drawn, which follows the weather's by small steps (`follow_the_wind`), and what has gone by
     /// with it.
     carried: Carried,
+    /// The water the rain left on the ground, place by place.
+    wet_ground: WetGround,
     /// What the water's drawing shows in place of the look (`debug_view.rs`).
     debug: DebugView,
     /// The numbers of the water's look (`look.rs`).
@@ -372,6 +375,7 @@ impl Screen {
             seconds: 0.0,
             weather: Running::asked_for(0, None, &Pins::default()),
             carried: Carried::since_the_start(Wind::default(), None),
+            wet_ground: WetGround::default(),
             debug: DebugView::Off,
             look: look::WATER.defaults(),
             passes: Passes::START,
@@ -403,10 +407,60 @@ impl Screen {
     }
 
     /// The wind has been `wind` since the world's time began, so that a picture is of its time and its wind
-    /// alone, whatever was drawn before it (the shader bench).
+    /// alone, whatever was drawn before it (the shader bench), and so is the ground.
     pub fn wind_since_the_start(&mut self, wind: Wind) {
-        self.set_wind(wind);
+        if wind != self.wind() {
+            self.set_wind(wind);
+        }
         self.carried = Carried::since_the_start(wind, self.map_sea.days_since_storm);
+        self.wet_ground.unsettle();
+    }
+
+    /// Works out what the hours before now left on the ground, where that is not known yet, and waits for it: for a
+    /// picture. A window has it by and by (`step_the_ground`).
+    pub fn settle_the_ground(&mut self) {
+        if self.weather.wets_the_ground() && self.wet_ground.is_unsettled() {
+            let past = self.weather.past(self.clouds_drift());
+            self.wet_ground.settle(&past);
+        }
+    }
+
+    /// The time was set and not lived through: the ground is what the hours before it made.
+    pub fn unsettle_the_ground(&mut self) {
+        self.wet_ground.unsettle();
+    }
+
+    /// The whole of the map's ground is brought up to now: for a picture.
+    pub fn catch_up_the_ground(&mut self) {
+        let drift = self.clouds_drift();
+        let hour = self.weather.moment().hour;
+        let now = Stretch::of(0.0, self.weather.now(), hour, drift);
+        self.wet_ground.catch_up(&now);
+    }
+
+    /// `hours` have gone by for the ground since the last frame.
+    pub fn step_the_ground(&mut self, hours: f64) {
+        if !self.weather.wets_the_ground() {
+            return;
+        }
+        let drift = self.clouds_drift();
+        let hour = self.weather.moment().hour;
+        let now = Stretch::of(hours, self.weather.now(), hour, drift);
+        let weather = self.weather.clone();
+        self.wet_ground
+            .step(&now, self.worker.as_ref(), move || weather.past(drift));
+    }
+
+    /// The rain on a point of the ground now, which is `falls_on`.
+    pub fn rain_on(&self, east: f64, north: f64, falls_on: Option<FallsOn>) -> RainOn {
+        let showers = Showers::of(self.weather(), self.clouds_drift());
+        let own = self.weather.wets_the_ground();
+        let water = own.then(|| self.wet_ground.at(east, north)).flatten();
+        RainOn::of(&showers, [east, north], water, falls_on)
+    }
+
+    fn clouds_drift(&self) -> [f32; 4] {
+        self.carried.clouds(f64::from(self.seconds))
     }
 
     /// What is drawn blows as the weather's wind does now. While the day goes by the wind changes a little all the
@@ -456,18 +510,25 @@ impl Screen {
     /// The weather is `running` from here on. The day's hour is its hour from then on, whichever moves.
     pub fn set_running_weather(&mut self, running: Running) {
         self.weather = running;
+        self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
 
     /// Holds values of the weather at what `pins` says (`Running::pin`).
     pub fn pin_weather(&mut self, pins: &Pins, keeps_ground: bool) {
         self.weather.pin(pins, keeps_ground);
+        if !keeps_ground {
+            self.wet_ground.unsettle();
+        }
         self.follow_the_wind(true);
     }
 
     /// Lets values of the weather go (`Running::release`).
     pub fn release_weather(&mut self, quantities: &[Quantity], keeps_ground: bool) {
         self.weather.release(quantities, keeps_ground);
+        if !keeps_ground {
+            self.wet_ground.unsettle();
+        }
         self.follow_the_wind(true);
     }
 
@@ -479,6 +540,7 @@ impl Screen {
             day,
             ..moment
         });
+        self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
 
@@ -584,9 +646,11 @@ impl Screen {
         self.day = day;
     }
 
-    /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`).
-    pub fn advance_day(&mut self, hours: f64) {
+    /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`), and the clouds with
+    /// their rain, `clouds_seconds` of their drift (a clock that runs very fast leaves them behind).
+    pub fn advance_day(&mut self, hours: f64, clouds_seconds: f64) {
         crate::frame_spans::timed("weather", || self.weather.pass(hours));
+        self.carried = self.carried.clouds_ahead(clouds_seconds);
         crate::frame_spans::timed("follow the wind", || self.follow_the_wind(false));
         let (hour, tide) = crate::daytime::advanced(self.hour, self.tide, hours);
         self.hour = Some(hour);
@@ -601,6 +665,7 @@ impl Screen {
             hour: hour.unwrap_or(crate::daytime::FROM_DRAWN),
             ..self.weather.moment()
         });
+        self.wet_ground.unsettle();
         self.follow_the_wind(true);
     }
 
@@ -1228,6 +1293,7 @@ impl Screen {
         self.ground_shadows.page(on_page);
         for piece in &dropped {
             self.terrain.remove(*piece);
+            self.wet_ground.remove(*piece);
             self.animals.remove(*piece);
             self.props.changed(*piece);
             self.forget_what_stands_on_the_chunks();
@@ -1279,6 +1345,7 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            self.wet_ground.insert(piece, land.drains.clone());
             self.animals.insert(piece, land.habitat.clone());
             self.props.changed(piece);
             self.forget_what_stands_on_the_chunks();
@@ -1919,6 +1986,17 @@ impl Screen {
             light.as_ref(),
             [east, north, up],
         );
+        let showers = Showers::of(self.weather(), self.clouds_drift());
+        let mut shower = showers.words();
+        let mut weather = *self.weather();
+        let mut wet_ground = None;
+        if self.weather.wets_the_ground() {
+            // each place has its own water, or none has any
+            weather = weather.with_dry_ground();
+            wet_ground = self.wet_ground.seen().cloned();
+            shower.ground = wet_ground.as_ref().map_or([0.0; 4], Seen::placed);
+        }
+        let covers = wet_ground.is_some() && light.is_some() && self.trees;
         let landmarks = self.landmarks.get_or_init(|| {
             crate::frame_spans::timed("landmarks", || crate::landmarks::placed_on(&self.terrain))
         });
@@ -1991,8 +2069,11 @@ impl Screen {
                 Vec::new()
             },
             light,
-            weather: *self.weather(),
+            weather,
             clouds,
+            shower,
+            heaviest_rain: showers.heaviest(),
+            wet_ground,
             // a debug view is drawn with the water's shader whether the water lives or not
             water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
                 seconds: self.seconds,
@@ -2036,13 +2117,15 @@ impl Screen {
                             detail: [full, gone],
                         }
                     }),
+                    (showers.uneven(), covers),
                     self.weather(),
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     let plan = plan
                         .in_wind(&self.carried, self.seconds)
-                        .in_weather(self.weather());
+                        .in_weather(self.weather())
+                        .in_showers(shower);
                     let plan = if plan.fog {
                         let fall = crate::tide::fall(self.tide) as f32;
                         let air = self.carried.air(f64::from(self.seconds));
@@ -2446,15 +2529,15 @@ pub(crate) mod tests {
     fn the_weather_goes_on_with_the_day_s_clock_and_the_drawn_wind_follows_in_steps() {
         let mut screen = screen();
         screen.set_running_weather(Running::from(Moment::start_of(4), Pins::default()));
-        let (mut drawn, mut changes) = (screen.carried, 0);
+        let (mut drawn, mut changes) = (screen.carried.wind(), 0);
         for step in 0..3000 {
             screen.set_seconds(step as f32 * 0.04);
-            screen.advance_day(0.02);
+            screen.advance_day(0.02, 72.0);
             assert_eq!(screen.hour(), Some(screen.running_weather().moment().hour));
             let (wind, seen) = (screen.wind(), screen.carried.wind());
             assert!((wind.speed() - seen.speed()).abs() < WIND_STEP);
-            if screen.carried != drawn {
-                (drawn, changes) = (screen.carried, changes + 1);
+            if seen != drawn {
+                (drawn, changes) = (seen, changes + 1);
             }
         }
         assert!((100..2500).contains(&changes), "{changes}");
@@ -2473,7 +2556,7 @@ pub(crate) mod tests {
         let wind = Wind::new(7.03, 123.4).unwrap();
         screen.set_wind(wind);
         let cover = screen.weather().cover();
-        screen.advance_day(20.0);
+        screen.advance_day(20.0, 72_000.0);
         assert_eq!((screen.wind(), screen.carried.wind()), (wind, wind));
         assert_ne!(screen.weather().cover(), cover);
     }

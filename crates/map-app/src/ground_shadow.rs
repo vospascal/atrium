@@ -1013,6 +1013,7 @@ mod tests {
             props: Arc::from([]),
             water: None,
             plants: None,
+            drains: crate::wet_ground::drains_of(None),
             habitat: None,
         }
     }

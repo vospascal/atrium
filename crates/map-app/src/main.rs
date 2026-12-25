@@ -75,6 +75,7 @@ mod plan;
 mod plants;
 mod plants_shader;
 mod props;
+mod puddles;
 mod rain;
 mod rasterise;
 mod renderer;
@@ -125,6 +126,7 @@ mod water_shader;
 mod wave_current;
 mod waves;
 mod weather;
+mod wet_ground;
 mod wind;
 mod workers;
 

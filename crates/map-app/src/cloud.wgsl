@@ -11,7 +11,7 @@ struct Clouds {
     field: vec4<f32>,
     // how far the broad (xy) and the fine (zw) noise have drifted, m
     drift: vec4<f32>,
-    // towards the sun
+    // towards the sun, and in w how far the clouds of the showers' cells have closed
     sun: vec4<f32>,
     // what a colour in a cloud's shadow is multiplied by
     shade: vec4<f32>,
@@ -35,6 +35,14 @@ fn cloud_field(point: vec2<f32>, drift: vec4<f32>) -> f32 {
     return CLOUD_WEIGHTS.x * broad + CLOUD_WEIGHTS.y * detail;
 }
 
+// What the field must be over to be cloud at `point`: less in a shower's cell, where the cloud is whole.
+fn cloud_threshold(point: vec2<f32>, clouds: Clouds) -> f32 {
+    if (clouds.sun.w == 0.0) {
+        return clouds.field.x;
+    }
+    return mix(clouds.field.x, CLOUD_WHOLE_FROM, clouds.sun.w * cell_cloud(point, clouds.drift));
+}
+
 // The share of the sun the point `world` loses to the clouds, 0 to 1: the cloud on the way to the sun at
 // the base's height.
 fn cloud_lost(world: vec3<f32>, clouds: Clouds) -> f32 {
@@ -42,8 +50,10 @@ fn cloud_lost(world: vec3<f32>, clouds: Clouds) -> f32 {
         return 0.0;
     }
     let way = max(clouds.field.z - world.z, 0.0) / max(clouds.sun.z, CLOUD_LOWEST_SUN);
-    let value = cloud_field(world.xy + clouds.sun.xy * way, clouds.drift);
-    return smoothstep(clouds.field.x - clouds.field.y, clouds.field.x + clouds.field.y, value);
+    let above = world.xy + clouds.sun.xy * way;
+    let value = cloud_field(above, clouds.drift);
+    let threshold = cloud_threshold(above, clouds);
+    return smoothstep(threshold - clouds.field.y, threshold + clouds.field.y, value);
 }
 
 // What the colour at `world` is multiplied by under the clouds.

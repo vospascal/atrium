@@ -1,0 +1,16 @@
+shows:  Steady rain close up on a beach where a path comes out: small splash marks on the wet sand
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   sa sa sa sa sa
+  sa sa sa sa sa
+   se se se se se
+  se se se se se
+  path off
+  way footpath 14,2 40,-20 75,-46 110,-44
+camera: view=36,-17,7 tilt=35 turn=0
+wind:   3,250
+pins:   rain=9,showery=0.02,temperature=15,humidity=0.95,cloud_cover=1
+hour:   13
+times:  2

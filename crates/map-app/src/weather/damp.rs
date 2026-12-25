@@ -7,6 +7,11 @@ const MAGNUS_DEGREES: f64 = 243.12;
 /// How many metres air must rise for each degree it is warmer than its dew point before it makes cloud (Espy).
 const RISE_PER_DEGREE: f64 = 125.0;
 
+/// The pressure of the water in saturated air of `temperature` degrees, in hPa.
+pub(super) fn saturation(temperature: f64) -> f64 {
+    6.112 * (MAGNUS * temperature / (MAGNUS_DEGREES + temperature)).exp()
+}
+
 /// The dew point, in degrees, of air of `temperature` degrees with a relative `humidity` over 0.
 pub(super) fn dew_point(temperature: f64, humidity: f64) -> f64 {
     let logarithm =

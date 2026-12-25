@@ -410,6 +410,7 @@ mod tests {
             water: None,
             plants: None,
             habitat: None,
+            drains: crate::wet_ground::drains_of(None),
         }
     }
 

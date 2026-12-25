@@ -85,6 +85,19 @@ impl Carried {
         }
     }
 
+    /// The clouds go on for `seconds` more than the world's own time does: the day's clock runs ahead of it.
+    pub fn clouds_ahead(mut self, seconds: f64) -> Carried {
+        for (sum, rate) in self
+            .gone
+            .clouds
+            .iter_mut()
+            .zip(clouds::carried_by(self.wind))
+        {
+            *sum += rate * seconds;
+        }
+        self
+    }
+
     fn gone_by(&self, seconds: f64) -> Gone {
         let passed = seconds - self.since;
         let mut gone = self.gone;

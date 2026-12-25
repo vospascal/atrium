@@ -45,6 +45,13 @@ impl Day {
         }
     }
 
+    /// The seconds the clouds drift in `real_seconds` while the clock runs: the day's own, but over about a minute a
+    /// second they would fly by, and they keep to that.
+    pub fn clouds_in(self, real_seconds: f64) -> f64 {
+        const FASTEST: f64 = 60.0;
+        (3600.0 * self.hours_in(real_seconds)).min(FASTEST * real_seconds.max(0.0))
+    }
+
     /// The next speed, back to the slowest after the fastest.
     pub fn next_speed(self) -> f64 {
         let index = SPEEDS

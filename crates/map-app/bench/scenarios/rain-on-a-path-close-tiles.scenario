@@ -1,0 +1,16 @@
+shows:  Steady rain close up on an earth path through a pasture: puddles in its hollows with rings on them, small splash marks on the bare earth
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   sa sa sa sa sa
+  sa sa sa sa sa
+   se se se se se
+  se se se se se
+  path off
+  way footpath 14,2 40,-20 75,-46 110,-44
+camera: view=22,-5,6 tilt=50 turn=300
+wind:   3,250
+pins:   rain=9,showery=0.02,temperature=15,humidity=0.95,cloud_cover=1
+hour:   13
+times:  2

@@ -345,6 +345,8 @@ pub struct MeshVertex {
     pub grass: f32,
     /// How much of it is a landmark's concrete footing (`Ground::footing`).
     pub footing: f32,
+    /// Whether it is trodden by a gate (`Ground::trodden`).
+    pub trodden: bool,
     /// How far a crop's nearest tramline is, signed, taken to 0 to 1 (`Ground::tramline`).
     pub tramline: f32,
     /// Its rock, the foot of a cliff and its slope, as the shader is given them (`Ground::rock`).
@@ -537,6 +539,7 @@ impl GroundMesh {
                     bed_direction: heights.bed_direction(column, row),
                     grass: heights.grass(column, row),
                     footing: heights.footing(column, row),
+                    trodden: heights.trodden(column, row),
                     tramline: heights.tramline(column, row),
                     rock: heights.rock(column, row),
                     strand: heights.strand(column, row),

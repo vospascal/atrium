@@ -94,16 +94,18 @@ struct TreeSway {
 }
 
 // The sway now of a tree `height` metres tall on `foot` that gives `give` (1 a broadleaf, 0 nothing), `seconds` of
-// the world's time, in the wind of `wind` (`View::wind`'s words) with its rows' `shift` (`Carried`).
-fn tree_sway(wind: vec4<f32>, shift: vec2<f32>, seconds: f32, foot: vec2<f32>, height: f32, give: f32) -> TreeSway {
+// the world's time, in the wind of `wind` (`View::wind`'s words) with its rows' `shift` (`Carried`), and what a shower adds to that wind there,
+// `outflow`, m/s.
+fn tree_sway(wind: vec4<f32>, shift: vec2<f32>, seconds: f32, foot: vec2<f32>, height: f32, give: f32, outflow: vec2<f32>) -> TreeSway {
     var found: TreeSway;
-    found.speed = blows(wind.x, gust_in(wind, shift, foot));
+    let blown = wind.yz * blows(wind.x, gust_in(wind, shift, foot)) + outflow;
+    found.speed = length(blown);
     found.own = part_unit(part_hash(bitcast<u32>(foot.x * 11.0) ^ part_hash(bitcast<u32>(foot.y * 17.0))));
     let rate = clamp(select(TREE_SWING, CONIFER_SWING, give < 0.5) / height, 0.15, 1.6);
     let reach = height * TREE_REACH * give * clamp(sqrt(12.0 / height), 0.7, 1.4) * smoothstep(3.0, 18.0, found.speed);
     let turn = 6.2831853 * (fract(rate * seconds) + found.own);
     let swing = 0.75 * sin(turn) + 0.25 * sin(1.7 * turn + 6.2831853 * fract(3.1 * found.own));
-    let way = wind.yz;
+    let way = blown / max(found.speed, 1.0e-3);
     let aside = vec2<f32>(-way.y, way.x) * 0.3 * sin(0.8 * turn + 6.2831853 * fract(7.3 * found.own));
     found.offset = (way * (0.5 + 0.65 * swing) + aside) * reach;
     return found;

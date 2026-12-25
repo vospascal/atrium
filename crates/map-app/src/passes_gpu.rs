@@ -50,6 +50,7 @@ pub struct PassGpu {
     compose_layout: wgpu::BindGroupLayout,
     cloud_map: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
+    wet_map: wgpu::TextureView,
     /// What the compose pass is given in the samples' depth's place when it does not read it.
     no_depth: wgpu::TextureView,
     blur_layout: wgpu::BindGroupLayout,
@@ -70,6 +71,8 @@ pub struct PassGpu {
     occlusion_across_pipeline: wgpu::RenderPipeline,
     occlusion_down_pipeline: wgpu::RenderPipeline,
     compose_pipeline: wgpu::RenderPipeline,
+    /// The same with the veils of showers, over a grid.
+    compose_showers_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     textures: Option<Textures>,
     /// The look the buffer holds after the uniform.
@@ -171,8 +174,36 @@ fn texture_entry(binding: u32, depth_samples: bool) -> wgpu::BindGroupLayoutEntr
     }
 }
 
+/// A texture read between its texels.
+fn smooth_entry(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
 impl PassGpu {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, clouds: &CloudMap) -> PassGpu {
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        clouds: &CloudMap,
+        wet_ground: &wgpu::Texture,
+    ) -> PassGpu {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("passes"),
             source: wgpu::ShaderSource::Wgsl(passes::shader_text().into()),
@@ -200,48 +231,28 @@ impl PassGpu {
                 texture_entry(3, false),
                 texture_entry(4, false),
                 texture_entry(5, false),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 10,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                // the ground the fog lies on
+                smooth_entry(10, wgpu::ShaderStages::FRAGMENT),
                 texture_entry(2, true),
                 // the clouds' noise (`cloud.wgsl`), read between its texels
-                wgpu::BindGroupLayoutEntry {
-                    binding: 7,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
+                smooth_entry(7, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 // the crowns' shade on the dew, read between its places
-                wgpu::BindGroupLayoutEntry {
-                    binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 8,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
+                smooth_entry(9, wgpu::ShaderStages::FRAGMENT),
+                // the water on the ground
+                smooth_entry(11, wgpu::ShaderStages::FRAGMENT),
+                sampler_entry(8),
             ],
         );
-        let shadow_layout = layout("pass shadows", &[uniform_entry(0), texture_entry(3, false)]);
+        let shadow_layout = layout(
+            "pass shadows",
+            &[
+                uniform_entry(0),
+                texture_entry(3, false),
+                // (a tree sways in the gust ahead of a shower, whose cell is read from the clouds' noise)
+                smooth_entry(7, wgpu::ShaderStages::VERTEX),
+                sampler_entry(8),
+            ],
+        );
         let ground_layout = layout(
             "pass ground's shadow",
             &[uniform_entry(0), texture_entry(3, false), words_entry(6)],
@@ -256,7 +267,7 @@ impl PassGpu {
         );
         let pipeline = |label: &str,
                         layout: &wgpu::BindGroupLayout,
-                        fragment: &str,
+                        [vertex, fragment]: [&str; 2],
                         target: wgpu::TextureFormat| {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -268,7 +279,7 @@ impl PassGpu {
                 layout: Some(&pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &module,
-                    entry_point: Some("vs_full"),
+                    entry_point: Some(vertex),
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     buffers: &[],
                 },
@@ -448,27 +459,43 @@ impl PassGpu {
                 usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
-            depth_pipeline: pipeline("pass depth", &depth_layout, "fs_linear", DEPTH_FORMAT),
+            depth_pipeline: pipeline(
+                "pass depth",
+                &depth_layout,
+                ["vs_full", "fs_linear"],
+                DEPTH_FORMAT,
+            ),
             occlusion_pipeline: pipeline(
                 "pass occlusion",
                 &occlusion_layout,
-                "fs_occlusion",
+                ["vs_full", "fs_occlusion"],
                 OCCLUSION_FORMAT,
             ),
             occlusion_across_pipeline: pipeline(
                 "pass occlusion across",
                 &occlusion_blur_layout,
-                "fs_occlusion_across",
+                ["vs_full", "fs_occlusion_across"],
                 OCCLUSION_FORMAT,
             ),
             occlusion_down_pipeline: pipeline(
                 "pass occlusion down",
                 &occlusion_blur_layout,
-                "fs_occlusion_down",
+                ["vs_full", "fs_occlusion_down"],
                 OCCLUSION_FORMAT,
             ),
-            compose_pipeline: pipeline("pass compose", &compose_layout, "fs_compose", format),
-            blur_pipeline: pipeline("pass blur", &blur_layout, "fs_blur", format),
+            compose_pipeline: pipeline(
+                "pass compose",
+                &compose_layout,
+                ["vs_full", "fs_compose"],
+                format,
+            ),
+            compose_showers_pipeline: pipeline(
+                "pass compose with showers",
+                &compose_layout,
+                ["vs_veil", "fs_compose_showers"],
+                format,
+            ),
+            blur_pipeline: pipeline("pass blur", &blur_layout, ["vs_full", "fs_blur"], format),
             shadow_pipeline,
             animal_shadow_pipeline,
             shadow_layout,
@@ -503,6 +530,7 @@ impl PassGpu {
                 .create_view(&wgpu::TextureViewDescriptor::default()),
             cloud_map: clouds.view.clone(),
             cloud_sampler: clouds.sampler.clone(),
+            wet_map: wet_ground.create_view(&wgpu::TextureViewDescriptor::default()),
             blur_layout,
             textures: None,
             look_written: None,
@@ -847,8 +875,30 @@ impl PassGpu {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
+        // the layout of the trees and the animals: a tree sways in a gust read from the clouds' noise
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pass shadows"),
+            layout: &self.shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&textures.view_depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.cloud_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                },
+            ],
+        });
         if let Some((instances, casting)) = trees {
-            let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, instances.slice(..));
@@ -857,7 +907,6 @@ impl PassGpu {
             }
         }
         if let Some((instances, count)) = animals {
-            let bind = self.group(device, &self.shadow_layout, &[(3, &textures.view_depth)]);
             pass.set_pipeline(&self.animal_shadow_pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, instances.slice(..));
@@ -925,17 +974,22 @@ impl PassGpu {
                 &textures.occlusion,
             );
         }
-        if plan.occlusion || plan.shadows || plan.haze || plan.fog || plan.lamps || plan.dew {
+        if plan.composes() {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {
                 target
             };
-            full_screen(
+            let (pipeline, vertices) = if plan.veils {
+                (&self.compose_showers_pipeline, passes::VEIL_VERTICES)
+            } else {
+                (&self.compose_pipeline, 3)
+            };
+            over_the_frame(
                 encoder,
                 timer.as_deref_mut(),
                 "pass compose",
-                &self.compose_pipeline,
+                pipeline,
                 &self.compose_group(
                     device,
                     textures,
@@ -947,6 +1001,7 @@ impl PassGpu {
                     },
                 ),
                 into,
+                vertices,
             );
             colour = &textures.shaded_view;
         }
@@ -994,6 +1049,7 @@ impl PassGpu {
                 view(10, &self.fog.view),
                 view(2, samples),
                 view(7, &self.cloud_map),
+                view(11, &self.wet_map),
                 view(
                     9,
                     self.dew_shade
@@ -1040,6 +1096,19 @@ fn full_screen(
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
 ) {
+    over_the_frame(encoder, timer, label, pipeline, bind, into, 3);
+}
+
+/// One pass over the whole of `into`, of so many `vertices`.
+fn over_the_frame(
+    encoder: &mut wgpu::CommandEncoder,
+    timer: Option<&mut PassTimer>,
+    label: &'static str,
+    pipeline: &wgpu::RenderPipeline,
+    bind: &wgpu::BindGroup,
+    into: &wgpu::TextureView,
+    vertices: u32,
+) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
         timestamp_writes: timer.and_then(|timer| timer.writes(label)),
@@ -1056,7 +1125,7 @@ fn full_screen(
     });
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind, &[]);
-    pass.draw(0..3, 0..1);
+    pass.draw(0..vertices, 0..1);
 }
 
 #[cfg(test)]

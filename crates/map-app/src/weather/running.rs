@@ -1,6 +1,18 @@
 //! The weather of a world as time goes on: its moment, what a hand holds, and the ground a changed rain found.
 
 use super::{weather_at, wetting, Moment, Pins, Quantity, Weather};
+use crate::clouds;
+use crate::wet_ground::{History, Stretch};
+
+/// How long before a moment the ground is worked out from, in hours, and in which steps: after a day of sun and wind
+/// nothing is left of an older rain. In the last hour a shower's edge goes no more than some cells of the ground in a
+/// step, so the land is wet up to the rain that is seen.
+const PAST_HOURS: f64 = 24.0;
+const PAST_STEP: f64 = 0.05;
+const LAST_HOURS: f64 = 1.0;
+const LAST_STEP: f64 = 0.004;
+/// A rain that a hand holds has fallen for this long, on dry ground.
+const HELD_RAIN_HOURS: f64 = 1.0;
 
 /// Closer than this the ground's wetness is what the model says it is.
 const THE_SAME_WETNESS: f64 = 0.005;
@@ -45,6 +57,46 @@ impl Running {
 
     pub fn pins(&self) -> &Pins {
         &self.pins
+    }
+
+    /// Whether the ground has its own water, place by place (`wet_ground`): not where a hand holds how wet it is, nor
+    /// on the plain day of a picture, whose steady rain wets everything alike.
+    pub fn wets_the_ground(&self) -> bool {
+        self.pins.get(Quantity::Wetness).is_none()
+            && self
+                .pins
+                .get(Quantity::Showery)
+                .is_none_or(|showery| showery > 0.0)
+    }
+
+    /// The weather of the hours before now, which made the ground what it is, for clouds that have drifted `drift` by
+    /// now: they came here with the wind of each hour.
+    pub fn past(&self, mut drift: [f32; 4]) -> History {
+        let hours = if self.pins.get(Quantity::Rain).is_some() {
+            HELD_RAIN_HOURS
+        } else {
+            PAST_HOURS
+        };
+        let mut past = Vec::new();
+        let mut before = 0.0;
+        while before < hours - 1.0e-6 {
+            let step = if before < LAST_HOURS - 1.0e-6 {
+                LAST_STEP
+            } else {
+                PAST_STEP
+            };
+            // the first days have no day before them: the time stands at the first midnight
+            let moment = self.moment.later(-(before + 0.5 * step));
+            before += step;
+            let weather = weather_at(moment, &self.pins);
+            let gone = clouds::carried_by(weather.wind()).map(|rate| (rate * step * 1800.0) as f32);
+            let back = |drift: [f32; 4]| [0, 1, 2, 3].map(|part| drift[part] - gone[part]);
+            drift = back(drift);
+            past.push(Stretch::of(step, &weather, moment.hour, drift));
+            drift = back(drift);
+        }
+        past.reverse();
+        past
     }
 
     /// Another time, set and not lived through: the ground is as that time has it.

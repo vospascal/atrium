@@ -103,6 +103,7 @@ pub fn run(command: command::Command) -> Result<(), String> {
             folder,
             at,
             hours,
+            seconds,
             frames,
             size,
         } => {
@@ -114,9 +115,19 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 .map_err(|why| format!("{} is not made: {why}", folder.display()))?;
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
-            show.day(day, hours, frames, 25.0, |frame, image| {
-                image.write_png(&folder.join(format!("frame-{frame:04}.png")))
-            })
+            let start = crate::weather::Moment {
+                hour: hours.start,
+                ..day
+            };
+            let seconds = seconds.unwrap_or(scenario.times[0]);
+            show.day(
+                start,
+                &scenario.pins,
+                hours.end,
+                seconds,
+                frames,
+                |frame, image| image.write_png(&folder.join(format!("frame-{frame:04}.png"))),
+            )
         }
         Command::Hitch(hitch) => {
             let scenario = match chosen(std::slice::from_ref(&hitch.target)) {
