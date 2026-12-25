@@ -1,0 +1,19 @@
+shows:  The foot of the slate headland, seen by a person standing at the water of its east bay: low broken rock before the dark wall, each block whole with its joints between it and the next, no sea or sand showing in the rock and no black sliver lying over the blocks
+scene:  tiles
+seed:   1
+map:
+  pa pa pa sl sl sl sl sl sl pa pa pa pa
+   pa pa sl sl sl sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl se se se se
+   se se se se sl sl sl se se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se sl+ sl+ se sl+ sl+ se se se se se
+   se se se sl+ se se se sl+ se se se se
+  se se se se se se se se se se se se se
+camera: walk=227,-157 tilt=86 turn=200
+wind:   4,225
+hour:   14
+times:  0

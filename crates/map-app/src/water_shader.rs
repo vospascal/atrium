@@ -130,6 +130,7 @@ pub fn constants() -> String {
     constant("DRY_RIPPLE_STOSS", ripple.stoss);
     // the rocks of the cliffs' faces (`rock.rs`), and the debug view that shows what the shader is given of them
     text.push_str(&crate::rock::constants());
+    text.push_str(&crate::slate_stone::constants());
     let _ = writeln!(
         text,
         "const DEBUG_ROCK: u32 = {}u;",

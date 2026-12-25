@@ -729,6 +729,28 @@ ground between two samples and showed the drawing's blue sea in stairs, and drew
   0.3 water and foam; `slate-bluff-tiles` 8.9 to 9.8, about half of each. The aim was 0.5 ms; the rest is the rock's
   area on the screen, so only less rock would give it.
 - The blocks cost little more than the lines did: two lattices of cells a pixel, as before.
+- **Seen near the blocks are drawn another way than from above** (2026-12-25; `slate_near`: whole at 0.04 m a pixel,
+  gone at 0.08, so a walk and a close look). Nothing was open: the wall is one mesh, and what looked like gaps and
+  slivers at a walker's height was paint, five faults of it:
+  - *Holes of sea colour in the low rock, and wedges of sand at the waterline.* The cells between the sea's samples and
+    the rock's carried no code of bare rock, so the turf's pockets were painted there in the drawing's sea.
+    `Ground::with_rock_to_the_sea` marks them.
+  - *Black slivers over the stone.* The deep gaps lie along the slabs, a second lattice, so a ribbon up to a metre wide
+    ran across the blocks. From above that reads as shade between slabs and stays; near, a share of the joints between
+    the blocks are deep instead, and every width is measured along the face (`slate_crossing`).
+  - *Pieces of a block with no edge, like holes.* `slate_cell` looked at eight cells and the nearest middle is at times
+    in a ninth; near it looks at those too, only where one could be nearer.
+  - *A patch of smaller stone in the wall.* A crag is broken smaller than the wall and grew into it; near it ends in
+    turf first (`slate_crag_off_the_wall`).
+  - *Rock half see-through over the sand.* A soft edge by slope is metres wide on a bank that hardly steepens; it is as
+    wide as a pixel's slope now.
+
+  From above the old form is right and is kept: its pictures are approved, and joints alone leave a wall flat there.
+  Checks: `slate_stone.rs` holds the lattices' numbers, written to the shader, with a twin of them in its tests (the
+  GPU is asked whether the twin is the shader's), and `toe_tests` meshes forty Cornish start maps of each of four sizes.
+  Cost (release, this Mac, `--bench-profile`, 2560x1720, least of five rounds in turn, load 35 to 140 by other
+  sessions): `slate-headland-tiles` 9.2 ms a frame before and after, `slate-foot-in-a-walk-tiles` 6.9 ms with the near
+  form off and 7.0 with it. The ground's triangles are the same (972,699 and 972,691 on a 30x26 start map).
 - Known gap: the sketches' long diagonal bundles with turf along their ledges. A tone by bundle hardly showed; they
   are the wall's shape, which this stone does not change.
 - Known gap: the wall's outline against sea and turf is stair-stepped. The heights are sampled every metre and a 12 m

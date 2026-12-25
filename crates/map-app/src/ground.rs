@@ -211,6 +211,36 @@ impl Ground {
         self
     }
 
+    /// The ground with every cell between the sea and a rock made bare rock whole, whatever its slope: a cell with the
+    /// sea's ground at a corner (`sea(column, row)`) and bare rock at another (`rock(column, row, slope)` says its
+    /// number). A triangle is one rock, its cell's north-west corner's, and what the shader paints of the ground's own
+    /// colour on a wall (the turf in its pockets, the wall not yet steep enough) is the drawing's sea there, which
+    /// stood in the rock as holes and wedges. After `with_bare_rock`.
+    pub fn with_rock_to_the_sea(
+        mut self,
+        sea: impl Fn(usize, usize) -> bool,
+        rock: impl Fn(usize, usize, f64) -> Option<u8>,
+    ) -> Ground {
+        let mut marked = Vec::new();
+        for row in 0..Heights::ACROSS - 1 {
+            for column in 0..Heights::ACROSS - 1 {
+                let corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
+                    .map(|(across, down)| (column + across, row + down));
+                if !corners.iter().any(|&(column, row)| sea(column, row)) {
+                    continue;
+                }
+                let number = corners
+                    .iter()
+                    .find_map(|&(column, row)| rock(column, row, self.slope(column, row)));
+                marked.extend(number.map(|number| (row * Heights::ACROSS + column, number)));
+            }
+        }
+        for (sample, number) in marked {
+            self.rock[sample][0] = number | crate::rock::FOOT_ROCK_STEPS << 2;
+        }
+        self
+    }
+
     /// The ground with its slope at every sample (by central differences, from the samples either side each way;
     /// `beyond(column, row)` is the height of a sample past the chunk's side, from the chunk's north-west corner, so
     /// a sample two chunks share has the same slope in both), with the number of its rock (`rock::rock_of`) where
