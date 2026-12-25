@@ -18,7 +18,7 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from leg_joints import held_tilt  # noqa: E402
+from leg_joints import held_tilt, keyed  # noqa: E402
 
 TAU = 2.0 * math.pi
 KEYS = 48
@@ -30,18 +30,25 @@ SOLE = 0.012
 # lifted; how far the body sinks (`crouch`), goes up and down (`bounce`, twice a stride) and tips (`pitch`, degrees,
 # the most nose-up at `rears`). `tilt` is for a leg with a wrist or heel of its own (`rig-wild.py`): how the long bone of
 # the foot stands as the foot lands, as it leaves and as it is folded most, degrees, more than 0 with its top ahead of
-# the ball; `rump` how a hare's hindquarters are turned as its hind feet land and leave (less than 0 with the feet back),
-# and `lean` how much farther forward than it sits its body is. The neck's and head's pitch (degrees, nose down is
-# minus), the ears', the tail's (less than 0 is raised).
+# the ball; a hare's hind foot has a fourth, as it goes through under the belly. The neck's and head's pitch (degrees,
+# nose down is minus), the ears', the tail's (less than 0 is raised).
 GAITS = {
-    # the half-bound of a hare: both hind feet together, thrown forward past the forefeet
+    # the half-bound of a hare: the back does it. `spine` has over the stride how the chest is turned from how it sits,
+    # how the loin is bent (more than 0 is humped, the feet under it), degrees, and how high the shoulder is, metres
     "hare": {
         "stride": 2.2,
-        "hind": {"duty": 0.13, "lands": (0.0, 0.03), "ahead": -0.05, "lift": 0.055, "tilt": (-72.0, 25.0, -45.0)},
-        "front": {"duty": 0.09, "lands": (0.42, 0.52), "ahead": 0.0, "lift": 0.05, "tilt": (-42.0, 40.0, 95.0)},
-        "rump": (-4.0, -34.0), "lean": -16.0,
-        "crouch": 0.015, "bounce": 0.025, "pitch": 11.0, "rears": 0.22,
-        "neck": -28.0, "head": 12.0, "ears": -35.0, "tail": 0.0,
+        "hind": {"duty": 0.17, "lands": (0.0, 0.03), "ahead": 0.08, "lift": 0.06, "tilt": (-62.0, 28.0, -5.0, -78.0)},
+        "front": {"duty": 0.12, "lands": (0.42, 0.52), "ahead": 0.0, "lift": 0.06, "tilt": (-35.0, 40.0, 70.0)},
+        "spine": [
+            (0.0, -36.0, 14.0, 0.19),
+            (0.12, -20.0, -4.0, 0.21),
+            (0.22, -15.0, -26.0, 0.215),
+            (0.35, -20.0, -34.0, 0.20),
+            (0.5, -36.0, -26.0, 0.175),
+            (0.65, -50.0, 0.0, 0.17),
+            (0.8, -52.0, 14.0, 0.185),
+        ],
+        "neck": -38.0, "head": 34.0, "ears": -12.0, "tail": 0.0,
     },
     "fox": {
         "stride": 2.0,
@@ -161,10 +168,15 @@ def eased(start, end, value):
 def heel_tilt(tilts, since, down):
     """The tilt of a foot's long bone `since` its foot landed, `down` the share of the stride it is on the ground,
     radians: the heel goes on over the planted ball, folds up behind in the air and stretches out again to land."""
-    land, leave, fold = (math.radians(angle) for angle in tilts)
+    land, leave, fold, *through = (math.radians(angle) for angle in tilts)
     if since < down:
         return land + (leave - land) * eased(0.0, 1.15, since / down) / eased(0.0, 1.15, 1.0)
     share = (since - down) / (1.0 - down)
+    if through:
+        # it hangs from the hock, then goes through under the belly
+        hung = leave + (fold - leave) * eased(0.0, 0.35, share)
+        swung = hung + (through[0] - hung) * eased(0.3, 0.7, share)
+        return swung + (land - swung) * eased(0.7, 1.0, share)
     tilt = land + (leave - land) * (1.0 - eased(0.35, 0.95, share))
     return tilt + (fold - tilt) * eased(0.0, 0.4, share) * (1.0 - eased(0.45, 0.95, share))
 
@@ -214,12 +226,17 @@ def gallop(rig, gait, soles, stood):
     turns = {}
     places = []
     body = rig.named["Body"]
-    lean = math.radians(gait.get("lean", 0.0))
     for key in range(KEYS + 1):
         phase = key / KEYS
-        pitch = math.radians(gait["pitch"]) * math.cos(TAU * (phase - gait["rears"])) + lean
-        # highest in the air: after the hind feet push off and after the forefeet do
-        up = gait["bounce"] * math.cos(TAU * 2.0 * (phase - gait["rears"] - 0.05)) - gait["crouch"]
+        if "spine" in gait:
+            chest, loin, shoulder = keyed(gait["spine"], phase)
+            pitch = math.radians(chest)
+            top = rig.place[rig.named["FrontUpperL"]]
+            up = shoulder - turned(pitched(pitch), minus(top, rig.place[body]))[1] - rig.place[body][1]
+        else:
+            pitch = math.radians(gait["pitch"]) * math.cos(TAU * (phase - gait["rears"]))
+            # highest in the air: after the hind feet push off and after the forefeet do
+            up = gait["bounce"] * math.cos(TAU * 2.0 * (phase - gait["rears"] - 0.05)) - gait["crouch"]
         place = plus(rig.place[body], [0.0, up, 0.0])
         tip = pitched(pitch)
         now = {body: times(tip, rig.turn[body])}
@@ -231,11 +248,7 @@ def gallop(rig, gait, soles, stood):
         rump = rig.named.get("Rump")
         rear = tip
         if rump is not None:
-            # tucked under as the hind feet land, thrown back as they leave
-            tucked, thrown = (math.radians(angle) for angle in gait["rump"])
-            duty = gait["hind"]["duty"] + gait["hind"]["lands"][1]
-            gone = eased(-0.02, duty, phase) * (1.0 - eased(duty + 0.12, 0.9, phase))
-            rear = times(tip, pitched(tucked + (thrown - tucked) * gone))
+            rear = times(tip, pitched(math.radians(loin)))
             now[rump] = times(rear, rig.turn[rump])
 
         for pair in ("hind", "front"):
@@ -332,14 +345,14 @@ def gallop(rig, gait, soles, stood):
                         default=lifted,
                     )
                     raised += lifted - lowest
-        # the neck goes against the body's tipping, so the head stays about level
-        counter = -0.7 * (pitch - lean) - 0.4 * lean
+        # the neck goes against the body's tipping, so the head stays about level; a hare's all the way
+        counter = -pitch if "spine" in gait else -0.7 * pitch
         extra = {
             "Neck": math.radians(gait["neck"]) + counter,
             "Head": math.radians(gait["neck"] + gait["head"]) + counter,
             "EarL": math.radians(gait["neck"] + gait["head"] - gait["ears"]) + counter,
             "EarR": math.radians(gait["neck"] + gait["head"] - gait["ears"]) + counter,
-            "Tail": math.radians(gait["tail"]) - 0.5 * (pitch - lean),
+            "Tail": math.radians(gait["tail"]) - (0.0 if "spine" in gait else 0.5 * pitch),
         }
         for name, angle in extra.items():
             if name in rig.named:

@@ -92,7 +92,7 @@ cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer an
 0.2 ms a frame for 590 animals, was taken on a loaded machine and wants measuring again):
 black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
 paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
-goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, and no slow-motion film was watched for the gaits.
+goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, and only the hare's gaits were taken from slow-motion film.
 
 A third round (2026-12-25, in `look-all`): an animal notices a person who walks near, lifts its head,
 moves off or flees and comes back; in a gale or heavy rain with wind the grazers bunch with their tails to it, the birds
@@ -103,7 +103,9 @@ Not done: no bird flies up, none leaves its chunk, nothing hears thunder.
 A fourth round (2026-12-25): the animals seen close. The hare, fox and roe deer have legs of four bones that fold as
 theirs do, the heron's neck is closed, the bellies of sheep and cow no longer hang on their legs, the cow's front knees
 bend the right way in its run, and every far form is one closed skin (README, "The skin and the legs seen close"; checks
-over every pose of all species in `animals/skin_tests.rs`). Open: what is listed at the end of that section.
+over every pose of all species in `animals/skin_tests.rs`). The hare's hop and run were then made again from film: the
+back humps and flattens and the rump goes over the shoulders. Open: what is listed at the end of that section, with what a
+remodelled hare would need.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 

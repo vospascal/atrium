@@ -1451,8 +1451,7 @@ none inside another or a fence, and the most of each on a map (one fox on a 30 b
 
 - **The legs.** A foot in swing leaves and meets the ground at the ground's own speed, or it scuffed forward as
   it came down. The fox sits on its haunches with the forelegs straight and the brush round its feet; the hare's
-  hop is gathered low over both hind feet and thrown off by them together, the forefeet landing one after the
-  other (the hopping rabbit family's half-bound, from a search summary; not checked against film).
+  hop is a slow half-bound: both hind feet together, the forefeet one after the other ("The hare's back", below).
 - **The neck's base blends over the mesh** (`smoothed_at_base` in both rig scripts): a neck whose points stopped
   all at once showed a notch as it reached down.
 
@@ -1470,6 +1469,17 @@ What a walker sees of an animal two metres off, and what each of these cost to l
   scan lifts a paw or stands with one foot before the other. A leg is solved from the ground up: where the ball of the
   foot is, how the long bone over it tilts, then the two bones above. The hare has a bone more, `Rump`: its haunch and hindquarters
   are one block in the scan, so the loin bends and not only the hip.
+- **The hare's back does the running, and is keyed from film** (`"spine"` in `run-gait.py`, `spine` in `rig-wild.py`:
+  how the chest is turned, how the loin is bent and how high the shoulder is, over the stride). Hop and run were first
+  written from what a half-bound is said to be, with the rump never above the shoulders, and read as a sitting hare being
+  slid along. On film: the hind feet land under the shoulder with the back humped; they push, the rump is at its lowest and
+  the back flat; the hind feet trail only a moment, then hang from the hocks under a rump that is the **highest** point of
+  the hare while the forefeet are down; then the back humps and the hind feet swing in, past the forefeet.
+- **A running hare's ears stay up.** They look wrong and are right: upright, a little back, in all three films of brown hares.
+- **Skin that hangs on two shanks shares their pull** (`hung_on_shanks`): rump, tail and heels are one skin in the scan, and
+  with the hind feet under the shoulder one edge took all of it, 0.61 of the hare's length. Spread over the points under the
+  rump it is 0.37, inside the limit it had. The tail counts for 0.6 of a point: more or less than that and it is worse.
+- **The hare's forelegs are drawn out thicker** (`girth`, by eye): in the scan they are sticks beside the body.
 - **A hock and a wrist have limits** (`scripts/leg_joints.py`), and the tilt nearest to the one asked for that keeps
   them is searched for, not stepped towards: steps settled on the wrong side of a folded leg.
 - **Which way a knee bends is said, not read off the resting leg**: a cow's stands so straight that its run bent the
@@ -1489,7 +1499,11 @@ What a walker sees of an animal two metres off, and what each of these cost to l
 
 Not there yet: no seal swims, the heron's strike does not splash. A few parts that touch in a scan are still one
 skin and are drawn out between them, hidden under the body: the hare's hind feet and its rump, the stork's thighs and its
-tail (their own, wider limits in `most_drawn_out`). The fox's brush goes some 9 cm into the ground halfway through
+tail (their own, wider limits in `most_drawn_out`). On the hare it shows from the side, near: a pale web of the tail's skin
+under the rump while it is gathered. Its right hind leg is longer than the left, as in the scan, and the forelegs are still slim.
+**What a new hare would need** to be without that: the tail, and each hind foot with its heel, parted from the rump, and the
+rump closed underneath; two or three edge loops round hock, stifle and hip, wrist and elbow, and across the loin;
+modelled standing or stretched, not sitting on its heels, both sides alike. The fox's brush goes some 9 cm into the ground halfway through
 sitting down, and lying sheep and cows have their folded legs in the ground.
 
 ### What an animal does when somebody comes, and in foul weather (2026-12-25)
@@ -1525,6 +1539,12 @@ counts: seen from above, the map has nobody on it.
   `scripts/run-gait.py` (run it after a rig script: it changes nothing else in the file). Each leg is solved for the
   points of its own sole, not for its ankle: solved for the ankle, a hoof turned down in its swing went 2 cm into the
   ground and dragged there. A sole that is down slides less than the one pose it lands in (`pose.rs`).
+  Only the hare's is taken from film: a European hare running ([Pond5 61799740](https://www.pond5.com/stock-footage/item/61799740),
+  from the side; SuperStock 4070-V20272883, from behind) and cantering
+  ([Zoological Museum Netherlands](https://www.zoologicalmuseum.nl/en/european-hare/)), read by eye frame by frame. What is
+  down when agrees with [Bertram & Gutmann 2008](https://pmc.ncbi.nlm.nih.gov/articles/PMC2696142) (fig. 6, a jackrabbit), and when
+  the back is most bent with [Schilling & Hackert 2006](https://journals.biologists.com/jeb/article/209/19/3925/16373) (abstract;
+  small mammals, no hare). The angles are by eye.
 
 | | flees from (m) | lifts its head | goes, m/s | from |
 |---|---|---|---|---|

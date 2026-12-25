@@ -36,7 +36,7 @@ from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animal_align import light_model  # noqa: E402
-from leg_joints import held_tilt  # noqa: E402
+from leg_joints import held_tilt, keyed  # noqa: E402
 from closed_skin import Skin  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
@@ -74,11 +74,25 @@ QUADRUPEDS = {
         "stride_walk": 0.55, "stride_graze": 0.16, "duty": 0.3, "duty_graze": 0.5,
         # the back bends here: a hare hops with it, its haunches being one with its rump
         "loin": (-0.045, 0.21), "loin_band": 0.06,
+        # below this the skin under the rump lies on the heels
+        "sits_to": 0.09, "tail_holds": 0.6,
         # a half-bound: the hind feet come down and push off together, the forefeet land one after the other
         "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.57},
-        "lift": 0.03, "bounce": 0.05, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
-        # degrees the hindquarters are turned as the hind feet land and as they leave, less than 0 with the feet back
-        "rump": (4.0, -30.0),
+        "lift": 0.03, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
+        # the back in a hop: when in the stride, how the chest is turned from how it sits, how the loin is bent (more
+        # than 0 is humped, the feet under it), degrees, and how high the shoulder is, metres
+        "spine": [
+            (0.0, -30.0, 10.0, 0.195),
+            (0.15, -17.0, -2.0, 0.21),
+            (0.3, -12.0, -20.0, 0.215),
+            (0.45, -18.0, -28.0, 0.20),
+            (0.6, -30.0, -20.0, 0.185),
+            (0.78, -42.0, 2.0, 0.18),
+            (0.9, -40.0, 12.0, 0.185),
+        ],
+        # folded against the body in the scan, they are strips where they come out of it: how thick they are to be, the
+        # middle distance of the skin from the middle of the leg, metres
+        "girth": {"FrontLower": 0.017, "FrontCannon": 0.012},
         "neck_stretch": (0.01, -0.015), "stand": "sitting",
     },
     "fox": {
@@ -569,14 +583,19 @@ def quadruped_leg_weights(point, pair, side):
     return weights
 
 
-def settled(weighted, among):
-    """Shares the weights of the points `among` with their neighbours on the skin, twice over, so no step is left
-    where a leg meets the body, and keeps the two largest of each."""
+def neighbours():
     beside = {}
     for edge in body_mesh.data.edges:
         one, other = edge.vertices
         beside.setdefault(one, set()).add(other)
         beside.setdefault(other, set()).add(one)
+    return beside
+
+
+def settled(weighted, among):
+    """Shares the weights of the points `among` with their neighbours on the skin, twice over, so no step is left
+    where a leg meets the body, and keeps the two largest of each."""
+    beside = neighbours()
     for _ in range(2):
         new = {}
         for index in among:
@@ -629,6 +648,30 @@ def leg_weights(point, pair, side):
     if point.z < knee[1] + band:
         return blend(lower, upper, eased(knee[1] - band, knee[1] + band, point.z))
     return blend(upper, "Body", eased(leg["under"] - band * 2, leg["under"] + band, point.z))
+
+
+def hung_on_shanks(weighted):
+    """The hare sits on its heels, and in the scan the skin goes from its rump to its heel in one step, which is drawn
+    out into a plank as the leg stretches. The points under the rump share that way out between them, each with the
+    shank it is nearest to on the skin, as the skin at the back of a thigh does."""
+    beside = neighbours()
+    # the tail holds them back, but less than the rump
+    counts = {index: shape["tail_holds"] if "Tail" in weights else 1.0 for index, weights in weighted.items()}
+    under = [index for index, weights in weighted.items()
+             if set(weights) <= {"Rump", "Body", "Tail"} and "Tail" not in weights
+             and body_mesh.data.vertices[index].co.z < shape["sits_to"] and body_mesh.data.vertices[index].co.y < -0.07]
+    follows = {index: {side: sum(weight for name, weight in weights.items()
+                                 if name in ("HindLower" + side, "HindCannon" + side)) for side in "LR"}
+               for index, weights in weighted.items()}
+    for _ in range(30):
+        for index in under:
+            whole = sum(counts[other] for other in beside[index])
+            follows[index] = {side: sum(counts[other] * follows[other][side] for other in beside[index]) / whole
+                              for side in "LR"}
+    for index in under:
+        side = max("LR", key=lambda side: follows[index][side])
+        share = follows[index]["L"] + follows[index]["R"]
+        weighted[index] = {"Rump": 1.0 - share, "HindLower" + side: share}
 
 
 def smoothed_at_base(weighted, base, radius, first):
@@ -774,6 +817,8 @@ if kind == "quadruped":
     settled(weighted, [index for index, weights in weighted.items()
                        if any(name.startswith(("Front", "Hind")) for name in weights)
                        and weights.get("Body", 0.0) + weights.get("Rump", 0.0) > 0.0])
+if species == "hare":
+    hung_on_shanks(weighted)
 
 # In the hare a triangle that runs past a joint of a foreleg, or from a hind foot to a part it only lies against, is
 # laid along its other diagonal. The legs of the others have a ring at each joint, and turning edges only pinches them.
@@ -812,7 +857,25 @@ def apart(one, other):
     return far * math.dist(body_mesh.data.vertices[one].co, body_mesh.data.vertices[other].co)
 
 
+def thickened(girth):
+    """Draws the skin of a slice of each leg out from its middle until it is as thick as `girth` has it."""
+    for name in (part + side for part in girth for side in "LR"):
+        bone_ = skeleton_data.bones[name]
+        along = (bone_.children[0].head_local - bone_.head_local).normalized()
+        across = Matrix.Identity(3) - Matrix([[a * b for b in along] for a in along])
+        own = [vertex for vertex in body_mesh.data.vertices
+               if max(weighted[vertex.index], key=weighted[vertex.index].get) == name]
+        if len(own) < 4:
+            # the far form has only the edges of a leg
+            continue
+        middle = sum((vertex.co for vertex in own), Vector()) / len(own)
+        thick = sum((across @ (vertex.co - middle)).length for vertex in own) / len(own)
+        for vertex in own:
+            vertex.co += across @ (vertex.co - middle) * max(0.0, girth[name[:-1]] / thick - 1.0)
+
+
 if species == "hare":
+    thickened(shape["girth"])
     skin = taken_skin()
     print(f"{species}: {skin.part(apart)} edges turned")
     put_skin(skin)
@@ -1050,12 +1113,6 @@ def walk_legs(pose, phase, stride, duty, lift, order, body_down, body_pitch=0.0,
         leg_ik(pose, pair, side, body_down - rise, body_pitch, y + forward, shape[pair]["ankle"][1] + up, roll)
 
 
-def hop_of_rump(phase, duty):
-    """The hindquarters' turn in a hop, radians: tucked under as the hind feet land, thrown back as they leave."""
-    tucked, thrown = (degrees(angle) for angle in shape["rump"])
-    return tucked + (thrown - tucked) * eased(0.0, duty, phase) * (1.0 - eased(duty + 0.05, 0.95, phase))
-
-
 def crouch(stride, duty, most=0.035, short=1.0):
     """How far the body must go down for the legs to reach both ends of a stride."""
     if kind == "quadruped":
@@ -1136,26 +1193,33 @@ def quadruped_clips():
         return pose
 
     def walk(phase, seconds):
-        rise = shape["bounce"] * math.sin(TAU * phase * 2.0)
-        pitch = 0.0
         if hare:
-            # a hop: off the hind feet and up, down onto the front ones
-            # gathered low over the hind feet as they take hold, then thrown up and forward by both of them
-            rise = shape["bounce"] * (bump(phase, 0.22, 0.55) - 0.3 * bump(phase, 0.0, 0.22))
-            pitch = degrees(9.0) * math.sin(TAU * (phase - 0.12)) - degrees(9.0)
+            return hop(phase)
+        rise = shape["bounce"] * math.sin(TAU * phase * 2.0)
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down_walk)))
-        pose.turn("Body", pitch=pitch)
-        rump = hop_of_rump(phase, duty) if hare else 0.0
-        if hare:
-            pose.turn("Rump", pitch=rump)
-        walk_legs(pose, phase, stride_walk, duty, lift, order, down_walk, pitch, rise, rump=rump)
+        walk_legs(pose, phase, stride_walk, duty, lift, order, down_walk, rise=rise)
         nod = degrees(3.0) * math.sin(TAU * (phase * 2 + 0.15))
-        pose.turn("Neck", pitch=nod - pitch * 0.6)
+        pose.turn("Neck", pitch=nod)
         pose.turn("Head", pitch=-nod * 0.6)
         pose.turn("Tail", yaw=degrees(7.0) * math.sin(TAU * phase), pitch=degrees(-14.0) if species == "fox" else 0.0)
-        if hare:
-            ears(pose, 0.0, back=degrees(12.0) + pitch)
+        return pose
+
+    def hop(phase):
+        """A hare's half-bound, made by its back: humped with the hind feet swung in under the belly, flat as they
+        push off and the forefeet reach out."""
+        chest, loin, shoulder = keyed(shape["spine"], phase)
+        pitch, rump = degrees(chest), degrees(loin)
+        down = turned_at_hip(LEGS[("front", "L")], 0.0, pitch)[1] - shoulder
+        pose = Pose()
+        pose.move("Body", Vector((0.0, 0.0, -down)))
+        pose.turn("Body", pitch=pitch)
+        pose.turn("Rump", pitch=rump)
+        walk_legs(pose, phase, stride_walk, duty, lift, order, down, pitch, rump=rump)
+        # the neck forward, the head level and the ears up, whatever the back does
+        pose.turn("Neck", pitch=degrees(-30.0) - pitch)
+        pose.turn("Head", pitch=degrees(26.0))
+        ears(pose, 0.0, back=degrees(12.0))
         return pose
 
     necks = nose_down_pitches(("neck", "head", "nose"), (1.0, -0.3))

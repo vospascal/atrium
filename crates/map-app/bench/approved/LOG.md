@@ -735,3 +735,6 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-storm-sheep-tiles@25.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
 - 2026-12-25 `animals-storm-sheep-tiles@60.png`: the belly no longer hangs on the legs, and the far form is one closed skin: no dark specks where it was cracked
 - 2026-12-25 `animals-wild-ones-together-tiles@20.png`: the wild animals' legs fold at stifle, hock and wrist, and their far forms are closed skins
+- 2026-12-25 `animals-flee-hare-tiles@24.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
+- 2026-12-25 `animals-flee-hare-tiles@27.5.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
+- 2026-12-25 `animals-hare-on-open-land-tiles@20.png`: the hare's hop is made from slow-motion film: the rump rises over the shoulders and the forelegs are thicker
