@@ -41,6 +41,8 @@ pub struct Camera {
     pub metres_across: f64,
     pub tilt_degrees: f64,
     pub turn_degrees: f64,
+    /// A person standing at `east`, `north` (`walk=east,north`), as `--walk` has it.
+    pub walking: bool,
 }
 
 /// The part of a sketch a scenario is judged against: a picture under `docs/sketches` and the
@@ -476,6 +478,7 @@ fn numbers<const N: usize>(text: &str) -> Result<[f64; N], String> {
 
 pub fn parse_camera(text: &str) -> Result<Camera, String> {
     let mut view = None;
+    let mut walk = None;
     let (mut tilt, mut turn) = (crate::camera::TILTED_DEGREES, 0.0);
     for word in text.split_whitespace() {
         let (key, value) = word
@@ -483,6 +486,7 @@ pub fn parse_camera(text: &str) -> Result<Camera, String> {
             .ok_or_else(|| format!("`{word}` is not `name=value`"))?;
         match key {
             "view" => view = Some(numbers::<3>(value).map_err(|why| format!("view: {why}"))?),
+            "walk" => walk = Some(numbers::<2>(value).map_err(|why| format!("walk: {why}"))?),
             "tilt" => {
                 tilt = value
                     .parse()
@@ -493,10 +497,16 @@ pub fn parse_camera(text: &str) -> Result<Camera, String> {
                     .parse()
                     .map_err(|_| format!("turn is degrees, not `{value}`"))?
             }
-            other => return Err(format!("`{other}` is not view, tilt or turn")),
+            other => return Err(format!("`{other}` is not view, walk, tilt or turn")),
         }
     }
-    let [east, north, metres_across] = view.ok_or("the camera needs view=east,north,metres")?;
+    let walking = walk.is_some();
+    let [east, north, metres_across] = match (view, walk) {
+        (Some(view), None) => view,
+        // the metres across are what a walk shows a little ahead; the walk sets its own
+        (None, Some([east, north])) => [east, north, crate::camera::WALK_FOCUS_METRES],
+        _ => return Err("the camera needs view=east,north,metres or walk=east,north".into()),
+    };
     if metres_across <= 0.0 {
         return Err("the view's metres across must be more than 0".into());
     }
@@ -506,6 +516,7 @@ pub fn parse_camera(text: &str) -> Result<Camera, String> {
         metres_across,
         tilt_degrees: tilt,
         turn_degrees: turn,
+        walking,
     })
 }
 
@@ -706,7 +717,8 @@ camera: view=0,0,100
                 north: 0.0,
                 metres_across: 160.0,
                 tilt_degrees: 55.0,
-                turn_degrees: 10.0
+                turn_degrees: 10.0,
+                walking: false,
             }
         );
         assert_eq!(scenario.wind, Wind::new(8.0, 225.0).unwrap());

@@ -1,0 +1,12 @@
+shows:  Dewy grass close by at sunrise, facing the sun: the tufts silvered, sparse glints
+scene:  tiles
+map:
+  pa pa pa pa
+   pa pa po pa
+  pa pa pa pa
+   pa pa pa pa
+camera: view=70,-60,9 tilt=60 turn=45
+hour:   4.8
+pins:   dew=0.2,shade_dew=0.2
+wind:   1,45
+times:  0

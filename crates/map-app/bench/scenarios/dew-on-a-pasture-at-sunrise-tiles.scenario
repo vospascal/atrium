@@ -1,0 +1,13 @@
+shows:  A dewy pasture just after sunrise from above: grass paler and cooler than at noon, glints toward the sun, a pond and a path left as they are
+scene:  tiles
+map:
+  pa pa pa pa pa
+   pa pa po pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+camera: view=95,-80,75 tilt=40 turn=45
+hour:   4.6
+pins:   dew=0.2,shade_dew=0.2
+wind:   1,45
+times:  0

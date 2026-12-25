@@ -35,11 +35,13 @@ pub enum DebugView {
     Rock,
     /// What the sea does at a steep shore and how far its white water reaches (`steep_shore.rs`).
     Shore,
+    /// How much dew each place has (`dew.wgsl`), drawn by the pass over the frame.
+    Dew,
 }
 
 impl DebugView {
     /// Every view, in the order the key goes through them.
-    pub const ALL: [DebugView; 17] = [
+    pub const ALL: [DebugView; 18] = [
         DebugView::Off,
         DebugView::Depth,
         DebugView::Flow,
@@ -59,6 +61,7 @@ impl DebugView {
         // a constant written from this list (`DEBUG_ROCK`)
         DebugView::Shore,
         DebugView::Rock,
+        DebugView::Dew,
     ];
 
     pub fn name(self) -> &'static str {
@@ -80,6 +83,7 @@ impl DebugView {
             DebugView::Breaking => "breaking",
             DebugView::Rock => "rock",
             DebugView::Shore => "shore",
+            DebugView::Dew => "dew",
         }
     }
 
@@ -95,7 +99,10 @@ impl DebugView {
     /// Whether this view is a pass over the frame (`passes.wgsl`) and not a view of what the water is given: the
     /// water draws as it does with no view.
     pub fn is_pass_view(self) -> bool {
-        matches!(self, DebugView::Circle | DebugView::Occlusion)
+        matches!(
+            self,
+            DebugView::Circle | DebugView::Occlusion | DebugView::Dew
+        )
     }
 
     /// The view the water's shader is given: the pass views are not its.
@@ -164,6 +171,9 @@ impl DebugView {
             DebugView::Breaking => {
                 "breaking: the swell's mean wave over the height at which it breaks there at this tide, dark blue = far from it, green half way, white = it breaks; red over it as much as a current against the waves raises them (full at half as high again); sea only"
             }
+            DebugView::Dew => {
+                "dew: the drawing grey, and on grass and low plants the dew there, dark blue = little, white = 0.2 mm and more; the whole picture"
+            }
             DebugView::Rock => {
                 "rock: what the ground's shader is given of a rock, grey = none; on it green = turf, orange = the cliff's foot, brown = the brow's soil, white = the bare face (slate blue where the sea covers it at high tide), its bands blue and its joints red"
             }
@@ -194,7 +204,7 @@ mod tests {
         let indices: Vec<u32> = DebugView::ALL.map(DebugView::index).to_vec();
         assert_eq!(
             indices,
-            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+            [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
         );
         // the water's shader draws the shore's view by its number
         assert_eq!(DebugView::Shore.index(), 15);

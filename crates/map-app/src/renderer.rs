@@ -3055,7 +3055,7 @@ impl Renderer {
                         }
                     }
                     // with a sun, the shadows are cast by it over the frame (`passes_gpu.rs`)
-                    Run::Shadows { .. } if plan.is_some_and(|plan| plan.shadows) => {}
+                    Run::Shadows { .. } if plan.is_some_and(|plan| plan.shadows || plan.dew) => {}
                     Run::Shadows { piece, vertices } => {
                         if let Some(stand) = self.stands.get(piece) {
                             pass.set_pipeline(&self.drawn_shadow_pipeline);
@@ -3219,7 +3219,7 @@ impl Renderer {
                     &samples.depth,
                     self.timer.as_mut(),
                 );
-                if plan.shadows {
+                if plan.shadows || plan.dew {
                     // the trees whose shadows are asked for, in the frame's trees, and the ground's
                     let casting = runs
                         .iter()

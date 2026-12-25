@@ -171,13 +171,14 @@ impl Show {
     /// Puts the camera where the scenario says.
     pub fn look_at_start(&mut self, scenario: &Scenario) {
         let camera = scenario.camera;
-        self.screen.look_at(
-            camera.east,
-            camera.north,
-            camera.metres_across,
-            camera.tilt_degrees,
-            camera.turn_degrees,
-        );
+        self.screen.show(crate::camera::CameraView {
+            east: camera.east,
+            north: camera.north,
+            metres_across: camera.metres_across,
+            tilt_degrees: camera.tilt_degrees,
+            turn_degrees: camera.turn_degrees,
+            walking: camera.walking,
+        });
     }
 
     /// The living water at `seconds` of its clock under `wind`.

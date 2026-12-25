@@ -1866,6 +1866,14 @@ impl Screen {
                     Some(self.sky_colours().horizon),
                     lamps,
                     clouds,
+                    // (shade keeps at least as much dew as the sun)
+                    (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
+                        let [full, gone, ..] = self.steps.detail_words();
+                        passes::DewOnGrass {
+                            shade: self.weather().shade_dew() as f32,
+                            detail: [full, gone],
+                        }
+                    }),
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));

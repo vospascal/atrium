@@ -67,7 +67,7 @@ pub struct PassGpu {
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
-const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 /// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
 const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 
@@ -656,7 +656,7 @@ impl PassGpu {
                 &textures.occlusion,
             );
         }
-        if plan.occlusion || plan.shadows || plan.haze || plan.lamps {
+        if plan.occlusion || plan.shadows || plan.haze || plan.lamps || plan.dew {
             let into = if plan.depth_of_field {
                 &textures.shaded_view
             } else {
