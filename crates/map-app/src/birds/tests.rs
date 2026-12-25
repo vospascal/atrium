@@ -489,3 +489,82 @@ fn a_stork_put_up_on_open_ground_runs_lifts_off_into_the_wind_and_stands_on_its_
         assert_eq!((down.feet, down.standing), (outing.lands(), 1.0));
     }
 }
+
+/// The flight of a stork put up on open ground, in a wind, if there is one.
+fn put_up(wind: [f64; 2], place: [f64; 3]) -> Option<Outing> {
+    let wish = outing::Wish {
+        from: [0.0; 3],
+        places: &[place],
+        wind,
+        person: None,
+        size: 1.0,
+        higher: 0.0,
+        firm: &|_| true,
+        over: &|_| [0.0, 0.0],
+        free: &|_, _| true,
+    };
+    Outing::plan(Species::WhiteStork, &wish)
+}
+
+/// Every flight's bill points the way the bird goes through the air: with no wind along its way over the ground, and in a
+/// wind off it by the angle whose sine is the wind across its way over its speed through the air.
+#[test]
+fn a_stork_points_as_far_into_a_crosswind_as_holds_it_on_its_way() {
+    const STEP: f64 = 0.05;
+    let grounded = Species::WhiteStork.form().grounded.unwrap();
+    let mut across_most: f64 = 0.0;
+    for speed in [0.0, 4.0, 8.0] {
+        for part in 0..12 {
+            let blows = f64::from(part) / 12.0 * std::f64::consts::TAU;
+            let wind = [speed * blows.cos(), speed * blows.sin()];
+            let outing = put_up(wind, [15.0, -10.0, 0.0]).expect("nothing is in its way");
+            let rounds = part % 3;
+            let lasts = outing.asks_at(rounds) + outing.comes_down_in();
+            let mut last = outing.at(0.0, rounds).flying.heading;
+            for step in 1..(lasts / STEP) as usize {
+                let into = step as f64 * STEP;
+                let [before, now, after] =
+                    [-0.01, 0.0, 0.01].map(|off| outing.at(into + off, rounds));
+                let way = [0, 1].map(|axis| after.feet[axis] - before.feet[axis]);
+                let goes = way[1].atan2(way[0]);
+                let off = turned(goes, now.flying.heading);
+                let what = format!("wind {speed} to {blows:.1}, at {into:.2} s: {off:.3}");
+                assert!(
+                    turned(last, now.flying.heading).abs() < 75f64.to_radians() * STEP,
+                    "spins, {what}"
+                );
+                last = now.flying.heading;
+                let flies = [-2.1, 2.1].map(|off| outing.flies(into + off, rounds));
+                if !outing.flies(into, rounds) || speed == 0.0 {
+                    // on its feet, or in still air
+                    let still = way[0].hypot(way[1]) < 1e-3;
+                    assert!(still || off.abs() < 0.01, "{what}");
+                } else if flies == [true, true] {
+                    let across = wind[0] * goes.sin() - wind[1] * goes.cos();
+                    // at one of its speeds through the air, from a circle's to a climb's, or changing between them
+                    let [most, least] = [grounded.circles_at, grounded.climbs_at]
+                        .map(|air| (across.abs() / air).asin());
+                    assert!(
+                        (least - 0.03..most + 0.03).contains(&(off * across.signum())),
+                        "{across:.2} m/s across it, {least:.3} to {most:.3}, {what}"
+                    );
+                    if across.abs() > 7.9 && now.flying.bank.abs() < 0.01 {
+                        across_most = across_most.max(off.abs().to_degrees());
+                    }
+                }
+            }
+        }
+    }
+    // 8 m/s straight across a bird that flies at 11
+    let worked_out = (8.0f64 / 11.0).asin().to_degrees();
+    assert!(
+        (across_most - worked_out).abs() < 1.5,
+        "{across_most} degrees"
+    );
+}
+
+/// The turn from one heading to another the short way round, in radians.
+fn turned(from: f64, to: f64) -> f64 {
+    use std::f64::consts::{PI, TAU};
+    (to - from + PI).rem_euclid(TAU) - PI
+}

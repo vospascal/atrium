@@ -1436,8 +1436,14 @@ The models take about 30 MB of graphics memory, nearly three quarters of it pose
 that have been seen. With their shadows in the trees' mask and their own courses on the water (2026-12-25, best of
 five, load 99 to 136): 7.9 ms a frame with the 590 animals and 7.7 without, 0.2 ms.
 
-Not there yet: no herd leaves the chunk it lives in. A bird afloat whose next loop is shorter than the half second one
-takes to go over into another cuts that short, a small twitch any water bird can show (the shore check lets it pass).
+**No step of a life is shorter than the half second one loop takes to go over into another** (`Program::push`): the next one
+goes over from the whole of it, so a shorter one jumped. A wait shorter than that is spent in the step before, and a dabble
+that is done holds its last pose for it: begun again, it was a dip broken off, which moves no faster than any dip and only
+showed in a plot. Checked (`animals/smooth_tests.rs`, 160 maps, 2411 animals, 900 s each at 30 frames a second): no pose moves
+more in a frame than the fastest loop and the going over account for. Before, 1205 jumps, not only of birds afloat: mallards 399,
+swans 236, hares 208, storks 140 (up to 0.9 m, as a herd set off), seals 101, deer 96 (0.8 m), foxes 21, herons 4.
+
+Not there yet: no herd leaves the chunk it lives in.
 
 ### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
 
@@ -1533,8 +1539,20 @@ tail (their own, wider limits in `most_drawn_out`). On the hare it shows from th
 under the rump while it is gathered. Its right hind leg is longer than the left, as in the scan, and the forelegs are still slim.
 **What a new hare would need** to be without that: the tail, and each hind foot with its heel, parted from the rump, and the
 rump closed underneath; two or three edge loops round hock, stifle and hip, wrist and elbow, and across the loin;
-modelled standing or stretched, not sitting on its heels, both sides alike. The fox's brush goes some 9 cm into the ground halfway through
-sitting down, and lying sheep and cows have their folded legs in the ground.
+modelled standing or stretched, not sitting on its heels, both sides alike.
+
+**Lying and sitting, nothing is in the ground** (`scripts/on_ground.py`, used by both rig scripts; `animals/ground_tests.rs`: Stand,
+Look, Lie, and every frame of LieDown, both forms of every species). At most 2 cm of a part is under it, a lying body is at most
+3 cm over it, and nothing snaps on the way down. Before: cows 52 cm in the ground, sheep 26, the seal's hind flippers 10 (they
+were turned the wrong way), the fox's brush 9 halfway through sitting down, the hare's tail 2.4; the deer hovered 10 to 12 cm.
+
+- **It is the skin that is put on the ground, not the bones**: a tail or a leg is turned only as far as takes its lowest point out.
+- **Wild animals' hind legs, and the deer's forelegs, fold by the angles of their joints, not by where the foot goes.** Solved from
+  the foot, a leg flipped to its other solution on the way down: the fox's by 107 degrees in one frame, unseen till this check.
+
+Not there yet: a lying cow's tail is one bone, so it slopes to the ground behind it, straight; a grazing cow's muzzle is 13 cm in
+the ground (a sheep's 1 to 2.5) and the trailing foot of a walking water bird dips (swan 9 cm, goose 5, heron and stork 4,
+mallards 3), as does a moving seal's chest (5).
 
 ### What an animal does when somebody comes, and in foul weather (2026-12-25)
 
@@ -1639,6 +1657,10 @@ flies its legs). Only a species with `flies` set does this, and today that is th
   it can walk back into its life. While the walker is near it goes round once more on still wings and asks again.
 - **It does not take off in foul weather**; one that is up when it turns foul comes down unless the walker is within 15 m
   of the place.
+- **It points the way it flies through the air** (`Outing::turned_upwind`): off its way over the ground, into the wind, by the angle
+  whose sine is the wind across its way over its speed through the air; 47 degrees at 11 m/s in 8 m/s straight across. It comes
+  to that in the 2 s after it lifts off and leaves it in the 2 s before it touches down, for on its feet it faces the way it runs. In
+  still air nothing changed. Checked in twelve winds at 0, 4 and 8 m/s (`birds/tests.rs`).
 
 | | | from |
 |---|---|---|
@@ -1651,17 +1673,17 @@ flies its legs). Only a species with `flies` set does this, and today that is th
 | into the wind | lifts off within 45 degrees of it 7 times in 10, never lands with it from behind (measured in the check below) | landing: a steppe eagle, [Jiménez & Smith 2015](https://doi.org/10.1017/S0001924000010484) |
 
 Checked (`animals/wing_tests.rs`, ignored, 160 maps, every one of 445 storks walked up to in still air, 4 and 9 m/s): of
-1335, 98 went off on foot first and 23 (1.7 %) never flew, hemmed in by trees and hedges. All 1316 landings were on
+1335, 95 went off on foot first and 22 (1.6 %) never flew, hemmed in by trees and hedges. All 1319 landings were on
 their own meadow, within 21 m of its middle; none passed through a tree, a roof, a cliff or another stork (the
 nearest two were 3.3 m apart); 83 in 100 were within 45 degrees of the wind and the rest within 90, where of the take-offs
-6 in 100 went off with it, between trees; the highest was at 47 m, the longest flight took 118 s, and every one was back in its life within 172 s
+4 in 100 went off with it, between trees; the highest was at 47 m, the longest flight took 118 s, and every one was back in its life within 159 s
 of the walker's going (240 allowed).
 
 **Cost** (2026-12-25, release, a walker through the storks of 35 start maps of 34 to 215 animals): reacting takes 0.0001 to 0.005 ms a frame, at the
 median 0.0003, so no more than before. A stork in the air is posed on the processor as the birds of the sky are, 0.018 ms a frame each. Planning
 a flight takes about 1 ms, once, in the frame it takes wing; the worst frame of any map took 7 ms.
 
-Gaps: across the wind it is drawn along its way over the ground, not turned into the wind as a real one is; two storks
+Gaps: it keeps its circle over the ground at one speed, where the wind would make it faster down it than up it; two storks
 use the same circle at different heights; its shadow goes at 3 m up; nothing says that it is flushed at 30 to 60 m but
 the eye (Kasprzykowski and Golawski 2024 measured it and could not be read).
 

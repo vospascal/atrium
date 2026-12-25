@@ -18,7 +18,7 @@ const STEP: f64 = 0.25;
 /// Over how many seconds, centred on the change from one leg to the next, a bird rolls from one bank to the
 /// other, changes its speed and climb, and takes up another wing posture (by eye).
 const TURN_RAMP: f64 = 1.2;
-const SPEED_RAMP: f64 = 2.0;
+pub const SPEED_RAMP: f64 = 2.0;
 const SPREAD_RAMP: f64 = 1.0;
 
 /// How long a bird takes to take up its wingbeat and to stop it, in seconds: a few tenths, so the wings go
@@ -262,7 +262,7 @@ impl Course {
 
 /// A value of the legs `into` seconds into the course: the leg's own, mixed with the next one's or the one
 /// before's within half a `ramp` of the change between them.
-fn blended(legs: &[Leg], into: f64, ramp: f64, value: impl Fn(&Leg) -> f64) -> f64 {
+pub fn blended(legs: &[Leg], into: f64, ramp: f64, value: impl Fn(&Leg) -> f64) -> f64 {
     let mixed = |one: f64, other: f64, share: f64| one + (other - one) * eased(share);
     let mut began = 0.0;
     for (index, leg) in legs.iter().enumerate() {

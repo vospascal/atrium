@@ -6,11 +6,12 @@
 //!
 //! The flight itself is a course of legs like the sky birds' (`course.rs`), but told over the ground, not through
 //! the air: its straight legs are as much slower or faster as the wind along them is, and its circles stay where
-//! they are, for this bird keeps over its ground where a bird of the sky drifts with its thermal.
+//! they are, for this bird keeps over its ground where a bird of the sky drifts with its thermal. Which way it points is
+//! the way it flies through the air: across the wind, partly into it (`Outing::turned_upwind`).
 
 use std::f64::consts::{PI, TAU};
 
-use super::course::{Burst, Course, Leg, Start, BEAT_BLEND, SHORTEST_LEG};
+use super::course::{blended, Burst, Course, Leg, Start, BEAT_BLEND, SHORTEST_LEG, SPEED_RAMP};
 use super::flight::{eased, Flying};
 use super::Species;
 
@@ -112,6 +113,9 @@ pub struct Outing {
     /// The headings it runs off and on by.
     headings: [f64; 2],
     course: Course,
+    /// The legs of the course again, each at its speed through the air, and how the air moves over the ground.
+    through_air: Vec<Leg>,
+    wind: [f64; 2],
     /// What the course comes short of the place it lands on: made up for evenly over the flight, centimetres.
     short: [f64; 3],
     waits_at: f64,
@@ -179,6 +183,12 @@ const SEARCHES: [Search; 2] = [
         ways: &[(1.0, 2.0), (-1.0, 2.0), (1.0, 7.0), (-1.0, 7.0)],
     },
 ];
+
+/// How long after it lifts off it has come round into the wind, and before it touches down it begins to come back in
+/// line with its run, in seconds (by eye).
+const TURNS_INTO_WIND: f64 = 2.0;
+/// The most of its speed through the air that goes into holding against a wind from the side.
+const HOLDS_AGAINST: f64 = 0.95;
 
 /// How long it goes round level where it may wait.
 const LEVEL_FOR: f64 = 4.0;
@@ -394,6 +404,26 @@ impl Planner<'_> {
         ]
     }
 
+    /// The legs with the speed through the air of each.
+    fn through_air(&self, legs: &[Leg; 8]) -> Vec<Leg> {
+        let form = &self.form;
+        let (circles, comes_in) = (form.circles_at, form.comes_in_at);
+        let speeds = [
+            form.lifts_at,
+            form.climbs_at,
+            circles,
+            circles,
+            comes_in,
+            circles,
+            comes_in,
+            form.touches_at,
+        ];
+        legs.iter()
+            .zip(speeds)
+            .map(|(leg, speed)| Leg { speed, ..*leg })
+            .collect()
+    }
+
     /// About where legs lead from a heading, in metres east and north, taking each as flown at its own turn and speed
     /// from its beginning to its end.
     fn about(legs: &[Leg], mut heading: f64) -> [f64; 2] {
@@ -599,6 +629,8 @@ impl Planner<'_> {
                 on,
                 headings: [leaves, lands],
                 course,
+                through_air: self.through_air(&legs),
+                wind: self.wish.wind,
                 short,
                 waits_at: off.lasts + began[3] + LEVEL_FOR / 2.0,
                 round: TAU * form.radius / form.circles_at,
@@ -625,7 +657,7 @@ impl Planner<'_> {
         (0..=steps)
             .map(|step| outing.off.lasts + step as f64 * LOOKS_EVERY)
             .find(|&into| {
-                let now = outing.planned(into);
+                let now = outing.at(into, 0);
                 let [east, north, up] = now.feet;
                 let [ground, stands] = (wish.over)([east, north]);
                 let run = far(outing.off.airs, now.feet).min(far(outing.on.airs, now.feet));
@@ -715,6 +747,30 @@ impl Outing {
 
     /// The bird `into` seconds after it began to run, going round once more `rounds` times where it waits.
     pub fn at(&self, into: f64, rounds: u32) -> Moment {
+        let mut now = self.on_its_way(into, rounds);
+        let waited = (into - self.waits_at).clamp(0.0, f64::from(rounds) * self.round);
+        now.flying.heading += self.turned_upwind(now.flying.heading, into - waited);
+        now
+    }
+
+    /// How far its bill is off its way over the ground, `into` seconds into its plan and on the heading `goes`: as much
+    /// into the wind as has its speed through the air, on the leg it is on, make up for what the wind blows it aside. On
+    /// its feet it faces the way it runs.
+    fn turned_upwind(&self, goes: f64, into: f64) -> f64 {
+        let flown = into - self.off.lasts;
+        let before = self.course.lasts() - flown;
+        if flown <= 0.0 || before <= 0.0 {
+            return 0.0;
+        }
+        let [east, north] = way(goes);
+        let blown_left = self.wind[1] * east - self.wind[0] * north;
+        let speed = blended(&self.through_air, flown, SPEED_RAMP, |leg| leg.speed);
+        let share = (blown_left / speed).clamp(-HOLDS_AGAINST, HOLDS_AGAINST);
+        -share.asin() * eased(flown / TURNS_INTO_WIND) * eased(before / TURNS_INTO_WIND)
+    }
+
+    /// The same, facing the way it goes over the ground.
+    fn on_its_way(&self, into: f64, rounds: u32) -> Moment {
         let waited = into - self.waits_at;
         let waits = f64::from(rounds) * self.round;
         if waited <= 0.0 || waited >= waits {

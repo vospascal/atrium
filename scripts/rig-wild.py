@@ -38,6 +38,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animal_align import light_model  # noqa: E402
 from leg_joints import held_tilt, keyed  # noqa: E402
 from closed_skin import Skin  # noqa: E402
+from on_ground import Skin as Laid  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
 source, target, species = arguments[0], arguments[1], arguments[2]
@@ -53,7 +54,8 @@ TAU = 2.0 * math.pi
 # off the middle, `stands` where its ball is when the animal stands, if that is not where the scan has it.
 # Below `under` a point is all leg. `tilt` is how the long bone of the foot stands, degrees, more than 0 with its top
 # ahead of the ball: as the foot stands (`stand`), as it lands, leaves and is folded most in a walk. `flat` is how the
-# toes lie on the ground. The gait: when in a stride each leg comes down (`order`), the share of it on the ground
+# toes lie on the ground. `lies` is the way each bone of a folded leg points as the animal lies or sits, degrees from
+# forward, less than 0 is down, and `lies_out` how far the legs go out to the sides, metres. The gait: when in a stride each leg comes down (`order`), the share of it on the ground
 # (`duty`), how high a foot is lifted (`lift`), how far the whole body goes up and down (`bounce`).
 QUADRUPEDS = {
     "hare": {
@@ -99,7 +101,10 @@ QUADRUPEDS = {
         "neck": (0.22, 0.40), "head": (0.34, 0.49), "nose": (0.52, 0.41), "band": 0.035, "neck_thick": 0.12,
         "tail": (-0.25, 0.39), "tail_from": -0.26, "ear_x": 0.045, "ear_z": 0.52,
         "front": {"under": 0.25, "flat": -25.0, "tilt": {"stand": -10.0, "land": -10.0, "leave": 30.0, "fold": 80.0}},
-        "hind": {"under": 0.27, "flat": -25.0, "tilt": {"stand": -14.0, "land": -28.0, "leave": 20.0, "fold": 55.0}},
+        "hind": {"under": 0.27, "flat": -25.0, "tilt": {"stand": -14.0, "land": -28.0, "leave": 20.0, "fold": 55.0},
+                 # it sits on its heels
+                 "lies": (12.0, -145.0, -8.0, -8.0)},
+        "lies_out": 0.0,
         "legs": {
             # the scan lifts this paw
             ("front", "L"): {"hip": (0.14, 0.31), "knee": (0.15, 0.20), "hock": (0.272, 0.158),
@@ -120,8 +125,12 @@ QUADRUPEDS = {
     "roe-deer": {
         "neck": (0.17, 0.60), "head": (0.255, 0.83), "nose": (0.43, 0.79), "band": 0.045, "neck_thick": 0.13,
         "tail": (-0.40, 0.55), "tail_from": -0.41, "ear_x": 0.055, "ear_z": 0.91,
-        "front": {"under": 0.40, "flat": -32.0, "tilt": {"stand": 1.0, "land": -8.0, "leave": 22.0, "fold": 75.0}},
-        "hind": {"under": 0.43, "flat": -38.0, "tilt": {"stand": -5.0, "land": -16.0, "leave": 20.0, "fold": 42.0}},
+        "front": {"under": 0.40, "flat": -32.0, "tilt": {"stand": 1.0, "land": -8.0, "leave": 22.0, "fold": 75.0},
+                  "lies": (-154.0, -8.0, -178.0, -172.0)},
+        "hind": {"under": 0.43, "flat": -38.0, "tilt": {"stand": -5.0, "land": -16.0, "leave": 20.0, "fold": 42.0},
+                 "lies": (-20.0, -170.0, -3.0, -3.0)},
+        # its legs lie folded beside its breast and belly, on the wrists and the heels
+        "lies_out": 0.045,
         "legs": {
             ("front", "L"): {"hip": (0.10, 0.53), "knee": (0.05, 0.42), "hock": (0.088, 0.245),
                              "ball": (0.092, 0.05), "toe": (0.15, 0.01), "x": -0.065},
@@ -891,6 +900,11 @@ body_mesh.modifiers.new("skeleton", "ARMATURE").object = skeleton
 
 rest = {item.name: item.matrix_local.to_quaternion() for item in skeleton_data.bones}
 heads = {item.name: item.head_local.copy() for item in skeleton_data.bones}
+laid = Laid(body_mesh, weighted, skeleton_data.bones)
+
+
+# how much of the length of its legs a lying deer comes down, with which its belly is on the ground
+LIES = 0.88
 
 
 # ---- poses
@@ -901,6 +915,11 @@ class Pose:
     def __init__(self):
         self.turns = {}
         self.moves = {}
+
+    def copy(self):
+        made = Pose()
+        made.turns, made.moves = dict(self.turns), dict(self.moves)
+        return made
 
     def turn(self, name, pitch=0.0, yaw=0.0, roll=0.0):
         """`pitch` raises the front end, `yaw` turns to the left, `roll` puts the right side down; radians."""
@@ -1032,6 +1051,25 @@ def quadruped_leg(pose, pair, side, body_down, body_pitch, ball_y, ball_z, tilt,
             pose.move(upper_name, Quaternion(X, -body_pitch - rump) @ (away * short))
         pose.turn(name, pitch=turn)
         whole += turn
+
+
+def folded_leg(pose, stood, pair, side, body_pitch, folded, raised):
+    """A leg `folded`, 0 to 1, of the way from how it stands (`stood`) to how it lies (`lies`), each bone turned over the
+    ground by its own share, and the whole of it `raised` into the body. Not by where the foot is to be: with the hip
+    coming down onto the heel a leg has two ways to bend, and jumped from one to the other."""
+    leg = LEGS[(pair, side)]
+    whole, standing = body_pitch, 0.0
+    for name, start, end, lying in zip(leg_names(pair, side), JOINTS, JOINTS[1:], shape[pair]["lies"]):
+        turn = stood.turns.get(name, Quaternion())
+        standing += 2.0 * math.atan2(turn.x, turn.w)
+        # the toes come last: turned back early they would point down into the ground
+        share = folded**2 if end == "toe" else folded
+        wanted = standing + (degrees(lying) - angle_of(leg[start], leg[end]) - standing) * share
+        pose.turn(name, pitch=wanted - whole)
+        whole = wanted
+    out = shape["lies_out"] * folded * (-1.0 if side == "L" else 1.0)
+    pose.move(leg_names(pair, side)[0], Quaternion(X, -body_pitch) @ Vector((out, 0.0, raised)))
+    return pose
 
 
 def stands(pair, side):
@@ -1282,8 +1320,8 @@ def quadruped_clips():
         elif hare:
             sunk_front, sunk_hind = smooth(share) * front_under * 0.55, smooth(share) * hind_under * 0.3
         else:
-            sunk_front = smooth(share / 0.65) * front_under * 0.62
-            sunk_hind = smooth((share - 0.35) / 0.65) * hind_under * 0.62
+            sunk_front = smooth(share / 0.65) * front_under * LIES
+            sunk_hind = smooth((share - 0.35) / 0.65) * hind_under * LIES
         if species == "fox":
             pitch = math.asin(min(0.85, sunk_hind / wheelbase))
             # as low as keeps the shoulders at their standing height, the forelegs straight under them
@@ -1293,40 +1331,40 @@ def quadruped_clips():
         else:
             pitch = math.atan((sunk_hind - sunk_front) / wheelbase)
             down = (sunk_front + sunk_hind) / 2
-        pose.move("Body", Vector((0.0, 0.0, -down + 0.003 * math.sin(TAU * seconds / 3.0))))
+        pose.move("Body", Vector((0.0, 0.0, -down)))
         pose.turn("Body", pitch=pitch)
         for pair, side in LEGS:
             y, z = stands(pair, side)
             sunk = sunk_front if pair == "front" else sunk_hind
             under = front_under if pair == "front" else hind_under
-            # a hind foot comes forward until its heel lies just behind the hip, wherever the scan had it stand
-            leg = LEGS[(pair, side)]
-            folded = turned_at_hip(leg, down, pitch, 0.0)[0] + 0.85 * math.dist(leg["hock"], leg["ball"]) - y
-            if species == "fox":
-                # the forefeet come back under the shoulders as the chest rises; the hind feet go forward beside them
-                dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
-                dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
-                tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch) if pair == "front" else folded * smooth(share)
-                # it sits on its heels
-                tilt = stand_tilt(pair) if pair == "front" else stand_tilt(pair, smooth(share), -82.0)
-                quadruped_leg(pose, pair, side, down, pitch, y + tuck, z, tilt)
-            else:
-                if pair == "front" or hare:
+            if hare or (species == "fox" and pair == "front"):
+                if hare:
+                    # it sits on its hind feet, of one skin with its rump, as it stands
                     tuck = (-0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
                 else:
-                    tuck = folded * sunk / under / 0.62
-                # a deer lies on its folded wrists and its heels
-                flat = -80.0 if pair == "hind" else 84.0
-                tilt = stand_tilt(pair) if hare else stand_tilt(pair, sunk / under / 0.62, flat)
-                quadruped_leg(pose, pair, side, down, pitch, y + tuck, z, tilt)
+                    # the forefeet come back under the shoulders as the chest rises
+                    dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
+                    dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
+                    tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch)
+                quadruped_leg(pose, pair, side, down, pitch, y + tuck, z, stand_tilt(pair))
+                continue
+            stood = Pose()
+            quadruped_leg(stood, pair, side, 0.0, 0.0, y, z, stand_tilt(pair))
+            names = leg_names(pair, side)
+
+            def folding(folded, raised):
+                return folded_leg(pose.copy(), stood, pair, side, pitch, folded, raised)
+
+            pose = laid.folded_clear(folding, names)
+        breathing(pose, seconds)
         side = held(phase, 0.2, 0.3, 0.45, 0.55) - held(phase, 0.62, 0.7, 0.86, 0.95)
         level = 0.85 if species == "fox" else 0.7
         pose.turn("Neck", pitch=-pitch * level + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
         pose.turn("Head", pitch=-pitch * 0.2, yaw=degrees(22.0) * side * rest_)
         if species == "fox":
-            # the brush laid along the ground and round
-            # down to the ground behind it and round to the feet
+            # the brush goes down to the ground behind it and round to the feet, along the ground and not into it
             pose.turn("Tail", pitch=-pitch + degrees(45.0) * smooth(share), yaw=degrees(130.0) * smooth(share))
+        laid.turned_clear(pose, "Tail")
         ears(pose, phase, back=degrees(38.0) * smooth(share) if hare else 0.0, when=(0.16, 0.66))
         return pose
 
@@ -1470,16 +1508,17 @@ def wader_clips():
 # ---- the seal
 def seal_clips():
     def flukes(pose, phase, start):
-        # the hind flippers fanned and rubbed together now and then
+        # the hind flippers lifted, fanned and rubbed together now and then
         stir = bump(phase, start, 0.22)
-        pose.turn("Flukes", pitch=degrees(16.0) * stir, yaw=degrees(14.0) * stir * math.sin(TAU * phase * 9.0))
+        pose.turn("Flukes", pitch=degrees(-16.0) * stir, yaw=degrees(14.0) * stir * math.sin(TAU * phase * 9.0))
 
     def head_up(pose, share):
         """`share` of the way from the head up (the model as it is) to the chin on the sand."""
         down = smooth(share)
-        pose.turn("Chest", pitch=-degrees(10.0) * down)
         pose.turn("Neck", pitch=-degrees(22.0) * down)
         pose.turn("Head", pitch=degrees(8.0) * down)
+        # the breast is on the sand already: the neck goes down as far as that lets it
+        laid.turned_clear(pose, "Neck")
 
     def breathe(pose, seconds, deep=0.008):
         swell = math.sin(TAU * seconds / 4.0)
@@ -1514,7 +1553,7 @@ def seal_clips():
         pose.turn("Chest", pitch=degrees(9.0) * heave - degrees(5.0) * draw)
         pose.turn("Neck", pitch=-degrees(8.0) * heave)
         pose.turn("Rear", pitch=-degrees(10.0) * draw + degrees(4.0) * heave)
-        pose.turn("Flukes", pitch=degrees(12.0) * draw)
+        pose.turn("Flukes", pitch=degrees(-12.0) * draw)
         for side, sign in (("L", -1.0), ("R", 1.0)):
             pose.turn("Flip" + side, yaw=sign * degrees(24.0) * math.sin(TAU * phase),
                       roll=sign * -degrees(14.0) * heave)
@@ -1534,6 +1573,7 @@ def seal_clips():
         pose.turn("Head", roll=degrees(22.0) * stir, yaw=degrees(8.0) * stir)
         scratch = bump(phase, 0.68, 0.2)
         pose.turn("FlipR", pitch=degrees(20.0) * scratch * math.sin(TAU * phase * 14.0), yaw=-degrees(30.0) * scratch)
+        laid.turned_clear(pose, "FlipR")
         flukes(pose, phase, 0.08)
         return pose
 

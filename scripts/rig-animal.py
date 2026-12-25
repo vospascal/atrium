@@ -33,6 +33,7 @@ from mathutils import Matrix, Quaternion, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animal_align import light_model  # noqa: E402
+from on_ground import Skin  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
 source, target, species = arguments[0], arguments[1], arguments[2]
@@ -44,6 +45,8 @@ TAU = 2.0 * math.pi
 
 # Every joint is (y, z) in metres of the aligned model, read off side views of it: y forward, z up. `x` is how
 # far a leg or an ear stands off the middle. The band is how far either side of a joint a point follows both bones.
+# `lies` is how it lies: how far the body comes `down`, how far forward the top and the hoof of each leg go, how far the
+# legs go `out` to the sides (front, hind), metres, and how far the tail turns aside, radians.
 QUADRUPEDS = {
     "sheep": {
         "neck": (0.11, 0.60), "head": (0.29, 0.79), "nose": (0.53, 0.79), "band": 0.07, "neck_band": 0.13,
@@ -53,6 +56,7 @@ QUADRUPEDS = {
         "front": {"hip": (0.08, 0.45), "knee": (0.09, 0.20), "hoof": (0.09, 0.0), "x": 0.13},
         "hind": {"hip": (-0.36, 0.46), "knee": (-0.41, 0.20), "hoof": (-0.39, 0.0), "x": 0.13},
         "legs_under": 0.33, "leg_thick": 0.09, "stride_walk": 0.62, "stride_graze": 0.30, "nose_down": 0.07,
+        "lies": {"down": 0.225, "front": (0.0, -0.03), "hind": (0.10, 0.10), "out": (0.0, 0.05), "tail": 0.0},
     },
     "cow": {
         "neck": (0.34, 1.17), "head": (0.72, 1.43), "nose": (1.20, 1.23), "band": 0.11, "neck_band": 0.22,
@@ -62,6 +66,7 @@ QUADRUPEDS = {
         "front": {"hip": (0.20, 0.92), "knee": (0.18, 0.45), "hoof": (0.21, 0.0), "x": 0.26},
         "hind": {"hip": (-0.86, 0.98), "knee": (-0.95, 0.50), "hoof": (-0.92, 0.0), "x": 0.26},
         "legs_under": 0.70, "leg_thick": 0.17, "tuft_from": -1.05, "stride_walk": 1.20, "stride_graze": 0.55, "nose_down": 0.12, "hoof_tall": 0.11,
+        "lies": {"down": 0.56, "front": (-0.08, -0.12), "hind": (0.16, 0.30), "out": (0.0, 0.10), "tail": 0.8},
     },
 }
 BIRDS = {
@@ -381,6 +386,7 @@ body_mesh.modifiers.new("skeleton", "ARMATURE").object = skeleton
 
 rest = {item.name: item.matrix_local.to_quaternion() for item in skeleton_data.bones}
 heads = {item.name: item.head_local.copy() for item in skeleton_data.bones}
+skin = Skin(body_mesh, weighted, skeleton_data.bones)
 
 
 # ---- poses
@@ -391,6 +397,11 @@ class Pose:
     def __init__(self):
         self.turns = {}
         self.moves = {}
+
+    def copy(self):
+        made = Pose()
+        made.turns, made.moves = dict(self.turns), dict(self.moves)
+        return made
 
     def turn(self, name, pitch=0.0, yaw=0.0, roll=0.0):
         """`pitch` raises the front end, `yaw` turns to the left, `roll` puts the right side down; radians."""
@@ -439,20 +450,22 @@ def angle_of(start, end):
     return math.atan2(end[1] - start[1], end[0] - start[0])
 
 
-def leg_ik(pose, pair, side, body_down, body_pitch, foot_y, foot_z):
+def leg_ik(pose, pair, side, body_down, body_pitch, foot_y, foot_z, hip_forward=0.0, folded=0.0):
     """Bends a leg so its hoof is at (foot_y, foot_z) with the body `body_down` lower than at rest and pitched
     `body_pitch`: the upper bone and the knee by the law of cosines, the knee of a front leg forward and of a
-    hind leg back."""
+    hind leg back. `hip_forward` moves the leg's top along the body; the hoof is flat on the ground, or `folded` (0 to
+    1) in line with the leg."""
     leg = shape[pair]
     name = pair.capitalize()
     middle = heads["Body"]
     hip_y, hip_z = leg["hip"]
     # the hip goes with the body: down, and round its middle by its pitch
-    dy, dz = hip_y - middle.y, hip_z - middle.z
+    dy, dz = hip_y + hip_forward - middle.y, hip_z - middle.z
     hip = (
         middle.y + dy * math.cos(body_pitch) - dz * math.sin(body_pitch),
         middle.z - body_down + dy * math.sin(body_pitch) + dz * math.cos(body_pitch),
     )
+    pose.move(f"{name}Upper{side}", Vector((0.0, hip_forward, 0.0)))
     upper_length = math.dist(leg["hip"], leg["knee"])
     lower_length = math.dist(leg["knee"], leg["hoof"])
     reach = math.dist(hip, (foot_y, foot_z))
@@ -474,7 +487,7 @@ def leg_ik(pose, pair, side, body_down, body_pitch, foot_y, foot_z):
     pose.turn(f"{name}Lower{side}", pitch=lower_turn)
     # the hoof stays flat on the ground however the leg leans
     if "hoof_tall" in shape:
-        pose.turn(f"{name}Foot{side}", pitch=-body_pitch - upper_turn - lower_turn)
+        pose.turn(f"{name}Foot{side}", pitch=(-body_pitch - upper_turn - lower_turn) * (1.0 - folded))
 
 
 def stand_legs(pose, body_down=0.0, body_pitch=0.0):
@@ -564,7 +577,6 @@ def ears_and_tail(pose, phase, ear_at=(0.31, 0.74), tail_at=(0.12, 0.6)):
 def quadruped_clips():
     stride_walk, stride_graze = shape["stride_walk"], shape["stride_graze"]
     down_walk, down_graze = crouch(stride_walk), crouch(stride_graze)
-    drop = shape["legs_under"] - 0.04
 
     def breathing(pose, seconds):
         pose.move("Body", Vector((0.0, 0.0, 0.004 * math.sin(TAU * seconds / 3.0))))
@@ -625,27 +637,42 @@ def quadruped_clips():
         return pose
 
     def lying(share, seconds=0.0, phase=0.0, chew=0.0):
-        """`share` of the way down: the front first, then the hind end; getting up is the same backwards."""
+        """`share` of the way down: the front first, onto its wrists, then the hind end; getting up is the same
+        backwards. It lies on its breast and belly, the legs folded beside them: a forefoot back under the elbow, a hind
+        foot forward along the flank with the hock by the tail."""
         pose = Pose()
+        lies = shape["lies"]
         front = smooth(share / 0.65)
         hind = smooth((share - 0.35) / 0.65)
         wheelbase = shape["front"]["hip"][0] - shape["hind"]["hip"][0]
-        pitch = math.atan((hind - front) * drop * 0.8 / wheelbase)
-        down = drop * (front + hind) / 2
-        pose.move("Body", Vector((0.0, 0.0, -down + 0.004 * math.sin(TAU * seconds / 3.2))))
+        pitch = math.atan((hind - front) * lies["down"] * 0.8 / wheelbase)
+        down = lies["down"] * (front + hind) / 2
+        pose.move("Body", Vector((0.0, 0.0, -down)))
         pose.turn("Body", pitch=pitch)
-        for pair, side, _ in LEGS:
-            leg = shape[pair]
+        for pair, side, sign in LEGS:
             sunk = front if pair == "front" else hind
-            # the hoof is tucked in under the body as the legs fold
-            tuck = (-0.10 if pair == "front" else 0.16) * sunk * wheelbase
-            leg_ik(pose, pair, side, down, pitch, leg["hoof"][0] + tuck, 0.0)
-            pose.move(f"{pair.capitalize()}Upper{side}", Vector((0.0, 0.0, -0.6 * drop * sunk)))
+            hip_forward, foot_forward = (far * sunk for far in lies[pair])
+            name, out = pair.capitalize(), sign * lies["out"][pair == "hind"] * sunk
+            leg = [f"{name}Upper{side}", f"{name}Lower{side}"] + ([f"{name}Foot{side}"] if "hoof_tall" in shape else [])
+
+            def folded(raised, foot_raised):
+                trial = pose.copy()
+                leg_ik(trial, pair, side, down, pitch, shape[pair]["hoof"][0] + foot_forward, foot_raised, hip_forward, sunk)
+                trial.move(f"{name}Upper{side}", Vector((out, 0.0, raised)))
+                return trial
+
+            pose = skin.settled(folded, leg[:-1], leg[-1:], sunk)
+        # it breathes, and what it lies on goes with it: legs laid down anew in every frame would tremble
+        pose.move("Body", Vector((0.0, 0.0, 0.004 * math.sin(TAU * seconds / 3.2))))
         # the head up over the lying body, chewing the cud from side to side
         pose.turn("Neck", pitch=math.radians(9.0) * hind - pitch * 0.5)
         pose.turn("Head", pitch=math.radians(-6.0) * hind + math.radians(2.5) * chew * math.sin(TAU * phase * 8),
                   yaw=math.radians(5.0) * chew * math.sin(TAU * phase * 4))
         ears_and_tail(pose, phase, (0.2, 0.71), (0.4, 0.8))
+        # a long tail lies down behind it and to one side, and goes there as the hind end comes down
+        aside = Vector((-0.6, 0.8, 0.0))
+        pose.turns["Tail"] = Quaternion(aside, lies["tail"] * hind) @ pose.turns.get("Tail", Quaternion())
+        skin.turned_clear(pose, "Tail", aside)
         return pose
 
     return [

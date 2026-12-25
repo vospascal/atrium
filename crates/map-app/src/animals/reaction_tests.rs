@@ -58,7 +58,7 @@ impl Comes {
 }
 
 /// How much of each loop an animal shows.
-fn shown(state: &State) -> [f32; Clip::ALL.len()] {
+pub(super) fn shown(state: &State) -> [f32; Clip::ALL.len()] {
     Clip::ALL.map(|clip| {
         let mut share = 0.0;
         if clip == state.clip {
