@@ -11,7 +11,7 @@ use std::ops::Range;
 use bytemuck::{Pod, Zeroable};
 
 use crate::looks::Looks;
-use crate::plants;
+use crate::plants::{self, Drawn};
 use crate::renderer::looks_constant;
 
 /// The tufts one workgroup makes.
@@ -54,6 +54,13 @@ struct Run {
     far: u32,
 }
 
+/// The pipelines that draw a chunk's tufts, one for each way they are drawn (`plants::Drawn`).
+pub struct Drawing {
+    pub near: wgpu::RenderPipeline,
+    pub strips: wgpu::RenderPipeline,
+    pub triangles: wgpu::RenderPipeline,
+}
+
 /// The bytes of what a run draws, as the GPU writes them for an indirect draw.
 const DRAW_BYTES: u64 = std::mem::size_of::<wgpu::util::DrawIndirectArgs>() as u64;
 
@@ -68,6 +75,8 @@ const JOBS_ALIGNED: usize = 256 / std::mem::size_of::<Job>();
 struct Asked {
     jobs: Vec<Job>,
     runs: Vec<Run>,
+    /// How each run is drawn.
+    drawn: Vec<Drawn>,
     tufts: u32,
     /// How long the list is with every tuft seen.
     listed: u32,
@@ -75,16 +84,17 @@ struct Asked {
 
 impl Asked {
     /// Adds what makes a chunk's `blocks`, the frame's tufts being at most `most`: which of the jobs are the chunk's, and
-    /// its runs, the full tufts before the far ones. A block there is no room for is left out.
+    /// its runs, the near tufts first and the far ones last. A block there is no room for is left out.
     fn add(&mut self, most: u32, blocks: &[plants::Block]) -> (Range<u32>, Range<u32>) {
         self.jobs.resize(
             self.jobs.len().next_multiple_of(JOBS_ALIGNED),
             Job::zeroed(),
         );
         let (chunk_job, chunk_run) = (self.jobs.len() as u32, self.runs.len() as u32);
-        for far in [false, true] {
+        for drawn in [Drawn::Near, Drawn::Strips, Drawn::Triangles] {
+            let far = u32::from(drawn == Drawn::Triangles);
             let (first_job, first_tuft) = (self.jobs.len() as u32, self.tufts);
-            for block in blocks.iter().filter(|block| block.as_triangles == far) {
+            for block in blocks.iter().filter(|block| block.drawn == drawn) {
                 if block.tufts > most - self.tufts {
                     continue;
                 }
@@ -94,7 +104,7 @@ impl Asked {
                         first: first + from,
                         into: self.tufts + from,
                         count: (block.tufts - from).min(TUFTS_IN_A_JOB),
-                        far: u32::from(far),
+                        far,
                         ..Job::zeroed()
                     });
                 }
@@ -105,8 +115,9 @@ impl Asked {
                     first_job,
                     jobs: self.jobs.len() as u32 - first_job,
                     listed: self.listed,
-                    far: u32::from(far),
+                    far,
                 });
+                self.drawn.push(drawn);
                 self.listed += (self.tufts - first_tuft).next_multiple_of(LISTED_ALIGNED);
             }
         }
@@ -145,8 +156,9 @@ pub struct TuftsGpu {
     /// The group the plants are drawn with: the frame's tufts and the list of those seen, to read.
     pub draw_layout: wgpu::BindGroupLayout,
     buffers: Option<Buffers>,
-    /// The frame's runs, as they were last made.
+    /// The frame's runs, as they were last made, and how each is drawn.
     runs: Vec<Run>,
+    drawn: Vec<Drawn>,
 }
 
 fn storage(
@@ -187,9 +199,10 @@ pub fn make_pipeline(
     })
 }
 
-/// A chunk whose tufts are to be made: the pipeline of its forms, its field's group and its blocks.
+/// A chunk whose tufts are to be made: the pipeline of its forms, its picture's and its field's group and its blocks.
 pub struct Growing<'a> {
     pub pipeline: &'a wgpu::ComputePipeline,
+    pub picture: &'a wgpu::BindGroup,
     pub field: &'a wgpu::BindGroup,
     pub blocks: &'a [plants::Block],
 }
@@ -218,10 +231,12 @@ impl Listing {
 }
 
 impl TuftsGpu {
-    /// `shader` is the plants', `view_layout` is the frame's own group (1) and `field_layout` a chunk's field (2).
+    /// `shader` is the plants', `picture_layout` is a chunk's picture (group 0), `view_layout` the frame's own (1) and
+    /// `field_layout` a chunk's field (2).
     pub fn new(
         device: &wgpu::Device,
         shader: &wgpu::ShaderModule,
+        picture_layout: &wgpu::BindGroupLayout,
         view_layout: &wgpu::BindGroupLayout,
         field_layout: &wgpu::BindGroupLayout,
     ) -> TuftsGpu {
@@ -244,14 +259,14 @@ impl TuftsGpu {
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tufts"),
             entries: &[
-                storage(2, wgpu::ShaderStages::VERTEX, true, false),
+                storage(2, wgpu::ShaderStages::VERTEX_FRAGMENT, true, false),
                 storage(3, wgpu::ShaderStages::VERTEX, true, true),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("make tufts"),
             bind_group_layouts: &[
-                None,
+                Some(picture_layout),
                 Some(view_layout),
                 Some(field_layout),
                 Some(&make_layout),
@@ -272,6 +287,7 @@ impl TuftsGpu {
             draw_layout,
             buffers: None,
             runs: Vec::new(),
+            drawn: Vec::new(),
         }
     }
 
@@ -289,20 +305,18 @@ impl TuftsGpu {
         })
     }
 
-    /// Draws the tufts of a chunk's `runs` (`make`) that are seen: the full ones, then the far ones.
-    pub fn draw(
-        &self,
-        pass: &mut wgpu::RenderPass<'_>,
-        runs: Range<u32>,
-        strips: &wgpu::RenderPipeline,
-        triangles: &wgpu::RenderPipeline,
-    ) {
+    /// Draws the tufts of a chunk's `runs` (`make`) that are seen.
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, runs: Range<u32>, drawing: &Drawing) {
         let Some(held) = &self.buffers else {
             return;
         };
         for number in runs {
             let run = &self.runs[number as usize];
-            pass.set_pipeline(if run.far == 0 { strips } else { triangles });
+            pass.set_pipeline(match self.drawn[number as usize] {
+                Drawn::Near => &drawing.near,
+                Drawn::Strips => &drawing.strips,
+                Drawn::Triangles => &drawing.triangles,
+            });
             let listed = run.listed * std::mem::size_of::<u32>() as u32;
             pass.set_bind_group(2, &held.draw_group, &[listed]);
             pass.draw_indirect(&held.draws, u64::from(number) * DRAW_BYTES);
@@ -390,6 +404,7 @@ impl TuftsGpu {
             for (chunk, (jobs, _)) in chunks.iter().zip(&of_chunks) {
                 if !jobs.is_empty() {
                     pass.set_pipeline(chunk.pipeline);
+                    pass.set_bind_group(0, chunk.picture, &[]);
                     pass.set_bind_group(2, chunk.field, &[]);
                     let offset = jobs.start * std::mem::size_of::<Job>() as u32;
                     pass.set_bind_group(3, &held.make_group, &[offset]);
@@ -403,6 +418,7 @@ impl TuftsGpu {
             pass.dispatch_workgroups(JOBS_IN_A_ROW, rows as u32, 1);
         }
         self.runs = asked.runs;
+        self.drawn = asked.drawn;
         of_chunks.into_iter().map(|(_, runs)| runs).collect()
     }
 
@@ -506,7 +522,7 @@ mod tests {
         plants::Block {
             index,
             tufts,
-            as_triangles: index % 2 == 1,
+            drawn: [Drawn::Strips, Drawn::Triangles, Drawn::Near][index as usize % 3],
         }
     }
 

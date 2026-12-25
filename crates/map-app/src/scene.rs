@@ -976,7 +976,7 @@ fn shadow_reach(towards: [f32; 3], tallest: f64) -> (f64, f64) {
 
 /// The chunks that draw small plants, and for each the blocks of it that do with how many tufts
 /// each asks for: those kept at the scale where the block is nearest (`plants::asked`), so no
-/// tuft that is large enough anywhere on it is left out, and in which form (`plants::as_triangles`).
+/// tuft that is large enough anywhere on it is left out, and in which form (`plants::drawn_as`).
 /// A block out of sight, one nothing grows in and one with nothing tall enough to be seen ask for
 /// none.
 fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::Block>)> {
@@ -1030,11 +1030,7 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
                     (tufts > 0).then_some(plants::Block {
                         index: block as u32,
                         tufts,
-                        as_triangles: plants::as_triangles(
-                            f64::from(*tallest),
-                            scale,
-                            &frame.steps,
-                        ),
+                        drawn: plants::drawn_as(f64::from(*tallest), scale, &frame.steps),
                     })
                 })
                 .collect();

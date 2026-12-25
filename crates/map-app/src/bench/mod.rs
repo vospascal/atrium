@@ -83,10 +83,12 @@ pub fn run(command: command::Command) -> Result<(), String> {
             passes,
             hour,
             camera,
+            quality,
         } => {
             let scenario = chosen(&[scenario])?
                 .remove(0)
                 .seen(hour, camera.as_deref())?
+                .at_quality(quality)
                 .holding(&pins);
             let mut show = show::Show::headless(size.0, size.1)?;
             show.load(&scenario)?;
@@ -141,13 +143,14 @@ pub fn run(command: command::Command) -> Result<(), String> {
             size,
             frames,
             hour,
+            quality,
             functions,
             from_source,
         } => {
             let scenarios = chosen(&only)?
                 .into_iter()
-                .map(|scenario| scenario.seen(hour, None))
-                .collect::<Result<Vec<_>, _>>()?;
+                .map(|scenario| Ok(scenario.seen(hour, None)?.at_quality(quality)))
+                .collect::<Result<Vec<_>, String>>()?;
             let mut show = show::Show::headless(size.0, size.1)?;
             let source = from_source.then(shaders_directory);
             if from_source {
@@ -175,11 +178,13 @@ pub fn run(command: command::Command) -> Result<(), String> {
                 let draws = show.draws();
                 let passes = profile::pass_times(&mut show.renderer, size, &draws, frames)?;
                 println!(
-                    "\n{} ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls, {:.1} casters asked a pixel for its shadow; the draw list made in {:.1} ms): {}",
+                    "\n{} at {} quality ({} chunks, {} tufts of which {} seen, {:.3} a pixel, and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls, {:.1} casters asked a pixel for its shadow; the draw list made in {:.1} ms): {}",
                     scenario.name,
+                    scenario.quality.name(),
                     counts.chunks,
                     counts.tufts,
                     counts.tufts_seen,
+                    counts.tufts_a_pixel(size),
                     counts.tufts_as_triangles,
                     counts.trees_in_full,
                     counts.trees_with_few_leaves,

@@ -59,6 +59,10 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built too:
    100x100 from map height, the frame's pass 10.4 to 8.0 ms, the ground's meshes 357 to 36 MB (map-app README,
    "Far ground, far grass and far trees drawn as far as they are").
+   The wide heath's plants are done as well (2026-12-25): 5.3 to 2.4 ms at high quality, no approved picture changed (README,
+   "Grass and flowers", "A tuft's colours are worked out once"). Open there: at high every tuft keeps its nine points
+   however small it is; how many are wholly hidden is not counted. The profile measures at high, a window starts at low:
+   `--quality low` measures that.
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
 
 **Open on what is built (each section has the whole list):**
@@ -1146,7 +1150,9 @@ again on an idle machine):
 - The living water's pixel shader: done, 5 to 11 ms a frame less where water fills the view (map-app README, "What a pixel
   of water costs"). It is still 4.5 to 6 ms there; no single part left in it is worth more than 0.6 ms.
 - The grass tufts seen near: done, only those that are seen are drawn (30 to 70 % of those asked; map-app README, "Grass and
-  flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
+  flowers"), 0.6 to 0.8 ms less. A wide heath's plants, 5.3 ms at high quality after
+  this, are 2.4 since a tuft's colours are worked out once (next to it in the README; 0.7 at the low quality a window
+  starts at).
 - The ground from map height on 100x100: done, 2.4 ms of the frame's pass less and 36 MB of meshes for 357 (map-app
   README, "Far ground, far grass and far trees drawn as far as they are"). The about 9 ms left are pixels: the ground's
   shader, not its triangles.

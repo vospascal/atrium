@@ -97,6 +97,13 @@ pub struct Counts {
     pub casters_asked: f64,
 }
 
+impl Counts {
+    /// The tufts that are drawn for each pixel of a picture of `size`: what a wide view of plants costs follows it.
+    pub fn tufts_a_pixel(&self, size: (u32, u32)) -> f64 {
+        self.tufts_seen as f64 / (f64::from(size.0) * f64::from(size.1))
+    }
+}
+
 /// What `draws` at `size` draw, which are drawn once for it.
 pub fn counts(renderer: &mut Renderer, size: (u32, u32), draws: &[Draw]) -> Result<Counts, String> {
     let into = target(renderer, size);
@@ -112,7 +119,7 @@ pub fn counts(renderer: &mut Renderer, size: (u32, u32), draws: &[Draw]) -> Resu
             Draw::Plants { blocks, .. } => {
                 for block in blocks {
                     counts.tufts += u64::from(block.tufts);
-                    if block.as_triangles {
+                    if block.drawn == crate::plants::Drawn::Triangles {
                         counts.tufts_as_triangles += u64::from(block.tufts);
                     }
                 }
@@ -445,6 +452,46 @@ mod tests {
         let draws = [Draw::Over, Draw::Tint([1, 2, 3])];
         for part in Part::ALL {
             assert!(draws.iter().all(|draw| !part.has(draw)), "{}", part.name());
+        }
+    }
+
+    mod gpu {
+        use super::super::*;
+        use crate::bench::{headless_or_loud_skip, scenario, scenarios_directory};
+        use crate::by_size::Quality;
+
+        /// The widest fields of plants, at the size of a window: how many tufts are drawn for each of its pixels. On
+        /// 2026-12-25 the wide heath had 0.144 at high and 0.048 at low, and its plants cost 2.4 and 1.1 ms.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored gpu::"]
+        fn a_wide_view_draws_few_tufts_for_each_pixel() {
+            let size = (2560, 1720);
+            let Some(mut show) = headless_or_loud_skip(size) else {
+                return;
+            };
+            let scenarios = scenario::load_all(&scenarios_directory()).unwrap();
+            for name in [
+                "heath-wide-tiles",
+                "bog-with-pools-by-heath-wide-tiles",
+                "wheat-fields-wide-tiles",
+            ] {
+                let scenario = scenarios
+                    .iter()
+                    .find(|scenario| scenario.name == name)
+                    .unwrap_or_else(|| panic!("no scenario {name}"));
+                for (quality, most) in [(Quality::High, 0.16), (Quality::Low, 0.055)] {
+                    show.load(&scenario.clone().at_quality(Some(quality)))
+                        .unwrap();
+                    show.set_clock(scenario.times[0], scenario.wind);
+                    let draws = show.draws();
+                    let drawn = counts(&mut show.renderer, size, &draws)
+                        .unwrap()
+                        .tufts_a_pixel(size);
+                    println!("{name} at {}: {drawn:.3}", quality.name());
+                    assert!(drawn > 0.0, "{name} has plants");
+                    assert!(drawn < most, "{name} at {}: {drawn:.3}", quality.name());
+                }
+            }
         }
     }
 }

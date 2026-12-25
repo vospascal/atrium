@@ -813,13 +813,12 @@ fn spray_pipeline(
 struct PlantPipelines {
     /// What makes the tufts before they are drawn.
     make: wgpu::ComputePipeline,
-    /// A tuft in full: an instance a tuft, each the strip of `TUFT_VERTICES`.
-    strips: wgpu::RenderPipeline,
-    /// A far tuft, one triangle: one list of `TRIANGLE_VERTICES` a tuft, not an instance a tuft.
+    /// A tuft in full, near and further off, is an instance a tuft, each the strip of `TUFT_VERTICES`.
+    /// A far tuft is one triangle: one list of `TRIANGLE_VERTICES` a tuft, not an instance a tuft.
     /// An instance of three points leaves most of the GPU's lanes empty: drawn so, the triangles
     /// were slower than the strips (2026-12-13, 17.2 ms a frame against 13.4), and as a list they
     /// cost a quarter of them.
-    triangles: wgpu::RenderPipeline,
+    drawing: tufts_gpu::Drawing,
 }
 
 impl PlantPipelines {
@@ -834,7 +833,7 @@ impl PlantPipelines {
         let (device, shader) = (device.clone(), shader.clone());
         let (layout, make_layout) = (layout.clone(), make_layout.clone());
         LookPipelines::new(&looks::tuft_mixes(), move |looks| {
-            let pipeline = |label, vertex_entry, topology| {
+            let pipeline = |label, vertex_entry, fragment_entry, topology| {
                 build_pipeline(
                     &device,
                     &shader,
@@ -844,7 +843,7 @@ impl PlantPipelines {
                         layout: &layout,
                         vertex_entry,
                         buffers: &[],
-                        fragment_entry: "tuft_main",
+                        fragment_entry,
                         blend: None,
                         write_mask: wgpu::ColorWrites::COLOR,
                         depth: Depth::Solid,
@@ -858,16 +857,26 @@ impl PlantPipelines {
             PlantPipelines {
                 make: tufts_gpu::make_pipeline(&device, &shader, &make_layout, looks),
                 // a tuft is one strip: each of its points is worked out once
-                strips: pipeline(
-                    "plants",
-                    "vertex_tuft",
-                    wgpu::PrimitiveTopology::TriangleStrip,
-                ),
-                triangles: pipeline(
-                    "plants as triangles",
-                    "vertex_far_tuft",
-                    wgpu::PrimitiveTopology::TriangleList,
-                ),
+                drawing: tufts_gpu::Drawing {
+                    near: pipeline(
+                        "plants seen near",
+                        "vertex_tuft",
+                        "near_tuft_main",
+                        wgpu::PrimitiveTopology::TriangleStrip,
+                    ),
+                    strips: pipeline(
+                        "plants",
+                        "vertex_tuft",
+                        "tuft_main",
+                        wgpu::PrimitiveTopology::TriangleStrip,
+                    ),
+                    triangles: pipeline(
+                        "plants as triangles",
+                        "vertex_far_tuft",
+                        "tuft_main",
+                        wgpu::PrimitiveTopology::TriangleList,
+                    ),
+                },
             }
         })
     }
@@ -1000,7 +1009,7 @@ impl TreePipelines {
 fn storm_picture(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
-        visibility: wgpu::ShaderStages::FRAGMENT,
+        visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable: true },
             view_dimension: wgpu::TextureViewDimension::D2,
@@ -1068,7 +1077,7 @@ impl Renderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Texture {
                         sample_type: wgpu::TextureSampleType::Float { filterable: true },
                         view_dimension: wgpu::TextureViewDimension::D2,
@@ -1078,7 +1087,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 1,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::FRAGMENT | wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
@@ -1289,14 +1298,16 @@ impl Renderer {
                 shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
             ),
         });
-        let tufts = TuftsGpu::new(device, &plants_shader, &view_layout, &plants_layout);
+        let tufts = TuftsGpu::new(
+            device,
+            &plants_shader,
+            &picture_layout,
+            &view_layout,
+            &plants_layout,
+        );
         let plants_pipeline_layout = layout(
             "plants",
-            &[
-                Some(&picture_layout),
-                Some(&view_layout),
-                Some(&tufts.draw_layout),
-            ],
+            &[None, Some(&view_layout), Some(&tufts.draw_layout)],
         );
         let plants_pipelines = PlantPipelines::by_looks(
             device,
@@ -2921,10 +2932,15 @@ impl Renderer {
                 Run::Plants { surface, draw } => match (surface, &draws[*draw]) {
                     (Surface::Chunk(key) | Surface::Detail(key), Draw::Plants { blocks, .. }) => {
                         let plants = self.plants.get(key)?;
+                        let picture = match surface {
+                            Surface::Chunk(key) => self.chunks.get(key),
+                            Surface::Detail(key) => self.details.get(key),
+                        }?;
                         Some((
                             *draw,
                             Growing {
                                 pipeline: &self.plants_pipelines.best(wanted(plants.looks)).make,
+                                picture: &picture.bind_group,
                                 field: &plants.bind_group,
                                 blocks,
                             },
@@ -3144,23 +3160,13 @@ impl Renderer {
                         }
                     }
                     Run::Plants { surface, draw } => {
-                        let image = match surface {
-                            Surface::Chunk(key) => self.chunks.get(key),
-                            Surface::Detail(key) => self.details.get(key),
-                        };
                         let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
-                        if let (Some(image), Some(plants), Some(tufts)) =
-                            (image, self.plants.get(key), made.get(draw))
+                        if let (Some(plants), Some(tufts)) = (self.plants.get(key), made.get(draw))
                         {
                             let pipelines = self.plants_pipelines.best(wanted(plants.looks));
-                            pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
-                            self.tufts.draw(
-                                &mut pass,
-                                tufts.clone(),
-                                &pipelines.strips,
-                                &pipelines.triangles,
-                            );
+                            self.tufts
+                                .draw(&mut pass, tufts.clone(), &pipelines.drawing);
                         }
                     }
                     Run::Props {

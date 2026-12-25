@@ -2168,9 +2168,9 @@ for the approved pictures and for the sheet.
 ```sh
 atrium-map --bench [scenario]                      # a window; ] and [ change scenario; saving a .wgsl reloads it
 atrium-map --bench-sheet out.png [scenario...]     # every scenario at its first time, one picture (or out-1.png ...) + timings
-atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view] [--hour h] [--camera "view=e,n,m tilt=t turn=r"]
+atrium-map --bench-picture scenario out.png [--time s] [--size WxH] [--wind speed,from] [--debug view] [--hour h] [--quality low|medium|high] [--camera "view=e,n,m tilt=t turn=r"]
 atrium-map --bench-check [scenario...] [--from-source]   # draw each scenario at each of its times, compare with bench/approved
-atrium-map --bench-profile [scenario...] [--size WxH] [--frames n] [--hour h] [--function name,...] [--from-source]   # what a frame costs, and each part of it (below)
+atrium-map --bench-profile [scenario...] [--size WxH] [--frames n] [--hour h] [--quality low|medium|high] [--function name,...] [--from-source]   # what a frame costs, and each part of it (below)
 atrium-map --bench-approve <scenario|all> --reason "why it is right"
 cargo test -p atrium-map -- --ignored gpu::        # the same check inside the tests (the GPU tests; the shader list's naga test is in the everyday run)
 ```
@@ -2453,6 +2453,9 @@ samples each. It also says how many chunks, tufts and trees a frame draws, and h
 to make (under 0.05 ms; the first one of a scenario takes about 5, once). Pascal asked for it on 2026-12-13
 ("fps is going down a lot") instead of a guess at what was slow.
 
+**It draws at the scenario's quality, which is high unless the scenario says otherwise, and a window starts at low.**
+`--quality low` measures what a window shows at first. The wide heath is 4.3 ms at high and 2.5 at low.
+
 **Inside a shader** (2026-12-25): `--function carried_foam,swell` draws the frame again with each named WGSL function
 returning nothing (`shaders::empty_function`), and says what that saves. `--from-source` takes the shaders from
 `src/*.wgsl` as they are on disk, so a changed shader is measured, and checked with `--bench-check --from-source`, without
@@ -2504,6 +2507,8 @@ Max, Metal) a pass that draws into the frame's own target reads 0, which the pro
 GPU overlaps passes, so a pass's time may hold some of the next's. What leaving a part out saves is the surer
 number; the pass times say where inside a part to look.
 
+(The next lines are of 2026-12-13, when a tuft's points were most of its cost. Since they are not, the `discard` is what
+counts: "A tuft's colours are worked out once", under "Grass and flowers".)
 What was tried and not kept, measured on the plants (`ao-trees-on-a-dike` and `dof-close-and-tilted` at 2880x1800,
 4.5 and 4.3 ms): the `discard` in their fragment shader taken out (it turns off the GPU's hidden-surface removal),
 no gain; the mounds' noise left out, 0.7 to 0.9 ms less; the bands', 0.5 to 0.6; the whole fragment shader a flat
@@ -3391,8 +3396,42 @@ heath, a marsh and a bog can follow as rows.
 
   **A form with a point farther from its foot than `on_the_screen` reckons** (1.15 of its height, 2.6 of its widths to a side)
   must raise that reach, or it pops at the screen's side. Tried and not kept: nearest blocks first (0 to 0.1 ms), the test
-  of the sides before a tuft's size is known (under 0.1), wgpu's check of indirect draws off (0 to 0.1). Tufts wholly hidden
-  behind others are still drawn; how many there are was not counted.
+  of the sides before a tuft's size is known (under 0.1), wgpu's check of indirect draws off (0 to 0.1). The points of tufts
+  wholly hidden behind others are still run; how many there are was not counted.
+- **A tuft's colours are worked out once, and each pixel of a field paints one tuft** (2026-12-25, `painted` and `tuft_main`
+  in `plants.wgsl`). Of the wide heath's 5.3 ms of plants at high, about 3 were pixels: painted one flat colour, the frame
+  went from 7.2 to 4.2 ms. A tuft of a few pixels is shaded in blocks of two by two, every tuft of a pixel was painted and
+  not only the nearest, because a `discard` in the shader turns off the GPU's removal of what is hidden (1.1 ms), and each
+  pixel read the chunk's picture at the same spot, the tuft's foot (0.3), and mixed the same tones again. Now `make_tufts`
+  reads the picture, leaves out a tuft that has none under it, and packs the ground's share, its own and its head's colour;
+  a pixel picks among them by how far up the tuft it is, and reads them from the tufts' buffer. No approved picture changed.
+
+  | 2560x1720, high | before, ms | after, ms |
+  |---|---|---|
+  | `heath-wide-tiles` | 7.2 (plants 5.3) | 4.2 (plants 2.4) |
+  | `wheat-fields-wide-tiles` | 7.5 | 4.7 |
+  | `bog-with-pools-by-heath-wide-tiles` | 6.4 | 5.5 |
+  | `pasture-round-a-pond-tiles` | 5.3 | 4.1 |
+  | `dof-close-and-tilted-tiles` | 8.6 | 7.7 |
+  | `thunderstorm-at-dusk-walk-tiles` | 17.5 | 16.4 |
+  | `clouds-over-mixed-land-tiles` | 10.5 | 10.3 |
+  | `sea-bay-tiles-8ms` | 8.7 | 8.5 |
+  | `slate-headland-tiles` | 9.1 | 9.2 |
+  | `pasture-close-tiles` | 3.1 | 2.8 |
+  | `meadow-close-tiles` | 1.5 | 1.5 |
+
+  (Release, M3 Max, in turn, least of seven rounds or more, load 12 to 27 from other work; 0.1 ms is noise.) At low quality
+  the wide heath went from 3.0 to 2.5 ms, wide wheat from 3.4 to 2.9.
+  - **Tufts seen near keep a `discard` that never fires** (`near_tuft_main`, `plants::Drawn::Near`: blocks where every tuft
+    is drawn at its own width). Without it a close pasture and a close meadow were 0.2 ms dearer: the GPU then paints the
+    ground, whose shader costs more than the grass's, in the slivers between the blades instead of whole and first.
+  - **Colours are packed in ten bits from 0 to 2, not in bytes**: a white flower is lighter than 1 until the wet darkens it,
+    and cut off at 1 it came out too dark in the rain.
+  - Tried and not kept: a tuft in 48 bytes instead of 64, its size and lean as half floats: 0.2 ms dearer, and 1.5 % of the
+    pixels moved.
+  - What is left at high is the points (nine for a tuft two or three pixels tall) and 0.8 ms of making them. Fewer points
+    is what low quality does. Two checks hold the saving: no `discard` and no picture in `tuft_main` (`shaders::tests`),
+    and at most 0.16 tufts a pixel at high and 0.055 at low in the widest fields (`bench::profile`, needs a GPU).
 - **A pasture is grazed: short grass, tufts, drifts of flowers and worn ground** (2026-12-24, `plants::Form::Pasture`;
   Pascal: "tufts, flowers and worn patches", after the ground of `docs/sketches/eendenkooi-swans-tile.png`). At its true
   10 cm the grass was specks on flat green from any height the map is looked at from. Making it taller would be wrong;

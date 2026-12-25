@@ -415,6 +415,7 @@ pub fn schema(tool: Tool) -> Value {
                 "action": {"type": "string", "enum": ["list", "draw", "check", "sheet", "profile"], "description": "profile: what a frame of each scenario costs, whole and without each of its parts (plants, trees, tree shadows, water, the passes over the frame), the median of `frames` frames each waited for; a part's cost is what leaving it out saves"},
                 "scenario": {"type": "string", "description": "draw: the scenario's name"},
                 "scenarios": {"type": "array", "items": {"type": "string"}, "description": "check, sheet and profile: these scenarios; all if left out"},
+                "quality": {"type": "string", "enum": Quality::ALL.map(Quality::name), "description": "draw, profile: at this quality in place of each scenario's own, which is high unless it says; a window starts at low"},
                 "frames": {"type": "integer", "minimum": 1, "maximum": 200, "description": "profile: how many frames each median is of (15)"},
                 "time": {"type": "number", "minimum": 0, "description": "draw: seconds of the living water's clock (the scenario's first by default)"},
                 "width": {"type": "integer", "minimum": 16, "maximum": 4096},

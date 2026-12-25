@@ -743,10 +743,27 @@ pub fn asked(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> u32 {
     (kept(pixels_per_metre, steps) * f64::from(tufts_in_a_block())).ceil() as u32
 }
 
-/// Whether a block's tufts are each drawn as one triangle and not the full strip: when its tallest
-/// plant is under `plant` pixels tall where the block is nearest, so every tuft on it is too.
-pub fn as_triangles(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> bool {
-    tallest_metres * pixels_per_metre < steps.plant
+/// How a block's tufts are drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Drawn {
+    /// Each its full strip, over ground that is painted first (`near_tuft_main` in `plants.wgsl`).
+    Near,
+    /// Each its full strip, a pixel painted for the nearest of them alone (`tuft_main`).
+    Strips,
+    /// Each one triangle.
+    Triangles,
+}
+
+/// How a block's tufts are drawn: as triangles when its tallest plant is under `plant` pixels tall where the block is
+/// nearest, so every tuft on it is too, and as near ones where every tuft there is drawn (`kept`), each as wide as it is.
+pub fn drawn_as(tallest_metres: f64, pixels_per_metre: f64, steps: &Steps) -> Drawn {
+    if tallest_metres * pixels_per_metre < steps.plant {
+        Drawn::Triangles
+    } else if kept(pixels_per_metre, steps) >= 1.0 {
+        Drawn::Near
+    } else {
+        Drawn::Strips
+    }
 }
 
 /// The tufts a frame asks of one block of a chunk.
@@ -756,8 +773,7 @@ pub struct Block {
     pub index: u32,
     /// Its first so many tufts.
     pub tufts: u32,
-    /// Each as one triangle (`as_triangles`), not the full strip.
-    pub as_triangles: bool,
+    pub drawn: Drawn,
 }
 
 /// A tuft's width over the least it is drawn at, in metres to the pixel; with no least, a number
@@ -792,7 +808,7 @@ pub struct Counted {
     pub blocks: u32,
     /// The tufts asked of the GPU: only those that are seen are drawn.
     pub tufts: u64,
-    /// Of them, those drawn as one triangle each (`as_triangles`).
+    /// Of them, those drawn as one triangle each (`drawn_as`).
     pub as_triangles: u64,
 }
 
@@ -803,7 +819,7 @@ impl Counted {
         self.blocks += blocks.len() as u32;
         for block in blocks {
             self.tufts += u64::from(block.tufts);
-            if block.as_triangles {
+            if block.drawn == Drawn::Triangles {
                 self.as_triangles += u64::from(block.tufts);
             }
         }
@@ -1337,11 +1353,14 @@ mod tests {
     }
 
     #[test]
-    fn a_block_is_triangles_while_its_tallest_is_under_the_step_and_never_with_none() {
+    fn a_block_is_triangles_while_its_tallest_is_under_the_step_and_near_while_every_tuft_is_drawn()
+    {
         let steps = Steps {
             plant: 12.0,
             ..Steps::USUAL
         };
+        let as_triangles =
+            |tallest, scale, steps: &Steps| drawn_as(tallest, scale, steps) == Drawn::Triangles;
         // hay of 0.6 m is 12 pixels tall at 20 pixels to the metre
         assert!(as_triangles(0.6, 19.9, &steps));
         assert!(!as_triangles(0.6, 20.0, &steps));
@@ -1349,6 +1368,10 @@ mod tests {
         assert!(!as_triangles(1.2, 19.9, &steps));
         // everything in full is never a triangle
         assert!(!as_triangles(0.1, 0.001, &Steps::ALL_IN_FULL));
+        // near while a tuft of 3.5 cm is as wide as the least it is drawn at, two pixels here
+        let all_from = steps.tuft() / TUFT_WIDTH_METRES;
+        assert_eq!(drawn_as(0.6, all_from + 0.1, &steps), Drawn::Near);
+        assert_eq!(drawn_as(0.6, all_from - 0.1, &steps), Drawn::Strips);
     }
 
     #[test]
