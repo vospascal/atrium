@@ -526,3 +526,75 @@ fn a_held_storm_brings_its_own_sky_and_a_held_sky_keeps_the_storm_away() {
     let ended = held.under(&clear).still();
     assert_eq!((ended.value(Quantity::Thunder), ended.cover()), (0.0, 0.1));
 }
+
+/// The corners, the sides and the middle of a map of 100 by 100 tiles, and of a usual one within it: metres east and
+/// north of its north west corner.
+fn places() -> Vec<[f64; 3]> {
+    let mut places = Vec::new();
+    for [east, south] in [[2900.0, 2510.0], [870.0, 650.0]] {
+        for along in [0.0, 0.5, 1.0] {
+            places.extend([0.0, 0.5, 1.0].map(|down| [along * east, -down * south, 0.0]));
+        }
+    }
+    places
+}
+
+/// While the weather has no rain none falls on any place of a map, and where some falls there is cloud: every storm of
+/// the days minute by minute from before its gust front until it is gone, the days between, and storms that a hand holds
+/// on their way from every side.
+#[test]
+fn no_rain_falls_on_a_place_while_the_weather_has_none() {
+    let places = places();
+    let (mut dry, mut raining) = (0, 0);
+    let mut look_at = |weather: &Weather, drifted: f32, when: &dyn Fn() -> String| {
+        let drift = [731.0, -419.0, 877.0, -503.0].map(|metres| metres * drifted);
+        let showers = Showers::of(weather, drift);
+        let falls = || places.iter().map(|place| showers.rain_at(*place));
+        if weather.rain() > 0.0 {
+            raining += 1;
+            assert!(
+                weather.cover() > NO_RAIN_UNDER || falls().all(|rain| rain == 0.0),
+                "rain from too little cloud, {}: {weather:?}",
+                when()
+            );
+        } else {
+            dry += 1;
+            let most = falls().fold(0.0, f64::max);
+            assert_eq!(most, 0.0, "{}: {weather:?}", when());
+        }
+    };
+    for seed in 0..SEEDS {
+        for day in 0..DAYS {
+            for hour in (0..24).step_by(3) {
+                let weather = at(seed, day, f64::from(hour));
+                look_at(&weather, hour as f32, &|| {
+                    format!("seed {seed}, day {day}, {hour}:00")
+                });
+            }
+            let Some(storm) = sequence::around(seed, i64::from(day))[1].storm() else {
+                continue;
+            };
+            for minute in 0..150 {
+                let moment = Moment {
+                    seed,
+                    day,
+                    hour: storm.hour,
+                }
+                .later((f64::from(minute) - 15.0) / 60.0);
+                let weather = weather_at(moment, &Pins::default());
+                look_at(&weather, minute as f32, &|| format!("{moment:?}"));
+            }
+        }
+    }
+    for from in (0..360).step_by(45) {
+        for front in (-50_000..10_000).step_by(250) {
+            for rain in ["", ",rain=0"] {
+                let pins = format!("thunder=1,storm_front={front},storm_from={from}{rain}");
+                let weather = Pins::parse(&pins).unwrap().still();
+                look_at(&weather, front as f32 / 250.0, &|| pins.clone());
+            }
+        }
+    }
+    println!("{dry} moments without rain, {raining} with");
+    assert!(dry > 5000 && raining > 5000);
+}

@@ -4428,7 +4428,7 @@ Step 5 of `docs/realistic-weather-plan.md`. A thunderstorm is one cell of a heav
 (`weather/thunderstorm.rs`; `Showers` answers for both, `shower.wgsl` is the same arithmetic). It comes on the cold front
 of some depressions and late on most hot, humid days, never on another kind of day.
 
-**It passes in this order** over a place: the cloud closes and darkens from some 5 km ahead; the gust front 3 km ahead,
+**It passes in this order** over a place: the cloud closes from 7.5 km ahead and darkens from 4.5; the gust front 3 km ahead,
 4 to 6 minutes before the rain (the wind jumps and veers, the air cools 2 to 8 degrees); the burst, 9.5 km long, 12 to 20
 minutes; 40 to 60 minutes of lighter rain; clearing.
 
@@ -4463,6 +4463,11 @@ the channel's shape, its width in pixels, how far it is seen through rain, the s
 
 - **Its place is a value of the weather, not the clouds' noise.** A shower may be anywhere; a storm that a forecast announces
   for five o'clock must rain on the map at five. `storm_front` says how far off it is, as `fog_front` does for the fog.
+- **The weather says it rains a few minutes before and after it does at the middle of the map**, a tenth of a mm an hour. Its
+  number is for the whole map, and it was nothing while a far corner had the full burst (47 mm/h on 100 by 100 tiles) and while the
+  last drops still fell. Now none falls on a map of up to that size while the number is nothing (`REACHES`, and the check
+  `no_rain_falls_on_a_place_while_the_weather_has_none`); the cloud is whole for as long, as no rain falls from an open sky.
+- **A storm whose rain a hand holds at none is dry**: it has its lightning and no cell.
 - **It has its own way** (`storm_from`): its gust front turns the wind at the ground, and a storm that went with that wind
   would turn round as it came.
 - **Lightning goes by the world's seconds, not the day's clock.** At an hour a second a storm is over in under one, and has a

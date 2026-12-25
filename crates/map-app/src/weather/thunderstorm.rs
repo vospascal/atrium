@@ -34,14 +34,22 @@ const EDGE: f64 = 260.0;
 const EDGE_WANDERS: f64 = 450.0;
 /// Half the way over a map with what the edge wanders, in metres.
 const OVER_A_MAP: f64 = 1000.0;
+/// The storm rains somewhere on a map from so far before `MEASURED_FROM` until so far past it: the far corner of a map
+/// of 100 by 100 tiles, what the edge wanders, and what the drops lean on their way down.
+const REACHES: f64 = 3200.0 + EDGE_WANDERS + 400.0;
+/// The rain over the map while only a corner of it may have any, as a share of the burst's: no more than says that
+/// it rains.
+const FIRST_DROPS: f64 = 0.002;
 /// The burst eases into the lighter rain over this many metres either side of its end, and that rain ends over this.
 const EASES: f64 = 1200.0;
 const ENDS_OVER: f64 = 6000.0;
 
-/// The cloud ahead begins this far before the rain and is whole from here on; behind the rain it is gone after this.
-const CLOUD_FROM: f64 = 5500.0;
-const CLOUD_WHOLE: f64 = 2200.0;
-const CLOUD_GONE: f64 = 5000.0;
+/// The cloud ahead begins this far before the rain and is whole from here on; behind the rain it begins to break here and
+/// is gone there. Whole for as long as any corner of a map may have rain (`REACHES`): none falls from an open sky.
+const CLOUD_FROM: f64 = REACHES + 3500.0;
+const CLOUD_WHOLE: f64 = REACHES;
+const CLOUD_BREAKS: f64 = ENDS - REACHES;
+const CLOUD_GONE: f64 = CLOUD_BREAKS - 5000.0;
 /// It is darkest from here (metres ahead of the rain) on, all through the burst, and this share as dark behind it.
 /// By eye.
 const DARK_FROM: f64 = 4500.0;
@@ -132,18 +140,23 @@ pub(super) struct Thunderstorm {
     way: [f64; 2],
 }
 
+/// Where the rain ends, in metres ahead of its edge.
+const ENDS: f64 = -BURST - TRAILS;
+
 /// How much of the rain there is `ahead` metres before its edge (less than 0 is in it), of the burst's.
 fn rain_along(ahead: f64) -> f64 {
-    let burst = 1.0 - between(EASES - BURST, -EASES - BURST, ahead);
-    let ends = -BURST - TRAILS;
     between(0.0, -EDGE, ahead)
-        * (LIGHTER + (1.0 - LIGHTER) * burst)
-        * (1.0 - between(ends + ENDS_OVER, ends, ahead))
+        * burst_or_lighter(ahead)
+        * (1.0 - between(ENDS + ENDS_OVER, ENDS, ahead))
+}
+
+fn burst_or_lighter(ahead: f64) -> f64 {
+    let burst = 1.0 - between(EASES - BURST, -EASES - BURST, ahead);
+    LIGHTER + (1.0 - LIGHTER) * burst
 }
 
 fn cloud_along(ahead: f64) -> f64 {
-    let ends = -BURST - TRAILS;
-    between(CLOUD_FROM, CLOUD_WHOLE, ahead) * (1.0 - between(ends, ends - CLOUD_GONE, ahead))
+    between(CLOUD_FROM, CLOUD_WHOLE, ahead) * (1.0 - between(CLOUD_BREAKS, CLOUD_GONE, ahead))
 }
 
 fn gust_along(ahead: f64) -> f64 {
@@ -211,11 +224,14 @@ impl Thunderstorm {
     }
 
     /// The rain over the map as a whole: its edge takes a while from the one side of a map to the other, so this comes
-    /// in more slowly than the rain of a place.
+    /// in more slowly than the rain of a place. It is only nothing while no place of a map has any of the storm's rain.
     pub fn rain(&self) -> f64 {
+        let come = between(OVER_A_MAP, -OVER_A_MAP, self.front)
+            .max(FIRST_DROPS * between(REACHES, OVER_A_MAP, self.front));
         self.heaviest()
-            * rain_along(self.front.min(0.0) - EDGE)
-            * between(OVER_A_MAP, -OVER_A_MAP, self.front)
+            * come
+            * burst_or_lighter(self.front.min(0.0) - EDGE)
+            * (1.0 - between(ENDS + ENDS_OVER, ENDS - REACHES, self.front))
     }
 
     /// How whole its cloud is over the map, 0 to 1.
@@ -226,7 +242,7 @@ impl Thunderstorm {
     /// Whether any of its rain can be seen from the map, which is `VEIL_FAR` of `passes.wgsl` from it at most.
     pub fn rains_near(&self) -> bool {
         const NEAR: f64 = 9000.0;
-        (-BURST - TRAILS - NEAR..NEAR).contains(&self.front)
+        (ENDS - NEAR..NEAR).contains(&self.front)
     }
 
     /// The wind its cold air adds at a place, in m/s east and north: outwards from the arc of its front, ahead of the

@@ -317,9 +317,11 @@ impl Weather {
 }
 
 impl Weather {
-    /// The thunderstorm, if any of its rain can be seen from the map.
+    /// The thunderstorm, if any of its rain can be seen from the map. One over a map whose rain a hand holds at none is
+    /// dry: only its lightning is there.
     pub(super) fn storm_near(&self) -> Option<Thunderstorm> {
-        Thunderstorm::of(self).filter(Thunderstorm::rains_near)
+        Thunderstorm::of(self)
+            .filter(|storm| storm.rains_near() && (self.rain() > 0.0 || storm.rain() == 0.0))
     }
 
     /// The rain over the map that is not the thunderstorm's, in mm an hour.
