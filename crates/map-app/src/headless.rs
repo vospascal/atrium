@@ -566,6 +566,12 @@ impl World for Headless {
         self.screen.sky()
     }
 
+    fn creatures(&mut self, east: f64, north: f64) -> crate::sound::Creatures {
+        self.lay_out();
+        self.screen.set_seconds(self.clock.seconds(0.0) as f32);
+        self.screen.creatures(east, north)
+    }
+
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
         self.lay_out();
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);

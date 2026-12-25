@@ -194,7 +194,9 @@ pub fn description(tool: Tool) -> &'static str {
             panel's lines.",
         Tool::Sound => "What is heard where the listener is (the walker, or the point the camera looks at, at ear height, \
             facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, rain, wood, reeds, \
-            stream), compass bearing, width, distance and A-weighted level; `nearest`, where the nearest wood, reed \
+            stream), compass bearing, width, distance and A-weighted level; `voices`, the birds, frogs and crickets that call \
+            there, at most ten, with the level of a call; `silent`, the birds and animals within 300 m that have no \
+            recording; `nearest`, where the nearest wood, reed \
             bed and running water are from there, heard or not; and `air`: the mean wind, the wind of the moment (its \
             gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
             into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
@@ -278,7 +280,7 @@ pub fn schema(tool: Tool) -> Value {
                 "waves": {"type": "number", "minimum": 0, "maximum": 10, "description": "the sea's significant wave height at the shore in metres, in place of what the wind raises"},
                 "seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": sound::MOST_SECONDS, "description": "render so many seconds (10 if only `path` is said)"},
                 "hours": {"type": "integer", "minimum": 1, "maximum": crate::sound::MOST_RENDER_HOURS, "description": "the hours of the day that go by, evenly, in a render; the day stands still if not said"},
-                "only": {"type": "string", "enum": crate::sound::KIND_NAMES, "description": "render this kind of bed alone"},
+                "only": {"type": "string", "enum": crate::sound::Kind::names(), "description": "render this kind of bed or voice alone"},
                 "path": {"type": "string", "description": "the .wav to write, under the write root"},
             },
             "additionalProperties": false,

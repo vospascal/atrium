@@ -19,7 +19,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                    [--timings] [--threads <n>] [--no-water]
                    [--control <port|0>] [--read-root <dir>] [--write-root <dir>] [--sound]
        atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>] [--hours <n>]
-                   [--only surf|wind|rain|wood|reeds|stream]
+                   [--only surf|wind|rain|wood|reeds|stream|gull|blackbird|robin|blue-tit|dunnock|frog|crickets]
+                   [--bird '<species> at=<east>,<north> up=<metres> radius=<metres>']...
                   [--waves <metres>] [--start ...] [--coast ...] [--seed ...] [--file ...] [--wind ...]
                   [--weather ...] [--pin ...] [--weather-at ...]
        atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--coast ...] [--seed <n>] [--file <path>]
@@ -56,7 +57,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                sidecar; prints the beds and the levels of each ear. --waves sets the sea's significant wave height
                at the shore in metres, in place of what the wind raises. With --hours so many hours of the day go
                by in it from --weather-at on, and each hour's forecast is printed beside the level said and
-               measured; --only plays one kind of bed alone
+               measured; --only plays one kind of bed or voice alone. --bird flies a bird over the place, as a
+               bench scenario's `bird:` line does, `up` metres over the listener's ground (only the herring-gull
+               has a voice); it comes and goes, so --seconds 60 or more
   --wind       the wind of the world, <speed in m/s at 10 m>,<degrees it comes from>, as 8,225 (default
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every
                water are made from it. In the window the + and - keys step its speed along the Beaufort
@@ -234,6 +237,7 @@ pub enum Command {
         source: MapSource,
         pins: Pins,
         weather_at: Option<Moment>,
+        birds: Vec<crate::birds::Bird>,
         request: crate::sound::RenderRequest,
     },
     /// `mcp` and `call`: the tools of `control/`.
@@ -317,6 +321,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut sound_at = None;
     let mut sound_hours = 0;
     let mut sound_only = None;
+    let mut sound_birds = Vec::new();
     let mut sound_facing = 0.0;
     let mut wave_height = None;
 
@@ -520,12 +525,16 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--only" => {
                 sound_option_seen = Some("--only");
                 let text = value("--only")?;
-                sound_only = Some(crate::sound::kind_named(&text).ok_or_else(|| {
+                sound_only = Some(crate::sound::Kind::named(&text).ok_or_else(|| {
                     format!(
                         "--only wants one of {}, not `{text}`",
-                        crate::sound::KIND_NAMES.join(", ")
+                        crate::sound::Kind::names().join(", ")
                     )
                 })?);
+            }
+            "--bird" => {
+                sound_option_seen = Some("--bird");
+                sound_birds.push(crate::birds::Bird::parse(&value("--bird")?)?);
             }
             "--at" => {
                 sound_option_seen = Some("--at");
@@ -821,6 +830,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             source,
             pins,
             weather_at,
+            birds: sound_birds,
             request: crate::sound::RenderRequest {
                 wav,
                 seconds: sound_seconds,
@@ -1550,7 +1560,10 @@ mod tests {
         );
         assert_eq!(
             (request.hours, request.only),
-            (24, Some(atrium_earshot::BedKind::Rain))
+            (
+                24,
+                Some(crate::sound::Kind::Bed(atrium_earshot::BedKind::Rain))
+            )
         );
         assert!(parse_words(&["--sound-render", "out.wav"]).is_err());
         assert!(parse_words(&["--at", "1,2"]).is_err());

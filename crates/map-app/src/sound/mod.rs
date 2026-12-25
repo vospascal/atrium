@@ -5,12 +5,16 @@
 //! is around the listener. [`render`] is what an agent has instead of ears: the same host, stepped,
 //! writing what it plays to a file.
 
+mod creatures;
 mod host;
+mod kind;
 mod plan;
 mod sky;
 #[cfg(test)]
 mod tests;
+mod voices;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::Arc;
@@ -18,17 +22,21 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use atrium_analysis::{analyse, Settings, Signal};
-use atrium_earshot::{Air, Bed, BedKind, Earshot};
+use atrium_earshot::{Air, Bed, Caller, Earshot, HeldVoices, Voice};
 use atrium_session::Roots;
 use atrium_tiles::TileMap;
 use serde_json::{json, Value};
 
+use crate::birds::Bird;
+use crate::creature::Creature;
 use crate::daytime::clock_words;
 use crate::requests::MapSource;
 use crate::waves;
 use crate::weather::{weather_at, Moment, Pins, Quantity, Running};
 use crate::wind::Wind;
+pub(crate) use creatures::{Creatures, REACH_METRES};
 use host::Host;
+pub(crate) use kind::Kind;
 pub(crate) use sky::Sky;
 
 /// How often the engine is told what is heard.
@@ -74,6 +82,10 @@ pub(crate) struct Surroundings {
     pub air: Air,
     /// The sea's significant wave height at the shore, metres.
     pub wave_height: f64,
+    /// How high the sun is over the horizon, in degrees: who sings by it.
+    pub sun_degrees: f64,
+    /// The birds and the animals near.
+    pub creatures: Vec<Creature>,
 }
 
 impl Surroundings {
@@ -85,8 +97,11 @@ impl Surroundings {
         at: (f64, f64),
         facing_degrees: f64,
         sky: &Sky,
+        creatures: &Creatures,
     ) -> Surroundings {
-        let wave_height = wave_height(&map, sky.weather().now().wind());
+        let wind = sky.weather().now().wind();
+        let wave_height = wave_height(&map, wind);
+        let blows = wind.towards().map(|part| part * wind.speed());
         Surroundings {
             map,
             revision,
@@ -95,7 +110,31 @@ impl Surroundings {
             facing_degrees,
             air: sky.air(at),
             wave_height,
+            sun_degrees: sky.sun_degrees(),
+            creatures: creatures.near(at, sky.seconds(), blows),
         }
+    }
+
+    fn listener(&self) -> atrium_earshot::Listener {
+        atrium_earshot::Listener {
+            east: self.east,
+            north: self.north,
+            height: crate::camera::EYE_HEIGHT_METRES,
+        }
+    }
+
+    fn sea(&self) -> atrium_earshot::Sea {
+        atrium_earshot::Sea {
+            significant_wave_height: self.wave_height,
+        }
+    }
+
+    /// The creatures near that have a voice.
+    fn callers(&self) -> Vec<Caller> {
+        self.creatures
+            .iter()
+            .filter_map(creatures::caller)
+            .collect()
     }
 }
 
@@ -165,32 +204,12 @@ impl Drop for Sound {
     }
 }
 
-fn kind_name(kind: BedKind) -> &'static str {
-    match kind {
-        BedKind::Surf => "surf",
-        BedKind::Wind => "wind",
-        BedKind::Rain => "rain",
-        BedKind::Wood => "wood",
-        BedKind::Reeds => "reeds",
-        BedKind::Stream => "stream",
-    }
-}
-
-/// The kinds of bed by name, to play one alone.
-pub(crate) const KIND_NAMES: [&str; 6] = ["surf", "wind", "rain", "wood", "reeds", "stream"];
-
-pub(crate) fn kind_named(name: &str) -> Option<BedKind> {
-    plan::KINDS
-        .into_iter()
-        .find(|kind| kind_name(*kind) == name)
-}
-
 /// The beds as the tools say them.
 pub(crate) fn beds_said(beds: &[Bed]) -> Value {
     beds.iter()
         .map(|bed| {
             json!({
-                "kind": kind_name(bed.kind),
+                "kind": Kind::Bed(bed.kind).name(),
                 "bearing_degrees": rounded(bed.bearing_degrees),
                 "width_degrees": rounded(bed.width_degrees),
                 "distance_metres": rounded(bed.distance_metres),
@@ -207,7 +226,7 @@ pub(crate) fn nearest_said(around: &Surroundings) -> Value {
         .iter()
         .map(|near| {
             json!({
-                "kind": kind_name(near.kind),
+                "kind": Kind::Bed(near.kind).name(),
                 "bearing_degrees": near.bearing_degrees.round(),
                 "distance_metres": near.distance_metres.round(),
             })
@@ -215,19 +234,67 @@ pub(crate) fn nearest_said(around: &Surroundings) -> Value {
         .collect()
 }
 
-/// What is heard at `around` now, with no engine.
-pub(crate) fn heard(around: &Surroundings) -> Vec<Bed> {
-    Earshot::new(&around.map).heard(
-        atrium_earshot::Listener {
-            east: around.east,
-            north: around.north,
-            height: crate::camera::EYE_HEIGHT_METRES,
-        },
+/// The beds and the voices heard at `around` now, with no engine.
+pub(crate) fn heard(around: &Surroundings) -> (Vec<Bed>, Vec<Voice>) {
+    let earshot = Earshot::new(&around.map);
+    let beds = earshot.heard(around.listener(), around.air, around.sea());
+    let voices = earshot.voices(
+        around.listener(),
         around.air,
-        atrium_earshot::Sea {
-            significant_wave_height: around.wave_height,
-        },
-    )
+        around.sun_degrees,
+        &around.callers(),
+        &beds,
+        &mut HeldVoices::default(),
+    );
+    (beds, voices)
+}
+
+/// The voices as the tools say them: the level is that of the call, not of the rests between.
+pub(crate) fn voices_said(voices: &[Voice]) -> Value {
+    voices
+        .iter()
+        .map(|voice| {
+            json!({
+                "kind": Kind::Voice(voice.caller.kind).name(),
+                "bearing_degrees": rounded(voice.bearing_degrees),
+                "distance_metres": rounded(voice.distance_metres),
+                "level_db_a": rounded(voice.level_db_spl),
+            })
+        })
+        .collect()
+}
+
+/// The birds and the animals near that have no recording, by species: how many, and where the nearest is.
+pub(crate) fn silent_said(around: &Surroundings) -> Value {
+    let away = |creature: &Creature| {
+        let (east, north) = (creature.east - around.east, creature.north - around.north);
+        (
+            east.hypot(north).hypot(creature.height),
+            east.atan2(north).to_degrees().rem_euclid(360.0),
+        )
+    };
+    let mut silent: BTreeMap<&str, (usize, (f64, f64))> = BTreeMap::new();
+    for creature in &around.creatures {
+        if creatures::voice_of(creature.species).is_none() {
+            let here = away(creature);
+            let (count, nearest) = silent.entry(creature.species).or_insert((0, here));
+            *count += 1;
+            if here.0 < nearest.0 {
+                *nearest = here;
+            }
+        }
+    }
+    silent
+        .into_iter()
+        .map(|(species, (count, (distance, bearing)))| {
+            json!({
+                "species": species,
+                "count": count,
+                "nearest_metres": distance.round(),
+                "bearing_degrees": bearing.round(),
+            })
+        })
+        .collect()
 }
 
 /// The air as the tools say it.
@@ -259,22 +326,27 @@ pub(crate) struct RenderRequest {
     pub facing_degrees: f64,
     /// The sea's wave height at the shore, in place of the wind's own.
     pub wave_height: Option<f64>,
-    /// The one kind of bed to play, to measure it alone.
-    pub only: Option<BedKind>,
+    /// The one kind of bed or voice to play, to measure it alone.
+    pub only: Option<Kind>,
 }
 
 /// `--sound-render`: the map of `source` under its weather, rendered at a point, and what was
-/// heard and measured printed as JSON.
+/// heard and measured printed as JSON. `birds` fly over it, as high over the listener's ground as each says.
 pub(crate) fn render_command(
     source: &MapSource,
     pins: &Pins,
     weather_at: Option<Moment>,
+    birds: &[Bird],
     request: &RenderRequest,
 ) -> Result<(), String> {
     let map = Arc::new(crate::map_file::load(source)?);
     let weather = Running::from(weather_at.unwrap_or(Moment::start_of(source.seed)), *pins);
     let sky = Sky::at_the_start(weather, map.days_since_storm());
-    let answer = render(&map, sky, request)?;
+    let creatures = Creatures {
+        birds: birds.to_vec(),
+        ..Creatures::default()
+    };
+    let answer = render(&map, sky, &creatures, request)?;
     println!("{answer:#}");
     Ok(())
 }
@@ -283,6 +355,7 @@ pub(crate) fn render_command(
 struct Standing<'a> {
     map: &'a Arc<TileMap>,
     sky: Sky,
+    creatures: &'a Creatures,
     request: &'a RenderRequest,
 }
 
@@ -294,6 +367,7 @@ impl Standing<'_> {
             self.request.at,
             self.request.facing_degrees,
             &self.sky,
+            self.creatures,
         );
         if let Some(height) = self.request.wave_height {
             around.wave_height = height;
@@ -318,6 +392,7 @@ impl Standing<'_> {
 pub(crate) fn render(
     map: &Arc<TileMap>,
     sky: Sky,
+    creatures: &Creatures,
     request: &RenderRequest,
 ) -> Result<Value, String> {
     let seconds = request.seconds;
@@ -354,7 +429,12 @@ pub(crate) fn render(
     let mut host = Host::stepped(&assets(), RENDER_SEED)?;
     host.play_only(request.only);
     let from = sky.weather().clone();
-    let mut standing = Standing { map, sky, request };
+    let mut standing = Standing {
+        map,
+        sky,
+        creatures,
+        request,
+    };
     for _ in 0..(SETTLE_SECONDS / TICK.as_secs_f64()).round() as usize {
         standing.tick(&mut host, 0.0);
         host.engine().advance(TICK.as_secs_f64());
@@ -363,6 +443,7 @@ pub(crate) fn render(
     let engine = Arc::clone(host.engine());
     let hours_a_tick = f64::from(request.hours) * TICK.as_secs_f64() / seconds;
     let mut ticks: Vec<(Air, Vec<Bed>)> = Vec::new();
+    let mut voices = VoicesHeard::default();
     let (capture, frames) = engine
         .capture_in_steps(
             &roots,
@@ -371,12 +452,15 @@ pub(crate) fn render(
             &mut || {
                 let around = standing.tick(&mut host, hours_a_tick);
                 ticks.push((around.air, host.beds().to_vec()));
+                voices.tick(host.voices());
             },
         )
         .map_err(|failure| failure.message)?;
     let around = standing.around();
     let mut answer = json!({
         "beds": beds_said(host.beds()),
+        "voices": voices.said(),
+        "silent": silent_said(&around),
         "nearest": nearest_said(&around),
         "air": air_said(around.air),
         "facing_degrees": around.facing_degrees,
@@ -388,6 +472,45 @@ pub(crate) fn render(
         answer["by_hour"] = by_hour(&from, &ticks, &frames, hours_a_tick, full_scale);
     }
     Ok(answer)
+}
+
+/// Who was heard in a render, in the order they came.
+#[derive(Default)]
+struct VoicesHeard(Vec<(usize, Voice, Voice, f64)>);
+
+impl VoicesHeard {
+    fn tick(&mut self, voices: &[Voice]) {
+        for voice in voices {
+            let own = (voice.caller.kind, voice.caller.name);
+            let held = self
+                .0
+                .iter_mut()
+                .find(|(_, first, ..)| (first.caller.kind, first.caller.name) == own);
+            match held {
+                Some((ticks, _, last, loudest)) => {
+                    *ticks += 1;
+                    *last = *voice;
+                    *loudest = loudest.max(voice.level_db_spl);
+                }
+                None => self.0.push((1, *voice, *voice, voice.level_db_spl)),
+            }
+        }
+    }
+
+    fn said(&self) -> Value {
+        self.0
+            .iter()
+            .map(|(ticks, first, last, loudest)| {
+                json!({
+                    "kind": Kind::Voice(first.caller.kind).name(),
+                    "seconds": rounded(*ticks as f64 * TICK.as_secs_f64()),
+                    "bearing_degrees": [rounded(first.bearing_degrees), rounded(last.bearing_degrees)],
+                    "distance_metres": [rounded(first.distance_metres), rounded(last.distance_metres)],
+                    "loudest_db_a": rounded(*loudest),
+                })
+            })
+            .collect()
+    }
 }
 
 /// The mean of levels as the mean of their powers, in dB; none of nothing.
@@ -429,15 +552,16 @@ fn by_hour(
         let forecast = weather_at(moment, from.pins());
         let mean =
             |of: fn(&Air) -> f64| heard.iter().map(|(air, _)| of(air)).sum::<f64>() / count as f64;
-        let said: serde_json::Map<String, Value> = KIND_NAMES
-            .iter()
-            .filter_map(|name| {
+        let said: serde_json::Map<String, Value> = plan::KINDS
+            .into_iter()
+            .map(Kind::Bed)
+            .filter_map(|kind| {
                 let powers = heard
                     .iter()
                     .flat_map(|(_, beds)| beds)
-                    .filter(|bed| kind_name(bed.kind) == *name)
+                    .filter(|bed| Kind::Bed(bed.kind) == kind)
                     .map(|bed| power(bed.level_db_spl));
-                Some(((*name).to_owned(), mean_level(powers, count)?.into()))
+                Some((kind.name().to_owned(), mean_level(powers, count)?.into()))
             })
             .collect();
         let all = heard.iter().flat_map(|(_, beds)| beds);

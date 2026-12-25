@@ -14,7 +14,7 @@ pub(crate) const FADE_SECONDS: f64 = 1.0;
 /// How far below its level a bed begins and ends (dB).
 pub(crate) const FADE_DECIBELS: f64 = 40.0;
 /// The smallest change of level that is sent (dB).
-const LEVEL_STEP_DECIBELS: f64 = 0.5;
+pub(crate) const LEVEL_STEP_DECIBELS: f64 = 0.5;
 /// The smallest change of bearing or width that is sent (degrees).
 const ANGLE_STEP_DEGREES: f64 = 2.0;
 

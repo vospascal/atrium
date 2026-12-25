@@ -1,10 +1,10 @@
-//! `cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --waves 1.0 --rain 3`
-//! prints the start map as text with a few listener places marked, and under it what is heard at each.
+//! `cargo run -p atrium-earshot --example heard -- --coast dutch --size 30x26 --seed 1 --wind 6,225 --waves 1.0 --rain 3
+//! --sun 50` prints the start map as text with a few listener places marked, and under it what is heard at each.
 
 use std::collections::HashMap;
 use std::time::Instant;
 
-use atrium_earshot::{Air, Bed, BedKind, Earshot, Listener, Sea};
+use atrium_earshot::{Air, Bed, BedKind, Earshot, HeldVoices, Listener, Sea};
 use atrium_tiles::{Coast, Place, Start, TileKind, TileMap};
 
 const EYE_HEIGHT_METRES: f64 = 1.7;
@@ -76,6 +76,7 @@ fn main() {
     let sea = Sea {
         significant_wave_height: option("--waves", "1.0").parse().expect("--waves <metres>"),
     };
+    let sun: f64 = option("--sun", "50").parse().expect("--sun <degrees>");
     let start = Start::new(
         columns.parse().expect("columns"),
         rows.parse().expect("rows"),
@@ -166,15 +167,25 @@ fn main() {
     println!("place      tile      shore m  surf from  width  surf dB(A)  wind dB(A)  rain dB(A)  near: from, width, dB(A)");
     for (name, place) in places {
         let (east, north) = place.centre();
-        let beds = earshot.heard(
-            Listener {
-                east,
-                north,
-                height: EYE_HEIGHT_METRES,
-            },
-            air,
-            sea,
-        );
+        let listener = Listener {
+            east,
+            north,
+            height: EYE_HEIGHT_METRES,
+        };
+        let beds = earshot.heard(listener, air, sea);
+        let calling: Vec<String> = earshot
+            .voices(listener, air, sun, &[], &beds, &mut HeldVoices::default())
+            .iter()
+            .map(|voice| {
+                format!(
+                    "{:?} {:.0}, {:.0} m, {:.0}",
+                    voice.caller.kind,
+                    voice.bearing_degrees,
+                    voice.distance_metres,
+                    voice.level_db_spl
+                )
+            })
+            .collect();
         let surf = beds.iter().copied().find(|bed| bed.kind == BedKind::Surf);
         let wind = beds.iter().copied().find(|bed| bed.kind == BedKind::Wind);
         let rain = beds.iter().copied().find(|bed| bed.kind == BedKind::Rain);
@@ -204,5 +215,11 @@ fn main() {
             level_text(rain),
             near.join("; "),
         );
+        if !calling.is_empty() {
+            println!(
+                "           calling, from, distance, dB(A): {}",
+                calling.join("; ")
+            );
+        }
     }
 }

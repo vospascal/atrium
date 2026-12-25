@@ -43,7 +43,7 @@ fn ground_decibels(distance: f64, source_height: f64, listener_height: f64) -> f
 
 /// The loss in the upwind shadow. `toward_listener` is the unit vector from the source to the
 /// listener (east, north), `wind_from_degrees` as in `Air`.
-fn shadow_decibels(
+pub(crate) fn shadow_decibels(
     distance: f64,
     source_height: f64,
     listener_height: f64,

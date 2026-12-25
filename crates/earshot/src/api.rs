@@ -79,3 +79,53 @@ pub struct Nearest {
     /// To its nearest part, in metres; 0 inside it.
     pub distance_metres: f64,
 }
+
+/// Who can be heard: the creatures that have a recording.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum VoiceKind {
+    Gull,
+    Blackbird,
+    Robin,
+    BlueTit,
+    Dunnock,
+    Frog,
+    Cricket,
+}
+
+impl VoiceKind {
+    pub const ALL: [VoiceKind; 7] = [
+        VoiceKind::Gull,
+        VoiceKind::Blackbird,
+        VoiceKind::Robin,
+        VoiceKind::BlueTit,
+        VoiceKind::Dunnock,
+        VoiceKind::Frog,
+        VoiceKind::Cricket,
+    ];
+}
+
+/// A creature that may call, where it is now. Its `name` is its own among its kind and stays while it lives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Caller {
+    pub kind: VoiceKind,
+    pub name: u64,
+    pub east: f64,
+    pub north: f64,
+    /// Above the ground the listener stands on, in metres.
+    pub height: f64,
+}
+
+/// A creature that is heard, as the listener gets it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Voice {
+    pub caller: Caller,
+    /// The compass bearing to it, 0 to 360.
+    pub bearing_degrees: f64,
+    /// Through the air, in metres.
+    pub distance_metres: f64,
+    /// A-weighted level at the listener while it calls, in dB SPL.
+    pub level_db_spl: f64,
+    /// The A-weighted level at 1 m that gives that over open ground, in dB SPL: its own, less what the wind takes on
+    /// a way against it.
+    pub at_one_metre_db_spl: f64,
+}

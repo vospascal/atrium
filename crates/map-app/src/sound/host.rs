@@ -8,21 +8,25 @@ use std::sync::Arc;
 
 use atrium::config::SceneConfig;
 use atrium::plan::conditions_of_weather;
-use atrium_earshot::{Bed, BedKind, Earshot, Held, Listener, Sea};
+use atrium_earshot::{Bed, BedKind, Earshot, Held, HeldVoices, Voice, VoiceKind};
 use atrium_session::{
     setup_for_headphones, Band, Command, Engine, EngineError, Position, SceneKind, Story, Weather,
 };
 
 use super::plan::{Change, Plan};
-use super::Surroundings;
+use super::voices::{Name, VoiceChange, VoicePlan};
+use super::{Kind, Surroundings};
 use crate::camera::EYE_HEIGHT_METRES;
 
 /// How far out on its bearing a bed is placed: far enough that a step of the listener barely turns
 /// it, and nothing else follows from it.
 const BED_METRES: f64 = 100.0;
-/// How far the listener walks before the engine is told, and the beds are placed round the new
-/// spot (metres).
+/// How far the listener walks before the beds are placed round the new spot (metres).
 const MOVED_METRES: f64 = 1.0;
+/// How far the listener walks before the engine is told (metres): a bird two metres off is passed smoothly.
+const STEPPED_METRES: f64 = 0.25;
+/// How far the engine lets a call fall by its law, in metres: past where the last of them is heard.
+const FARTHEST_METRES: f32 = 2_000.0;
 /// The smallest turn of the head that is sent (degrees).
 const TURNED_DEGREES: f64 = 2.0;
 /// The smallest changes of the wind's and the rain's conditions, 0 to 1, that are sent. The engine hands a
@@ -30,6 +34,12 @@ const TURNED_DEGREES: f64 = 2.0;
 /// drizzle would be silent.
 const WIND_STEP: f32 = 0.02;
 const RAIN_STEP: f32 = 0.015;
+const DAYLIGHT_STEP: f32 = 0.02;
+/// The height of the sun, in degrees, at which the daylight's condition is 0, and at which it is 1: the end of nautical
+/// dusk and the horizon, so that the birds are nearly at their full song in the dusk before sunrise, as they are, and
+/// frogs and crickets at theirs at night. By choice.
+const DARK_DEGREES: f64 = -12.0;
+const LIGHT_DEGREES: f64 = 0.0;
 /// Every move of the map's engine is one step of one gesture, so its undo history does not grow.
 const GESTURE: &str = "map";
 /// The rate and block of a stepped host.
@@ -47,6 +57,25 @@ fn preset(kind: BedKind) -> (&'static str, &'static [(f32, f32)]) {
         // No reed sound: the wind over stems of grass is the nearest there is.
         BedKind::Reeds => ("sources/weather/wind/even-soft-wind.yaml", &REED_OFFSETS),
         BedKind::Stream => ("sources/water/stream.yaml", &STREAM_OFFSETS),
+    }
+}
+
+/// The rests of a gull between its calls, in seconds, in place of its preset's 25 to 50, by choice. A sound opens with
+/// a part of its longest rest, the same part each time it is added to a world, and a gull is over a place for 20 to
+/// 45 s: with the preset's, more than half of the worlds would have gulls that never call.
+const GULL_RESTS: (f32, f32) = (10.0, 15.0);
+
+/// The preset a voice plays, and how much its A-weighted level is over its plain one, in dB, measured on its
+/// recordings (the mean of them, over the stretches that sound): `sound.level` is the plain one.
+fn voice_preset(kind: VoiceKind) -> (&'static str, f64) {
+    match kind {
+        VoiceKind::Gull => ("sources/creatures/seagull.yaml", 0.6),
+        VoiceKind::Blackbird => ("sources/creatures/birds/blackbird.yaml", 1.2),
+        VoiceKind::Robin => ("sources/creatures/birds/robin.yaml", 0.8),
+        VoiceKind::BlueTit => ("sources/creatures/birds/blue-tit.yaml", 0.3),
+        VoiceKind::Dunnock => ("sources/creatures/birds/dunnock.yaml", 0.5),
+        VoiceKind::Frog => ("sources/creatures/frog.yaml", 1.0),
+        VoiceKind::Cricket => ("sources/creatures/cricket.yaml", -1.4),
     }
 }
 
@@ -132,13 +161,22 @@ struct Playing {
     unplaced: bool,
 }
 
+/// A voice as the engine holds it.
+#[derive(Debug, Clone)]
+struct Calling {
+    name: Name,
+    sound: String,
+}
+
 /// What the engine was last told of the listener and the weather.
 #[derive(Debug, Clone, Copy, Default)]
 struct Told {
     stands: Option<(f64, f64)>,
+    /// Where the listener was when the beds were last placed.
+    beds_round: Option<(f64, f64)>,
     facing: Option<f64>,
-    /// Wind and rain conditions, and the bearing the wind comes from.
-    weather: Option<(f32, f32, f64)>,
+    /// Wind, rain and daylight conditions, and the bearing the wind comes from.
+    weather: Option<(f32, f32, f32, f64)>,
 }
 
 pub(crate) struct Host {
@@ -147,16 +185,22 @@ pub(crate) struct Host {
     earshot: Option<(u64, Earshot)>,
     /// Which wood, reeds and water were heard at the last tick.
     held: Held,
+    held_voices: HeldVoices,
     plan: Plan,
     playing: Vec<Playing>,
+    voice_plan: VoicePlan,
+    calling: Vec<Calling>,
     told: Told,
     beds: Vec<Bed>,
-    /// The one kind of bed that is played, to measure it alone; all of them without.
-    only: Option<BedKind>,
+    voices: Vec<Voice>,
+    /// The one kind that is played, to measure it alone; all of them without.
+    only: Option<Kind>,
 }
 
 fn scene(assets: &std::path::Path) -> SceneConfig {
-    SceneConfig::empty(SceneKind::Nature.into()).with_assets(assets)
+    let mut scene = SceneConfig::empty(SceneKind::Nature.into()).with_assets(assets);
+    scene.distance_model.max_distance = FARTHEST_METRES;
+    scene
 }
 
 impl Host {
@@ -186,16 +230,20 @@ impl Host {
             engine,
             earshot: None,
             held: Held::default(),
+            held_voices: HeldVoices::default(),
             plan: Plan::default(),
             playing: Vec::new(),
+            voice_plan: VoicePlan::default(),
+            calling: Vec::new(),
             told: Told::default(),
             beds: Vec::new(),
+            voices: Vec::new(),
             only: None,
         })
     }
 
-    /// Play beds of `only` that kind, or of all.
-    pub(crate) fn play_only(&mut self, only: Option<BedKind>) {
+    /// Play only that kind, or all.
+    pub(crate) fn play_only(&mut self, only: Option<Kind>) {
         self.only = only;
     }
 
@@ -209,6 +257,11 @@ impl Host {
         &self.beds
     }
 
+    /// The voices heard at the last tick, loudest first.
+    pub(crate) fn voices(&self) -> &[Voice] {
+        &self.voices
+    }
+
     /// Tell the engine what changed in `seconds`. A command it refuses is said and dropped.
     pub(crate) fn tick(&mut self, around: &Surroundings, seconds: f64) {
         if self
@@ -218,19 +271,23 @@ impl Host {
         {
             self.earshot = Some((around.revision, Earshot::new(&around.map)));
         }
-        let listener = Listener {
-            east: around.east,
-            north: around.north,
-            height: EYE_HEIGHT_METRES,
-        };
-        let sea = Sea {
-            significant_wave_height: around.wave_height,
-        };
-        self.beds = self.earshot.as_ref().map_or_else(Vec::new, |(_, earshot)| {
-            earshot.follow(listener, around.air, sea, &mut self.held)
-        });
-        self.beds
-            .retain(|bed| self.only.is_none_or(|only| bed.kind == only));
+        if let Some((_, earshot)) = &self.earshot {
+            let (listener, air) = (around.listener(), around.air);
+            self.beds = earshot.follow(listener, air, around.sea(), &mut self.held);
+            self.voices = earshot.voices(
+                listener,
+                air,
+                around.sun_degrees,
+                &around.callers(),
+                &self.beds,
+                &mut self.held_voices,
+            );
+        }
+        if let Some(only) = self.only {
+            self.beds.retain(|bed| Kind::Bed(bed.kind) == only);
+            self.voices
+                .retain(|voice| Kind::Voice(voice.caller.kind) == only);
+        }
 
         let moved = self.tell_listener(around);
         let weather_changed = self.tell_weather(around);
@@ -245,6 +302,9 @@ impl Host {
         for change in self.plan.step(&self.beds, seconds) {
             self.apply(change);
         }
+        for change in self.voice_plan.step(&self.voices, seconds) {
+            self.apply_to_a_voice(change);
+        }
         // the generators' own loudness follows the weather, so their levels are set again
         if weather_changed {
             for index in 0..self.playing.len() {
@@ -253,12 +313,18 @@ impl Host {
         }
     }
 
-    /// Where the listener stands and faces. Whether it moved, so the beds are placed again.
+    /// Where the listener stands and faces. Whether it moved so far that the beds are placed again.
     fn tell_listener(&mut self, around: &Surroundings) -> bool {
-        let moved = self.told.stands.is_none_or(|(east, north)| {
-            (around.east - east).hypot(around.north - north) >= MOVED_METRES
-        });
+        let from = |told: Option<(f64, f64)>| {
+            told.map_or(f64::INFINITY, |(east, north)| {
+                (around.east - east).hypot(around.north - north)
+            })
+        };
+        let moved = from(self.told.beds_round) >= MOVED_METRES;
         if moved {
+            self.told.beds_round = Some((around.east, around.north));
+        }
+        if moved || from(self.told.stands) >= STEPPED_METRES {
             self.told.stands = Some((around.east, around.north));
             self.execute(Command::ListenerPosition {
                 position: point(around.east, around.north),
@@ -288,18 +354,21 @@ impl Host {
             conditions_of_weather(around.air.wind_speed as f32, around.air.rain as f32);
         let rain = if rain > 0.0 { rain.max(RAIN_STEP) } else { 0.0 };
         let from = around.air.wind_from_degrees;
-        let changed = self
-            .told
-            .weather
-            .is_none_or(|(told_wind, told_rain, told)| {
-                (wind - told_wind).abs() >= WIND_STEP
-                    || (rain - told_rain).abs() >= RAIN_STEP
-                    || apart(told, from) >= TURNED_DEGREES
-            });
+        let daylight = ((around.sun_degrees - DARK_DEGREES) / (LIGHT_DEGREES - DARK_DEGREES))
+            .clamp(0.0, 1.0) as f32;
+        let changed =
+            self.told
+                .weather
+                .is_none_or(|(told_wind, told_rain, told_daylight, told)| {
+                    (wind - told_wind).abs() >= WIND_STEP
+                        || (rain - told_rain).abs() >= RAIN_STEP
+                        || (daylight - told_daylight).abs() >= DAYLIGHT_STEP
+                        || apart(told, from) >= TURNED_DEGREES
+                });
         if !changed {
             return false;
         }
-        self.told.weather = Some((wind, rain, from));
+        self.told.weather = Some((wind, rain, daylight, from));
         let held = |value: f32| Band {
             low: value,
             high: value,
@@ -310,7 +379,7 @@ impl Host {
                 wind: held(wind),
                 rain: held(rain),
                 storm: held(0.0),
-                daylight: held(1.0),
+                daylight: held(daylight),
                 wind_from: from as f32,
             },
         });
@@ -354,6 +423,59 @@ impl Host {
         }
     }
 
+    fn apply_to_a_voice(&mut self, change: VoiceChange) {
+        let sound_of = |calling: &[Calling], name: Name| {
+            calling
+                .iter()
+                .find(|one| one.name == name)
+                .map(|one| one.sound.clone())
+        };
+        match change {
+            VoiceChange::Add { name, level, place } => {
+                let added = self.execute(Command::SoundAdd {
+                    preset: voice_preset(name.0).0.into(),
+                    position: Some(over_the_ground(place)),
+                });
+                if let Some(sound) = added {
+                    if name.0 == VoiceKind::Gull {
+                        self.execute(Command::SoundGap {
+                            sound: sound.clone(),
+                            shortest: GULL_RESTS.0,
+                            longest: GULL_RESTS.1,
+                        });
+                    }
+                    self.calling.push(Calling { name, sound });
+                    self.tell_voice_level(name, level);
+                }
+            }
+            VoiceChange::Remove(name) => {
+                if let Some(index) = self.calling.iter().position(|one| one.name == name) {
+                    let sound = self.calling.swap_remove(index).sound;
+                    self.execute(Command::SoundRemove { sound });
+                }
+            }
+            VoiceChange::Level(name, level) => self.tell_voice_level(name, level),
+            VoiceChange::Move(name, place) => {
+                if let Some(sound) = sound_of(&self.calling, name) {
+                    self.execute(Command::SoundPosition {
+                        sound,
+                        position: over_the_ground(place),
+                    });
+                }
+            }
+        }
+    }
+
+    /// The level of a voice at 1 m, given in dB(A).
+    fn tell_voice_level(&self, name: Name, level: f64) {
+        if let Some(calling) = self.calling.iter().find(|one| one.name == name) {
+            self.execute(Command::SoundLevel {
+                sound: calling.sound.clone(),
+                level_db: (level - voice_preset(name.0).1) as f32,
+            });
+        }
+    }
+
     fn index_of(&self, kind: BedKind) -> Option<usize> {
         self.playing.iter().position(|playing| playing.kind == kind)
     }
@@ -368,7 +490,7 @@ impl Host {
 
     /// The `sound.level` that plays a bed of `kind` at `level` dB(A) in the weather last told.
     fn sound_level(&self, kind: BedKind, level: f64) -> f32 {
-        let (wind, rain, _) = self.told.weather.unwrap_or_default();
+        let (wind, rain, ..) = self.told.weather.unwrap_or_default();
         let condition = if kind == BedKind::Rain { rain } else { wind };
         level as f32 + offset(kind, condition)
     }
@@ -433,6 +555,15 @@ impl Host {
 /// The degrees between two compass bearings, 0 to 180.
 fn apart(one: f64, other: f64) -> f64 {
     ((other - one + 180.0).rem_euclid(360.0) - 180.0).abs()
+}
+
+/// A place over the listener's ground as the engine takes it.
+fn over_the_ground([east, north, height]: [f64; 3]) -> Position {
+    Position {
+        x: east as f32,
+        y: north as f32,
+        z: height as f32,
+    }
 }
 
 /// A point of the map as the engine takes it: metres east and north, at ear height.
