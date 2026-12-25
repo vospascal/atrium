@@ -470,8 +470,8 @@ impl ApplicationHandler<Event> for App {
                             println!("{weather}");
                         }
                     }
-                    // `A`: the weather follows the day again, whatever was held of it
-                    if !command && !event.repeat && character.eq_ignore_ascii_case("a") {
+                    // `X`: the weather follows the day again, whatever was held of it
+                    if !command && !event.repeat && character.eq_ignore_ascii_case("x") {
                         if let Ok(weather) = keys::release_weather(self) {
                             println!("nothing of the weather is held: {weather}");
                         }

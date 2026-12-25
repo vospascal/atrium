@@ -40,7 +40,7 @@ pub fn step_weather(world: &mut dyn World, back: bool) -> Result<Weather, String
     Ok(*world.state().weather.now())
 }
 
-/// `A`: everything that is held of the weather is let go, and it follows the day again. Returns the weather now.
+/// `X`: everything that is held of the weather is let go, and it follows the day again. Returns the weather now.
 pub fn release_weather(world: &mut dyn World) -> Result<Weather, String> {
     world.change_state(&StateChange {
         release: Quantity::ALL.to_vec(),

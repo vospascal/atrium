@@ -657,3 +657,8 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `tulip-field-edge-by-pasture-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `wheat-by-a-dike-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `a-day-of-weather-tiles@0.png`: new: a moment of the weather worked out over time; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-across-a-wide-land-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-cows-in-a-pasture-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-geese-by-the-water-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-on-a-pond-and-a-lake-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-sheep-in-a-pasture-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25

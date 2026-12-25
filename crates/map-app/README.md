@@ -144,7 +144,7 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
   scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds"). What a key sets of
-  the wind and the weather is held at that; `A` lets go of all of it ("The weather over time").
+  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time").
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -3753,7 +3753,7 @@ temperature), but nothing reads it yet.
 - **In the window it goes on by itself** with the day's clock, from the map's seed, and stands when the clock stands
   (then only the land dries). A map started again starts its weather again.
 - **A hand holds a value** (a pin) until it is let go, and the rest follows the day, what is worked out from the held
-  value included. `K` holds the cover, the wind's keys the wind, `A` lets go of all of it. The same from the `world` tool
+  value included. `K` holds the cover, the wind's keys the wind, `X` lets go of all of it. The same from the `world` tool
   (every value by its name, `release`, `weather_seed`, `weather_day`) and the command line (`--wind`, `--weather`,
   `--pin temperature=9,humidity=1`, `--weather-at seed,day,hour`).
 - **A forecast** as text: `atrium-map --seed 2 --forecast 7`, or `world {"forecast": 24}`.
