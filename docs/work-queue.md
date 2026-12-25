@@ -1001,10 +1001,14 @@ puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md`
 the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
-hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"): four
-new scenarios wait for approval. It goes
-by how long the trees' shade has kept the sun off a place; the ground's own shade is not counted yet. Next: fog (step 2). For Pascal to judge: whether the days feel right and whether
-the dew's look is right; both are partly by eye.
+hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
+its four scenarios approved. Dew goes by how long the trees' shade has kept the sun off a place. Open on the dew: it
+costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays nothing); the shade since
+sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once a quarter of an hour of
+the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike is not counted; some
+glints run together into short dashes; the walker's glow has no shadow of the head in its middle. Next: fog
+(step 2). For Pascal to judge: whether the days feel right and whether the dew's look is right; both are partly by
+eye.
 
 Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
 lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering

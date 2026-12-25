@@ -669,3 +669,7 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-roe-deer-at-a-wood-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `animals-stork-on-a-meadow-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `animals-wild-ones-together-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-glow-round-a-walker-s-shadow-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-left-in-the-shade-of-a-wood-edge-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-on-a-pasture-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `dew-on-tufts-at-sunrise-tiles@0.png`: new: morning dew, second round (soft shade band, the grass's own tones, glints on tips); approved by the lead under Pascal's work order of 2026-12-25

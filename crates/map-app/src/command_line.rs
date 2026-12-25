@@ -57,7 +57,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
   --pin        any value of the weather held, <name>=<value>[,...], as temperature=9,humidity=1: wind_speed,
                wind_from, gustiness, cloud_cover, cloud_base, cloud_heaped, rain, showery, temperature, humidity,
                visibility, fog_depth, dew, wetness. In the window what is not held by --wind, --weather or
-               --pin follows the map's own weather, which goes on with the day's clock; J lets go of all of it
+               --pin follows the map's own weather, which goes on with the day's clock; X lets go of all of it
   --weather-at the weather worked out for a time, <seed>,<day from 0>,<hour>, as 7,3,14.5, lit by the sun of that
                hour. Without it a picture has a clear dry day and the window begins on the first day of its
                map's seed, a calm and fair one
@@ -165,7 +165,7 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   M             another start map: the next seed, shift-M the one before (not under 1); C: the next coast.
                 Not where the map has changes of its own: the title says so (the start tool, with discard)
   K, J          K holds the cloud cover at the next of clear, few, scattered, broken and overcast (shift the one
-                before); J lets go of all that is held of the weather, which then follows the day again
+                before); X lets go of all that is held of the weather, which then follows the day again
   L             what is drawn by its size on the screen, and everything in full, to compare
   Q             the quality: low (as the window starts), medium, high
   U             vsync off and on: off, the window draws as fast as it can and the stats panel's frames a
