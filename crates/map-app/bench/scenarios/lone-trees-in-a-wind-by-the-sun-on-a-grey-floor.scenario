@@ -1,0 +1,11 @@
+shows:  The same four lone trees in a strong wind by a sun in the afternoon: each shadow bent and swayed as its tree is, trunk and crown, still at the foot
+scene:  faked
+area:   -70,-50,90,60
+tree:   at=-26,4 radius=2.6 height=28 growth=lombardy-poplar
+tree:   at=0,0 radius=7 height=17 growth=weeping-willow
+tree:   at=24,-2 radius=5 height=16 growth=hornbeam
+tree:   at=8,-22 radius=3 height=7 growth=wild-cherry
+camera: view=16,-4,80 tilt=35 turn=0
+wind:   14,250
+hour:   16
+times:  2, 3.3

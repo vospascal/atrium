@@ -22,6 +22,7 @@ use crate::model::ModelledVertex;
 use crate::passes::PassPlan;
 use crate::plants;
 use crate::props::{ChunkProps, Placed};
+use crate::shadow_bar::Bar;
 use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::sun::Light;
@@ -224,6 +225,8 @@ pub enum Draw {
     Shadows { piece: Piece, cast: Cast },
     /// The shadows by the sun of the landmarks (`landmarks::casters_on`), cast in the trees' pass.
     Casters(Arc<[TreeInstance]>),
+    /// And those of what is straight and thin: the timber, and the wings of the birds.
+    Bars(Vec<Bar>),
     /// The trees of a chunk that are in view, as much of each as its size on the screen where it
     /// stands asks for (`tree_forms::by_screen`): `order` holds their places among the chunk's trees
     /// (`widest_first`), the largest on the screen first, and `drawn` how many of them are drawn in
@@ -317,6 +320,8 @@ pub struct Frame<'a> {
     pub props: &'a Placed,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
+    /// What casts their shadows by the sun.
+    pub birds_casting: &'a [Bar],
     /// The animals in view at this frame's moment (`animals::Animals::frame`), if any is.
     pub animals: Option<&'a Arc<crate::animals::Drawing>>,
     /// The ground the camera sees up to its far end, which decides whose trees are drawn (a tree is
@@ -563,6 +568,13 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                 .is_some_and(|light| light.towards.is_some() && light.shade.is_some());
             if sun_casts && !frame.casters.is_empty() {
                 draws.push(Draw::Casters(frame.casters.clone()));
+            }
+            let mut bars = timber_casting(frame, camera);
+            if sun_casts {
+                bars.extend(frame.birds_casting);
+            }
+            if !bars.is_empty() {
+                draws.push(Draw::Bars(bars));
             }
         }
         let draped = triangles_on_ground(frame.flat_hexes, frame.terrain, DRAPE_PARTS);
@@ -974,6 +986,67 @@ fn shadow_reach(towards: [f32; 3], tallest: f64) -> (f64, f64) {
     (-east * along, -north * along)
 }
 
+/// The timber whose shadow by the sun reaches into the view: that of a chunk out of sight too, and each piece as much
+/// as the piece is drawn (`props.wgsl`), so that a rail and its shadow fade together.
+fn timber_casting(frame: &Frame, camera: &Camera) -> Vec<Bar> {
+    let Some(towards) = frame
+        .light
+        .and_then(|light| light.shade.and(light.towards))
+        .filter(|_| frame.timber)
+    else {
+        return Vec::new();
+    };
+    let eye = camera.eye();
+    let [full, gone, ..] = frame.steps.detail_words();
+    // the ground's highest, and what stands on it
+    let (east, north) = shadow_reach(towards, frame.terrain.highest() + TIMBER_TALL);
+    let mut casting = Vec::new();
+    for chunk in frame.chunks {
+        let ground = chunks::ground(chunk.piece);
+        let reached = MetreRect {
+            west: ground.west + east.min(0.0),
+            south: ground.south + north.min(0.0),
+            east: ground.east + east.max(0.0),
+            north: ground.north + north.max(0.0),
+        };
+        if frame.sight.is_some_and(|sight| !sight.sees(reached)) {
+            continue;
+        }
+        let props = frame.props.of(frame.terrain, chunk.piece);
+        for (part, bar) in &props.bars {
+            let middle = bar.middle.map(f64::from);
+            let footprint =
+                1.0 / camera.pixels_per_metre_at(eye.depth_at(middle).max(NEAREST_METRES));
+            let thickness = f64::from(part.thickness());
+            let strength = if frame.sight.is_none() || thickness == 0.0 {
+                1.0
+            } else {
+                let share = (footprint / thickness - f64::from(full)) / f64::from(gone - full);
+                let share = share.clamp(0.0, 1.0);
+                1.0 - share * share * (3.0 - 2.0 * share)
+            };
+            if strength <= 0.0 {
+                continue;
+            }
+            // a ball round it and its shadow's far end
+            let (east, north) = shadow_reach(towards, middle[2] + TIMBER_TALL);
+            let centre = [middle[0] + east / 2.0, middle[1] + north / 2.0, middle[2]];
+            let radius = TIMBER_TALL + east.hypot(north) / 2.0;
+            if frame.sight.is_some() && eye.depth_of_ball(centre, radius).is_none() {
+                continue;
+            }
+            casting.push(Bar {
+                strength: strength as f32,
+                ..*bar
+            });
+        }
+    }
+    casting
+}
+
+/// No timber stands higher over the ground, and no piece is longer from its middle, in metres.
+const TIMBER_TALL: f64 = 2.0;
+
 /// The chunks that draw small plants, and for each the blocks of it that do with how many tufts
 /// each asks for: those kept at the scale where the block is nearest (`plants::asked`), so no
 /// tuft that is large enough anywhere on it is left out, and in which form (`plants::drawn_as`).
@@ -1225,6 +1298,7 @@ mod tests {
             casters: &NO_CASTERS,
             props: &NO_PROPS,
             birds: &[],
+            birds_casting: &[],
             animals: None,
             walls: &[],
             sight: None,
@@ -1297,7 +1371,7 @@ mod tests {
                     Thing::Wall
                 }
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
-                Draw::Shadows { .. } | Draw::Casters(_) => Thing::Shadows,
+                Draw::Shadows { .. } | Draw::Casters(_) | Draw::Bars(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
                 Draw::Plants { .. } => Thing::Plants,
                 Draw::Light(_) => Thing::Light,

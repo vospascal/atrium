@@ -37,7 +37,7 @@ fn moments(bird: &Bird, wind: [f64; 2]) -> Vec<(f64, flight::Flying)> {
 
 /// The triangles of birds put there by hand, under an empty sky.
 fn by_hand(birds: &[Bird], seconds: f64, wind: [f64; 2]) -> Vec<(Species, Arc<[ModelledVertex]>)> {
-    flying(birds, &Sky::default(), seconds, wind)
+    flying(birds, &Sky::default(), seconds, wind).drawn
 }
 
 /// How many times life size a gull put there by hand is drawn: the middle of its species' sizes.
@@ -74,6 +74,48 @@ fn a_bird_in_sight_is_its_whole_model_where_its_flight_puts_it_at_the_size_it_is
             let seen = (now.seen * 255.0).round() as u8;
             assert!(triangles.iter().all(|vertex| vertex.colour[3] == seen));
         }
+    }
+}
+
+#[test]
+fn a_bird_casts_the_shadow_of_its_own_shape_and_none_when_it_is_drawn_as_large_as_a_tree() {
+    use crate::shadow_bar::Ways;
+    for species in Species::ALL {
+        let in_sight = |size: f64| InSight {
+            species,
+            flying: flight::Flying {
+                at: [10.0, -20.0, 30.0],
+                heading: 0.7,
+                bank: 0.3,
+                seen: 0.5,
+                flapping: 1.0,
+                spread: 0.0,
+                beat: 0.2,
+            },
+            into: 3.0,
+            size,
+        };
+        let (mut triangles, mut casting) = (Vec::new(), Vec::new());
+        placed(&in_sight(1.0), &mut triangles, &mut casting);
+        assert!(!casting.is_empty() && casting.iter().all(|bar| bar.strength == 0.5));
+        for (degrees, turn) in [(59.0_f32, 80.0_f32), (40.0, 250.0)] {
+            let (up, level) = degrees.to_radians().sin_cos();
+            let (sin, cos) = turn.to_radians().sin_cos();
+            let ways = Ways::of([cos * level, sin * level, up]);
+            let bars: Vec<_> = casting
+                .iter()
+                .map(|bar| bar.seen(&ways, 0.0, |_| 0.0))
+                .collect();
+            let corners: Vec<[f32; 2]> = triangles
+                .iter()
+                .map(|vertex| ways.across(vertex.position))
+                .collect();
+            let (differ, taken) = crate::shadow_bar::outlines_apart(&corners, &bars, 0.01);
+            assert!(differ < 0.3 * taken, "{species:?}: {differ} of {taken}");
+        }
+        casting.clear();
+        placed(&in_sight(2.0 * DRAWN_AT[1]), &mut triangles, &mut casting);
+        assert!(casting.is_empty());
     }
 }
 

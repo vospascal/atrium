@@ -18,7 +18,7 @@ use bytemuck::{Pod, Zeroable};
 
 use atrium_tiles::{Growth, StandingTree};
 
-use crate::terrain::{Terrain, WorldVertex};
+use crate::terrain::Terrain;
 use crate::tree_forms::{
     shadow_triangle_count, widest_first, SHADOW_RINGS, SHADOW_SEGMENTS, TRUNK_SIDES,
 };
@@ -193,7 +193,26 @@ pub fn trunk_sink(trunk_radius: f64, slope: f64) -> f64 {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Stand {
     pub instances: Vec<TreeInstance>,
-    pub shadows: Vec<WorldVertex>,
+    pub shadows: Vec<ShadowVertex>,
+}
+
+/// A corner of the shadow that the drawing's own light draws under a tree, with what the shader moves it by as the wind
+/// moves the crown (`vertex_drawn_shadow` in `trees.wgsl`): it lies on the ground, so it goes along the ground's rise.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+pub struct ShadowVertex {
+    /// Where it lies with no wind.
+    pub position: [f32; 3],
+    /// Its colour, already multiplied by its alpha.
+    pub colour: [u8; 4],
+    /// The tree's foot, east and north, its top and its crown's middle over it, and how it grows (`TreeInstance`).
+    pub foot: [f32; 2],
+    pub top: f32,
+    pub crown_middle: f32,
+    pub growth: f32,
+    /// How the ground rises here, east and north, in metres to a metre: no more than one, or the edge of a cliff would
+    /// throw it down.
+    pub rises: [f32; 2],
 }
 
 impl Stand {
@@ -211,8 +230,9 @@ impl Stand {
         for tree in widest_first(trees) {
             let ground = terrain.height_or_paper(tree.east(), tree.north());
             let slope = slope_at(terrain, tree.east(), tree.north());
-            stand.instances.push(TreeInstance::of(tree, ground, slope));
-            shadow(tree, ground, terrain, &mut stand.shadows);
+            let instance = TreeInstance::of(tree, ground, slope);
+            shadow(tree, &instance, terrain, &mut stand.shadows);
+            stand.instances.push(instance);
         }
         stand
     }
@@ -238,7 +258,12 @@ fn slope_at(terrain: &Terrain, east: f64, north: f64) -> f64 {
 /// lifted `SHADOW_LIFT_METRES` over the ground below it (or the moss clump on it), so that it follows a slope;
 /// where there is no ground (a disc reaching over the rim, or over a chunk that has
 /// not arrived) it keeps the height of the tree's foot.
-fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<WorldVertex>) {
+fn shadow(
+    tree: &StandingTree,
+    instance: &TreeInstance,
+    terrain: &Terrain,
+    into: &mut Vec<ShadowVertex>,
+) {
     let (middle_east, middle_north) = (
         tree.east() + SHADOW_OFFSET * tree.radius(),
         tree.north() - SHADOW_OFFSET * tree.radius(),
@@ -250,48 +275,70 @@ fn shadow(tree: &StandingTree, ground: f64, terrain: &Terrain, into: &mut Vec<Wo
             SHADOW_COLOUR.map(|channel| (f64::from(channel) * opacity).round() as u8);
         [red, green, blue, (opacity * 255.0).round() as u8]
     };
-    let at = |ring: usize, segment: usize| -> WorldVertex {
-        let (east, north, share) = if ring == 0 {
-            (middle_east, middle_north, 1.0)
-        } else {
-            let turn = segment as f64 / SHADOW_SEGMENTS as f64 * std::f64::consts::TAU;
-            let lump =
-                (turn * SHADOW_LOBES + tree.east() * 3.1 + tree.north() * 1.7).sin() * SHADOW_LUMP;
-            let (reach, share) = if ring == SHADOW_RINGS {
-                (SHADOW_EDGE, 0.0)
-            } else {
-                (SHADOW_CORE, 1.0)
-            };
-            let out = tree.radius() * reach * (1.0 + lump);
-            (
-                middle_east + out * turn.cos(),
-                middle_north + out * turn.sin(),
-                share,
-            )
+    let at = |east: f64, north: f64, share: f64| {
+        let height = terrain
+            .height(east, north)
+            .unwrap_or(f64::from(instance.foot[2]));
+        let rise = |east: f64, north: f64| {
+            terrain
+                .height(east, north)
+                .map_or(0.0, |there| (there - height).clamp(-1.0, 1.0) as f32)
         };
-        let height = terrain.height(east, north).unwrap_or(ground);
-        WorldVertex {
+        ShadowVertex {
             position: [
                 east as f32,
                 north as f32,
                 (height + SHADOW_LIFT_METRES) as f32,
             ],
             colour: colour(share),
+            foot: [instance.foot[0], instance.foot[1]],
+            top: instance.crown_middle + instance.crown_half_height,
+            crown_middle: instance.crown_middle,
+            growth: instance.growth,
+            rises: [rise(east + 1.0, north), rise(east, north + 1.0)],
         }
     };
+    let ring = |ring: usize| -> [ShadowVertex; SHADOW_SEGMENTS] {
+        let (reach, share) = if ring == SHADOW_RINGS {
+            (SHADOW_EDGE, 0.0)
+        } else {
+            (SHADOW_CORE, 1.0)
+        };
+        std::array::from_fn(|segment| {
+            let turn = segment as f64 / SHADOW_SEGMENTS as f64 * std::f64::consts::TAU;
+            let lump =
+                (turn * SHADOW_LOBES + tree.east() * 3.1 + tree.north() * 1.7).sin() * SHADOW_LUMP;
+            let out = tree.radius() * reach * (1.0 + lump);
+            at(
+                middle_east + out * turn.cos(),
+                middle_north + out * turn.sin(),
+                share,
+            )
+        })
+    };
+    let middle = at(middle_east, middle_north, 1.0);
+    let mut inner = ring(1);
     for segment in 0..SHADOW_SEGMENTS {
-        let next = (segment + 1) % SHADOW_SEGMENTS;
-        into.extend([at(0, 0), at(1, segment), at(1, next)]);
+        into.extend([
+            middle,
+            inner[segment],
+            inner[(segment + 1) % SHADOW_SEGMENTS],
+        ]);
     }
-    for ring in 1..SHADOW_RINGS {
+    for number in 2..=SHADOW_RINGS {
+        let outer = ring(number);
         for segment in 0..SHADOW_SEGMENTS {
             let next = (segment + 1) % SHADOW_SEGMENTS;
-            let (inner_from, inner_to) = (at(ring, segment), at(ring, next));
-            let (outer_from, outer_to) = (at(ring + 1, segment), at(ring + 1, next));
             into.extend([
-                inner_from, outer_from, outer_to, inner_from, outer_to, inner_to,
+                inner[segment],
+                outer[segment],
+                outer[next],
+                inner[segment],
+                outer[next],
+                inner[next],
             ]);
         }
+        inner = outer;
     }
 }
 
@@ -556,7 +603,12 @@ mod tests {
             for tree in pieces.trees(piece).iter().take(40) {
                 let mut stand = Vec::new();
                 let ground = terrain.height_or_paper(tree.east(), tree.north());
-                shadow(tree, ground, terrain, &mut stand);
+                shadow(
+                    tree,
+                    &TreeInstance::of(tree, ground, 0.0),
+                    terrain,
+                    &mut stand,
+                );
                 let (mut east, mut north) = (0.0, 0.0);
                 for vertex in &stand {
                     let (vertex_east, vertex_north) =
@@ -593,7 +645,12 @@ mod tests {
     fn a_shadow_where_the_ground_is_missing_keeps_the_height_of_the_foot() {
         let tree = all_trees()[0];
         let mut stand = Vec::new();
-        shadow(&tree, 4.0, &Terrain::new(), &mut stand);
+        shadow(
+            &tree,
+            &TreeInstance::of(&tree, 4.0, 0.0),
+            &Terrain::new(),
+            &mut stand,
+        );
         assert!(stand
             .iter()
             .all(|vertex| (f64::from(vertex.position[2]) - 4.08).abs() < 1e-5));

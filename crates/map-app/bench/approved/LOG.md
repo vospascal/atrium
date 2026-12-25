@@ -738,3 +738,34 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-flee-hare-tiles@24.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
 - 2026-12-25 `animals-flee-hare-tiles@27.5.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
 - 2026-12-25 `animals-hare-on-open-land-tiles@20.png`: the hare's hop is made from slow-motion film: the rump rises over the shoulders and the forelegs are thicker
+- 2026-12-25 `timber-field-gate-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `timber-gate-on-a-dam-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `timber-handrail-bridge-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `timber-plank-over-a-ditch-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `timber-stile-on-a-coast-path-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `puddles-on-a-track-and-a-gateway-tiles@25320.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `tulip-field-edge-by-pasture-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `wheat-by-a-dike-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `timber-bridge-and-rails-by-a-low-sun-tiles@0.png`: The timber throws the shadow of its own shape by the sun: posts, rails, gates and decks
+- 2026-12-25 `buzzard-soaring-close-tiles@4.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `crow-passing-close-tiles@6.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `gull-coming-into-sight-tiles@0.75.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `gull-flying-on-tiles@23.25.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `gull-soaring-close-tiles@4.9167.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `stork-soaring-close-tiles@4.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `birds-from-afar-tiles@6.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `gulls-from-afar-tiles@23.png`: A bird throws a soft shadow of its own shape by the sun, as large as it is drawn
+- 2026-12-25 `clouds-over-mixed-land-tiles@0.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `clouds-over-mixed-land-tiles@40.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `clouds-over-mixed-land-tiles@80.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `dry-under-the-trees-in-a-shower-s-first-minutes-tiles@23190.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `shower-crossing-mixed-land-tiles@23160.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `thunderstorm-at-dusk-tiles@2081.21.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `thunderstorm-at-dusk-walk-tiles@1672.69.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `thunderstorm-gust-front-crossing-tiles@23160.png`: Trees no longer jerk once a swing, so at this moment each is at another point of its sway
+- 2026-12-25 `windy-wood-edge-tiles@2.png`: Trees no longer jerk once a swing, and the shadows drawn under them sway with their crowns
+- 2026-12-25 `windy-wood-edge-tiles@2.4.png`: Trees no longer jerk once a swing, and the shadows drawn under them sway with their crowns
+- 2026-12-25 `lone-trees-in-a-wind-by-the-drawn-light-on-a-grey-floor@2.png`: New: lone trees' shadows move with their crowns, by the drawn light and by the sun
+- 2026-12-25 `lone-trees-in-a-wind-by-the-drawn-light-on-a-grey-floor@3.3.png`: New: lone trees' shadows move with their crowns, by the drawn light and by the sun
+- 2026-12-25 `lone-trees-in-a-wind-by-the-sun-on-a-grey-floor@2.png`: New: lone trees' shadows move with their crowns, by the drawn light and by the sun
+- 2026-12-25 `lone-trees-in-a-wind-by-the-sun-on-a-grey-floor@3.3.png`: New: lone trees' shadows move with their crowns, by the drawn light and by the sun

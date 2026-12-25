@@ -7,13 +7,16 @@
 //! the ground and seen from above, whose cell lists the few crowns over it: the trees in line with the sun are others,
 //! and as many as the wood is deep.
 //!
+//! A tree and a landmark are a crown and a trunk (`Caster`); what is straight and thin, as timber is, is a bar
+//! (`shadow_bar.rs`), listed after them in the same cells.
+//!
 //! Pure: how far round its crown's middle a caster's shadow is looked for, the grid over all of them, and how long the
 //! lists can become. The lists are made on the GPU (`sun_grid_gpu.rs`), which knows where the wind has each tree.
 
 use bytemuck::{Pod, Zeroable};
 
 use crate::passes;
-use crate::sun;
+use crate::shadow_bar::{sun_spread, Bar, Seen, Ways};
 use crate::trees::TreeInstance;
 
 /// The side of a cell in metres, and the most cells: over a wider ground they are larger. By count: at 4 m a pixel asks a
@@ -115,14 +118,20 @@ impl Plane {
 pub struct Grid {
     sun: Plane,
     above: Plane,
-    pub casters: u32,
-    padding: [u32; 3],
+    casters: u32,
+    bars: u32,
+    padding: [u32; 2],
 }
 
 impl Grid {
     /// The cells of both.
     pub fn cells(&self) -> u32 {
         self.sun.cells() + self.above.cells()
+    }
+
+    /// The casters and the bars.
+    pub fn listed(&self) -> u32 {
+        self.casters + self.bars
     }
 }
 
@@ -147,32 +156,6 @@ impl Sought {
             .map(|side| (foot[side] - self.eye[side]) * self.forward[side])
             .sum();
         0.5 * self.pixel * (depth + reach).max(0.0)
-    }
-}
-
-/// The ways of the sun's light: towards it, and the two across it.
-#[derive(Debug, Clone, Copy)]
-struct Ways {
-    towards: [f32; 3],
-    level: f32,
-    aside: [f32; 2],
-    upwards: [f32; 3],
-}
-
-impl Ways {
-    fn of(towards: [f32; 3]) -> Ways {
-        let level = towards[0].hypot(towards[1]);
-        let away = if level > 1.0e-4 {
-            [-towards[0] / level, -towards[1] / level]
-        } else {
-            [1.0, 0.0]
-        };
-        Ways {
-            towards,
-            level,
-            aside: [-away[1], away[0]],
-            upwards: [away[0] * towards[2], away[1] * towards[2], level],
-        }
     }
 }
 
@@ -213,10 +196,7 @@ impl Caster {
     /// Where its shadow is in the grid's plane with no wind: the least corner and the greatest.
     fn across(&self, ways: &Ways) -> Rectangle {
         let [east, north, foot] = self.foot;
-        let aside = east * ways.aside[0] + north * ways.aside[1];
-        let upwards = east * ways.upwards[0]
-            + north * ways.upwards[1]
-            + (foot + self.crown_middle) * ways.upwards[2];
+        let [aside, upwards] = ways.across([east, north, foot + self.crown_middle]);
         [
             [aside - self.aside, upwards + self.upwards[0]],
             [aside + self.aside, upwards + self.upwards[1]],
@@ -231,23 +211,19 @@ impl Caster {
     }
 }
 
-/// What the soft edge of a shadow widens by a metre from what casts it (`SUN_SPREAD` in `passes.wgsl`).
-pub fn sun_spread() -> f32 {
-    sun::ANGULAR_RADIUS_DEGREES.to_radians().tan() as f32
-}
-
 /// The casters of a frame, the grids over them and the most places their lists can take.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Listing {
     pub grid: Grid,
     pub casters: Vec<Caster>,
+    pub bars: Vec<Seen>,
     pub places: u32,
 }
 
 impl Listing {
-    /// Of `trees`, or none if nothing casts.
-    pub fn of(trees: &[TreeInstance], sought: &Sought) -> Option<Listing> {
-        if trees.is_empty() {
+    /// Of `trees` and `bars`, or none if nothing casts.
+    pub fn of(trees: &[TreeInstance], bars: &[Bar], sought: &Sought) -> Option<Listing> {
+        if trees.is_empty() && bars.is_empty() {
             return None;
         }
         let ways = Ways::of(sought.towards);
@@ -255,11 +231,24 @@ impl Listing {
             .iter()
             .map(|tree| Caster::of(tree, &ways, sought))
             .collect();
-        let shadows: Vec<Rectangle> = casters.iter().map(|caster| caster.across(&ways)).collect();
+        let bars: Vec<Seen> = bars
+            .iter()
+            .map(|bar| {
+                let lowest = bar.middle[2].min(0.0) - passes::SHADOW_BELOW_THE_FOOT as f32;
+                bar.seen(&ways, lowest, |reach| {
+                    sought.half_a_pixel(bar.middle, reach)
+                })
+            })
+            .collect();
+        let shadows: Vec<Rectangle> = casters
+            .iter()
+            .map(|caster| caster.across(&ways))
+            .chain(bars.iter().map(Seen::rectangle))
+            .collect();
         let sun = Plane::over(&shadows, CELL_METRES, 0);
         let mut places = sun.places(&shadows);
         let mut above = Plane::zeroed();
-        if let Some(covers) = sought.covers {
+        if let Some(covers) = sought.covers.filter(|_| !casters.is_empty()) {
             let covered: Vec<Rectangle> = casters
                 .iter()
                 .map(|caster| caster.covered(covers))
@@ -272,9 +261,11 @@ impl Listing {
                 sun,
                 above,
                 casters: casters.len() as u32,
-                padding: [0; 3],
+                bars: bars.len() as u32,
+                padding: [0; 2],
             },
             casters,
+            bars,
             places,
         })
     }
@@ -349,7 +340,7 @@ mod tests {
         for degrees in [3.5, 6.0, 20.0, 59.0, 90.0] {
             let sought = sun_at(degrees);
             let ways = Ways::of(sought.towards);
-            let listing = Listing::of(&trees, &sought).unwrap();
+            let listing = Listing::of(&trees, &[], &sought).unwrap();
             let Grid { sun, above, .. } = listing.grid;
             assert_eq!(listing.grid.casters as usize, trees.len());
             assert_eq!([sun.first, above.first], [0, sun.cells()]);
@@ -374,13 +365,13 @@ mod tests {
             }
             assert!(listed <= listing.places, "{listed} in {}", listing.places);
         }
-        assert_eq!(Listing::of(&[], &sun_at(30.0)), None);
+        assert_eq!(Listing::of(&[], &[], &sun_at(30.0)), None);
     }
 
     #[test]
     fn ground_wide_enough_for_more_cells_than_the_most_has_larger_ones() {
         let far = [tree(0.0, 0.0, 4.0, 18.0), tree(9_000.0, 7_000.0, 4.0, 18.0)];
-        let grid = Listing::of(&far, &sun_at(59.0)).unwrap().grid;
+        let grid = Listing::of(&far, &[], &sun_at(59.0)).unwrap().grid;
         for (plane, least) in [(grid.sun, CELL_METRES), (grid.above, COVER_CELL_METRES)] {
             assert!(plane.cell > least);
             assert!(plane.cells() as f32 <= MOST_CELLS);
@@ -394,8 +385,8 @@ mod tests {
             covers: None,
             ..sun_at(30.0)
         };
-        let wet = Listing::of(&wood(), &sun_at(30.0)).unwrap();
-        let dry = Listing::of(&wood(), &sought).unwrap();
+        let wet = Listing::of(&wood(), &[], &sun_at(30.0)).unwrap();
+        let dry = Listing::of(&wood(), &[], &sought).unwrap();
         assert_eq!(dry.grid.above.cells(), 0);
         assert_eq!(dry.grid.cells(), dry.grid.sun.cells());
         assert_eq!(dry.casters, wet.casters);
@@ -415,7 +406,7 @@ mod tests {
             laid_out_in_rust!(Caster: foot, crown_middle, lean, growth, aside, along, upwards);
         written[1].0 = "sizes".into();
         assert_eq!(laid_out(&module, "Caster"), written);
-        let mut written = laid_out_in_rust!(Grid: sun, above, casters, padding);
+        let mut written = laid_out_in_rust!(Grid: sun, above, casters, bars, padding);
         written[2].0 = "count".into();
         let read = laid_out(&module, "Casters");
         assert_eq!(read[..written.len() - 1], written[..written.len() - 1]);
@@ -423,6 +414,7 @@ mod tests {
             read[written.len() - 1],
             ("list".into(), std::mem::size_of::<Grid>())
         );
+        assert_eq!(laid_out(&module, "Bar"), crate::shadow_bar::laid_out());
         assert_eq!(
             laid_out(&module, "Plane"),
             laid_out_in_rust!(Plane: corner, cell, columns, rows, first)
@@ -445,9 +437,11 @@ mod tests {
                 return;
             };
             let scenarios = scenario::load_all(&scenarios_directory()).unwrap();
-            for name in [
-                "thunderstorm-at-dusk-walk-tiles",
-                "evening-sun-on-a-wood-and-a-meadow-tiles",
+            // (and the fences ask for few at any hour, their shadows running along them or across)
+            for (name, at_least) in [
+                ("thunderstorm-at-dusk-walk-tiles", 5.0),
+                ("evening-sun-on-a-wood-and-a-meadow-tiles", 5.0),
+                ("timber-field-gate-tiles", 0.0),
             ] {
                 let scenario = scenarios
                     .iter()
@@ -470,7 +464,7 @@ mod tests {
                     );
                     most = most.max(counted.casters_asked);
                 }
-                assert!(most > 5.0, "{name} has shadows to ask for: {most}");
+                assert!(most > at_least, "{name} has shadows to ask for: {most}");
             }
         }
     }

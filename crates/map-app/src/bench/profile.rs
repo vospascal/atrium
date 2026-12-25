@@ -74,7 +74,7 @@ impl Part {
                 | (Part::Water, Draw::Water { .. })
                 | (Part::Landmarks, Draw::Modelled(..))
                 | (Part::Animals, Draw::Animals(_))
-                | (Part::Timber, Draw::Props { .. })
+                | (Part::Timber, Draw::Props { .. } | Draw::Bars(_))
                 | (Part::Passes, Draw::Passes(_))
         )
     }

@@ -83,11 +83,40 @@ fn swayed(world: vec3<f32>) -> vec3<f32> {
         let out = (world.xy - limbs.xy) * limbs.z;
         let reach = limbs.w * min(length(out), 1.2);
         let phase = dot(out, vec2<f32>(1.9, 2.6)) + 2.2 * (world.z - sway.z) * limbs.z;
-        let turn = 6.2831853 * (fract(LIMB_RATE * view.water.x) + sway_own) + phase;
+        let turn = 6.2831853 * (swings(LIMB_RATE, view.water.x) + sway_own) + phase;
         let way = view.wind.yz * sin(turn);
         moved += vec3<f32>(way, 0.6 * sin(1.3 * turn + 1.7 * phase)) * reach;
     }
     return moved;
+}
+
+// The shadow the drawing's own light draws under a tree (`trees::ShadowVertex`): it goes as far as the crown's middle
+// does, along the ground. In still air it is where it was made, and asks nothing.
+struct DrawnShadow {
+    @location(0) position: vec3<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) foot: vec2<f32>,
+    // the tree's top and its crown's middle over its foot, and how it grows
+    @location(3) tree: vec3<f32>,
+    // how the ground rises, east and north
+    @location(4) rises: vec2<f32>,
+}
+
+@vertex
+fn vertex_drawn_shadow(corner: DrawnShadow) -> Fragment {
+    var world = corner.position;
+    if (view.wind.x > 0.0) {
+        let height = max(corner.tree.x, 0.5);
+        let bend = tree_bend(corner.tree.z);
+        let top = tree_sway(view.wind, view.carried.shift, view.water.x, corner.foot, height, bend.x,
+            shower_outflow(corner.foot, view.shower));
+        let lean = top.offset * pow(clamp(corner.tree.y / height, 0.0001, 1.1), bend.y);
+        world += vec3<f32>(lean, dot(lean, corner.rises));
+    }
+    var fragment: Fragment;
+    fragment.clip = project(world);
+    fragment.colour = corner.colour;
+    return fragment;
 }
 
 fn project_tree(world: vec3<f32>) -> vec4<f32> {
@@ -99,7 +128,7 @@ fn fluttered(place: vec3<f32>, size: f32, own: u32) -> vec3<f32> {
     let footprint = max(dot(place - view.position.xyz, view.row_depth.xyz), 0.01) / view.plants.x;
     let amount = FLUTTER * smoothstep(1.5, 8.0, sway_wind) + (FLUTTER_STRONG - FLUTTER) * smoothstep(9.0, 18.0, sway_wind);
     let far = min(0.3 * size, amount) * detail_seen(size, footprint);
-    let turn = 6.2831853 * (fract(FLUTTER_RATE * view.water.x) + part_unit(own));
+    let turn = 6.2831853 * (swings(FLUTTER_RATE, view.water.x) + part_unit(own));
     return place + vec3<f32>(sin(turn), cos(1.3 * turn), sin(1.7 * turn)) * far;
 }
 

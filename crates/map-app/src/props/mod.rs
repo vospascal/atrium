@@ -3,6 +3,7 @@
 //! for each part (`draw.rs`, `props.wgsl`). The generator says where each stands; a file for each kind here
 //! says of which parts. Pure but for `draw.rs`: the instances are a function of the props and the ground.
 
+mod bars;
 mod bay;
 mod bridge;
 mod draw;
@@ -17,6 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use atrium_tiles::{Piece, Prop, PropKind};
 
+use crate::shadow_bar::Bar;
 use crate::terrain::Terrain;
 
 pub use draw::{vertex_layouts, PropsGpu};
@@ -58,6 +60,8 @@ pub struct ChunkProps {
     pub instances: Vec<Instance>,
     /// Which of `instances` are of each part that has any.
     pub parts: Vec<(Part, Range<u32>)>,
+    /// What casts their shadows by the sun, each with the part it is of.
+    pub bars: Vec<(Part, Bar)>,
 }
 
 impl ChunkProps {
@@ -78,7 +82,14 @@ impl ChunkProps {
                 PropKind::Bridge | PropKind::PlankBridge => bridge::place(prop, &mut scene),
             }
         }
-        let mut chunk = ChunkProps::default();
+        let mut chunk = ChunkProps {
+            bars: scene
+                .placed
+                .iter()
+                .flat_map(|(part, instance)| bars::of(*part, instance).map(|bar| (*part, bar)))
+                .collect(),
+            ..ChunkProps::default()
+        };
         for part in Part::ALL {
             let first = chunk.instances.len() as u32;
             chunk.instances.extend(
