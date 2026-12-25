@@ -989,16 +989,14 @@ One weather worked out over time from a seed, with wind, cloud and rain agreeing
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
 the figures and their sources in `docs/realistic-weather-research.md`.
 
-Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
-hand can hold any value, and a forecast is printed. Nothing new is drawn. Next: fog (step 2) and dew (step 3), whose
-values are in the uniform and unread. In `look-all`, its scenario's picture approved. For Pascal to judge: whether
-the days feel right, their courses are by eye.
+Step 1 is built (map-app README, "The weather over time") and step 2, fog and mist (map-app README, "Fog and
+mist"): on `claude/weather-fog`, five new scenarios whose pictures wait for approval. Next: dew (step 3, being built
+beside it). For Pascal to judge: whether the days feel right and how the fog looks, both largely by eye.
 
-Found reading a week's forecast, for the steps that follow: dew falls only on the dampest clear nights (grass is
-colder than the air by some degrees on a clear calm night, so it should fall on most of them); fog and dew are gone
-within the hour after sunrise (fog is thickest just after sunrise and lifts through the morning, dew stays one to
-three hours); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering front on a
-fast clock pays in most frames.
+Found reading a week's forecast, still open: dew falls only on the dampest clear nights (grass is colder than the air
+by some degrees on a clear calm night, so it should fall on most of them); dew is gone within the hour after sunrise
+(it stays one to three hours); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering
+front on a fast clock pays in most frames.
 
 ## Parked
 
