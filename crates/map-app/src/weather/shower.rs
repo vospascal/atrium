@@ -298,7 +298,7 @@ impl Weather {
     }
 
     /// How much of the sky is the showers' cells' to close, 0 to 1: a thunderstorm's cloud is whole over all of a map.
-    fn beside_a_storm(&self) -> f64 {
+    pub(super) fn beside_a_storm(&self) -> f64 {
         1.0 - eased(0.0, STORM_TAKES_OVER, self.value(Quantity::Thunder))
     }
 

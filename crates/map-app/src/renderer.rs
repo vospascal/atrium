@@ -3208,6 +3208,7 @@ impl Renderer {
                         }
                     }
                     Run::Animals => self.animals.draw(&mut pass, &self.view_group, drawn_light),
+                    Run::Rain(_) if plan.is_some_and(|plan| plan.draws_the_rain()) => {}
                     Run::Rain(layers) => {
                         pass.set_pipeline(&self.rain_pipeline);
                         pass.set_bind_group(1, &self.view_group, &[]);
@@ -3264,6 +3265,12 @@ impl Renderer {
                 target,
                 &samples.depth,
                 plan,
+                runs.iter()
+                    .find_map(|run| match run {
+                        Run::Rain(layers) => Some(&layers[..]),
+                        _ => None,
+                    })
+                    .unwrap_or_default(),
                 self.timer.as_mut(),
             );
         }

@@ -738,3 +738,17 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-flee-hare-tiles@24.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
 - 2026-12-25 `animals-flee-hare-tiles@27.5.png`: the hare's run is made from slow-motion film: the back humps and flattens and the rump goes over the shoulders
 - 2026-12-25 `animals-hare-on-open-land-tiles@20.png`: the hare's hop is made from slow-motion film: the rump rises over the shoulders and the forelegs are thicker
+- 2026-12-25 `drizzle-sky-in-a-walk-tiles@0.png`: New scenario: the sky a drizzle falls from is one even grey layer, without the bright holes and the pale horizon it had.
+- 2026-12-25 `rain-in-a-fog-in-a-walk-tiles@0.png`: New scenario: near drops are clear and far ones pale, each faded by the fog over its own distance.
+- 2026-12-25 `sea-fog-front-from-the-land-tiles@0.png`: New scenario: a bank of sea fog seen from the clear air before it is a pale wall with a top and sky over it.
+- 2026-12-25 `a-misty-morning-in-a-walk-tiles@0.png`: The mist no longer draws streaks of the banks' noise across the sky, and the wood fades evenly.
+- 2026-12-25 `dew-and-ground-fog-at-sunrise-tiles@0.png`: The ground fog follows the ditch and the low ground and has lost the white blob a noise made on the far field.
+- 2026-12-25 `fog-on-a-polder-at-sunrise-tiles@0.png`: The fog lies in ribbons along both ditches and as a sheet on the water, and the dike stands out of it.
+- 2026-12-25 `fog-on-a-polder-in-a-walk-tiles@0.png`: The fog stands along the ditch among the reeds and deepens evenly with distance.
+- 2026-12-25 `ground-fog-on-a-polder-before-sunrise-tiles@0.png`: The fog lies along the ditches and on the water, thin on the fields, in place of blobs across them.
+- 2026-12-25 `shallow-fog-over-a-pasture-tiles@0.png`: One even sheet on flat ground that is as wet everywhere, in place of white patches.
+- 2026-12-25 `sea-fog-on-a-cornish-coast-tiles@0.png`: The bank ends in a front of tens of metres and at a level top, so the headland and the bay before it are clear.
+- 2026-12-25 `rain-on-a-path-close-tiles@2.png`: The same drops drawn over the finished frame, each through the air before it; nothing else changed.
+- 2026-12-25 `thunderstorm-at-dusk-tiles@2081.21.png`: The same strokes drawn over the finished frame in the storm's own light, on the paper too.
+- 2026-12-25 `thunderstorm-at-dusk-walk-tiles@1672.69.png`: The falling drops now show against the sky too, which was painted over them.
+- 2026-12-25 `thunderstorm-gust-front-crossing-tiles@23160.png`: The same strokes drawn over the finished frame in the storm's own light.

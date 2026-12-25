@@ -1,0 +1,15 @@
+shows:  The sky a drizzle falls from, seen in a walk: one even grey layer from the horizon up, with no bright patch and no blue in it
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+   pa pa pa wo wo pa pa pa
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+camera: walk=110,-110 tilt=100 turn=180
+wind:   3,225
+weather: 0,0.4
+hour:   13
+times:  0

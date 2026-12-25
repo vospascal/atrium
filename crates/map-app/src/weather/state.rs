@@ -14,11 +14,12 @@ pub const OKTAS: f64 = 8.0;
 /// The covers the `K` key goes through, in oktas: clear, few, scattered, broken, overcast.
 const KEY_OKTAS: [f64; 5] = [0.0, 2.0, 4.0, 6.0, 8.0];
 
-/// Under rain at least this much of the sky is cloud, nearly all of it, and this much more for each mm an hour of
-/// rain, all of it from 2.5 mm an hour, where rain is no longer light. A rule of the map, by eye: drizzle and
-/// rain come from a closed or nearly closed layer of cloud, and a bright sky over them looked wrong.
-const COVER_UNDER_RAIN: f64 = 0.96;
-const COVER_PER_MILLIMETRE: f64 = 0.016;
+/// Under rain all of the sky is cloud: drizzle falls from stratus, a "generally grey cloud layer with a fairly uniform
+/// base", and rain from nimbostratus, "thick enough throughout to blot out the Sun" (WMO, International Cloud Atlas).
+/// At 0.96, as it once was for a drizzle, the gaps and thin places left showed low in a walk's sky as bright streaks.
+const COVER_UNDER_RAIN: f64 = 1.0;
+/// From this cover on the clouds go over into one even layer, which they are at 1. By eye.
+const LAYER_FROM: f64 = 0.96;
 /// What rain does to the sky and its light comes in over the first of it, in mm an hour, so that neither jumps
 /// as it begins to rain. By eye.
 const RAIN_TELLS_FROM: f64 = 0.2;
@@ -164,8 +165,13 @@ impl Weather {
     /// The share of the sky that is cloud as it is seen: the cover there is, or what the rain needs if that
     /// is more.
     pub fn sky_cover(&self) -> f64 {
-        let needed = (COVER_UNDER_RAIN + COVER_PER_MILLIMETRE * self.rain()).min(1.0);
-        self.cover().max(needed * self.rain_tells())
+        self.cover().max(COVER_UNDER_RAIN * self.rain_tells())
+    }
+
+    /// How far the sky is one even layer of cloud from horizon to horizon, 0 to 1: not on a showery day, whose rain
+    /// has gaps between, nor under a thunderstorm, past whose cloud one sees the sky.
+    pub fn one_layer(&self) -> f64 {
+        self.beside_a_storm() * eased(LAYER_FROM, 1.0, self.cover_between_cells())
     }
 
     /// The share of a clear sky's light that reaches the ground where the sky is overcast: the measured mean
@@ -278,9 +284,9 @@ mod tests {
     #[test]
     fn rain_closes_the_sky_and_no_rain_leaves_it_as_asked() {
         assert_eq!(Weather::of_sky(0.2, 0.0).sky_cover(), 0.2);
-        assert!((Weather::of_sky(0.0, 0.3).sky_cover() - 0.9648).abs() < 1e-9);
+        assert_eq!(Weather::of_sky(0.0, 0.3).sky_cover(), 1.0);
         assert_eq!(Weather::of_sky(0.0, 8.0).sky_cover(), 1.0);
-        assert_eq!(Weather::of_sky(0.99, 0.3).sky_cover(), 0.99);
+        assert!(Weather::of_sky(0.0, 0.1).sky_cover() < 1.0);
     }
 
     #[test]

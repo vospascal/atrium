@@ -18,7 +18,7 @@ use crate::weather::{self, GroundWater, Showers, Weather};
 /// step between cells is no wider than a bank; and eight to a piece, so that a piece owns its cells.
 pub const CELL: f64 = 16.0;
 /// Cells along a piece's side.
-const ALONG: usize = (Piece::SIDE / CELL) as usize;
+pub const ALONG: usize = (Piece::SIDE / CELL) as usize;
 const IN_A_PIECE: usize = ALONG * ALONG;
 /// The most cells a side the shaders hold (`WET_ACROSS` in `shower.wgsl`): 8 km of land.
 pub const MOST_ALONG: u32 = 512;

@@ -1627,12 +1627,16 @@ impl Screen {
         true
     }
 
-    /// The sky's colours at the hour, the day's with the drawing's own light (`sky.rs`).
-    fn sky_colours(&self) -> crate::sky::Colours {
+    /// The sky's colours at the hour, the day's with the drawing's own light (`sky.rs`), under `clouds`.
+    fn sky_colours(&self, clouds: &CloudWords) -> crate::sky::Colours {
         let elevation = self
             .hour
             .map(|hour| crate::sun::Sun::at(hour).elevation.to_degrees());
-        crate::sky::colours(&self.frame_look, elevation)
+        crate::sky::under_a_layer(
+            crate::sky::colours(&self.frame_look, elevation),
+            clouds.deep(),
+            self.weather().one_layer() as f32,
+        )
     }
 
     /// The path being drawn is shown as `preview`, or no path is (`None`).
@@ -2056,6 +2060,7 @@ impl Screen {
             light.as_ref(),
             [east, north, up],
         );
+        let sky_colours = self.sky_colours(&clouds);
         let showers = Showers::of(self.weather(), self.clouds_drift());
         let mut shower = showers.words();
         let mut weather = *self.weather();
@@ -2121,7 +2126,7 @@ impl Screen {
             pin: self.pin(),
             path_preview: self.path_ribbon(),
             sky: camera.as_ref().map_or_else(Vec::new, |camera| {
-                crate::sky::triangles(camera, camera.area(), self.sky_colours())
+                crate::sky::triangles(camera, camera.area(), sky_colours)
             }),
             surroundings: if walking {
                 let (land, sea) = (
@@ -2175,7 +2180,7 @@ impl Screen {
                     &view,
                     world_size(self.window_width, self.window_height, self.world_scale),
                     light.as_ref(),
-                    Some(self.sky_colours().horizon),
+                    Some(sky_colours.horizon),
                     lamps,
                     clouds,
                     // (shade keeps at least as much dew as the sun)

@@ -1,0 +1,17 @@
+shows:  The front of a bank of sea fog seen from the clear air before it: a pale wall with a top, the beach and the sea lost in it and the land before it clear
+scene:  tiles
+seed:   1
+map:
+  se se se se se sa sa pa pa pa pa pa pa pa
+   se se se se se sa sa pa pa pa pa pa pa pa
+  se se se se se sa sa pa pa wo pa pa pa pa
+   se se se se se sa sa pa pa wo pa pa pa pa
+  se se se se se sa sa pa pa pa pa pa pa pa
+   se se se se se sa sa pa pa pa pa pa pa pa
+  se se se se se sa sa pa pa pa pa pa pa pa
+   se se se se se sa sa pa pa pa pa pa pa pa
+camera: walk=300,-110 tilt=92 turn=285
+wind:   3,270
+pins:   visibility=160,fog_depth=45,humidity=0.98,temperature=12,sea_fog=1,fog_front=40
+hour:   10
+times:  0

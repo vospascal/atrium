@@ -140,10 +140,13 @@ pub const LIST: &[Shader] = &[
         clouds: CLOUDS,
         wet: WET,
         constants: rain::constants,
-        own: &[File {
-            name: "rain.wgsl",
-            compiled_in: include_str!("rain.wgsl"),
-        }],
+        own: &[
+            crate::passes::FALLING,
+            File {
+                name: "rain.wgsl",
+                compiled_in: include_str!("rain.wgsl"),
+            },
+        ],
     },
     Shader {
         id: ShaderId::Animals,

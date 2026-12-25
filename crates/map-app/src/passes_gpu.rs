@@ -87,6 +87,7 @@ pub struct PassGpu {
     veils: VeilGpu,
     /// The channel of a flash of lightning, over the composed picture.
     bolt_pipeline: wgpu::RenderPipeline,
+    rain_pipeline: wgpu::RenderPipeline,
     blur_pipeline: wgpu::RenderPipeline,
     textures: Option<Textures>,
     /// The look the buffer holds after the uniform.
@@ -248,7 +249,7 @@ impl PassGpu {
                 texture_entry(4, false),
                 texture_entry(5, false),
                 // the ground the fog lies on
-                smooth_entry(10, wgpu::ShaderStages::FRAGMENT),
+                smooth_entry(10, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 texture_entry(2, true),
                 // the clouds' noise (`cloud.wgsl`), read between its texels
                 smooth_entry(7, wgpu::ShaderStages::VERTEX_FRAGMENT),
@@ -492,6 +493,16 @@ impl PassGpu {
                 "pass bolt",
                 &compose_layout,
                 ["vs_bolt", "fs_bolt"],
+                format,
+                Some(wgpu::BlendState {
+                    alpha: wgpu::BlendComponent::OVER,
+                    ..wgpu::BlendState::ALPHA_BLENDING
+                }),
+            ),
+            rain_pipeline: pipeline(
+                "pass rain",
+                &compose_layout,
+                ["vs_rain", "fs_rain"],
                 format,
                 Some(wgpu::BlendState {
                     alpha: wgpu::BlendComponent::OVER,
@@ -1029,7 +1040,8 @@ impl PassGpu {
     }
 
     /// Records the passes of `plan` after the frame's own, reading the colour in `scene` and the depth
-    /// `read_depth` took, ending in `target`.
+    /// `read_depth` took, ending in `target`; `rain` is the streaks to draw, if the plan draws them.
+    #[allow(clippy::too_many_arguments)]
     pub fn record(
         &self,
         device: &wgpu::Device,
@@ -1037,6 +1049,7 @@ impl PassGpu {
         target: &wgpu::TextureView,
         depth: &wgpu::TextureView,
         plan: &PassPlan,
+        rain: &[std::ops::Range<u32>],
         mut timer: Option<&mut PassTimer>,
     ) {
         let Some(textures) = &self.textures else {
@@ -1091,6 +1104,15 @@ impl PassGpu {
             } else {
                 &self.compose_pipeline
             };
+            // (a view of what a pass is given has no rain before it)
+            let mut over: Vec<Over> = rain
+                .iter()
+                .filter(|_| plan.draws_the_rain() && plan.uniform.ao[1] == 0.0)
+                .map(|streaks| (&self.rain_pipeline, 6, streaks.clone()))
+                .collect();
+            if plan.bolt {
+                over.push((&self.bolt_pipeline, passes::BOLT_VERTICES, 0..1));
+            }
             over_the_frame(
                 encoder,
                 timer.as_deref_mut(),
@@ -1107,8 +1129,7 @@ impl PassGpu {
                     },
                 ),
                 into,
-                plan.bolt
-                    .then_some((&self.bolt_pipeline, passes::BOLT_VERTICES)),
+                &over,
             );
             colour = &textures.shaded_view;
         }
@@ -1222,10 +1243,13 @@ fn full_screen(
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
 ) {
-    over_the_frame(encoder, timer, label, pipeline, bind, into, None);
+    over_the_frame(encoder, timer, label, pipeline, bind, into, &[]);
 }
 
-/// One pass over the whole of `into`, of so many `vertices`, and what is drawn `over` it with the same things bound.
+/// What is drawn over the frame in the pass that finishes it: with what, how many vertices, and which instances.
+type Over<'a> = (&'a wgpu::RenderPipeline, u32, std::ops::Range<u32>);
+
+/// One pass over the whole of `into`, and what is drawn `over` it with the same things bound.
 #[allow(clippy::too_many_arguments)]
 fn over_the_frame(
     encoder: &mut wgpu::CommandEncoder,
@@ -1234,7 +1258,7 @@ fn over_the_frame(
     pipeline: &wgpu::RenderPipeline,
     bind: &wgpu::BindGroup,
     into: &wgpu::TextureView,
-    over: Option<(&wgpu::RenderPipeline, u32)>,
+    over: &[Over],
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some(label),
@@ -1253,9 +1277,9 @@ fn over_the_frame(
     pass.set_pipeline(pipeline);
     pass.set_bind_group(0, bind, &[]);
     pass.draw(0..3, 0..1);
-    if let Some((pipeline, vertices)) = over {
+    for (pipeline, vertices, instances) in over {
         pass.set_pipeline(pipeline);
-        pass.draw(0..vertices, 0..1);
+        pass.draw(0..*vertices, instances.clone());
     }
 }
 

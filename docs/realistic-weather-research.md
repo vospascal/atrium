@@ -4,7 +4,7 @@ Mark: [F] read on the page · [S] search summary only · [R] as cited in the rep
 ## Part 1. What is there (paths under crates/map-app/)
 
 State:
-- `src/weather.rs` `Weather { cover 0..1, rain 0..100 mm/h, wetness 0..1 }`, one per map. `sky_cover()` closes the sky under rain (>=0.96); `overcast_light()` 0.25 dry, 0.6→0.28 drizzle→downpour; `after(hours)` wets/dries (0.4 mm film, dries 0.2 mm/h; used by `screen.rs:388`); `stepped()` for `K` (0,2,4,6,8 oktas, cover only).
+- `src/weather.rs` `Weather { cover 0..1, rain 0..100 mm/h, wetness 0..1 }`, one per map. `sky_cover()` closes the sky under rain (all of it); `overcast_light()` 0.25 dry, 0.6→0.28 drizzle→downpour; `after(hours)` wets/dries (0.4 mm film, dries 0.2 mm/h; used by `screen.rs:388`); `stepped()` for `K` (0,2,4,6,8 oktas, cover only).
 - `src/wind.rs` wind: speed (m/s at 10 m) + from-degrees; `wind::Travel` accumulates distance for gusts.
 - `src/sun.rs`: hour-of-day sun at 53.1 N, fixed date 1 June; `src/daytime.rs` one clock for hour+tide; `src/tide.rs`.
 - "days since a storm" (`storm` tool, `S`, `--storm`) is a SEPARATE state shaping the sandy beach's bars (tiles), not weather.
@@ -13,7 +13,7 @@ Set by: `K` / shift-K (`control/keys.rs::step_weather`); `--weather c[,r[,w]]`, 
 
 Follows from it:
 - Clouds (`clouds.rs`, `cloud.wgsl`): 1024² noise picture, base 900 m, drift 1.5×wind×clock; shadows (`under_the_clouds`, `shader.wgsl`); seen in a walk's sky and from above the base; overcast ≥6 oktas.
-- Rain (`rain.rs`, `rain.wgsl`, `wet.wgsl`): ≤24k streaks walking, veil from above, count ∝ √rain; rings on water (`rain_on_water`); wet darkening (`wet_colour`, `under_the_weather`); haze in walk only (`rain::haze`, V from Atlas 1953; clear haze 10 km, `frame.look haze_visibility`).
+- Rain (`rain.rs`, `falling.wgsl`, `wet.wgsl`): ≤24k streaks walking, veil from above, count ∝ √rain; rings on water (`rain_on_water`); wet darkening (`wet_colour`, `under_the_weather`); haze in walk only (`rain::haze`, V from Atlas 1953; clear haze 10 km, `frame.look haze_visibility`).
 - Wind (`wind.rs`, `wind.wgsl`): gust field, wheat waves, tree sway, shadow sway.
 - Storm (`storm.rs`, `storm.wgsl`, `storm_texture.rs`): sea only, from wind alone (look on above ~5 m/s, grows 8–14 m/s); whitecaps, streaks, spray; 1.5–1.7 ms.
 

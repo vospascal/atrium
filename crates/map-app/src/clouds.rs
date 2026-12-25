@@ -34,7 +34,7 @@ const WEIGHTS: [f64; 3] = [0.60, 0.29, 0.11];
 /// that the clouds come again every 54 km and their lumps every 11 km. A shader reads two texels where it
 /// would have worked out three noises.
 pub const BROAD_CELLS: u32 = 64;
-const FINE_CELLS: u32 = 32;
+pub const FINE_CELLS: u32 = 32;
 /// The picture's side in texels: 16 to a broad cell and more than 10 to a fray cell.
 pub const MAP_SIDE: u32 = 1024;
 /// Half the width of a shadow's edge, in the field's units: about 40 m, the ragged edge of a cumulus. By eye.
@@ -45,6 +45,8 @@ const OVERCAST_FROM: f64 = 0.75;
 const OVERCAST_FULL: f64 = 0.98;
 /// How much darker the clouds of an overcast sky are seen than a fair-weather cloud. By eye.
 const SEEN_OVERCAST: f32 = 0.82;
+/// The colour of deep cloud, by day; `CloudWords::look` is what the light makes of it. By eye.
+const GREY: [f32; 3] = [0.76, 0.79, 0.83];
 /// Walking, and from above, the clouds are seen: from above only from this far over their base.
 const SEEN_FROM_OVER_THE_BASE: f64 = 50.0;
 /// A view of the map from under this height has no cloud before it, however low the clouds are, in metres: what is
@@ -227,8 +229,9 @@ pub fn constants() -> String {
     let detail = FINE_METRES * f64::from(FINE_CELLS);
     let rest = b + c;
     let whole = threshold(1.0);
+    let [red, green, blue] = GREY;
     format!(
-        "// the clouds' noise (`clouds.rs`): how many metres each channel of its picture is across and the share of each, the lowest sine of the sun's height the way to the cloud is followed at, and the threshold of a whole sky\nconst CLOUD_BROAD_ACROSS: f32 = {broad:?};\nconst CLOUD_DETAIL_ACROSS: f32 = {detail:?};\nconst CLOUD_WEIGHTS: vec2<f32> = vec2<f32>({a:?}, {rest:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\nconst CLOUD_WHOLE_FROM: f32 = {whole:?};\n// under this height the map is seen with no cloud before it, m\nconst CLOUD_KEPT_CLEAR: f32 = {KEPT_CLEAR_METRES:?};\n"
+        "// the clouds' noise (`clouds.rs`): how many metres each channel of its picture is across and the share of each, the lowest sine of the sun's height the way to the cloud is followed at, and the threshold of a whole sky\nconst CLOUD_BROAD_ACROSS: f32 = {broad:?};\nconst CLOUD_DETAIL_ACROSS: f32 = {detail:?};\nconst CLOUD_WEIGHTS: vec2<f32> = vec2<f32>({a:?}, {rest:?});\nconst CLOUD_LOWEST_SUN: f32 = {LOWEST_SUN:?};\nconst CLOUD_WHOLE_FROM: f32 = {whole:?};\n// under this height the map is seen with no cloud before it, m\nconst CLOUD_KEPT_CLEAR: f32 = {KEPT_CLEAR_METRES:?};\n// the colour of deep cloud\nconst CLOUD_GREY: vec3<f32> = vec3<f32>({red:?}, {green:?}, {blue:?});\n"
     )
 }
 
@@ -314,6 +317,11 @@ impl CloudWords {
             shade: [shade[0], shade[1], shade[2], 0.0],
             ..seen
         }
+    }
+
+    /// The colour of deep cloud as it is seen in this light.
+    pub fn deep(&self) -> [f32; 3] {
+        [0, 1, 2].map(|at| GREY[at] * self.look[at])
     }
 
     /// The share of the sun a point of the world (east, north, up) loses to the clouds, 0 to 1: the shader's

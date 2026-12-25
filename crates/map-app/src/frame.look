@@ -273,14 +273,16 @@ fog_cool = 0.87 0.90 0.95
 # range: 0 to 1
 fog_tint = 0.15
 
-# The share of a dense, deep fog that is in banks and thin places; a thin or shallow one is all patches.
+# How far a dense, deep fog of the land keeps off dry ground (0 is not at all, 1 is none of it on dry sand); a thin or
+# shallow one does so more.
 # range: 0 to 1
-fog_patches = 0.4
+fog_off_dry_ground = 0.4
 
 # The height in metres over which the haze of damp air (not a fog) thins, seen from above.
 # range: 10 to 1000
 fog_haze_metres = 100
 
-# How much denser a fog of the land is where the cold air collects: ditches, low ground and open water. 1 is twice.
+# How much denser a fog of the land is where the cold air collects, ditches, hollows and open water, than on a pasture.
+# 1 is twice.
 # range: 0 to 4
 fog_low = 1.2
