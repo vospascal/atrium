@@ -613,17 +613,17 @@ def stile():
             for y, way in ((-face, -1.0), (face, 1.0)):
                 disc(mesh, (x + sign * 0.02, y + way * 0.003, height), (0.0, way, 0.0), 0.024, "iron")
     for way, height, strip, plank_x in ((-1.0, 0.30, "tread_a", 0.45), (1.0, 0.57, "tread_b", 0.55)):
-        inner, outer = way * 0.02, way * 0.76
-        beam(mesh, (plank_x, inner, height), (plank_x + 0.015, outer, height), 0.23, 0.07, 0.016, strip, side=(1.0, 0.0, 0.0), caps=("end_square", "end_square"))
+        inner, outer = way * 0.02, way * 0.59  # as far out as the scan's: 1.18 m tread end to tread end
+        beam(mesh, (plank_x, inner, height), (plank_x + 0.015, outer, height), 0.17, 0.07, 0.016, strip, side=(1.0, 0.0, 0.0), caps=("end_square", "end_square"))
         leg_y = outer - way * 0.08
-        for x, sign in ((plank_x - 0.075, 1.0), (plank_x + 0.075, -1.0)):
-            beam(mesh, (x, leg_y, POST_FOOT), (x + 0.004, leg_y, height - 0.035), 0.095, 0.095, 0.015, "post_b", side=(1.0, 0.0, 0.0))
+        for x, sign in ((plank_x - 0.055, 1.0), (plank_x + 0.055, -1.0)):
+            beam(mesh, (x, leg_y, POST_FOOT), (x + 0.004, leg_y, height - 0.035), 0.08, 0.08, 0.015, "post_b", side=(1.0, 0.0, 0.0))
             # the knee brace from the leg up to the plank
-            beam(mesh, (x + sign * 0.02, leg_y, height - 0.17), (x + sign * 0.085, leg_y, height - 0.04), 0.035, 0.05, 0.0, strip)
+            beam(mesh, (x + sign * 0.02, leg_y, height - 0.17), (x + sign * 0.06, leg_y, height - 0.04), 0.035, 0.05, 0.0, strip)
         # a rail across under the plank between its legs
-        beam(mesh, (plank_x - 0.075, leg_y, height * 0.42), (plank_x + 0.075, leg_y, height * 0.42), 0.035, 0.065, 0.0, strip)
+        beam(mesh, (plank_x - 0.055, leg_y, height * 0.42), (plank_x + 0.055, leg_y, height * 0.42), 0.035, 0.065, 0.0, strip)
         for y in (outer - way * 0.05, outer - way * 0.14):
-            for x in (plank_x - 0.06, plank_x + 0.06):
+            for x in (plank_x - 0.045, plank_x + 0.045):
                 disc(mesh, (x, y, height + 0.036), (0.0, 0.0, 1.0), 0.017, "iron", sides=5)
     mesh.write("timber-stile")
 
