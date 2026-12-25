@@ -1159,8 +1159,8 @@ fn fs_shadow_count(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32>
 //
 // A body over its feet (`animals/view.rs`): the ground near it is shaded from under it to where the sun would put
 // the middle of the body, drawn into the trees' mask, so it is as dark as theirs, a cloud takes it away as theirs,
-// and a point in an animal's shadow and a tree's is in one shadow. Only points near the height of its feet: its own
-// body above them is not shaded.
+// and a point in an animal's shadow and a tree's is in one shadow. Only points near the height of its feet, which is the
+// ground; the animals' own bodies are taken out again (`animals.wgsl`, `animal_unshaded`).
 
 // how high the middle of an animal's body is of its height, and the longest its shadow is, of its height
 const BODY_MIDDLE: f32 = 0.6;

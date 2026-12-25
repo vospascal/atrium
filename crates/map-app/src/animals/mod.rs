@@ -30,6 +30,8 @@ mod reactions;
 mod roe_deer;
 mod route;
 mod seal;
+#[cfg(test)]
+mod shadow_tests;
 mod sheep;
 #[cfg(test)]
 mod shore_tests;
@@ -55,7 +57,7 @@ use atrium_tiles::{Piece, Pieces};
 
 pub use behaviour::Sky;
 pub use foul::Weather;
-pub(crate) use gpu::{Painter, Target};
+pub(crate) use gpu::{Bodies, Painter, Pipelines, Target};
 pub use habitat::Habitat;
 pub use view::Drawing;
 pub(crate) use view::Shadow;

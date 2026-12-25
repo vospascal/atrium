@@ -1,0 +1,18 @@
+shows:  Every kind of animal that lies down or sits, on bare sand at 13:00: legs and tails on the ground, and no shadow of its own across a body; left to right hare, fox, sheep, cow, roe deer, grey seal
+scene:  tiles
+animals: on
+map:
+  sa sa sa sa sa
+   sa sa sa sa sa
+  sa sa sa sa sa
+   sa sa sa sa sa
+animal: hare at=41.9,-40 heading=60 doing=lie
+animal: fox at=43,-40 heading=60 doing=lie
+animal: sheep at=44.4,-40 heading=60 doing=lie
+animal: cow at=46.9,-40 heading=60 doing=lie
+animal: roe-deer at=49.3,-40 heading=60 doing=lie
+animal: grey-seal at=51.2,-40 heading=60 doing=lie
+camera: view=46.7,-37.2,15 tilt=62 turn=0
+wind:   0,0
+hour:   13
+times:  0

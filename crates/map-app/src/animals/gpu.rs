@@ -8,13 +8,41 @@ use super::pose::{self, Baked, TEXELS_A_POINT};
 use super::species::ALL;
 use super::view::{Drawing, Instance, Shadow};
 use crate::image::Image;
-use crate::renderer::PICTURE_FORMAT;
+use crate::passes_gpu::SHADOW_FORMAT;
+use crate::renderer::{WorldGpuVertex, PICTURE_FORMAT};
 
 /// What the painter is told of the frame's pipelines.
 pub(crate) struct Target {
     pub format: wgpu::TextureFormat,
     pub depth_format: wgpu::TextureFormat,
     pub samples: u32,
+}
+
+pub(crate) struct Pipelines {
+    animals: wgpu::RenderPipeline,
+    /// Their shadows in the drawing's own light.
+    shadows: wgpu::RenderPipeline,
+    /// Their bodies taken out of the mask of the sun's shadows,
+    unshaded: wgpu::RenderPipeline,
+    /// and those of the ones in the air.
+    birds_unshaded: wgpu::RenderPipeline,
+}
+
+/// What the animals' shadows are drawn from and kept off, by the sun.
+pub(crate) struct Bodies<'a> {
+    pub painter: &'a Painter,
+    /// The view they are drawn by.
+    pub view: &'a wgpu::BindGroup,
+    /// The frame's depth with all its samples, before the plants.
+    pub depth: &'a wgpu::TextureView,
+    /// The triangles of the birds in the air (`WorldGpuVertex`), the animals that fly among them.
+    pub birds: Vec<(&'a wgpu::Buffer, u32)>,
+}
+
+struct Layouts {
+    animals: wgpu::PipelineLayout,
+    unshaded: wgpu::PipelineLayout,
+    birds_unshaded: wgpu::PipelineLayout,
 }
 
 struct Mesh {
@@ -57,9 +85,9 @@ impl Instances {
 pub(crate) struct Painter {
     target: Target,
     layout: wgpu::BindGroupLayout,
-    pipeline_layout: wgpu::PipelineLayout,
-    pipeline: wgpu::RenderPipeline,
-    shadow_pipeline: wgpu::RenderPipeline,
+    depth_layout: wgpu::BindGroupLayout,
+    pipeline_layouts: Layouts,
+    pipelines: Pipelines,
     sampler: wgpu::Sampler,
     /// By `species * 2 + far`, as `Drawing::batches`.
     meshes: Vec<Option<Mesh>>,
@@ -99,12 +127,38 @@ impl Painter {
                 texture(2, false),
             ],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("animals"),
-            bind_group_layouts: &[Some(&layout), Some(view_layout)],
-            immediate_size: 0,
+        let depth_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("animals' depth"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: true,
+                },
+                count: None,
+            }],
         });
-        let (pipeline, shadow_pipeline) = pipelines(device, &pipeline_layout, module, &target);
+        let pipeline_layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        let pipeline_layouts = Layouts {
+            animals: pipeline_layout("animals", &[Some(&layout), Some(view_layout)]),
+            unshaded: pipeline_layout(
+                "animals unshaded",
+                &[Some(&layout), Some(view_layout), Some(&depth_layout)],
+            ),
+            birds_unshaded: pipeline_layout(
+                "birds unshaded",
+                &[None, Some(view_layout), Some(&depth_layout)],
+            ),
+        };
+        let pipelines = pipelines(device, &pipeline_layouts, module, &target);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("animal pictures"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -115,9 +169,9 @@ impl Painter {
         Painter {
             target,
             layout,
-            pipeline_layout,
-            pipeline,
-            shadow_pipeline,
+            depth_layout,
+            pipeline_layouts,
+            pipelines,
             sampler,
             meshes: (0..ALL.len() * 2).map(|_| None).collect(),
             pictures: (0..ALL.len()).map(|_| None).collect(),
@@ -127,16 +181,12 @@ impl Painter {
     }
 
     /// The pipelines made again from a new shader, which `keep` puts in place once the device has taken it.
-    pub(crate) fn rebuilt(
-        &self,
-        device: &wgpu::Device,
-        module: &wgpu::ShaderModule,
-    ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
-        pipelines(device, &self.pipeline_layout, module, &self.target)
+    pub(crate) fn rebuilt(&self, device: &wgpu::Device, module: &wgpu::ShaderModule) -> Pipelines {
+        pipelines(device, &self.pipeline_layouts, module, &self.target)
     }
 
-    pub(crate) fn keep(&mut self, pipelines: (wgpu::RenderPipeline, wgpu::RenderPipeline)) {
-        (self.pipeline, self.shadow_pipeline) = pipelines;
+    pub(crate) fn keep(&mut self, pipelines: Pipelines) {
+        self.pipelines = pipelines;
     }
 
     /// Takes a frame's animals: makes the meshes of the species first seen and writes the instances.
@@ -200,13 +250,45 @@ impl Painter {
         pass.set_bind_group(1, view, &[]);
         if drawn && self.shadows.count > 0 {
             if let Some(buffer) = &self.shadows.buffer {
-                pass.set_pipeline(&self.shadow_pipeline);
+                pass.set_pipeline(&self.pipelines.shadows);
                 pass.set_bind_group(0, &any.bind_group, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..6, 0..self.shadows.count);
             }
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.pipelines.animals);
+        self.draw_bodies(pass);
+    }
+
+    /// Takes the pixels that show an animal out of the mask of the sun's shadows.
+    pub(crate) fn draw_unshaded(
+        &self,
+        device: &wgpu::Device,
+        pass: &mut wgpu::RenderPass<'_>,
+        bodies: &Bodies,
+    ) {
+        let depth = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("animals' depth"),
+            layout: &self.depth_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(bodies.depth),
+            }],
+        });
+        pass.set_pipeline(&self.pipelines.unshaded);
+        pass.set_bind_group(1, bodies.view, &[]);
+        pass.set_bind_group(2, &depth, &[]);
+        self.draw_bodies(pass);
+        pass.set_pipeline(&self.pipelines.birds_unshaded);
+        pass.set_bind_group(1, bodies.view, &[]);
+        pass.set_bind_group(2, &depth, &[]);
+        for (triangles, count) in &bodies.birds {
+            pass.set_vertex_buffer(0, triangles.slice(..));
+            pass.draw(0..*count, 0..1);
+        }
+    }
+
+    fn draw_bodies(&self, pass: &mut wgpu::RenderPass<'_>) {
         for (mesh, instances) in self.meshes.iter().zip(&self.instances) {
             let (Some(mesh), Some(buffer)) = (mesh, &instances.buffer) else {
                 continue;
@@ -245,10 +327,10 @@ const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
 
 fn pipelines(
     device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
+    layouts: &Layouts,
     module: &wgpu::ShaderModule,
     target: &Target,
-) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+) -> Pipelines {
     let uvs = wgpu::VertexBufferLayout {
         array_stride: 8,
         step_mode: wgpu::VertexStepMode::Vertex,
@@ -280,7 +362,7 @@ fn pipelines(
         |label, vertex, buffers: &[Option<wgpu::VertexBufferLayout>], fragment, solid: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(layout),
+                layout: Some(&layouts.animals),
                 vertex: wgpu::VertexState {
                     module,
                     entry_point: Some(vertex),
@@ -314,22 +396,61 @@ fn pipelines(
                 cache: None,
             })
         };
-    (
-        build(
+    let unshaded = |label, layout, vertex, buffers: &[Option<wgpu::VertexBufferLayout>]| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vertex),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers,
+            },
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("animal_unshaded"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(SHADOW_FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    Pipelines {
+        animals: build(
             "animals",
             "vertex_animal",
-            &[Some(uvs), Some(instances)],
+            &[Some(uvs.clone()), Some(instances.clone())],
             "animal_main",
             true,
         ),
-        build(
+        shadows: build(
             "animal shadows",
             "vertex_animal_shadow",
             &[Some(shadows)],
             "animal_shadow_main",
             false,
         ),
-    )
+        unshaded: unshaded(
+            "animals unshaded",
+            &layouts.unshaded,
+            "vertex_animal",
+            &[Some(uvs), Some(instances)],
+        ),
+        birds_unshaded: unshaded(
+            "birds unshaded",
+            &layouts.birds_unshaded,
+            "vertex_bird",
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<WorldGpuVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+            })],
+        ),
+    }
 }
 
 /// A species' picture on the GPU.
