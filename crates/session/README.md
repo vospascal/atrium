@@ -696,6 +696,9 @@ runs Cargo itself. There is nothing to build here by hand.
   and at 96 kHz twice that; the WAV writer also builds the whole file in memory. A capture is
   limited to 600 s for that reason, and streaming it to the file as it is recorded is the way past
   the limit.
+- **`Engine::capture_in_steps` is for Rust only.** A host that moves the scene while it plays (the map app, whose
+  weather goes by) runs between the steps of a stepped capture. It is not a method of the control channel: a client
+  there steps the engine itself, and the time a request may take does not hold for it.
 - **The master volume is read when a capture ends.** A volume changed during a capture is
   calibrated by its last value.
 - **A capture of a paused scene is refused**, because render does not tap the silence of a paused

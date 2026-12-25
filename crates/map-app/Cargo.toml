@@ -10,6 +10,8 @@ atrium-tiles = { path = "../tiles" }
 atrium-earshot = { path = "../earshot" }
 atrium-session = { path = "../session" }
 atrium = { path = "../..", default-features = false }
+# Measures what a render plays.
+atrium-analysis = { path = "../analysis" }
 bytemuck = { version = "1", features = ["derive"] }
 png = "0.18"
 pollster = "1"
@@ -18,7 +20,3 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 wgpu = "31"
 winit = "0.30"
-
-[dev-dependencies]
-# Measures what the sound tests render.
-atrium-analysis = { path = "../analysis" }

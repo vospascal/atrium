@@ -53,8 +53,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 1. What the thunderstorm (built, map-app README) left out on purpose: the sea's swell that stays after the wind, hail, and
    its sound (sound step 5 reads `Flash::thunder_at`).
-2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
-   own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
+2. Sound steps 3 to 6 (`docs/map-sound-plan.md`): woods, reeds and water as their own beds; birds and animals with
+   the choosing of the sixteen sources; thunder; speakers. Step 2, the rain and the weather over time, is built.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). Open: the far ground mesh from map height on 100x100 ("Left over on smooth frames").
 4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
@@ -72,7 +72,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
   ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
   offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
-  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`.
+  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`; rain on
+  anything but leaves is heard as rain on gravel, the only open ground that was measured.
 - The slate coast ("The rocky foot of the Cornish coast"): see-through gaps and black slivers between slate blocks
   at a walker's height.
 - The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
@@ -1139,15 +1140,22 @@ again on an idle machine):
   flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
 - The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 
-## Sound on the map (2026-12-25, step 1 of 6 built)
+## Sound on the map (2026-12-25, steps 1 and 2 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
 where one stands, on headphones, proved by a measured render).
 
 Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
-app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound"). Next: the
-plan's later steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
+app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound").
+
+Built: step 2. The rain is a bed with its level from the rate by a published law; the wind gusts where and when the
+drawn gusts pass, as deep as the weather's gustiness says, and rises ahead of a shower; a day that goes by is heard as
+it is forecast (`--hours`, the tables in the crate README). Open: how the rain sounds is parked; the drawn gusts do not
+follow the gustiness yet, the heard ones do; a bed's fade of a second takes the start of a shower when the clock runs
+fast. Next: the plan's later steps.
+
+Not yet judged by ear, and the window's sound thread has never run on a sound device: the
 first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB
 either way); a table of measured offsets stands between a bed's dB(A) and a preset's level and must be measured
 again when a preset's sound changes; front against back is not tested; the sounds are found from the build's

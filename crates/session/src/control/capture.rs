@@ -43,6 +43,47 @@ pub(super) fn capture(
     params: &Value,
     stopped: &AtomicBool,
 ) -> Result<Value, RequestFailure> {
+    record(engine, roots, params, |id, frames| {
+        if engine.is_stepped() {
+            let piece = advance::piece_frames(engine);
+            play_stepped(engine, id, frames, piece, stopped, &mut || {})
+        } else {
+            wait_for(engine, id, frames, stopped)
+        }
+    })
+    .map(|(answer, _)| answer)
+}
+
+/// The same of a stepped session whose scene moves as it plays: `before` runs
+/// before every `step_seconds` of it. The answer, and the frames captured.
+pub(super) fn capture_in_steps(
+    engine: &Arc<Engine>,
+    roots: &Roots,
+    params: &Value,
+    step_seconds: f64,
+    before: &mut dyn FnMut(),
+) -> Result<(Value, Vec<f32>), RequestFailure> {
+    if !engine.is_stepped() {
+        return Err(RequestFailure::new(
+            "only a stepped session is captured in steps: the device plays by itself",
+        ));
+    }
+    let (sample_rate, _) = engine.output_format();
+    let step =
+        advance::frames_in(step_seconds, sample_rate)?.clamp(1, advance::piece_frames(engine));
+    record(engine, roots, params, |id, frames| {
+        play_stepped(engine, id, frames, step, &AtomicBool::new(false), before)
+    })
+}
+
+/// Record what `play` plays, given the recording's id and its frames; write
+/// it and measure it. The answer, and the frames recorded.
+fn record(
+    engine: &Arc<Engine>,
+    roots: &Roots,
+    params: &Value,
+    play: impl FnOnce(u64, usize) -> Result<(), RequestFailure>,
+) -> Result<(Value, Vec<f32>), RequestFailure> {
     let seconds = params
         .get("seconds")
         .and_then(Value::as_f64)
@@ -75,12 +116,7 @@ pub(super) fn capture(
 
     let started_at_scene_seconds = f64::from(engine.scene_time());
     let id = engine.start_recording(frames)?;
-    let waited = if engine.is_stepped() {
-        play_stepped(engine, id, frames, stopped)
-    } else {
-        wait_for(engine, id, frames, stopped)
-    };
-    if let Err(failed) = waited {
+    if let Err(failed) = play(id, frames) {
         engine.abandon_recording(id);
         return Err(failed);
     }
@@ -166,7 +202,7 @@ pub(super) fn capture(
             })
         })
         .collect();
-    Ok(json!({
+    let answer = json!({
         "path": written.wav,
         "sidecar": written.sidecar,
         "seconds": seconds,
@@ -180,7 +216,8 @@ pub(super) fn capture(
         "levels": levels,
         "right_minus_left_db_by_octave": right_minus_left(&report),
         "summary": summary(&heading, &report),
-    }))
+    });
+    Ok((answer, rendered.frames().to_vec()))
 }
 
 /// How much louder the right of a pair is than the left in each octave band
@@ -195,16 +232,18 @@ fn right_minus_left(report: &Report) -> Vec<Value> {
     })
 }
 
-/// Advance a stepped session until recording `id` holds `frames`. A scene
+/// Advance a stepped session, `piece` frames at a time and `before` each, until
+/// recording `id` holds `frames`. A scene
 /// that is paused renders silence the tap does not carry, so a piece that adds
 /// nothing is a pause, and the capture says so.
 fn play_stepped(
     engine: &Engine,
     id: u64,
     frames: usize,
+    piece: usize,
     stopped: &AtomicBool,
+    before: &mut dyn FnMut(),
 ) -> Result<(), RequestFailure> {
-    let piece = advance::piece_frames(engine);
     let mut recorded = 0;
     while recorded < frames {
         if stopped.load(Ordering::Relaxed) {
@@ -212,6 +251,7 @@ fn play_stepped(
                 "the request ran out of time and was stopped",
             ));
         }
+        before();
         engine.advance_frames((frames - recorded).min(piece));
         let now = engine.recorded_frames(id)?;
         if now == recorded {

@@ -403,6 +403,12 @@ impl World for App {
         self.screen.rain_on(east, north, falls_on)
     }
 
+    fn sky(&mut self) -> crate::sound::Sky {
+        self.screen
+            .set_seconds(self.clock.seconds(self.now()) as f32);
+        self.screen.sky()
+    }
+
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
         self.screen
             .set_seconds(self.clock.seconds(self.now()) as f32);

@@ -18,7 +18,8 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                    [--file <path.map>]
                    [--timings] [--threads <n>] [--no-water]
                    [--control <port|0>] [--read-root <dir>] [--write-root <dir>] [--sound]
-       atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>]
+       atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>] [--hours <n>]
+                   [--only surf|wind|rain]
                   [--waves <metres>] [--start ...] [--coast ...] [--seed ...] [--file ...] [--wind ...]
                   [--weather ...] [--pin ...] [--weather-at ...]
        atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--coast ...] [--seed <n>] [--file <path>]
@@ -48,12 +49,14 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                frame rate every half second, a frame over 12 ms (its list and its recording; the rest is
                waiting for the display or the GPU) and an event that held the window's thread over 4 ms
   --threads    how many threads draw chunks side by side (default: the cores but one)
-  --sound      with the window: hear the map, the sea and the wind where the listener is, on headphones (the Y
+  --sound      with the window: hear the map, the sea, the wind and the rain where the listener is, on headphones (the Y
                key turns it off and on). Off unless asked for: without it no sound device is opened
   --sound-render  no window and no sound device: play what is heard at --at, facing --facing (a compass bearing,
-               default 0, north), to a WAV file for headphones, --seconds long (default 20, at most 120), with its
+               default 0, north), to a WAV file for headphones, --seconds long (default 20, at most 600), with its
                sidecar; prints the beds and the levels of each ear. --waves sets the sea's significant wave height
-               at the shore in metres, in place of what the wind raises
+               at the shore in metres, in place of what the wind raises. With --hours so many hours of the day go
+               by in it from --weather-at on, and each hour's forecast is printed beside the level said and
+               measured; --only plays one kind of bed alone
   --wind       the wind of the world, <speed in m/s at 10 m>,<degrees it comes from>, as 8,225 (default
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every
                water are made from it. In the window the + and - keys step its speed along the Beaufort
@@ -312,6 +315,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut sound_option_seen = None;
     let mut sound_seconds = 20.0;
     let mut sound_at = None;
+    let mut sound_hours = 0;
+    let mut sound_only = None;
     let mut sound_facing = 0.0;
     let mut wave_height = None;
 
@@ -497,6 +502,30 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             crate::sound::MOST_RENDER_SECONDS
                         )
                     })?;
+            }
+            "--hours" => {
+                sound_option_seen = Some("--hours");
+                let text = value("--hours")?;
+                sound_hours = text
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|hours| (1..=crate::sound::MOST_RENDER_HOURS).contains(hours))
+                    .ok_or_else(|| {
+                        format!(
+                            "--hours wants whole hours from 1 to {}, not `{text}`",
+                            crate::sound::MOST_RENDER_HOURS
+                        )
+                    })?;
+            }
+            "--only" => {
+                sound_option_seen = Some("--only");
+                let text = value("--only")?;
+                sound_only = Some(crate::sound::kind_named(&text).ok_or_else(|| {
+                    format!(
+                        "--only wants one of {}, not `{text}`",
+                        crate::sound::KIND_NAMES.join(", ")
+                    )
+                })?);
             }
             "--at" => {
                 sound_option_seen = Some("--at");
@@ -795,6 +824,8 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             request: crate::sound::RenderRequest {
                 wav,
                 seconds: sound_seconds,
+                hours: sound_hours,
+                only: sound_only,
                 at,
                 facing_degrees: sound_facing,
                 wave_height,
@@ -1501,6 +1532,10 @@ mod tests {
             "5",
             "--waves",
             "1",
+            "--hours",
+            "24",
+            "--only",
+            "rain",
         ]) else {
             panic!("a render");
         };
@@ -1512,6 +1547,10 @@ mod tests {
                 request.wave_height
             ),
             ((10.0, -20.0), 270.0, 5.0, Some(1.0))
+        );
+        assert_eq!(
+            (request.hours, request.only),
+            (24, Some(atrium_earshot::BedKind::Rain))
         );
         assert!(parse_words(&["--sound-render", "out.wav"]).is_err());
         assert!(parse_words(&["--at", "1,2"]).is_err());

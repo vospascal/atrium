@@ -7,6 +7,7 @@
 
 mod host;
 mod plan;
+mod sky;
 #[cfg(test)]
 mod tests;
 
@@ -16,19 +17,22 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use atrium_earshot::{Bed, BedKind};
+use atrium_analysis::{analyse, Settings, Signal};
+use atrium_earshot::{Air, Bed, BedKind};
 use atrium_session::Roots;
 use atrium_tiles::TileMap;
 use serde_json::{json, Value};
 
+use crate::daytime::clock_words;
 use crate::requests::MapSource;
 use crate::waves;
-use crate::weather::{Moment, Pins, Running};
+use crate::weather::{weather_at, Moment, Pins, Quantity, Running};
 use crate::wind::Wind;
 use host::Host;
+pub(crate) use sky::Sky;
 
 /// How often the engine is told what is heard.
-const TICK: Duration = Duration::from_millis(100);
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 /// How long a render runs before it is recorded: the beds have faded in and settled.
 const SETTLE_SECONDS: f64 = 3.0;
 /// How long a render waits at each tick of settling, so that the thread which designs the arcs'
@@ -36,8 +40,10 @@ const SETTLE_SECONDS: f64 = 3.0;
 const DESIGN_PAUSE: Duration = Duration::from_millis(30);
 /// What a render's generators follow, so that the same render is the same file.
 const RENDER_SEED: u64 = 1;
-/// The longest render (seconds).
-pub(crate) const MOST_RENDER_SECONDS: f64 = 120.0;
+/// The longest render (seconds): a day of 24 hours with 25 seconds for each.
+pub(crate) const MOST_RENDER_SECONDS: f64 = 600.0;
+/// The most hours of the day that pass in a render.
+pub(crate) const MOST_RENDER_HOURS: u32 = 48;
 
 /// Where the engine's presets and HRTF file are: the repository the app was built from.
 fn assets() -> PathBuf {
@@ -64,10 +70,8 @@ pub(crate) struct Surroundings {
     pub east: f64,
     pub north: f64,
     pub facing_degrees: f64,
-    pub wind_speed: f64,
-    pub wind_from_degrees: f64,
-    /// Rain, mm an hour.
-    pub rain: f64,
+    /// The wind of the moment and the rain there.
+    pub air: Air,
     /// The sea's significant wave height at the shore, metres.
     pub wave_height: f64,
 }
@@ -80,19 +84,16 @@ impl Surroundings {
         revision: u64,
         at: (f64, f64),
         facing_degrees: f64,
-        wind: Wind,
-        rain: f64,
+        sky: &Sky,
     ) -> Surroundings {
-        let wave_height = wave_height(&map, wind);
+        let wave_height = wave_height(&map, sky.weather().now().wind());
         Surroundings {
             map,
             revision,
             east: at.0,
             north: at.1,
             facing_degrees,
-            wind_speed: wind.speed(),
-            wind_from_degrees: wind.bearing_degrees(),
-            rain,
+            air: sky.air(at),
             wave_height,
         }
     }
@@ -164,33 +165,33 @@ impl Drop for Sound {
     }
 }
 
-fn settle(host: &mut Host, around: &Surroundings, pause: Duration) {
-    let seconds = TICK.as_secs_f64();
-    for _ in 0..(SETTLE_SECONDS / seconds).round() as usize {
-        host.tick(around, seconds);
-        host.engine().advance(seconds);
-        std::thread::sleep(pause);
-    }
-}
-
 fn kind_name(kind: BedKind) -> &'static str {
     match kind {
         BedKind::Surf => "surf",
         BedKind::Wind => "wind",
+        BedKind::Rain => "rain",
     }
+}
+
+/// The kinds of bed by name, to play one alone.
+pub(crate) const KIND_NAMES: [&str; 3] = ["surf", "wind", "rain"];
+
+pub(crate) fn kind_named(name: &str) -> Option<BedKind> {
+    [BedKind::Surf, BedKind::Wind, BedKind::Rain]
+        .into_iter()
+        .find(|kind| kind_name(*kind) == name)
 }
 
 /// The beds as the tools say them.
 pub(crate) fn beds_said(beds: &[Bed]) -> Value {
     beds.iter()
         .map(|bed| {
-            let said = |value: f64| (value * 10.0).round() / 10.0;
             json!({
                 "kind": kind_name(bed.kind),
-                "bearing_degrees": said(bed.bearing_degrees),
-                "width_degrees": said(bed.width_degrees),
-                "distance_metres": said(bed.distance_metres),
-                "level_db_a": said(bed.level_db_spl),
+                "bearing_degrees": rounded(bed.bearing_degrees),
+                "width_degrees": rounded(bed.width_degrees),
+                "distance_metres": rounded(bed.distance_metres),
+                "level_db_a": rounded(bed.level_db_spl),
             })
         })
         .collect()
@@ -204,26 +205,44 @@ pub(crate) fn heard(around: &Surroundings) -> Vec<Bed> {
             north: around.north,
             height: crate::camera::EYE_HEIGHT_METRES,
         },
-        atrium_earshot::Air {
-            wind_speed: around.wind_speed,
-            wind_from_degrees: around.wind_from_degrees,
-        },
+        around.air,
         atrium_earshot::Sea {
             significant_wave_height: around.wave_height,
         },
     )
 }
 
-/// What `--sound-render` asks: a render of what is heard at a point of a map.
+/// The air as the tools say it.
+pub(crate) fn air_said(air: Air) -> Value {
+    json!({
+        "wind_m_s": rounded(air.wind_speed),
+        "wind_now_m_s": rounded(air.wind_now),
+        "rain_mm_h": hundredths(air.rain),
+    })
+}
+
+fn rounded(value: f64) -> f64 {
+    (value * 10.0).round() / 10.0
+}
+
+fn hundredths(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
+}
+
+/// What a render plays: where the listener is, for how long, and how much of the day goes by meanwhile.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RenderRequest {
     pub wav: PathBuf,
     pub seconds: f64,
+    /// The hours of the day that go by in those seconds, evenly; with none the day stands still.
+    pub hours: u32,
     /// Where the listener is, metres east and north, and the compass bearing they face.
     pub at: (f64, f64),
     pub facing_degrees: f64,
     /// The sea's wave height at the shore, in place of the wind's own.
     pub wave_height: Option<f64>,
+    /// The one kind of bed to play, to measure it alone.
+    pub only: Option<BedKind>,
 }
 
 /// `--sound-render`: the map of `source` under its weather, rendered at a point, and what was
@@ -236,31 +255,67 @@ pub(crate) fn render_command(
 ) -> Result<(), String> {
     let map = Arc::new(crate::map_file::load(source)?);
     let weather = Running::from(weather_at.unwrap_or(Moment::start_of(source.seed)), *pins);
-    let mut around = Surroundings::new(
-        map,
-        0,
-        request.at,
-        request.facing_degrees,
-        weather.now().wind(),
-        weather.now().rain(),
-    );
-    if let Some(height) = request.wave_height {
-        around.wave_height = height;
-    }
-    let answer = render(&around, request.seconds, &request.wav)?;
+    let sky = Sky::at_the_start(weather, map.days_since_storm());
+    let answer = render(&map, sky, request)?;
     println!("{answer:#}");
     Ok(())
 }
 
-/// Play `seconds` of what is heard at `around` on headphones with no device, and write it to `wav`
-/// with its sidecar. Returns the beds and what the session's capture measured of the file.
-pub(crate) fn render(around: &Surroundings, seconds: f64, wav: &Path) -> Result<Value, String> {
+/// The listener of a render, for whom time goes by.
+struct Standing<'a> {
+    map: &'a Arc<TileMap>,
+    sky: Sky,
+    request: &'a RenderRequest,
+}
+
+impl Standing<'_> {
+    fn around(&self) -> Surroundings {
+        let mut around = Surroundings::new(
+            Arc::clone(self.map),
+            0,
+            self.request.at,
+            self.request.facing_degrees,
+            &self.sky,
+        );
+        if let Some(height) = self.request.wave_height {
+            around.wave_height = height;
+        }
+        around
+    }
+
+    /// The host is told what is heard now; then a tick goes by, and `hours` of the day.
+    fn tick(&mut self, host: &mut Host, hours: f64) -> Surroundings {
+        let around = self.around();
+        let seconds = TICK.as_secs_f64();
+        host.tick(&around, seconds);
+        self.sky
+            .pass(seconds, hours, self.request.at, self.map.days_since_storm());
+        around
+    }
+}
+
+/// Play what `request` asks of `map` under `sky` on headphones with no device, and write it to its file with a
+/// sidecar. Returns the beds at the end, what the session's capture measured of the file, and where the day goes
+/// by each hour of it beside the forecast's.
+pub(crate) fn render(
+    map: &Arc<TileMap>,
+    sky: Sky,
+    request: &RenderRequest,
+) -> Result<Value, String> {
+    let seconds = request.seconds;
     if !(seconds > 0.0 && seconds <= MOST_RENDER_SECONDS) {
         return Err(format!(
             "seconds is more than 0 and at most {MOST_RENDER_SECONDS}, not {seconds}"
         ));
     }
-    let folder = wav
+    if request.hours > MOST_RENDER_HOURS {
+        return Err(format!(
+            "at most {MOST_RENDER_HOURS} hours go by in a render, not {}",
+            request.hours
+        ));
+    }
+    let folder = request
+        .wav
         .parent()
         .filter(|folder| !folder.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
@@ -268,26 +323,131 @@ pub(crate) fn render(around: &Surroundings, seconds: f64, wav: &Path) -> Result<
     let folder = folder
         .canonicalize()
         .map_err(|why| format!("{}: {why}", folder.display()))?;
-    let name = wav.file_name().ok_or("the render needs a file name")?;
+    let name = request
+        .wav
+        .file_name()
+        .ok_or("the render needs a file name")?;
     let roots = Roots::new(
         Some(assets().to_string_lossy().into_owned()),
         Some(folder.to_string_lossy().into_owned()),
     )
     .map_err(|why| why.to_string())?;
+
     let mut host = Host::stepped(&assets(), RENDER_SEED)?;
-    settle(&mut host, around, DESIGN_PAUSE);
-    let capture = host
-        .engine()
-        .request(
+    host.play_only(request.only);
+    let from = sky.weather().clone();
+    let mut standing = Standing { map, sky, request };
+    for _ in 0..(SETTLE_SECONDS / TICK.as_secs_f64()).round() as usize {
+        standing.tick(&mut host, 0.0);
+        host.engine().advance(TICK.as_secs_f64());
+        std::thread::sleep(DESIGN_PAUSE);
+    }
+    let engine = Arc::clone(host.engine());
+    let hours_a_tick = f64::from(request.hours) * TICK.as_secs_f64() / seconds;
+    let mut ticks: Vec<(Air, Vec<Bed>)> = Vec::new();
+    let (capture, frames) = engine
+        .capture_in_steps(
             &roots,
-            "capture",
-            json!({"seconds": seconds, "path": folder.join(name)}),
+            &json!({"seconds": seconds, "path": folder.join(name)}),
+            TICK.as_secs_f64(),
+            &mut || {
+                let around = standing.tick(&mut host, hours_a_tick);
+                ticks.push((around.air, host.beds().to_vec()));
+            },
         )
         .map_err(|failure| failure.message)?;
-    Ok(json!({
+    let around = standing.around();
+    let mut answer = json!({
         "beds": beds_said(host.beds()),
+        "air": air_said(around.air),
         "facing_degrees": around.facing_degrees,
         "wave_height_metres": around.wave_height,
         "capture": capture,
-    }))
+    });
+    if request.hours > 0 {
+        let full_scale = answer["capture"]["full_scale_db_spl"].as_f64();
+        answer["by_hour"] = by_hour(&from, &ticks, &frames, hours_a_tick, full_scale);
+    }
+    Ok(answer)
+}
+
+/// The mean of levels as the mean of their powers, in dB; none of nothing.
+fn mean_level(powers: impl Iterator<Item = f64>, count: usize) -> Option<f64> {
+    let sum: f64 = powers.sum();
+    (sum > 0.0).then(|| rounded(10.0 * (sum / count as f64).log10()))
+}
+
+fn power(level: f64) -> f64 {
+    10.0_f64.powf(level / 10.0)
+}
+
+/// What was heard about each hour of a render, from half an hour before it to half an hour after: the forecast's
+/// wind, gusts and rain at the hour, the mean wind and rain where the listener stood, each bed's level as
+/// `atrium-earshot` said it, all of them together, and the A-weighted level measured of the file.
+fn by_hour(
+    from: &Running,
+    ticks: &[(Air, Vec<Bed>)],
+    frames: &[f32],
+    hours_a_tick: f64,
+    full_scale_db_spl: Option<f64>,
+) -> Value {
+    const CHANNELS: usize = 2;
+    let frames_a_tick = (TICK.as_secs_f64() * f64::from(host::SAMPLE_RATE)).round() as usize;
+    let hour_of = |tick: usize| (tick as f64 * hours_a_tick).round() as usize;
+    let mut hours = Vec::new();
+    let mut first = 0;
+    while first < ticks.len() {
+        let hour = hour_of(first);
+        let count = (first..ticks.len())
+            .take_while(|tick| hour_of(*tick) == hour)
+            .count();
+        let heard = &ticks[first..first + count];
+        let samples = |tick: usize| (tick * frames_a_tick * CHANNELS).min(frames.len());
+        let played = &frames[samples(first)..samples(first + count)];
+        first += count;
+
+        let moment = from.moment().later(hour as f64);
+        let forecast = weather_at(moment, from.pins());
+        let mean =
+            |of: fn(&Air) -> f64| heard.iter().map(|(air, _)| of(air)).sum::<f64>() / count as f64;
+        let said: serde_json::Map<String, Value> = KIND_NAMES
+            .iter()
+            .filter_map(|name| {
+                let powers = heard
+                    .iter()
+                    .flat_map(|(_, beds)| beds)
+                    .filter(|bed| kind_name(bed.kind) == *name)
+                    .map(|bed| power(bed.level_db_spl));
+                Some(((*name).to_owned(), mean_level(powers, count)?.into()))
+            })
+            .collect();
+        let all = heard.iter().flat_map(|(_, beds)| beds);
+        let report = analyse(
+            &Signal {
+                interleaved: played,
+                channels: CHANNELS,
+                sample_rate: host::SAMPLE_RATE,
+                channel_names: Vec::new(),
+            },
+            &Settings { full_scale_db_spl },
+        );
+        let ears = report.level.channels.iter().map(|ear| power(ear.laeq));
+        hours.push(json!({
+            "day": moment.day,
+            "time": clock_words(moment.hour),
+            "forecast": {
+                "wind_m_s": rounded(forecast.wind().speed()),
+                "gusts_m_s": rounded(forecast.wind().speed() * forecast.value(Quantity::Gustiness)),
+                "rain_mm_h": hundredths(forecast.rain()),
+            },
+            "there": {
+                "wind_m_s": rounded(mean(|air| air.wind_now)),
+                "rain_mm_h": hundredths(mean(|air| air.rain)),
+            },
+            "said_db_a": said,
+            "said_together_db_a": mean_level(all.map(|bed| power(bed.level_db_spl)), count),
+            "measured_db_a": mean_level(ears, CHANNELS),
+        }));
+    }
+    hours.into()
 }

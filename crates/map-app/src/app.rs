@@ -598,6 +598,8 @@ impl ApplicationHandler<Event> for App {
         self.hand_to_sound();
         if self.sound_behind {
             wake_at(now + Duration::from_millis(50));
+        } else if self.sound.is_some() {
+            wake_at(now + crate::sound::TICK);
         }
         match self.screen.poll_detail(now) {
             Next::Ask(wanted) => {
@@ -641,6 +643,9 @@ impl App {
         let Some(view) = self.screen.camera_view() else {
             return;
         };
+        // the gusts go on where no frame is drawn
+        self.screen
+            .set_seconds(self.clock.seconds(self.started.elapsed().as_secs_f64()) as f32);
         let revision = self.session.revision();
         if self
             .sound_map
@@ -657,8 +662,7 @@ impl App {
             revision,
             (view.east, view.north),
             view.turn_degrees,
-            self.screen.wind(),
-            self.screen.running_weather().now().rain(),
+            &self.screen.sky(),
         );
         self.sound_behind = !sound.hear(around);
     }

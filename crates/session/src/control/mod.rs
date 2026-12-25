@@ -173,6 +173,20 @@ impl Engine {
     ) -> Result<serde_json::Value, RequestFailure> {
         request::answer(self, roots, &Limits::STANDARD, method, params)
     }
+
+    /// `capture` of a stepped session whose host moves the scene as it plays,
+    /// as a map with a weather does: `before` runs before every
+    /// `step_seconds`. `params` and the answer are the method's; the frames
+    /// captured come with it, interleaved. It has no limit of time. Rust only.
+    pub fn capture_in_steps(
+        self: &Arc<Self>,
+        roots: &Roots,
+        params: &serde_json::Value,
+        step_seconds: f64,
+        before: &mut dyn FnMut(),
+    ) -> Result<(serde_json::Value, Vec<f32>), RequestFailure> {
+        capture::capture_in_steps(self, roots, params, step_seconds, before)
+    }
 }
 
 #[uniffi::export]

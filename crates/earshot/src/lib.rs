@@ -5,6 +5,8 @@
 mod air;
 mod api;
 mod earshot;
+mod near;
+mod rain;
 mod shore;
 mod surf;
 #[cfg(test)]
