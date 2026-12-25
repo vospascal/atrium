@@ -173,6 +173,9 @@ pub struct PassUniform {
     pub dew_sun: [f32; 4],
     /// The hour's light tint, which the dew's colour takes and its grass is told apart through.
     pub dew_tint: [f32; 4],
+    /// Where the crowns' shade on the dew is (`dew_shade.rs`): its west and north edge and one over its width and
+    /// height, in metres; all 0 when there is none.
+    pub dew_map: [f32; 4],
     /// The clouds (`clouds.rs`): a sun's shadow is not seen where a cloud's is.
     pub clouds: CloudWords,
     /// The lighthouses' lamps, as `landmarks::lamps_told` tells them: none by day.
@@ -200,6 +203,8 @@ pub struct PassPlan {
     pub clouds: bool,
     /// Dew is drawn (`dew.wgsl`): the shadows' mask is made for it, under a sun or not.
     pub dew: bool,
+    /// The crowns' shade on the dew, when some is kept.
+    pub dew_shade: Option<Arc<crate::dew_shade::ShadeMap>>,
     /// `frame.look`.
     pub look: Arc<Look>,
 }
@@ -249,10 +254,12 @@ impl PassPlan {
 }
 
 /// What the dew's drawing needs besides the air (`PassPlan::in_weather` puts the dew in the sun there).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct DewOnGrass {
     /// The dew on grass in shadow, in mm.
     pub shade: f32,
+    /// How long the crowns have kept the sun off each place (`dew_shade.rs`).
+    pub shaded: Option<Arc<crate::dew_shade::ShadeMap>>,
     /// The two numbers of `detail_seen` (`by_size::Steps::detail_words`).
     pub detail: [f32; 2],
 }
@@ -382,13 +389,26 @@ pub fn plan(
         carried: CarriedWords::default(),
         seconds: [0.0; 4],
         air: AirWords::default(),
-        dew: dew.map_or([0.0; 4], |dew| {
+        dew: dew.as_ref().map_or([0.0; 4], |dew| {
             let walking = if view.view.walking { 1.0 } else { 0.0 };
             [dew.shade, dew.detail[0], dew.detail[1], walking]
         }),
         dew_sun: light
             .and_then(|light| light.towards)
             .map_or([0.0; 4], |[east, north, up]| [east, north, up, 0.0]),
+        dew_map: dew
+            .as_ref()
+            .and_then(|dew| dew.shaded.as_ref())
+            .map_or([0.0; 4], |map| {
+                let wide = map.cell * f64::from(map.across);
+                let high = map.cell * f64::from(map.down);
+                [
+                    map.west as f32,
+                    map.north as f32,
+                    (1.0 / wide) as f32,
+                    (1.0 / high) as f32,
+                ]
+            }),
         dew_tint: [
             tint[0],
             tint[1],
@@ -408,6 +428,7 @@ pub fn plan(
         lamps: lamps_show,
         clouds: clouds_seen,
         dew: dew.is_some(),
+        dew_shade: dew.and_then(|dew| dew.shaded),
         look: frame_look.clone(),
     })
 }
@@ -512,7 +533,7 @@ mod tests {
         assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
-            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, clouds, lamps);
+            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, clouds, lamps);
         assert_eq!(read, written);
     }
 

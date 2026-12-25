@@ -7,16 +7,17 @@
 //
 // The noise is in world metres, so it holds as the camera moves.
 
-// a glint in one cell of a lattice this many metres across, this share of the cells at most, and its own size, in
-// metres (a drop is a few millimetres: drawn no smaller than most of a pixel, or it flickers)
-const DEW_GLINT_CELL: f32 = 0.12;
-const DEW_GLINT_SHARE: f32 = 0.32;
-const DEW_GLINT_RADIUS: f32 = 0.006;
+// a glint in one cell of a lattice this many metres across, on this share of the cells at most
+const DEW_GLINT_CELL: f32 = 0.08;
+const DEW_GLINT_SHARE: f32 = 0.5;
 // how sharp the glints' two lobes are, towards the sun's light thrown on and thrown back, and the sun's height, as a
 // sine, under which they are at their strongest and over which they are gone
-const DEW_LOBE: f32 = 7.0;
+const DEW_LOBE: f32 = 10.0;
 const DEW_GLINT_LOW: f32 = 0.17;
 const DEW_GLINT_HIGH: f32 = 0.62;
+// a pixel shows the tip of a blade when it stands this far out, in light, from what is left and right of it, and the
+// pixel over it less than half as far
+const DEW_TIP_CONTRAST: f32 = 0.035;
 // the dew lies a little uneven: patches this many metres across
 const DEW_PATCH: f32 = 0.7;
 const DEW_PATCH_SHARE: f32 = 0.45;
@@ -64,12 +65,20 @@ struct Dew {
     cover: f32,
 }
 
-fn dew_at(colour: vec3<f32>, point: vec3<f32>, footprint: f32, shadowed: f32, hidden: f32) -> Dew {
+fn dew_at(colour: vec3<f32>, point: vec3<f32>, footprint: f32, hidden: f32) -> Dew {
     let grass = dew_grass(colour) * (1.0 - hidden);
     if (grass <= 0.0) {
         return Dew(0.0, 0.0);
     }
-    var amount = mix(params.air.dew, params.dew.x, shadowed);
+    // how long the crowns have kept the sun off the place (`dew_shade.rs`), none off its map
+    var shade = 0.0;
+    if (params.dew_map.z > 0.0) {
+        let at = vec2<f32>(point.x - params.dew_map.x, params.dew_map.y - point.y) * params.dew_map.zw;
+        if (all(at == clamp(at, vec2<f32>(0.0), vec2<f32>(1.0)))) {
+            shade = textureSampleLevel(dew_shade_map, cloud_sampler, at, 0.0).x;
+        }
+    }
+    var amount = mix(params.air.dew, params.dew.x, shade);
     let seen = dew_detail_seen(DEW_PATCH, footprint);
     if (seen > 0.0) {
         amount *= 1.0 + DEW_PATCH_SHARE * (dew_noise(point.xy / DEW_PATCH) - 0.5) * 2.0 * seen;
@@ -77,19 +86,71 @@ fn dew_at(colour: vec3<f32>, point: vec3<f32>, footprint: f32, shadowed: f32, hi
     return Dew(amount * grass, (1.0 - exp(-amount / frame_dew_seen_mm())) * grass);
 }
 
-// The colour with the sheen of the dew on it: greyer and paler, and as much light or dark as it was, so the tufts
-// and the ground's patches stay to be seen.
+// Oklab (Ottosson 2020) from and to the frame's colours, whose curve is near enough a power of 2.2.
+fn dew_oklab(colour: vec3<f32>) -> vec3<f32> {
+    let linear = pow(max(colour, vec3<f32>(0.0)), vec3<f32>(2.2));
+    let cones = pow(
+        mat3x3<f32>(
+            vec3<f32>(0.4122215, 0.2119035, 0.0883025),
+            vec3<f32>(0.5363325, 0.6806995, 0.2817188),
+            vec3<f32>(0.0514460, 0.1073970, 0.6299787),
+        ) * linear,
+        vec3<f32>(1.0 / 3.0),
+    );
+    return mat3x3<f32>(
+        vec3<f32>(0.2104543, 1.9779985, 0.0259040),
+        vec3<f32>(0.7936178, -2.4285922, 0.7827718),
+        vec3<f32>(-0.0040720, 0.4505937, -0.8086758),
+    ) * cones;
+}
+
+fn dew_from_oklab(colour: vec3<f32>) -> vec3<f32> {
+    let cones = mat3x3<f32>(
+        vec3<f32>(1.0, 1.0, 1.0),
+        vec3<f32>(0.3963378, -0.1055613, -0.0894842),
+        vec3<f32>(0.2158038, -0.0638542, -1.2914855),
+    ) * colour;
+    let linear = mat3x3<f32>(
+        vec3<f32>(4.0767417, -1.2684380, -0.0041961),
+        vec3<f32>(-3.3077116, 2.6097574, -0.7034186),
+        vec3<f32>(0.2309699, -0.3413194, 1.7076148),
+    ) * (cones * cones * cones);
+    return pow(max(linear, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+}
+
+// The colour with the sheen of the dew on it: the grass's own, a little paler and less green. Its hue stays on the
+// same side (never toward blue) and each pixel keeps its place among its neighbours, so the ground's patches and the
+// tufts stay to be seen.
 fn dew_sheen(colour: vec3<f32>, dew: Dew) -> vec3<f32> {
+    if (dew.cover <= 0.0) {
+        return colour;
+    }
+    let own = dew_oklab(colour);
+    let green = 1.0 - frame_dew_less_green() * dew.cover;
+    let grey = 1.0 - frame_dew_greyer() * dew.cover;
+    return dew_from_oklab(vec3<f32>(own.x * (1.0 + frame_dew_lighten() * dew.cover), own.y * green, own.z * grey));
+}
+
+// How far the pixel at `at` stands out, in light, from the pixels two to the left and right of it.
+fn dew_stands_out(at: vec2<i32>) -> f32 {
+    let last = vec2<i32>(textureDimensions(colour_map)) - 1;
     let weights = vec3<f32>(0.299, 0.587, 0.114);
-    let silver = frame_dew_silver();
-    let light = dot(colour, weights) * (1.0 + frame_dew_lighten());
-    let grey = silver / max(dot(silver, weights), 0.01) * light;
-    return mix(colour, grey, frame_dew_sheen() * dew.cover);
+    let here = dot(textureLoad(colour_map, clamp(at, vec2<i32>(0), last), 0).rgb, weights);
+    let left = dot(textureLoad(colour_map, clamp(at - vec2<i32>(2, 0), vec2<i32>(0), last), 0).rgb, weights);
+    let right = dot(textureLoad(colour_map, clamp(at + vec2<i32>(2, 0), vec2<i32>(0), last), 0).rgb, weights);
+    return abs(here - 0.5 * (left + right));
+}
+
+// Whether the pixel at `at` shows the tip of a blade or a tuft. The plants are drawn after the depth the passes read
+// is taken, so they are told from the ground by the picture: a thin thing that ends here.
+fn dew_tip(at: vec2<i32>) -> bool {
+    let here = dew_stands_out(at);
+    return here > DEW_TIP_CONTRAST && dew_stands_out(at - vec2<i32>(0, 1)) < 0.5 * here;
 }
 
 // The light the drops send to the eye from the sun: glints, and, walking, the pale patch round the point opposite
 // the sun. `point` is what the pixel shows and `pixel` how many metres a pixel is across at its distance.
-fn dew_light(point: vec3<f32>, pixel: f32, dew: Dew) -> vec3<f32> {
+fn dew_light(at: vec2<i32>, point: vec3<f32>, pixel: f32, dew: Dew) -> vec3<f32> {
     let sun = params.dew_sun.xyz;
     if (dew.cover <= 0.0 || sun.z <= 0.0) {
         return vec3<f32>(0.0);
@@ -110,27 +171,24 @@ fn dew_light(point: vec3<f32>, pixel: f32, dew: Dew) -> vec3<f32> {
     let footprint = pixel / max(abs(ray.z), 0.15);
     let seen = dew_detail_seen(DEW_GLINT_CELL, footprint);
     let low = 1.0 - smoothstep(DEW_GLINT_LOW, DEW_GLINT_HIGH, sun.z);
-    // (away from both lobes, and with no cell's glint to be seen, the cell is not looked up)
+    // (away from both lobes, and with no glint to be seen, no tip is looked for)
     let most = DEW_GLINT_SHARE * pow(max(onwards, back), DEW_LOBE) * low * dew.cover;
     if (seen <= 0.0 || most < 0.002) {
         return light;
     }
-    let cell = vec2<i32>(floor(point.xy / DEW_GLINT_CELL));
+    // a drop of a cell of the world, on whatever tip shows there
+    let cell = vec2<i32>(floor(point.xy / DEW_GLINT_CELL)) + vec2<i32>(i32(floor(point.z / DEW_GLINT_CELL)) * 7919);
     let chance = dew_hash(cell, 1u);
     if (chance.x >= most) {
         return light;
     }
-    let place = (vec2<f32>(cell) + 0.2 + 0.6 * chance.yz) * DEW_GLINT_CELL;
-    // round on the screen however flat the eye looks at the ground: the way along the ray counts as short as it is
-    // seen
-    let radius = max(DEW_GLINT_RADIUS, 0.7 * pixel);
-    let way = ray.xy / max(length(ray.xy), 0.001);
-    let off_place = point.xy - place;
-    let seen_off = vec2<f32>(dot(off_place, way) * max(abs(ray.z), 0.15), dot(off_place, vec2<f32>(-way.y, way.x)));
-    let dot_of = 1.0 - smoothstep(0.6 * radius, 1.2 * radius, length(seen_off));
-    // a dot drawn wider than a drop is, so that one pixel holds it, is fainter for it
-    let strength = frame_dew_glint() * min(2.5 * DEW_GLINT_RADIUS / radius, 1.0) * seen;
-    return light + warm * (dot_of * strength);
+    // most drops catch faintly, a few full; a few are two pixels tall
+    let bright = 0.12 + 0.88 * pow(chance.y, 4.0);
+    if (!(dew_tip(at) || (chance.z > 0.9 && dew_tip(at - vec2<i32>(0, 1))))) {
+        return light;
+    }
+    let low_warm = mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.84, 0.56), low);
+    return light + warm * low_warm * (frame_dew_glint() * bright * seen);
 }
 
 // The dew as a false colour, for `--debug dew`: the drawing grey, and on it blue to white for 0 to 0.2 mm.

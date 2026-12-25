@@ -2840,6 +2840,7 @@ impl Renderer {
             if let Some(field) = &plan.ground_shadow {
                 passes.hold_ground(&self.gpu.device, &self.gpu.queue, field);
             }
+            passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref());
         }
         let samples = self
             .samples

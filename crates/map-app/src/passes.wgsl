@@ -60,6 +60,7 @@ struct Params {
     dew_sun: vec4<f32>,
     // the hour's light tint, and 1 when dew is drawn
     dew_tint: vec4<f32>,
+    dew_map: vec4<f32>,
     // the lighthouses' lamps, three words each (`landmarks/lamp.rs`, `Told`): the lamp's place and how much it
     // shows; 0, the way its first beam points, the turn from one to the next and how many, or 1 and its tower's
     // way; how bright its white is (candela) and the root mean square slope of the sea's waves
@@ -78,6 +79,7 @@ struct Params {
 @group(0) @binding(6) var ground_field: texture_2d<u32>;
 // the clouds' noise (`cloud.wgsl`)
 @group(0) @binding(7) var cloud_map: texture_2d<f32>;
+@group(0) @binding(9) var dew_shade_map: texture_2d<f32>;
 @group(0) @binding(8) var cloud_sampler: sampler;
 
 const MSAA_SAMPLES: i32 = 4;
@@ -374,7 +376,7 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if (dewy) {
         let pixel = z * length(params.right.xyz);
         let footprint = pixel / max(abs(normalize(seen_point - params.position.xyz).z), 0.15);
-        dew = dew_at(colour, seen_point, footprint, shadowed, mask.y);
+        dew = dew_at(colour, seen_point, footprint, mask.y);
         if (params.ao.y > 2.5) {
             return vec4<f32>(dew_debug(colour, dew), base.a);
         }
@@ -385,7 +387,7 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     }
     if (dewy) {
         // glints and glow only where the sun reaches
-        colour = colour + dew_light(seen_point, z * length(params.right.xyz), dew) * ((1.0 - shadowed) * (1.0 - clouded));
+        colour = colour + dew_light(at, seen_point, z * length(params.right.xyz), dew) * ((1.0 - shadowed) * (1.0 - clouded));
     }
     if (params.ao.y > 2.5) {
         return vec4<f32>(vec3<f32>(dot(colour, vec3<f32>(0.299, 0.587, 0.114)) * 0.6), base.a);

@@ -220,17 +220,15 @@ cloud_in_the_sky = 0.92
 # range: 0 to 0.6
 cloud_over_the_land = 0.22
 
-# Morning dew (`dew.wgsl`): the hue of the pale grey-silver that the light scattered off the drops gives grass.
-# range: 0 to 1
-dew_silver = 0.74 0.79 0.76
+# Morning dew (`dew.wgsl`): how much paler (the share the lightness is raised, in Oklab) grass wet with dew is.
+# range: 0 to 0.3
+dew_lighten = 0.09
 
-# How far a grass wet with dew goes towards that hue, keeping its light and dark.
-# range: 0 to 1
-dew_sheen = 0.52
-
-# How much lighter that makes it.
-# range: 0 to 1
-dew_lighten = 0.2
+# How much less green it is (the share taken off its green), and how much greyer the rest of its colour.
+# range: 0 to 0.8
+dew_less_green = 0.45
+# range: 0 to 0.8
+dew_greyer = 0.3
 
 # The dew, in mm of water, at which the sheen is about two thirds of its whole.
 # range: 0.01 to 0.5
