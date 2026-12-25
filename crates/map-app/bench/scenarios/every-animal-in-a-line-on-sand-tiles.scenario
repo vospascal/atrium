@@ -1,0 +1,24 @@
+shows:  Every kind of animal in one line at its real size on bare sand, side on, to compare them: left to right mallard duck, mallard drake, hare, goose, mute swan, grey heron, white stork, fox, roe deer, sheep, grey seal, cow
+scene:  tiles
+animals: on
+map:
+  sa sa sa sa sa
+   sa sa sa sa sa
+  sa sa sa sa sa
+   sa sa sa sa sa
+animal: mallard-female at=37,-40 heading=90 doing=stand
+animal: mallard-male at=38.1,-40 heading=90 doing=stand
+animal: hare at=39.3,-40 heading=90 doing=look
+animal: goose at=40.7,-40 heading=90 doing=stand
+animal: swan at=42.4,-40 heading=90 doing=stand
+animal: heron at=44.1,-40 heading=90 doing=stand
+animal: stork at=45.7,-40 heading=90 doing=stand
+animal: fox at=47.5,-40 heading=90 doing=stand
+animal: roe-deer at=49.7,-40 heading=90 doing=look
+animal: sheep at=52.1,-40 heading=90 doing=stand
+animal: grey-seal at=54.7,-40 heading=90 doing=look
+animal: cow at=58,-40 heading=90 doing=stand
+camera: view=47.6,-36.4,38.5 tilt=68 turn=0
+wind:   0,0
+hour:   13
+times:  0

@@ -786,3 +786,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `thunderstorm-at-dusk-tiles@2081.21.png`: The two changes of this day together: the rain's strokes drawn over the finished frame, and each tree at the point of its sway that no longer jerks
 - 2026-12-25 `thunderstorm-at-dusk-walk-tiles@1672.69.png`: The two changes of this day together: the rain's strokes drawn over the finished frame, and each tree at the point of its sway that no longer jerks
 - 2026-12-25 `thunderstorm-gust-front-crossing-tiles@23160.png`: The two changes of this day together: the rain's strokes drawn over the finished frame, and each tree at the point of its sway that no longer jerks
+- 2026-12-25 `every-animal-in-a-line-on-sand-tiles@0.png`: New: every kind of animal in one line at its real size on bare sand, side on, as the trees have theirs
