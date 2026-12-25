@@ -87,9 +87,10 @@ pub fn shelter(
                 .map(|&at| Slot {
                     at,
                     heading: jittered(weather.blows + std::f32::consts::PI),
-                    // a goose lies on the grass and sleeps on the water
+                    // a water bird lies on the grass and sleeps on the water
                     clip: match clip {
                         Clip::Lie if afloat(at) => Clip::Sleep,
+                        Clip::Sleep if !afloat(at) => Clip::Lie,
                         clip => clip,
                     },
                 })

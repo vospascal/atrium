@@ -47,6 +47,9 @@ pub const TRUNK: u16 = 4096;
 /// The reeds, the shallows and the bank by fresh water: what a goose pushes through on its way to the water, and does
 /// not graze.
 pub const SHORE: u16 = 8192;
+/// Where a duck or a swan walks ashore: the shallows of fresh water, the bank beside it and short grass, nowhere
+/// steep, tall or on a path.
+pub const WATERSIDE: u16 = 16384;
 
 /// How deep a heron stands, and how far off the water its bank goes, in metres (by eye: its legs are 45 cm).
 const WADE_DEPTH: f32 = 0.3;
@@ -65,7 +68,7 @@ const DUNES_FROM: f32 = 1.5;
 const STEEPEST: f32 = 0.7;
 
 /// How much water a bird swims in at least, in metres.
-const SWIM_DEPTH: f32 = 0.1;
+pub(super) const SWIM_DEPTH: f32 = 0.1;
 /// How far off a path's bare earth and a tree's trunk and a landmark's middle an animal keeps, in metres (by
 /// eye: a length of it).
 const OFF_PATH: f32 = 1.0;
@@ -135,7 +138,21 @@ pub struct Habitat {
     /// How far each sample is from an edge (a wood, a fence, a dike, the dunes), in decimetres, at most 255; empty
     /// where nothing is said of edges.
     edges: Vec<u8>,
+    /// How high what stands on each square of `TOPS` metres reaches over the ground, in metres, rounded up; empty where
+    /// nothing is said of it.
+    tops: Vec<u8>,
 }
+
+/// The side of a square of `Habitat::tops`, in metres, and how many there are along a side.
+const TOPS: usize = 2;
+/// How much wider than its crown a tree is for one that flies by, in metres.
+const SWAYS: f64 = 0.5;
+const TOPS_ACROSS: usize = (ACROSS - 1) / TOPS;
+/// How high the reeds, a fence and a bridge's rail are for one that flies over them, in metres (by eye, rounded up),
+/// and how far round a landmark's middle it reaches: a low one, and one of over ten metres.
+const REEDS_HIGH: u8 = 3;
+const FENCE_HIGH: u8 = 2;
+const LANDMARK_ROUND: [f64; 2] = [1.5, 8.0];
 
 impl Habitat {
     /// From what `sample` says of each sample, `column` metres east and `row` metres south of `corner`.
@@ -204,6 +221,7 @@ impl Habitat {
             fields,
             waters,
             edges: Vec::new(),
+            tops: Vec::new(),
         }
     }
 
@@ -216,6 +234,22 @@ impl Habitat {
         let reed = plants::round_the_reeds(pieces.reeds(piece), corner);
         let mut taken = vec![false; ACROSS * ACROSS];
         let mut trunks = vec![false; ACROSS * ACROSS];
+        let mut tops = vec![0u8; TOPS_ACROSS * TOPS_ACROSS];
+        let mut reaches = |east: f64, north: f64, radius: f64, height: f64| {
+            let span = |at: f64| {
+                let square = |at: f64| (at / TOPS as f64).floor().max(0.0) as usize;
+                square(at - radius)..(square(at + radius) + 1).min(TOPS_ACROSS)
+            };
+            if east + radius < corner.0 || north - radius > corner.1 {
+                return;
+            }
+            for row in span(corner.1 - north) {
+                for column in span(east - corner.0) {
+                    let top = &mut tops[row * TOPS_ACROSS + column];
+                    *top = (*top).max(height.ceil() as u8);
+                }
+            }
+        };
         let mut keep_off = |east: f64, north: f64, radius: f64, trunk: bool| {
             let column = east - corner.0;
             let row = corner.1 - north;
@@ -239,9 +273,18 @@ impl Habitat {
                 let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
                 for tree in pieces.trees(near) {
                     keep_off(tree.east(), tree.north(), OFF_TRUNK, true);
+                    reaches(
+                        tree.east(),
+                        tree.north(),
+                        tree.radius() + SWAYS,
+                        tree.height(),
+                    );
                 }
                 for landmark in pieces.landmarks(near) {
                     keep_off(landmark.east(), landmark.north(), OFF_LANDMARK, false);
+                    let height = crate::landmarks::height(landmark.kind());
+                    let round = LANDMARK_ROUND[usize::from(height > 10.0)];
+                    reaches(landmark.east(), landmark.north(), round, height);
                 }
             }
         }
@@ -354,7 +397,7 @@ impl Habitat {
                 if let Some(water) = water.filter(|_| water_here.is_some()) {
                     let depth = water.depth(column, row);
                     if fresh[index] && depth <= WADE_DEPTH && !bridged[index] {
-                        *flags |= WADE;
+                        *flags |= WADE | WATERSIDE;
                     }
                     let share = water.tide(column, row);
                     let falls =
@@ -375,6 +418,12 @@ impl Habitat {
                 let dike = grounds.on_a_dike(column, row);
                 if bank[index] {
                     *flags |= WADE;
+                }
+                let short = matches!(kind, Some(TileKind::Pasture | TileKind::Damp))
+                    || bank[index] && *flags & (WOOD | ROUGH) == 0;
+                // `LAND` is not where it is steep
+                if short && !dike && *flags & LAND != 0 {
+                    *flags |= WATERSIDE;
                 }
                 if !dike
                     && matches!(
@@ -445,6 +494,21 @@ impl Habitat {
             }
         });
         habitat.edges = from_marked(&edge);
+        for row in 0..ACROSS - 1 {
+            for column in 0..ACROSS - 1 {
+                let index = row * ACROSS + column;
+                let high = if reed[index] {
+                    REEDS_HIGH
+                } else if fenced[index] || bridged[index] {
+                    FENCE_HIGH
+                } else {
+                    continue;
+                };
+                let top = &mut tops[row / TOPS * TOPS_ACROSS + column / TOPS];
+                *top = (*top).max(high);
+            }
+        }
+        habitat.tops = tops;
         habitat
             .flags
             .iter()
@@ -482,6 +546,15 @@ impl Habitat {
         self.nearest(east, north)
             .and_then(|index| self.covered.get(index))
             .map_or(0.0, |&covered| f32::from(covered) / 100.0)
+    }
+
+    /// How high over the ground what stands on the square a point is in reaches, in metres: nothing where it is open.
+    pub fn top(&self, east: f64, north: f64) -> f64 {
+        let square = |at: f64| ((at.max(0.0) as usize) / TOPS).min(TOPS_ACROSS - 1);
+        let (column, row) = (square(east - self.corner.0), square(self.corner.1 - north));
+        self.tops
+            .get(row * TOPS_ACROSS + column)
+            .map_or(0.0, |&top| f64::from(top))
     }
 
     /// How far a point is from an edge, in metres, mixed between the samples round it; far where nothing says.

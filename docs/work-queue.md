@@ -67,9 +67,9 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 **Open on what is built (each section has the whole list):**
 
-- Animals ("Animals on the map"): no water bird but the goose walks ashore; no bird takes wing from a walker and none flees out of its chunk; several
-  flight distances and every fleeing speed are by eye; no seal swims; the
-  walking stork is not the flying one; the grazing drift and several speeds are by eye; the cost with shadows
+- Animals ("Animals on the map"): only the stork takes wing: heron, goose, mallard (drake and duck) and swan need a flying model from Pascal
+  (what each needs: README, "A stork takes wing"); no animal flees out of its chunk on the ground; several
+  flight distances and every fleeing speed are by eye; no seal swims; a bird afloat cuts a very short loop short; the grazing drift and several speeds are by eye; the cost with shadows
   (0.2 ms a frame for 590 animals) was taken on a loaded machine.
 - Timber props ("Timber props"): no shadows; a fence reads as bare posts from afar; nobody walks on a bridge's
   deck; the reed screen.
@@ -91,14 +91,14 @@ cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer an
 `look-all`. A second round (2026-12-25, in `look-all`, its seven changed pictures approved; its cost with shadows,
 0.2 ms a frame for 590 animals, was taken on a loaded machine and wants measuring again):
 black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
-paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
-goose, no herd leaves its chunk, no animal walks through a gate, no seal swims, the walking stork is not the flying one, and only the hare's gaits were taken from slow-motion film.
+paddle each its own course, flocks drift, neck joins, planted feet. Not done: no herd leaves its chunk,
+no animal walks through a gate, no seal swims, and only the hare's gaits were taken from slow-motion film.
 
 A third round (2026-12-25, in `look-all`): an animal notices a person who walks near, lifts its head,
 moves off or flees and comes back; in a gale or heavy rain with wind the grazers bunch with their tails to it, the birds
 sit it out and hare and fox are gone (README, "What an animal does when somebody comes", with the distances and their
 sources; checks over 160 maps in `animals/reaction_tests.rs`; scenarios `animals-flee-*` and `animals-storm-sheep-tiles`).
-Not done: no bird flies up, none leaves its chunk, nothing hears thunder.
+Not done: none leaves its chunk, nothing hears thunder.
 
 A fourth round (2026-12-25): the animals seen close. The hare, fox and roe deer have legs of four bones that fold as
 theirs do, the heron's neck is closed, the bellies of sheep and cow no longer hang on their legs, the cow's front knees
@@ -106,6 +106,11 @@ bend the right way in its run, and every far form is one closed skin (README, "T
 over every pose of all species in `animals/skin_tests.rs`). The hare's hop and run were then made again from film: the
 back humps and flattens and the rump goes over the shoulders. Open: what is listed at the end of that section, with what a
 remodelled hare would need.
+
+A fifth round (2026-12-25): the stork takes wing from a walker, comes back and lands into the wind, the standing and the
+flying stork being one bird; mallards and swans walk ashore where a bank lets them (README, "A stork takes wing" and
+"Animals"; checks over 160 maps in `animals/wing_tests.rs` and `shore_tests.rs`; scenarios
+`animals-storks-take-wing-tiles`, `animals-swans-walk-ashore-tiles`). Open: the five flying models listed there.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 
@@ -1301,7 +1306,7 @@ glide; straight beating passes in ones to threes; a wider, slower circle and a g
 of the four comes is by what is under the window; figures and sources in the README. Scenarios
 `buzzard-soaring-close-tiles`, `crow-passing-close-tiles`, `stork-soaring-close-tiles` and `birds-from-afar-tiles`
 are approved (2026-12-25), and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
-the ground, where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
+the ground, where the birds fly to, sitting and walking (but for the stork of the meadows), the gull's last second of its circle (bank eases
 before the turn stops), Pennycuick's tables.
 
 The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not

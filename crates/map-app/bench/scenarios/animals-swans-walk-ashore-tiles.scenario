@@ -1,0 +1,13 @@
+shows:  A pair of swans swims to the bank of a lake, walks ashore, grazes there and goes back to the water
+scene:  tiles
+animals: on
+seed:   6
+map:
+  pa pa pa pa
+   pa la la pa
+  pa la la pa
+   pa pa pa pa
+camera: view=27,-28,14 tilt=45 turn=0
+wind:   3,225
+hour:   15
+times:  123,130,142,279

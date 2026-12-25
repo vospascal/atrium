@@ -1,7 +1,7 @@
 //! The white stork on the ground: 100 to 115 cm from bill to tail and 100 to 125 cm tall (Wikipedia, "White
 //! stork"), alone or a pair on a wet meadow or the grass of a polder, walking slowly with its head down. Speeds
-//! ("a slow and steady pace", the same page), how often it does each and how many there are are by eye. It is not
-//! the stork that flies over the map (`birds/white_stork.rs`): they are not yet one bird.
+//! ("a slow and steady pace", the same page), how often it does each and how many there are are by eye. Put up by
+//! a walker it flies as the stork of the sky (`birds/white_stork.rs`) and comes down again (`wing.rs`).
 use super::habitat::{LAND, MEADOW};
 use super::species::{Clip, Deed, Home, Species};
 use super::wary::{Foul, Wary};
@@ -38,6 +38,7 @@ pub const SPECIES: Species = Species {
             (0.04, Deed::Stay(Clip::Preen, [6.0, 12.0])),
         ],
     },
+    flies: Some(crate::birds::Species::WhiteStork),
     wary: Wary {
         flight: [30.0, 60.0],
         alert: 1.5,

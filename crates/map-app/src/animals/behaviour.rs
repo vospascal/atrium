@@ -16,7 +16,7 @@
 use std::f64::consts::TAU;
 use std::sync::{Mutex, PoisonError};
 
-use super::habitat::{mix, HAUL, SWIM};
+use super::habitat::{mix, HAUL, SWIM, SWIM_DEPTH};
 use super::herds::{drifts, unit, Herd, Member, Random};
 use super::route::{away_from_edge, Route};
 use super::species::{Clip, Deed, Home, Species, ALL};
@@ -42,7 +42,7 @@ const BOW: f32 = 0.6;
 const LATE: f32 = 0.8;
 /// The share of its swimming speed a bird goes at when it has somewhere to get to: its own way round the group's
 /// comes on top, and the two together stay within what it can do.
-const HOMEWARD: f32 = 0.75;
+pub(super) const HOMEWARD: f32 = 0.75;
 /// How long it takes to get up to speed, or to stop.
 const SPEED_UP: f32 = 0.6;
 /// The share of rounds a grazing herd lies down in, and of its animals that graze on while it does: a flock
@@ -51,6 +51,14 @@ const RESTS_EVERY: i64 = 6;
 const STRAGGLERS: f64 = 0.2;
 /// The share of rounds a group of water birds sleeps through.
 const SLEEPS: f64 = 0.12;
+/// How often a group of water birds that has somewhere to go ashore does when it leaves its place, every fourth
+/// round and the one after, and the share of those second rounds it lies down in (by eye).
+const GOES_ASHORE: f64 = 0.6;
+const LIES_ASHORE: f64 = 0.5;
+/// How far a water bird's body reaches from its middle, in its lengths.
+const HALF_A_BODY: f32 = 0.45;
+/// How far round a bird's place on the water there is water for certain, in metres.
+const CLEAR_ROUND: f32 = 0.3;
 /// How far a pair or group on the water paddles off together, as a share of how far each strays, where
 /// there is room for it.
 pub(super) const PADDLE_REACH: f32 = 8.0;
@@ -327,7 +335,7 @@ fn round(herd: &Herd, time: f64) -> Round {
     let main = ALL[herd.members[0].species];
     let base = if let Home::Territory { round, .. } = main.home {
         f64::from(round)
-    } else if herd.swimmers() {
+    } else if herd.at_home_on_water() {
         90.0
     } else if main.swims() {
         150.0
@@ -361,10 +369,18 @@ fn station(herd: &Herd, number: i64) -> usize {
         return along.min(2 * (count - 1) - along) as usize;
     }
     let phase = number.div_euclid(2);
-    if herd.stations.len() < 2 || phase.rem_euclid(2) == 0 {
+    let ashore = herd.ashore();
+    if phase.rem_euclid(2) == 0 {
         return 0;
     }
-    1 + (herd_unit(herd, phase, 3) * (herd.stations.len() - 1) as f64) as usize
+    if let Some(ashore) = ashore.filter(|_| herd_unit(herd, phase, 20) < GOES_ASHORE) {
+        return ashore;
+    }
+    let others = ashore.unwrap_or(herd.stations.len()) - 1;
+    if others == 0 {
+        return 0;
+    }
+    1 + (herd_unit(herd, phase, 3) * others as f64) as usize
 }
 
 /// Whether round `number` is one the herd rests in.
@@ -539,9 +555,11 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
     // to where the herd goes, each a moment after the other
     if here != there && !drifts {
         let (old, new) = (herd.stations[here], herd.stations[there]);
+        // a bird between land and water starts from the whole of what it did
+        let least = if species.swims() { CROSSFADE } else { 0.0 };
         program.stay(
             if old.water { Clip::Float } else { Clip::Look },
-            random.unit() as f32 * 1.6,
+            (random.unit() as f32 * 1.6).max(least),
         );
         let across = (
             from.0 + (new.shift.0 - old.shift.0) as f32,
@@ -575,7 +593,12 @@ fn program(herd: &Herd, member: &Member, round: Round) -> Program {
             end_facing,
         );
     } else {
-        let lies = rests(herd, number) && random.unit() >= STRAGGLERS;
+        let rests = if herd.at_home_on_water() {
+            here == there && herd_unit(herd, number, 19) < LIES_ASHORE
+        } else {
+            rests(herd, number)
+        };
+        let lies = rests && random.unit() >= STRAGGLERS;
         if lies {
             lie(&mut program, species, &mut random, round, to, end_facing);
         } else {
@@ -1036,19 +1059,25 @@ fn bends(species: &Species, step: &Step, into: f32) -> [f32; 2] {
     ]
 }
 
-/// How far afloat an animal that walks into water is, where the water is `depth` deep.
-fn afloat(depth: f32) -> f32 {
-    let share = ((depth - 0.04) / 0.18).clamp(0.0, 1.0);
-    share * share * (3.0 - 2.0 * share)
-}
-
-/// How far afloat an animal of the herd is at a place, 0 to 1.
+/// How far afloat an animal of the herd is at a place, 0 to 1. One that lives on the water is so as far as its body is
+/// where a bird may swim: by its middle alone it went over in a fifth of a second where a bank ends in a ledge.
 pub(super) fn afloat_at(herd: &Herd, at: (f64, f64)) -> f32 {
-    afloat(
-        herd.habitat
-            .as_ref()
-            .map_or(0.0, |habitat| habitat.depth(at.0, at.1)),
-    )
+    let Some(habitat) = &herd.habitat else {
+        return 0.0;
+    };
+    if herd.at_home_on_water() {
+        let length = ALL[herd.members[0].species].length;
+        let half = f64::from((length * HALF_A_BODY).min(CLEAR_ROUND));
+        let under = |(east, north): (f64, f64)| {
+            let depth = habitat.depth(at.0 + east * half, at.1 + north * half);
+            ease(depth, 0.02, SWIM_DEPTH - 0.03)
+        };
+        let round = [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)];
+        // a bill over the bank takes nothing off
+        (round.into_iter().map(under).sum::<f32>() / (0.95 * round.len() as f32)).min(1.0)
+    } else {
+        ease(habitat.depth(at.0, at.1), 0.04, 0.18)
+    }
 }
 
 /// Where the `member`th animal of a herd is and what it shows at `time`, in seconds, while nothing disturbs it
@@ -1148,13 +1177,13 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         },
     };
     if species.swims() && !herd.swimmers() {
-        wade(
-            &mut state,
-            species,
-            member,
-            time,
-            afloat_at(herd, (east, north)),
-        );
+        let gone = match step.motion {
+            Motion::Go(speed) => distance(length(step), speed, into),
+            _ => 0.0,
+        };
+        let before = before.as_ref().map_or(0.0, length);
+        state.wet = afloat_at(herd, (east, north));
+        wade(&mut state, species, member, time, [before, gone]);
     }
     state
 }
@@ -1197,10 +1226,24 @@ fn smooth(share: f64) -> f32 {
     (share * share * (3.0 - 2.0 * share)) as f32
 }
 
-/// A bird that walks in and out of the water: as it comes afloat it goes over from walking to paddling.
-fn wade(state: &mut State, species: &Species, member: &Member, time: f64, wet: f32) {
-    state.wet = wet;
+/// A bird that walks in and out of the water, `gone` metres on its way after the metres of the step `before`: as it
+/// comes afloat it goes over from walking to paddling.
+fn wade(
+    state: &mut State,
+    species: &Species,
+    member: &Member,
+    time: f64,
+    [before, gone]: [f32; 2],
+) {
+    let wet = state.wet;
     let paddling = (time / Clip::Swim.period() + unit(member.seed, 9)).rem_euclid(1.0) as f32;
+    let walked = |far: f32| (far / species.measures().stride_walk).rem_euclid(1.0);
+    // what it comes from is what it showed there, which is not what the step was if that went in or out
+    match state.from {
+        Clip::Swim if wet < 0.5 => (state.from, state.from_phase) = (Clip::Walk, walked(before)),
+        Clip::Walk if wet >= 0.5 => (state.from, state.from_phase) = (Clip::Swim, paddling),
+        _ => {}
+    }
     let afloat_clip = match state.clip {
         Clip::Walk | Clip::GrazeWalk | Clip::Look if wet > 0.0 => Some(Clip::Swim),
         _ => None,
@@ -1216,10 +1259,8 @@ fn wade(state: &mut State, species: &Species, member: &Member, time: f64, wet: f
         state.phase = paddling;
         state.blend = wet;
     } else if let Some(clip) = ashore_clip {
-        let stride = species.measures().stride_walk;
         state.from = clip;
-        // its steps go by where it is, as its paddling does not
-        state.from_phase = ((state.east + state.north) as f32 / stride).rem_euclid(1.0);
+        state.from_phase = walked(gone);
         state.blend = wet;
     }
 }

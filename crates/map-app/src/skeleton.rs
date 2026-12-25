@@ -220,6 +220,21 @@ impl Rigged {
         }
     }
 
+    /// A pose with `share` of a clip mixed in, `seconds` into it, that moves only some of the joints: the others stay
+    /// as they are.
+    pub fn overlaid(&self, mut pose: Pose, clip: &Clip, seconds: f64, share: f32) -> Pose {
+        let over = self.pose(clip, seconds);
+        for ((joint, over), track) in pose.joints.iter_mut().zip(&over.joints).zip(&clip.tracks) {
+            if track.places.is_some() {
+                joint.place = mix_places(&joint.place, &over.place, share);
+            }
+            if track.turns.is_some() {
+                joint.turn = mix_turns(&joint.turn, &over.turn, share);
+            }
+        }
+        pose
+    }
+
     /// Where a pose puts each joint, in the model's own axes.
     fn worlds(&self, pose: &Pose) -> Vec<Matrix> {
         let mut worlds: Vec<Matrix> = Vec::with_capacity(self.joints.len());

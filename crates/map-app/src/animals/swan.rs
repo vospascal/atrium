@@ -1,4 +1,5 @@
-//! Mute swans: 1.2 m bill to tail (they stretch to 1.5). A pair on a large water; it keeps to the water.
+//! Mute swans: 1.2 m bill to tail (they stretch to 1.5). A pair on a large water, that walks
+//! ashore to graze where a bank lets it.
 
 use super::habitat::SWIM;
 use super::species::{Clip, Home, Species};
@@ -12,7 +13,7 @@ pub const SPECIES: Species = Species {
     shadow: [0.5, 0.26],
     bird: true,
     walk_speed: 0.4,
-    graze_speed: 0.0,
+    graze_speed: 0.1,
     swim_speed: 0.6,
     turn_rate: 45.0,
     spacing: 2.4,
@@ -23,11 +24,12 @@ pub const SPECIES: Species = Species {
         square_metres_a_pair: 40_000.0,
         share: 0.7,
     },
+    flies: None,
     wary: Wary {
         flight: [23.0, 60.0],
         alert: 1.5,
         reaction: [1.0, 2.0],
-        alarm: Clip::Float,
+        alarm: Clip::Stand,
         edges: false,
         speed: 1.0,
         far: 30.0,

@@ -91,6 +91,11 @@ fn form(kind: LandmarkKind) -> &'static Form {
     }
 }
 
+/// How high a kind of landmark stands over its foot, in metres.
+pub fn height(kind: LandmarkKind) -> f64 {
+    form(kind).height
+}
+
 /// The model of a kind of landmark, read once.
 pub fn model(kind: LandmarkKind) -> &'static Model {
     static READ: [OnceLock<Model>; LandmarkKind::ALL.len()] =

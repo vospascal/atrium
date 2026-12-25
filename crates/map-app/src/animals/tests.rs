@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use atrium_tiles::{Coast, Layout, Piece, Pieces, PropKind, Start, TileMap};
+use atrium_tiles::{Coast, Heights, Layout, Piece, Pieces, PropKind, Start, TileMap};
 
 use super::behaviour::{self, Sky, State};
-use super::habitat::{Habitat, Sample, ACROSS, GRAZE, HAUL, SWIM, WADE};
+use super::habitat::{Habitat, Sample, ACROSS, GRAZE, HAUL, SWIM, WADE, WATERSIDE};
 use super::herds::{self, Herd, Joined};
+use super::reactions::{Around, Reactions};
 use super::species::{Clip, Deed, Home, Species, ALL};
+use super::wing::Country;
 
 const SIZES: [(usize, usize); 4] = [(20, 16), (30, 26), (44, 36), (70, 70)];
 const SEEDS: u64 = 40;
@@ -24,7 +26,13 @@ pub(super) struct Peopled {
     pub herds: Vec<Herd>,
     /// The fences, gates and stiles, each from one end to the other.
     pub fences: Vec<Line>,
+    heights: BTreeMap<Piece, Heights>,
+    /// The trees and landmarks by the chunk they stand on or near.
+    standing: BTreeMap<Piece, Vec<Standing>>,
 }
+
+/// A thing that stands: where its foot is, how wide it is and how high.
+type Standing = ((f64, f64), f64, f64);
 
 pub(super) type Line = ((f64, f64), (f64, f64));
 
@@ -45,13 +53,78 @@ impl Peopled {
             .filter(|prop| !matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge))
             .map(|prop| (prop.from(), prop.to()))
             .collect();
+        let mut heights = BTreeMap::new();
+        let mut standing: BTreeMap<Piece, Vec<Standing>> = BTreeMap::new();
+        for (piece, _) in pieces.fingerprints() {
+            heights.extend(pieces.heights(piece).map(|held| (piece, held.clone())));
+            let trees = pieces.trees(piece).iter();
+            let trees =
+                trees.map(|tree| ((tree.east(), tree.north()), tree.radius(), tree.height()));
+            let marks = pieces.landmarks(piece).iter().map(|mark| {
+                let height = crate::landmarks::height(mark.kind());
+                ((mark.east(), mark.north()), 1.3, height)
+            });
+            for thing in trees.chain(marks) {
+                for column in -1..=1 {
+                    for row in -1..=1 {
+                        let near = Piece::new(piece.column() + column, piece.row() + row);
+                        standing.entry(near).or_default().push(thing);
+                    }
+                }
+            }
+        }
         Peopled {
             name,
             habitats,
             joined,
             herds,
             fences,
+            heights,
+            standing,
         }
+    }
+
+    /// How high the ground is at a point.
+    pub fn ground(&self, east: f64, north: f64) -> f64 {
+        let piece = Piece::at(east, north);
+        let Some(heights) = self.heights.get(&piece) else {
+            return 0.0;
+        };
+        let (across, down) = (east - piece.corner().0, piece.corner().1 - north);
+        let (column, row) = (across.floor() as usize, down.floor() as usize);
+        let at = |column, row| f64::from(heights.at(column, row).unwrap_or(0.0));
+        let (x, y) = (across.fract(), down.fract());
+        let north_side = at(column, row) * (1.0 - x) + at(column + 1, row) * x;
+        let south_side = at(column, row + 1) * (1.0 - x) + at(column + 1, row + 1) * x;
+        north_side * (1.0 - y) + south_side * y
+    }
+
+    /// The trees and landmarks of the chunk a point is on and of those round it.
+    pub fn standing_near(&self, at: (f64, f64)) -> &[Standing] {
+        self.standing
+            .get(&Piece::at(at.0, at.1))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Follows one herd, in sight, to `time`.
+    pub fn follow(
+        &self,
+        reactions: &mut Reactions,
+        time: f64,
+        herd: &Herd,
+        around: impl Fn(f64) -> Around,
+    ) {
+        let country = Country {
+            ground: &|east, north| self.ground(east, north),
+            stands: &|east, north| super::stands(&self.habitats, east, north),
+        };
+        reactions.follow(
+            time,
+            || std::iter::once(herd),
+            around,
+            &country,
+            |_, _| true,
+        );
     }
 
     pub fn new(columns: usize, rows: usize, coast: Coast, seed: u64) -> Peopled {
@@ -118,10 +191,11 @@ pub(super) fn over_every_map(check: impl Fn(&Peopled) -> Vec<String> + Sync) -> 
     animals.into_inner()
 }
 
-/// The ground an animal may be on: a grazer's is grass, a water bird's is water, and one that is both (a goose
-/// wades between them, and floats against a steep bank) has either.
-pub(super) fn ground_of(home: &Home) -> u16 {
+/// The ground an animal may be on: a grazer's is grass, a water bird's is water and the bank it can go ashore on, and
+/// one that is both (a goose wades between them, and floats against a steep bank) has either.
+fn ground_of(herd: &Herd, home: &Home) -> u16 {
     match home {
+        _ if herd.ashore().is_some() => SWIM | WATERSIDE,
         Home::Pasture { .. } => GRAZE,
         Home::Pairs { .. } | Home::Flocks { .. } | Home::Mate => SWIM,
         Home::Waterside { .. } => GRAZE | SWIM,
@@ -166,11 +240,12 @@ fn misplaced(map: &Peopled, time: f64) -> Vec<String> {
                 species.name, state.east, state.north, state.clip, state.wet
             )
         };
-        if !map.is(state.east, state.north, ground_of(&species.home)) {
+        if !map.is(state.east, state.north, ground_of(herd, &species.home)) {
             wrong.push(format!("{} is off its ground", what()));
         }
         let pure = match species.home {
             Home::Pasture { .. } | Home::Territory { .. } => Some(state.wet == 0.0),
+            _ if herd.ashore().is_some() => None,
             Home::Pairs { .. } | Home::Flocks { .. } | Home::Mate => Some(state.wet == 1.0),
             Home::Waterside { .. } => None,
         };
@@ -178,7 +253,7 @@ fn misplaced(map: &Peopled, time: f64) -> Vec<String> {
             wrong.push(format!("{} is out of its element", what()));
         }
         // a heron stands in the shallows only
-        if ground_of(&species.home) == WADE
+        if ground_of(herd, &species.home) == WADE
             && map
                 .habitats
                 .get(&Piece::at(state.east, state.north))
@@ -318,7 +393,7 @@ fn every_fox_is_out_at_dusk_and_about_one_in_three_at_noon() {
 
 /// The field (by the whole's name) and species of an animal that lives on a field, from its home.
 fn field_of(map: &Peopled, herd: &Herd, index: usize) -> Option<(u64, u32, usize)> {
-    if herd.stations.iter().all(|station| station.water) {
+    if herd.at_home_on_water() {
         return None;
     }
     let member = &herd.members[index];

@@ -28,6 +28,7 @@ pub const FORM: Form = Form {
     name: "buzzard",
     model: include_bytes!("../../../../art/map/birds/buzzard.glb"),
     span: 1.24,
+    grounded: None,
     habit: Habit::Soars(Soaring {
         circles_at: 8.0,
         glides_at: 11.0,

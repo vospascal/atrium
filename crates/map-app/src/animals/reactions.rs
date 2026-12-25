@@ -12,10 +12,12 @@ use super::behaviour::{self, Sky, State};
 use super::body::{between, turned, Body, Drive, Footing, TICK};
 use super::flight::{self, apart, Point};
 use super::foul::{self, Slot, Weather};
-use super::habitat::{mix, Habitat, GRAZE, HAUL, SWIM};
+use super::habitat::{mix, Habitat, GRAZE, HAUL, SWIM, WATERSIDE};
 use super::herds::{unit, Herd, Random};
 use super::species::{Clip, Home, Species, ALL};
 use super::wary::{self, Foul, Mood, Temper, Walker, STANDS};
+use super::wing::{self, Country, Flight};
+use crate::birds::Aloft;
 
 /// The longest gap in the time that is stepped through, in seconds; past it, or back in time, all are at their life.
 const LONGEST_GAP: f64 = 60.0;
@@ -34,6 +36,13 @@ const LOOKS_BACK: f32 = 1.9;
 
 /// How near the first of a group the others go, in metres.
 const KEEPS_WITHIN: f64 = 8.0;
+
+/// How long till a bird that found no clear way looks again, in ticks.
+const LOOKS_AGAIN: i64 = 20;
+/// How long after it is told to go one waits at the most till its way is clear of another's, in ticks.
+const LETS_GO_FIRST: i64 = 60;
+/// How long after the first of a pair the second takes off, in seconds (by eye).
+const AFTER_THE_FIRST: f64 = 0.8;
 
 /// A person on the ground.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -81,7 +90,9 @@ struct Actor {
     /// The tick it was taken out of its life.
     born: i64,
     /// When it goes, if the group is off, and where to.
-    goes: Option<(i64, Vec<Point>)>,
+    goes: Option<(i64, Goes)>,
+    /// Its flight, while it is in the air or about to be.
+    flight: Option<Flight>,
     /// When and where it takes its life up again.
     joins: Option<(f64, State)>,
     /// The tick it is at rest from, sheltering: it is not stepped until something happens.
@@ -90,6 +101,15 @@ struct Actor {
     joined: bool,
     /// How often no way back was found.
     lost: u32,
+}
+
+/// How it gets away.
+#[derive(Debug)]
+enum Goes {
+    /// On its feet, or paddling, along a way.
+    Along(Vec<Point>),
+    /// Through the air.
+    Up(Box<Flight>),
 }
 
 impl Actor {
@@ -111,6 +131,8 @@ struct Reacting {
     called: i64,
     /// How far from the herd's origin any of it is.
     reach: f32,
+    /// The tick from which a clear way through the air is looked for again, when there was none.
+    no_way: i64,
 }
 
 /// What the animals remember.
@@ -147,6 +169,8 @@ fn ground_of(species: &Species) -> u16 {
 fn over(herd: &Herd, species: &Species) -> u16 {
     if herd.swimmers() {
         SWIM
+    } else if herd.at_home_on_water() {
+        SWIM | WATERSIDE
     } else {
         species.wary.over | ground_of(species)
     }
@@ -220,17 +244,20 @@ impl Reactions {
     }
 
     /// Steps on to `time`, from where it `begin`s or was last: `around` says what is round the animals at a moment,
+    /// `country` what a bird flies over, and
     /// `seen` whether a herd is in sight, with how far from its origin its animals are.
     pub fn follow<'a, Herds: Iterator<Item = &'a Herd>>(
         &mut self,
         time: f64,
         herds: impl Fn() -> Herds,
         around: impl Fn(f64) -> Around,
+        country: &Country,
         seen: impl Fn(&Herd, f32) -> bool,
     ) {
         let upto = (time / TICK).ceil() as i64;
         while let Some(tick) = self.tick.filter(|&tick| tick < upto) {
-            self.step(tick + 1, herds(), &around((tick + 1) as f64 * TICK), &seen);
+            let around = around((tick + 1) as f64 * TICK);
+            self.step(tick + 1, herds(), &around, country, &seen);
         }
     }
 
@@ -239,6 +266,7 @@ impl Reactions {
         tick: i64,
         herds: impl Iterator<Item = &'a Herd>,
         around: &Around,
+        country: &Country,
         seen: &impl Fn(&Herd, f32) -> bool,
     ) {
         self.tick = Some(tick);
@@ -272,6 +300,7 @@ impl Reactions {
                 shelter: None,
                 called: tick,
                 reach: herd.reach,
+                no_way: tick,
             });
             if reacting.members.len() != herd.members.len() {
                 reacting.members = herd.members.iter().map(|_| None).collect();
@@ -287,7 +316,12 @@ impl Reactions {
                 _ => {}
             }
             if near || reacting.moves() {
-                reacting.step(herd, tick, around, self.foulness, &mut searches);
+                let sees = Sees {
+                    around,
+                    country,
+                    foulness: self.foulness,
+                };
+                reacting.step(herd, tick, &sees, &mut searches);
             }
         }
         self.herds.retain(|_, held| {
@@ -335,13 +369,32 @@ impl Reactions {
         (state, seen * out)
     }
 
+    /// An animal of a herd as the bird it is in the air at `time`, if it is there or running to be. Until the flying
+    /// model shows, and again as it goes, the standing one is drawn too (`state`).
+    pub fn aloft(&self, herd: &Herd, index: usize, time: f64) -> Option<Aloft> {
+        let flight = self.actor(herd, index)?.flight.as_ref()?;
+        let member = &herd.members[index];
+        let last = self.tick.expect("an animal that reacts was stepped") as f64 * TICK;
+        let (into, moment) = flight.at(last - time)?;
+        Some(Aloft {
+            species: ALL[member.species].flies?,
+            moment,
+            into,
+            size: f64::from(member.size),
+            // as `animals.wgsl` has it
+            coat: 1.0 + f64::from(member.tint) * 0.07,
+        })
+    }
+
     /// What an animal that reacts is about, in words.
     pub fn doing(&self, herd: &Herd, index: usize) -> Option<&'static str> {
-        Some(match self.actor(herd, index)?.mood {
+        let actor = self.actor(herd, index)?;
+        Some(match actor.mood {
             Mood::Calm => return None,
             Mood::Alert => "on its guard",
             Mood::Edging => "walking off a little",
             Mood::Fleeing => "getting away",
+            Mood::Flying => actor.flight.as_ref()?.doing(),
             Mood::Watching => "looking back",
             Mood::Returning => "on its way back",
             Mood::Sheltering => "sitting out the weather",
@@ -374,6 +427,13 @@ impl Reactions {
 fn above_water(habitat: &Habitat, at: Point, sky: Sky) -> f32 {
     let depth = habitat.covered(at.0, at.1) - sky.fall as f32;
     1.0 - ((depth - 0.1) / 0.4).clamp(0.0, 1.0)
+}
+
+/// What a herd that reacts has round it at a tick.
+struct Sees<'a> {
+    around: &'a Around,
+    country: &'a Country<'a>,
+    foulness: f32,
 }
 
 impl Reacting {
@@ -415,6 +475,7 @@ impl Reacting {
                 seen: [seen; 2],
                 born: tick,
                 goes: None,
+                flight: None,
                 joins: None,
                 rests: None,
                 joined: false,
@@ -433,11 +494,18 @@ impl Reacting {
         } else {
             ground_of(species)
         };
+        // one in the air sits it out where it comes down
+        let mut places = self.places(herd, time);
+        for (place, actor) in places.iter_mut().zip(&self.members) {
+            if let Some(flight) = actor.as_ref().and_then(|actor| actor.flight.as_ref()) {
+                *place = flight.lands();
+            }
+        }
         let slots = foul::shelter(
             habitat,
             species,
             ground,
-            &self.places(herd, time),
+            &places,
             &around.weather,
             |at| afloat(herd, species, at),
             &mut Random(mix(herd.seed ^ 0x5E17)),
@@ -478,18 +546,14 @@ impl Reacting {
             .members
             .iter()
             .flatten()
-            .map(|actor| apart(actor.body.at, herd.origin) as f32 + 1.0)
+            .map(|actor| {
+                let height = actor.flight.as_ref().map_or(0.0, Flight::height);
+                apart(actor.body.at, herd.origin).hypot(height) as f32 + 1.0
+            })
             .fold(herd.reach, f32::max);
     }
 
-    fn step(
-        &mut self,
-        herd: &Herd,
-        tick: i64,
-        around: &Around,
-        foulness: f32,
-        searches: &mut usize,
-    ) {
+    fn step(&mut self, herd: &Herd, tick: i64, sees: &Sees, searches: &mut usize) {
         let time = tick as f64 * TICK;
         for member in &mut self.members {
             if member.as_ref().is_some_and(|actor| actor.joined) {
@@ -497,17 +561,18 @@ impl Reacting {
             }
         }
         let places = self.places(herd, time);
-        self.decide(herd, tick, &places, around, foulness);
+        self.decide(herd, tick, &places, sees);
         for index in 0..self.members.len() {
-            self.move_on(herd, index, tick, &places, around, searches);
+            self.move_on(herd, index, tick, &places, sees, searches);
         }
         self.measure(herd);
     }
 
     /// What each does from this tick.
-    fn decide(&mut self, herd: &Herd, tick: i64, places: &[Point], around: &Around, foulness: f32) {
+    fn decide(&mut self, herd: &Herd, tick: i64, places: &[Point], sees: &Sees) {
+        let around = sees.around;
         let time = tick as f64 * TICK;
-        let mut off = None;
+        let (mut off, mut looks) = (None, None);
         for (index, &at) in places.iter().enumerate() {
             let walker = around.person.map(|person| person.seen_from(at));
             let Some(actor) = self.members[index].as_mut() else {
@@ -518,17 +583,29 @@ impl Reacting {
                     let state = behaviour::state(herd, index, time);
                     // one that is not to be seen is not there
                     if behaviour::presence(herd, &state, around.sky) > 0.95
-                        && foul::out(species, foulness) > 0.5
+                        && foul::out(species, sees.foulness) > 0.5
                     {
                         self.take(herd, index, tick, Mood::Alert, around.sky);
                     }
                 }
                 continue;
             };
+            if actor.flight.is_some() {
+                continue;
+            }
             if actor.goes.as_ref().is_some_and(|(when, _)| tick >= *when) {
                 let (_, to) = actor.goes.take().expect("just looked at");
-                actor.body.way = to;
-                actor.turn_to_mood(Mood::Fleeing, tick);
+                match to {
+                    Goes::Along(way) => {
+                        actor.body.way = way;
+                        actor.turn_to_mood(Mood::Fleeing, tick);
+                    }
+                    Goes::Up(flight) => {
+                        actor.body.way.clear();
+                        actor.flight = Some(*flight);
+                        actor.turn_to_mood(Mood::Flying, tick);
+                    }
+                }
                 actor.since = tick;
                 continue;
             }
@@ -553,6 +630,10 @@ impl Reacting {
                 home,
             );
             if mood == actor.mood {
+                // one that had to get off on foot looks for a way up as it goes
+                if mood == Mood::Fleeing && actor.goes.is_none() {
+                    looks = looks.or(Some(index));
+                }
                 continue;
             }
             match mood {
@@ -586,8 +667,86 @@ impl Reacting {
             }
         }
         if let (Some(first), Some(person)) = (off, around.person) {
-            self.flee(herd, first, tick, places, person, around.sky);
+            if !self.takes_wing(herd, first, tick, places, sees) {
+                self.flee(herd, first, tick, places, person, around.sky);
+            }
+        } else if let Some(index) = looks {
+            self.takes_wing(herd, index, tick, places, sees);
         }
+    }
+
+    /// Birds that fly get away through the air, `first` and a moment later the others, each if there is a clear way
+    /// and the weather is not foul. Whether the first does.
+    fn takes_wing(
+        &mut self,
+        herd: &Herd,
+        first: usize,
+        tick: i64,
+        places: &[Point],
+        sees: &Sees,
+    ) -> bool {
+        let species = ALL[herd.members[first].species];
+        if tick < self.no_way
+            || species.flies.is_none()
+            || sees.foulness >= foul::CLEARS_AT
+            || self.shelter.is_some()
+        {
+            return false;
+        }
+        let others = (0..places.len()).filter(|&index| index != first && species.wary.together);
+        // one that walks stands a little further on when it goes
+        let stand = |(actor, at): (&Option<Actor>, &Point)| {
+            actor
+                .as_ref()
+                .map_or(*at, |actor| actor.body.stops_at(species))
+        };
+        let places: Vec<Point> = self.members.iter().zip(places).map(stand).collect();
+        let mut gone = 0;
+        for index in std::iter::once(first).chain(others) {
+            if self.is_up(index) {
+                continue;
+            }
+            let aloft: Vec<&Flight> = self
+                .members
+                .iter()
+                .flatten()
+                .filter_map(|actor| match &actor.goes {
+                    Some((_, Goes::Up(flight))) => Some(&**flight),
+                    _ => actor.flight.as_ref(),
+                })
+                .collect();
+            let flight = wing::flight(herd, index, &places, &aloft, sees.around, sees.country);
+            let Some(flight) = flight else {
+                self.no_way = tick + LOOKS_AGAIN;
+                if index == first {
+                    return false;
+                }
+                continue;
+            };
+            let actor = self.take(herd, index, tick, Mood::Alert, sees.around.sky);
+            actor.joins = None;
+            if actor.mood != Mood::Alert {
+                actor.turn_to_mood(Mood::Alert, tick);
+                actor.body.way.clear();
+            }
+            let lag = gone as f64 * AFTER_THE_FIRST;
+            actor.goes = Some((tick + 1 + (lag / TICK) as i64, Goes::Up(Box::new(flight))));
+            gone += 1;
+        }
+        true
+    }
+
+    /// The flights of those of the herd that have taken wing or are about to.
+    fn in_the_air(&self) -> Vec<&Flight> {
+        let actors = self.members.iter().flatten();
+        actors.filter_map(|actor| actor.flight.as_ref()).collect()
+    }
+
+    /// Whether one of the herd is in the air, or about to be.
+    fn is_up(&self, index: usize) -> bool {
+        self.members[index].as_ref().is_some_and(|actor| {
+            actor.flight.is_some() || matches!(actor.goes, Some((_, Goes::Up(_))))
+        })
     }
 
     /// Where some of a herd's animals can go from a person.
@@ -613,7 +772,12 @@ impl Reacting {
                 .filter(|&other| other != of[0] && apart(other, person.at) > 1.0)
                 .collect()
         };
-        let cover = species.wary.cover;
+        let (over, cover) = match herd.at_home_on_water() {
+            // on the water it stays there, and ashore that is where it goes
+            true if afloat(herd, species, of[0]) => (SWIM, species.wary.cover),
+            true => (over(herd, species), SWIM),
+            false => (over(herd, species), species.wary.cover),
+        };
         let covered = |at: Point| {
             if habitat.at(at.0, at.1, cover) {
                 1.0
@@ -624,7 +788,7 @@ impl Reacting {
         flight::escape(
             &flight::Ground {
                 habitat,
-                over: over(herd, species),
+                over,
                 cover: &covered,
                 others: &others,
                 room: 0.55 + 0.05 * species.wary.speed,
@@ -637,7 +801,7 @@ impl Reacting {
         )
     }
 
-    /// Birds on the grass that swim go to the water they know, each its own way to its own place, one after another;
+    /// Birds ashore that swim go to the water they know, each its own way to its own place, one after another;
     /// one that has no way there stays on its guard. Whether the first of them can.
     fn swims_off(
         &mut self,
@@ -691,7 +855,7 @@ impl Reacting {
                 actor.joins = None;
                 actor.turn_to_mood(Mood::Alert, tick);
                 actor.body.way.clear();
-                actor.goes = to.map(|to| (tick + 1 + rank as i64 * 2, to));
+                actor.goes = to.map(|to| (tick + 1 + rank as i64 * 2, Goes::Along(to)));
             }
         }
         true
@@ -746,6 +910,9 @@ impl Reacting {
             let mut leads = None;
             let others = (0..places.len()).filter(|&index| index != first && wary.together);
             for index in std::iter::once(first).chain(others) {
+                if self.is_up(index) {
+                    continue;
+                }
                 let walker = person.seen_from(places[index]);
                 let temper = temper(herd, index);
                 if !wary.together && walker.distance > temper.alert_to(&walker) {
@@ -765,7 +932,8 @@ impl Reacting {
                 let actor = self.take(herd, index, tick, Mood::Alert, sky);
                 match to {
                     Some(to) => {
-                        actor.goes = Some((tick + 1 + i64::from(index != first) * 4, to));
+                        actor.goes =
+                            Some((tick + 1 + i64::from(index != first) * 4, Goes::Along(to)));
                     }
                     None => actor.since = tick,
                 }
@@ -777,7 +945,8 @@ impl Reacting {
             ends[first].1 - places[first].1,
         );
         let ahead = |at: Point| at.0 * way.0 + at.1 * way.1;
-        for index in 0..places.len() {
+        let up: Vec<bool> = (0..places.len()).map(|index| self.is_up(index)).collect();
+        for index in (0..places.len()).filter(|&index| !up[index]) {
             let before = places
                 .iter()
                 .filter(|&&other| ahead(other) > ahead(places[index]))
@@ -795,7 +964,10 @@ impl Reacting {
                 actor.turn_to_mood(Mood::Alert, tick);
                 actor.body.way.clear();
             }
-            actor.goes = Some((tick + 1 + (lag / TICK) as i64, vec![ends[index]]));
+            actor.goes = Some((
+                tick + 1 + (lag / TICK) as i64,
+                Goes::Along(vec![ends[index]]),
+            ));
         }
     }
 
@@ -806,9 +978,10 @@ impl Reacting {
         index: usize,
         tick: i64,
         places: &[Point],
-        around: &Around,
+        sees: &Sees,
         searches: &mut usize,
     ) {
+        let around = sees.around;
         let slot = self.shelter.as_ref().map(|slots| slots[index]);
         let Some(actor) = self.members[index].as_mut() else {
             return;
@@ -819,6 +992,35 @@ impl Reacting {
         let time = tick as f64 * TICK;
         let member = &herd.members[index];
         let species = ALL[member.species];
+        let gone = |up: &mut Flight| actor.mood == Mood::Flying && up.faces().is_none();
+        if let Some(mut flight) = actor.flight.take_if(gone) {
+            let place = flight.lands();
+            let flees_from = around.person.map_or(0.0, |person| {
+                actor.temper.flees_from(&person.seen_from(place))
+            });
+            let foul = sees.foulness >= foul::CLEARS_AT;
+            let (now, down) = flight.on(TICK, &self.in_the_air(), |later| {
+                wing::may_land(around, foul, place, later, flees_from)
+            });
+            let actor = self.members[index].as_mut().expect("it was there");
+            let carried = Drive::Carried {
+                at: (now.feet[0], now.feet[1]),
+                heading: now.flying.heading as f32,
+            };
+            let footing = Footing {
+                water: false,
+                may_be: &|_| true,
+            };
+            actor.body.step(species, member, carried, &footing, time);
+            actor.shows = [actor.shows[1], actor.body.state(0.0)];
+            actor.seen = [actor.seen[1], now.standing as f32];
+            if down {
+                actor.turn_to_mood(Mood::Watching, tick);
+            } else {
+                actor.flight = Some(flight);
+            }
+            return;
+        }
         let water = afloat(herd, species, actor.body.at);
         let stands = |clip: Clip| if water { Clip::Float } else { clip };
         let to_person = around.person.map(|person| {
@@ -847,6 +1049,11 @@ impl Reacting {
             } else {
                 species.wary.speed
             }),
+            Mood::Flying => Drive::Hold {
+                clip: species.wary.alarm,
+                face: actor.flight.as_ref().and_then(Flight::faces),
+                looks: None,
+            },
             Mood::Watching => Drive::Hold {
                 clip: stands(species.wary.alarm),
                 face: to_person.and_then(|way| {
@@ -947,6 +1154,7 @@ impl Reacting {
             drive => drive,
         };
         let joining = matches!(drive, Drive::Join(_));
+        let turning = actor.mood == Mood::Flying;
         let done = actor.body.step(
             species,
             member,
@@ -958,6 +1166,19 @@ impl Reacting {
             time,
         );
         actor.joined = joining && done;
+        if let Some(mut flight) = actor.flight.take_if(|_| turning && done) {
+            let waited = tick - actor.since;
+            let at = actor.body.at;
+            let clear = flight.goes(at, &self.in_the_air());
+            let actor = self.members[index].as_mut().expect("it was there");
+            if clear || waited < LETS_GO_FIRST {
+                actor.flight = Some(flight);
+            } else {
+                // its way does not come clear: it looks for another
+                actor.turn_to_mood(Mood::Alert, tick);
+            }
+            return;
+        }
         if let Some(slot) = slot {
             if actor.mood == Mood::Returning
                 && done

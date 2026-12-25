@@ -9,6 +9,7 @@ use super::herds::Herd;
 use super::pose;
 use super::reactions::Reactions;
 use super::species::{Clip, ALL};
+use crate::birds::Aloft;
 use crate::by_size::Steps;
 use crate::camera::Eye;
 
@@ -16,6 +17,9 @@ use crate::camera::Eye;
 const NEAR_FROM: f64 = 45.0;
 /// From this many pixels an animal has its shadow.
 const SHADOW_FROM: f64 = 5.0;
+/// How many of its lengths a bird's wing reaches, and from how high up its soft shadow is gone, in metres (by eye).
+const WINGS: f64 = 1.5;
+const SHADOW_UP_TO: f64 = 3.0;
 /// How far round a herd's reach its animals' bodies go, in metres.
 const BODY: f64 = 3.0;
 
@@ -54,11 +58,13 @@ pub struct Drawing {
     /// By `species * 2 + far`.
     pub batches: Vec<Vec<Instance>>,
     pub shadows: Vec<Shadow>,
+    /// Those in the air, which are drawn as the birds of the sky are (`birds::flying`).
+    pub aloft: Vec<Aloft>,
 }
 
 impl Drawing {
     pub fn is_empty(&self) -> bool {
-        self.batches.iter().all(Vec::is_empty)
+        self.batches.iter().all(Vec::is_empty) && self.shadows.is_empty()
     }
 }
 
@@ -113,6 +119,7 @@ pub fn frame<'a>(
     let mut drawing = Drawing {
         batches: vec![Vec::new(); ALL.len() * 2],
         shadows: Vec::new(),
+        aloft: Vec::new(),
     };
     for herd in herds {
         if herd_seen(herd, reactions.reach(herd), eye, steps, &ground).is_none() {
@@ -120,36 +127,51 @@ pub fn frame<'a>(
         }
         for member in 0..herd.members.len() {
             let (state, present) = reactions.state(herd, member, time, sky);
+            let aloft = reactions.aloft(herd, member, time);
             let member = &herd.members[member];
             let species = ALL[member.species];
             let surface = ground(state.east, state.north);
             let length = species.length * member.size;
-            let Some(depth) =
-                eye.depth_of_ball([state.east, state.north, surface], f64::from(length))
-            else {
+            let feet = aloft.map_or(surface, |up| up.moment.feet[2]);
+            let ball = f64::from(length) * if aloft.is_some() { WINGS } else { 1.0 };
+            let Some(depth) = eye.depth_of_ball([state.east, state.north, feet], ball) else {
                 continue;
             };
             let pixels = f64::from(length) * eye.pixels_per_metre_at(depth.max(1.0));
-            let alpha = seen(steps, pixels) * present;
-            if alpha <= 0.0 {
+            let large = seen(steps, pixels);
+            let mut dark = large * present;
+            if let Some(mut up) = aloft {
+                let flying = &mut up.moment.flying;
+                // its shadow goes with its height
+                let low = 1.0 - (up.moment.feet[2] - surface) / SHADOW_UP_TO;
+                dark = large * present.max(flying.seen as f32) * low.clamp(0.0, 1.0) as f32;
+                flying.seen *= f64::from(large);
+                if flying.seen > 0.0 {
+                    drawing.aloft.push(up);
+                }
+            }
+            let alpha = large * present;
+            if alpha <= 0.0 && dark <= 0.0 {
                 continue;
             }
             let sink = species.measures().waterline * state.wet * member.size;
             let position = [state.east as f32, state.north as f32, surface as f32 - sink];
             let far = pixels < NEAR_FROM;
-            drawing.batches[member.species * 2 + usize::from(far)].push(instance(
-                &state,
-                position,
-                member.size,
-                member.tint,
-                alpha,
-            ));
+            if alpha > 0.0 {
+                drawing.batches[member.species * 2 + usize::from(far)].push(instance(
+                    &state,
+                    position,
+                    member.size,
+                    member.tint,
+                    alpha,
+                ));
+            }
             if pixels >= SHADOW_FROM && state.wet < 1.0 {
                 drawing.shadows.push(Shadow {
                     position: [position[0], position[1], surface as f32],
                     heading: state.heading,
                     size: species.shadow.map(|half| half * member.size),
-                    strength: alpha * (1.0 - state.wet),
+                    strength: dark * (1.0 - state.wet),
                     height: species.measures().height * member.size * posture(&state),
                 });
             }
