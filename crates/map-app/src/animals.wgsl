@@ -17,7 +17,8 @@ struct AnimalInput {
     @location(3) keys: vec4<u32>,
     // how far between each two, how far from the first pair to the second, how much of it is drawn
     @location(4) mixing: vec4<f32>,
-    // its size, 0.8 to 1.2 over 0 to 1, and how light its coat is, 0 to 1
+    // its size, 0.8 to 1.2 over 0 to 1, how light its coat is, 0 to 1, and how far its head and its
+    // hindquarters are turned from its body (`view.rs`, `bend_byte`)
     @location(5) look: vec4<f32>,
 }
 
@@ -38,6 +39,18 @@ fn blended(input: AnimalInput, part: u32) -> vec3<f32> {
     return mix(from_pose, to_pose, input.mixing.z);
 }
 
+// A point of the head or the hindquarters turned about the vertical where they join the body, the further out
+// the further round: the pose's first texels say how much each point goes (`animals/pose.rs`).
+fn bent(local: vec3<f32>, angle: f32, pivot: f32) -> vec3<f32> {
+    let from_pivot = local.y - pivot;
+    let turn = vec2<f32>(cos(angle), sin(angle));
+    return vec3<f32>(
+        local.x * turn.x - from_pivot * turn.y,
+        pivot + local.x * turn.y + from_pivot * turn.x,
+        local.z,
+    );
+}
+
 // Right, forward and up of the animal turned to `heading`, in the world.
 fn turned(local: vec3<f32>, heading: f32) -> vec3<f32> {
     let forward = vec2<f32>(cos(heading), sin(heading));
@@ -47,8 +60,12 @@ fn turned(local: vec3<f32>, heading: f32) -> vec3<f32> {
 
 @vertex
 fn vertex_animal(input: AnimalInput) -> AnimalFragment {
-    let place = blended(input, 0u) * (0.8 + 0.4 * input.look.x);
-    let normal = normalize(turned(blended(input, 1u), input.heading));
+    let weight = textureLoad(animal_poses, vec2<u32>(input.point * 2u, 0u), 0).w;
+    let pivot = textureLoad(animal_poses, vec2<u32>(input.point * 2u + 1u, 0u), 0).w;
+    let bends = (input.look.zw * 255.0 - vec2<f32>(128.0)) * (1.6 / 127.0);
+    let angle = select(bends.y * -weight, bends.x * weight, weight > 0.0);
+    let place = bent(blended(input, 0u), angle, pivot) * (0.8 + 0.4 * input.look.x);
+    let normal = normalize(turned(bent(blended(input, 1u), angle, 0.0), input.heading));
     let facing = dot(normal, view.light.xyz);
     let lean = max(length(view.light.xy), 1.0e-4);
     var share = clamp(facing / lean + 0.5, 0.0, 1.0);
@@ -73,14 +90,17 @@ fn animal_main(fragment: AnimalFragment) -> @location(0) vec4<f32> {
     let seen = select(fragment.tone.w + (grain - 0.5) * 0.25, 1.0, fragment.tone.w >= 1.0);
     // coats differ by a few parts in a hundred, lighter or darker
     let coat = painted * (1.0 + (fragment.tone.z - 0.5) * 0.14);
-    let lit = mix(coat * fragment.tone.x, vec3<f32>(1.0), fragment.tone.y);
+    // the sun's white is mixed in as far as the coat is light: mixed into a black patch it turns it grey-mauve
+    let lit = mix(coat * fragment.tone.x, vec3<f32>(1.0), fragment.tone.y * dot(coat, vec3<f32>(0.333)));
     return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
 }
 
-// ---- the soft shadow under each ----
-// Its colour is the trees' (`trees.rs`), and how dark at the middle, by eye.
-const ANIMAL_SHADOW: vec3<f32> = vec3<f32>(0.114, 0.157, 0.078);
-const ANIMAL_SHADOW_OPACITY: f32 = 0.34;
+// ---- the shadow of each, in the drawing's own light ----
+// With a sun the shadows are the passes' (`passes.wgsl`, `vs_animal_shadow`), as the trees' are. In the drawing's
+// own light they are its drawn shadows: the trees' colour and opacity (`trees.rs`, `SHADOW_COLOUR` and
+// `SHADOW_OPACITY`), multiplied over the ground, from under the body towards the south-east.
+const DRAWN_SHADOW: vec3<f32> = vec3<f32>(0.114, 0.157, 0.078);
+const DRAWN_SHADOW_OPACITY: f32 = 0.25;
 
 struct ShadowInput {
     @builtin(vertex_index) corner: u32,
@@ -117,6 +137,7 @@ fn vertex_animal_shadow(input: ShadowInput) -> ShadowFragment {
 
 @fragment
 fn animal_shadow_main(fragment: ShadowFragment) -> @location(0) vec4<f32> {
-    let alpha = fragment.strength * ANIMAL_SHADOW_OPACITY * (1.0 - smoothstep(0.55, 1.0, length(fragment.across)));
-    return vec4<f32>(ANIMAL_SHADOW * alpha, alpha);
+    let strength = fragment.strength * (1.0 - smoothstep(0.55, 1.0, length(fragment.across)));
+    // what the ground is multiplied by (the pipeline's blend)
+    return vec4<f32>(mix(vec3<f32>(1.0), DRAWN_SHADOW, DRAWN_SHADOW_OPACITY * strength), 1.0);
 }

@@ -35,6 +35,8 @@ pub struct Species {
     pub length: f32,
     /// The soft shadow under it: half its length and half its width.
     pub shadow: [f32; 2],
+    /// A bird turns its head in quick steps, a mammal in one glide.
+    pub bird: bool,
     pub walk_speed: f32,
     /// A grazing step (0 for one that does not graze).
     pub graze_speed: f32,
@@ -123,6 +125,8 @@ pub struct Measures {
     pub stride_graze: f32,
     /// How high above its feet the water stands when it swims.
     pub waterline: f32,
+    /// How high it stands, to the top of its head.
+    pub height: f32,
 }
 
 impl Species {
@@ -168,7 +172,15 @@ fn read_measures(bytes: &[u8]) -> Result<Measures, String> {
             .map(|number| number as f32)
             .ok_or(format!("it says no {name}"))
     };
+    // glTF's y is up
+    let position = file.json["meshes"][0]["primitives"][0]["attributes"]["POSITION"]
+        .as_u64()
+        .ok_or("it has no points")?;
+    let height = file.json["accessors"][position as usize]["max"][1]
+        .as_f64()
+        .ok_or("it does not say its bounds")?;
     Ok(Measures {
+        height: height as f32,
         stride_walk: number("stride_walk")?,
         stride_graze: number("stride_graze")?,
         waterline: number("waterline")?,

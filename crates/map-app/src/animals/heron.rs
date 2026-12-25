@@ -10,6 +10,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/heron-far.glb"),
     length: 0.67,
     shadow: [0.2, 0.12],
+    bird: true,
     walk_speed: 0.3,
     graze_speed: 0.12,
     swim_speed: 0.0,

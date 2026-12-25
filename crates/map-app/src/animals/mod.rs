@@ -36,6 +36,7 @@ pub use behaviour::Sky;
 pub(crate) use gpu::{Painter, Target};
 pub use habitat::Habitat;
 pub use view::Drawing;
+pub(crate) use view::Shadow;
 
 use herds::Herd;
 use species::{Clip, Species, ALL};

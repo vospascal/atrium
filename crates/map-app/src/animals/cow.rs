@@ -9,6 +9,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/cow-far.glb"),
     length: 2.4,
     shadow: [1.15, 0.5],
+    bird: false,
     walk_speed: 1.0,
     graze_speed: 0.15,
     swim_speed: 0.0,

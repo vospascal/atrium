@@ -22,6 +22,14 @@ use super::species::{Clip, Deed, Home, Species, ALL};
 
 /// How long it takes a new loop to take over from the last.
 const CROSSFADE: f32 = 0.5;
+/// The share of a turn on the spot the body takes over: before it the head has begun to look the new way, and
+/// after it the hindquarters come round (by eye).
+const BODY_TURNS: f32 = 0.65;
+const BODY_FROM: f32 = 0.2;
+const HINDQUARTERS_FROM: f32 = 0.35;
+/// How far the head and neck, and the hindquarters, bend from the body at the most, radians.
+const HEAD_BENDS: f32 = 1.3;
+const HIND_BENDS: f32 = 0.6;
 /// How long it takes to get up to speed, or to stop.
 const SPEED_UP: f32 = 0.6;
 /// The share of rounds a grazing herd lies down in, and of its animals that graze on while it does: a flock
@@ -116,6 +124,8 @@ pub struct State {
     pub blend: f32,
     /// How far it is in the water, 0 on land to 1 afloat.
     pub wet: f32,
+    /// How far the head and the hindquarters are turned from the body, radians counter-clockwise.
+    pub bend: [f32; 2],
 }
 
 /// What of the hour and the tide says which animals are there to be seen.
@@ -214,7 +224,7 @@ impl Program {
         if by.abs() < 0.05 {
             return;
         }
-        let seconds = by.abs() / self.turn_rate + 0.3;
+        let seconds = by.abs() / self.turn_rate / BODY_TURNS + 0.45;
         self.push(clip, Motion::Turn, self.at, self.facing + by, seconds);
     }
 
@@ -235,6 +245,11 @@ impl Program {
             length / speed + speed_up,
         );
     }
+}
+
+/// The longest a turn on the spot takes.
+fn turning_takes(species: &Species) -> f32 {
+    180.0 / species.turn_rate / BODY_TURNS + 0.45
 }
 
 /// The turn from one heading to another the short way round, in radians.
@@ -491,7 +506,7 @@ fn keep_to_its_ground(
     end_facing: f32,
 ) {
     // the time kept back to get to where the round ends
-    let back = species.wander * 2.0 / species.walk_speed + 360.0 / species.turn_rate + 3.0;
+    let back = species.wander * 2.0 / species.walk_speed + 2.0 * turning_takes(species) + 3.0;
     let total: f32 = deeds.iter().map(|(weight, _)| weight).sum();
     while program.count + 10 < STEPS && round.length - back - program.now > 3.0 {
         let spare = round.length - back - program.now;
@@ -530,7 +545,7 @@ fn keep_to_its_ground(
                     _ => species.walk_speed,
                 };
                 // a way that would not be done in time is not set out on: it would be cut off half way
-                let turning = 180.0 / species.turn_rate + 0.3;
+                let turning = turning_takes(species);
                 let going = (to.0 - program.at.0).hypot(to.1 - program.at.1) / (speed * faster);
                 if turning + going + SPEED_UP <= spare {
                     program.go(to, clip, speed * faster);
@@ -660,7 +675,7 @@ fn swim(
     end_facing: f32,
 ) {
     // the time kept back to get to where the round ends
-    let back = species.wander * 4.0 / species.swim_speed + 360.0 / species.turn_rate + 3.0;
+    let back = species.wander * 4.0 / species.swim_speed + 2.0 * turning_takes(species) + 3.0;
     if herd_unit(herd, round.number, 8) < SLEEPS {
         program.go(end, Clip::Swim, species.swim_speed);
         program.turn(end_facing, Clip::Swim);
@@ -670,8 +685,7 @@ fn swim(
     let tour = herd
         .kept
         .tour(round.number, || Tour::of(herd, species, round, back));
-    // the longest a turn on the spot takes
-    let turning = 180.0 / species.turn_rate + 0.3;
+    let turning = turning_takes(species);
     for (leg, offset) in tour.offsets[..tour.count].iter().enumerate() {
         let starts = tour.slot * (leg + 1) as f32;
         potter(program, random, starts - turning);
@@ -763,9 +777,35 @@ fn length(step: &Step) -> f32 {
     (step.to.0 - step.from.0).hypot(step.to.1 - step.from.1)
 }
 
+/// How far round the body is, `into` seconds of a turn.
 fn turned_share(step: &Step, into: f32) -> f32 {
-    let share = (into / (step.ends - step.starts)).clamp(0.0, 1.0);
+    ease(into / (step.ends - step.starts), BODY_FROM, BODY_TURNS)
+}
+
+/// 0 before `from`, 1 from `from + over`, and smoothly between.
+fn ease(share: f32, from: f32, over: f32) -> f32 {
+    let share = ((share - from) / over).clamp(0.0, 1.0);
     share * share * (3.0 - 2.0 * share)
+}
+
+/// How far the head and the hindquarters are from the body, `into` seconds of a turn on the spot: an animal
+/// looks first, the neck follows, then the shoulders, and the hindquarters last. A bird's head goes over in two
+/// quick steps and holds between them.
+fn bends(species: &Species, step: &Step, into: f32) -> [f32; 2] {
+    let share = into / (step.ends - step.starts);
+    let by = step.heading.1 - step.heading.0;
+    let body = turned_share(step, into);
+    let head = if species.bird {
+        0.65 * ease(share, 0.02, 0.1) + 0.35 * ease(share, 0.42, 0.1)
+    } else {
+        ease(share, 0.0, 0.45)
+    };
+    let hind = ease(share, HINDQUARTERS_FROM, 1.0 - HINDQUARTERS_FROM);
+    let stiff = if species.bird { 0.3 } else { 1.0 };
+    [
+        (by * (head - body)).clamp(-HEAD_BENDS, HEAD_BENDS),
+        (stiff * by * (hind - body)).clamp(-HIND_BENDS, HIND_BENDS),
+    ]
 }
 
 /// How far afloat an animal that walks into water is, where the water is `depth` deep.
@@ -832,6 +872,10 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         from_phase,
         blend: (into / CROSSFADE).min(1.0),
         wet: if herd.swimmers() { 1.0 } else { 0.0 },
+        bend: match step.motion {
+            Motion::Turn => bends(species, step, into),
+            _ => [0.0; 2],
+        },
     };
     if species.swims() && !herd.swimmers() {
         let depth = herd
@@ -930,6 +974,7 @@ fn fixed(herd: &Herd, member: &Member, clip: Clip, heading: f32, time: f64) -> S
         from_phase: phase,
         blend: 1.0,
         wet: if herd.swimmers() { 1.0 } else { 0.0 },
+        bend: [0.0; 2],
     }
 }
 

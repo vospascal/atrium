@@ -9,6 +9,11 @@ use crate::skeleton::Rigged;
 /// Texels a point takes in a row of poses: its place and its normal.
 pub const TEXELS_A_POINT: u32 = 2;
 
+/// The share of the way from the middle to the nose, or to the tail, from which a point bends with a turn's
+/// head or hindquarters, and from which it goes the whole way with them (by eye: about the shoulders and hips).
+const BENDS_FROM: f32 = 0.3;
+const BENDS_WHOLE: f32 = 0.85;
+
 /// Where the poses of a loop begin among all of them.
 pub fn first_key(clip: Clip) -> u32 {
     Clip::ALL
@@ -88,6 +93,27 @@ pub fn bake(bytes: &[u8]) -> Result<Baked, String> {
                 poses.push(turned(point.normal));
             }
         }
+    }
+    // how far each point turns with the head (above 0) or with the hindquarters (below 0), and about where
+    // along it: from where it stands, the same in every pose
+    let standing: Vec<f32> = poses[..points * TEXELS_A_POINT as usize]
+        .chunks_exact(TEXELS_A_POINT as usize)
+        .map(|texels| texels[0][1])
+        .collect();
+    let nose = standing.iter().fold(0.0f32, |most, y| most.max(*y));
+    let tail = standing.iter().fold(0.0f32, |least, y| least.min(*y));
+    for (point, forward) in standing.iter().enumerate() {
+        let (end, sign) = if *forward >= 0.0 {
+            (nose, 1.0)
+        } else {
+            (tail, -1.0)
+        };
+        let share = ((forward / end.abs().max(1e-3) * sign - BENDS_FROM)
+            / (BENDS_WHOLE - BENDS_FROM))
+            .clamp(0.0, 1.0);
+        let weight = share * share * (3.0 - 2.0 * share);
+        poses[point * TEXELS_A_POINT as usize][3] = sign * weight;
+        poses[point * TEXELS_A_POINT as usize + 1][3] = BENDS_FROM * end;
     }
     Ok(Baked {
         uvs: rigged.model.points.iter().map(|point| point.uv).collect(),
