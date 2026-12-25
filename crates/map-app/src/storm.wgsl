@@ -176,10 +176,11 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
 // wave has just gone over, opening into lace farther out. `slope` is the depth's (its way is out to sea).
 fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_deep: f32, footprint: f32) -> f32 {
     let broken = breaking_over(height_deep * shoaling_at(depth), depth);
-    if (broken <= 0.05 || dot(slope, slope) <= 0.0) {
+    if (broken <= 0.05) {
         return 0.0;
     }
-    let shoreward = -normalize(slope);
+    // (nothing at a crest, where it turns over: patches carried two ways would meet in a line)
+    let shoreward = -slope / max(length(slope), BEACH_FROM);
     let speed = sqrt(GRAVITY * max(depth, 0.3));
     var patches = vec2<f32>(0.0);
     for (var copy = 0; copy < 2; copy = copy + 1) {
@@ -198,7 +199,9 @@ fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_
     if (amount <= 0.02) {
         return 0.0;
     }
-    let lace = foam_cover(down_wind(point - shoreward * 0.8 * time), min(amount, 0.97), footprint);
+    // (the lace drifts down the wind: a way that differs from place to place, times the clock, would shear it
+    // more the longer the world runs)
+    let lace = foam_cover(down_wind(point) - vec2<f32>(0.8 * time, 0.0), min(amount, 0.97), footprint);
     return lace * (0.55 + 0.45 * saturate(amount));
 }
 

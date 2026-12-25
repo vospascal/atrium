@@ -42,10 +42,10 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
 at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
 README, "The storm"). Pascal approved the beach and headland storm scenes and the five changed sea pictures
-(2026-12-25); `storm-estuary-tiles` has no approved picture until the thin dark arcs in the water round its spit are
-gone. **Cost at 2560x1720: nothing at
-4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: streaks hardly seen, surf rows weak on a flat beach, waves a tone
-and not a height.
+(2026-12-25). **For Pascal:** `storm-estuary-tiles` has no approved picture yet; its thin dark arcs (the crest of the
+bar had no surf) are fixed on `claude/weather-stormy-sea-c3d24d`, not in `look-all` yet. **Cost at 2560x1720: nothing at
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: streaks hardly seen (thin straight lines
+over a whole map), surf rows weak on a flat beach, waves a tone and not a height.
 
 ## Queue
 
