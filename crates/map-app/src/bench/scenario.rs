@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use atrium_tiles::{Growth, Species, StandingTree};
 
-use crate::animals::Placed;
+use crate::animals::{Placed, Walk};
 use crate::bench::shape::Shape;
 use crate::birds::{Bird, Species as BirdSpecies};
 use crate::by_size::Quality;
@@ -98,6 +98,8 @@ pub struct Scenario {
     pub animals: bool,
     /// The animals put down by hand (`animal:` lines).
     pub placed_animals: Vec<Placed>,
+    /// A walker the animals notice (`walker:`), who sets out at 0 seconds or later; the weather breaks at 0 too.
+    pub walker: Option<Walk>,
     /// The one species that comes by the clock (`birds: buzzard`); each as the ground says for `birds: on`.
     pub only_bird: Option<BirdSpecies>,
     pub sketch: Option<Sketch>,
@@ -124,6 +126,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut sky_birds = false;
     let mut animals = false;
     let mut placed_animals = Vec::new();
+    let mut walker = None;
     let mut only_bird = None;
     let mut shapes = Vec::new();
     let mut trees = Vec::new();
@@ -229,6 +232,10 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 placed_animals
                     .push(Placed::parse(value).map_err(|why| fail(line_number, why))?);
             }
+            "walker" => {
+                once(walker.is_some())?;
+                walker = Some(Walk::parse(value).map_err(|why| fail(line_number, why))?);
+            }
             "bird" => {
                 birds.push(Bird::parse(value).map_err(|why| fail(line_number, why))?);
             }
@@ -309,7 +316,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, animal, animals, camera, wind, weather, weather-at, pins, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, animal, animals, walker, camera, wind, weather, weather-at, pins, hour, tide, times, passes, quality, sketch)"),
                 ))
             }
         }
@@ -376,6 +383,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         sky_birds,
         animals,
         placed_animals,
+        walker,
         only_bird,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),

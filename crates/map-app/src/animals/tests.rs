@@ -17,16 +17,16 @@ const SEEDS: u64 = 40;
 const COASTS: [Coast; 3] = [Coast::Dutch, Coast::Chalk, Coast::Cornish];
 
 /// The animals of one map.
-struct Peopled {
-    name: String,
+pub(super) struct Peopled {
+    pub name: String,
     habitats: BTreeMap<Piece, Arc<Habitat>>,
     joined: Joined,
-    herds: Vec<Herd>,
+    pub herds: Vec<Herd>,
     /// The fences, gates and stiles, each from one end to the other.
-    fences: Vec<Line>,
+    pub fences: Vec<Line>,
 }
 
-type Line = ((f64, f64), (f64, f64));
+pub(super) type Line = ((f64, f64), (f64, f64));
 
 impl Peopled {
     fn of(name: String, pieces: &Pieces) -> Peopled {
@@ -54,7 +54,7 @@ impl Peopled {
         }
     }
 
-    fn new(columns: usize, rows: usize, coast: Coast, seed: u64) -> Peopled {
+    pub fn new(columns: usize, rows: usize, coast: Coast, seed: u64) -> Peopled {
         let start = Start::new(columns, rows).unwrap().with_coast(coast);
         let pieces = Layout::new(&TileMap::started(&start, seed), seed).pieces();
         Peopled::of(
@@ -64,7 +64,7 @@ impl Peopled {
     }
 
     /// Whether the ground under a point is of `mask`.
-    fn is(&self, east: f64, north: f64, mask: u8) -> bool {
+    pub fn is(&self, east: f64, north: f64, mask: u16) -> bool {
         self.habitats
             .get(&Piece::at(east, north))
             .is_some_and(|habitat| habitat.at(east, north, mask))
@@ -79,7 +79,7 @@ impl Peopled {
 
 /// Runs `check` on every map of the sizes and seeds, several at once, and fails with what the first of
 /// them said.
-fn over_every_map(check: impl Fn(&Peopled) -> Vec<String> + Sync) -> usize {
+pub(super) fn over_every_map(check: impl Fn(&Peopled) -> Vec<String> + Sync) -> usize {
     let maps: Vec<(usize, usize, Coast, u64)> = SIZES
         .iter()
         .flat_map(|&(columns, rows)| {
@@ -120,7 +120,7 @@ fn over_every_map(check: impl Fn(&Peopled) -> Vec<String> + Sync) -> usize {
 
 /// The ground an animal may be on: a grazer's is grass, a water bird's is water, and one that is both (a goose
 /// wades between them, and floats against a steep bank) has either.
-fn ground_of(home: &Home) -> u8 {
+pub(super) fn ground_of(home: &Home) -> u16 {
     match home {
         Home::Pasture { .. } => GRAZE,
         Home::Pairs { .. } | Home::Flocks { .. } | Home::Mate => SWIM,
@@ -142,7 +142,7 @@ fn off_line(point: (f64, f64), (from, to): Line) -> f64 {
 }
 
 /// Whether the step from `before` to `now` goes over a fence's line.
-fn goes_over(before: (f64, f64), now: (f64, f64), (from, to): Line) -> bool {
+pub(super) fn goes_over(before: (f64, f64), now: (f64, f64), (from, to): Line) -> bool {
     let side = |from: (f64, f64), to: (f64, f64), at: (f64, f64)| {
         (to.0 - from.0) * (at.1 - from.1) - (to.1 - from.1) * (at.0 - from.0)
     };
@@ -418,7 +418,7 @@ fn every_kind_of_animal_lives_on_some_map() {
 }
 
 /// The maps the movement is followed on, one of each coast and one more.
-fn followed() -> impl Iterator<Item = Peopled> {
+pub(super) fn followed() -> impl Iterator<Item = Peopled> {
     [
         (30, 26, Coast::Dutch, 1),
         (30, 26, Coast::Dutch, 7),
@@ -606,5 +606,25 @@ fn an_animal_line_says_a_species_a_place_and_if_it_wants_what_it_does() {
         "sheep at=1,2 colour=red",
     ] {
         assert!(super::Placed::parse(wrong).is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn a_scenario_sends_a_walker_from_one_place_to_another_at_a_pace() {
+    let walk = super::Walk::parse("from=0,0 to=30,40 speed=2 at=5").unwrap();
+    assert_eq!(walk.at(4.0).at, (0.0, 0.0));
+    assert_eq!(walk.at(4.0).goes, (0.0, 0.0));
+    let between = walk.at(10.0);
+    assert!((between.at.0 - 6.0).abs() < 1e-9 && (between.at.1 - 8.0).abs() < 1e-9);
+    assert!((between.goes.0.hypot(between.goes.1) - 2.0).abs() < 1e-9);
+    assert_eq!(walk.at(100.0).at, (30.0, 40.0));
+    assert_eq!(walk.at(100.0).goes, (0.0, 0.0));
+    for wrong in [
+        "from=0,0",
+        "from=0 to=1,1",
+        "from=0,0 to=1,1 speed=0",
+        "to=1,1 from=0,0 by=2",
+    ] {
+        assert!(super::Walk::parse(wrong).is_err(), "{wrong}");
     }
 }

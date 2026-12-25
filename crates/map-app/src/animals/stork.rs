@@ -2,8 +2,9 @@
 //! stork"), alone or a pair on a wet meadow or the grass of a polder, walking slowly with its head down. Speeds
 //! ("a slow and steady pace", the same page), how often it does each and how many there are are by eye. It is not
 //! the stork that flies over the map (`birds/white_stork.rs`): they are not yet one bird.
-use super::habitat::MEADOW;
+use super::habitat::{LAND, MEADOW};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "stork",
@@ -36,5 +37,18 @@ pub const SPECIES: Species = Species {
             (0.06, Deed::Stay(Clip::Strike, [2.0, 3.0])),
             (0.04, Deed::Stay(Clip::Preen, [6.0, 12.0])),
         ],
+    },
+    wary: Wary {
+        flight: [30.0, 60.0],
+        alert: 1.5,
+        reaction: [1.0, 2.0],
+        alarm: Clip::Look,
+        edges: true,
+        speed: 1.4,
+        far: 25.0,
+        cover: 0,
+        over: LAND,
+        together: true,
+        foul: Foul::FaceWind(Clip::Stand),
     },
 };

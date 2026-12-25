@@ -698,3 +698,13 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `storm-beach-faked@0.png`: the gale's foam streaks are short and bending instead of straight hair lines, the surf's carried foam no longer turns over into a straight stroke at a bar, and the sea reads higher with the wind; what is left is in the work queue; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `storm-estuary-tiles@0.png`: the gale's foam streaks are short and bending instead of straight hair lines, the surf's carried foam no longer turns over into a straight stroke at a bar, and the sea reads higher with the wind; what is left is in the work queue; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `storm-slate-headland-tiles@0.png`: the gale's foam streaks are short and bending instead of straight hair lines, the surf's carried foam no longer turns over into a straight stroke at a bar, and the sea reads higher with the wind; what is left is in the work queue; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-flee-geese-tiles@11.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-geese-tiles@24.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-geese-tiles@45.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-hare-tiles@24.png`: new: a walker comes on a hare; it sits up, then runs
+- 2026-12-25 `animals-flee-hare-tiles@27.5.png`: new: a walker comes on a hare; it sits up, then runs
+- 2026-12-25 `animals-flee-roe-deer-tiles@16.png`: new: a walker comes on a roe deer at a wood's edge; head up, then it runs for the wood
+- 2026-12-25 `animals-flee-roe-deer-tiles@34.5.png`: new: a walker comes on a roe deer at a wood's edge; head up, then it runs for the wood
+- 2026-12-25 `animals-storm-sheep-tiles@0.png`: new: sheep in a gale with rain draw together, tails to the wind
+- 2026-12-25 `animals-storm-sheep-tiles@25.png`: new: sheep in a gale with rain draw together, tails to the wind
+- 2026-12-25 `animals-storm-sheep-tiles@60.png`: new: sheep in a gale with rain draw together, tails to the wind

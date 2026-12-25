@@ -2,8 +2,9 @@
 //! two on open grass, arable land and the dunes' grass. It sits low and feeds, sits up to look, moves on in a few
 //! hops and seldom runs a few metres. Its hop's speed (1.2 m/s, a run 3.5 m/s) and how often are by eye; Polish
 //! fields hold 5 to 9 hares on 100 hectares, the model for how rare it is here.
-use super::habitat::OPEN;
+use super::habitat::{LAND, OPEN, ROUGH};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "hare",
@@ -35,5 +36,18 @@ pub const SPECIES: Species = Species {
             (0.22, Deed::Move(Clip::Walk, [0.8, 2.5], 1.0)),
             (0.04, Deed::Move(Clip::Walk, [4.0, 9.0], 3.0)),
         ],
+    },
+    wary: Wary {
+        flight: [22.0, 70.0],
+        alert: 1.3,
+        reaction: [0.6, 1.2],
+        alarm: Clip::Look,
+        edges: false,
+        speed: 10.0,
+        far: 70.0,
+        cover: ROUGH,
+        over: LAND,
+        together: false,
+        foul: Foul::GoesToGround,
     },
 };

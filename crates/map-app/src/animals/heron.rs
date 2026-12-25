@@ -1,8 +1,9 @@
 //! The grey heron: 84 to 102 cm from bill to tail and up to 100 cm tall (Wikipedia, "Grey heron"), alone at the
 //! edge of fresh water, on the bank or in the shallows. It stands still most of the time, walks a few slow steps
 //! and now and then strikes at the water. Speeds, how often it does each and how many there are are by eye.
-use super::habitat::WADE;
+use super::habitat::{LAND, WADE};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "heron",
@@ -36,5 +37,18 @@ pub const SPECIES: Species = Species {
             (0.04, Deed::Stay(Clip::Look, [8.0, 8.0])),
             (0.02, Deed::Stay(Clip::Preen, [6.0, 12.0])),
         ],
+    },
+    wary: Wary {
+        flight: [30.0, 60.0],
+        alert: 1.5,
+        reaction: [1.0, 2.5],
+        alarm: Clip::Look,
+        edges: true,
+        speed: 0.9,
+        far: 18.0,
+        cover: 0,
+        over: WADE | LAND,
+        together: true,
+        foul: Foul::FaceWind(Clip::Sleep),
     },
 };

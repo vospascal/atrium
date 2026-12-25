@@ -2,8 +2,9 @@
 //! "Red fox"), alone along a wood's edge, a fence, a dike or the dunes. It trots along the edge, stops and looks
 //! about, and sits. Rare, and more often out at dawn and dusk than at noon, when two of three are hidden. Its
 //! trot is Froude number 1 of its leg (Alexander's dynamic similarity, 1.7 m/s); the rest is by eye.
-use super::habitat::EDGE;
+use super::habitat::{EDGE, LAND, WOOD};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "fox",
@@ -35,5 +36,18 @@ pub const SPECIES: Species = Species {
             (0.1, Deed::Stay(Clip::Graze, [3.0, 6.0])),
             (0.2, Deed::Move(Clip::Walk, [3.0, 9.0], 1.0)),
         ],
+    },
+    wary: Wary {
+        flight: [40.0, 60.0],
+        alert: 1.5,
+        reaction: [0.6, 1.2],
+        alarm: Clip::Look,
+        edges: false,
+        speed: 8.0,
+        far: 60.0,
+        cover: WOOD,
+        over: LAND,
+        together: true,
+        foul: Foul::GoesToGround,
     },
 };

@@ -1,7 +1,9 @@
 //! Sheep: a Texel-sized ewe, 0.68 m at the back. A flock grazes a pasture field, 8 to 12 ewes a hectare
 //! (lowland ewes, README). Speeds and spacing by eye.
 
-use super::species::{Home, Species};
+use super::habitat::GRAZE;
+use super::species::{Clip, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "sheep",
@@ -21,5 +23,18 @@ pub const SPECIES: Species = Species {
         per_hectare: [8.0, 12.0],
         least_hectares: 0.2,
         share: 0.55,
+    },
+    wary: Wary {
+        flight: [5.7, 11.4],
+        alert: 2.5,
+        reaction: [0.8, 1.6],
+        alarm: Clip::Stand,
+        edges: true,
+        speed: 4.5,
+        far: 22.0,
+        cover: 0,
+        over: GRAZE,
+        together: true,
+        foul: Foul::Bunch,
     },
 };

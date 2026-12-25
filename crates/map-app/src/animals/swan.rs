@@ -1,6 +1,8 @@
 //! Mute swans: 1.2 m bill to tail (they stretch to 1.5). A pair on a large water; it keeps to the water.
 
-use super::species::{Home, Species};
+use super::habitat::SWIM;
+use super::species::{Clip, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "swan",
@@ -20,5 +22,18 @@ pub const SPECIES: Species = Species {
         least_square_metres: 1200.0,
         square_metres_a_pair: 40_000.0,
         share: 0.7,
+    },
+    wary: Wary {
+        flight: [23.0, 60.0],
+        alert: 1.5,
+        reaction: [1.0, 2.0],
+        alarm: Clip::Float,
+        edges: false,
+        speed: 1.0,
+        far: 30.0,
+        cover: 0,
+        over: SWIM,
+        together: true,
+        foul: Foul::FaceWind(Clip::Sleep),
     },
 };

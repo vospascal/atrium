@@ -352,7 +352,7 @@ fn gather(
     on: impl Fn(usize, usize) -> bool,
     count: usize,
     species: &Species,
-    mask: u8,
+    mask: u16,
     taken: &Taken,
     random: &mut Random,
 ) -> Vec<(f64, f64)> {
@@ -422,7 +422,7 @@ fn herd_of(
     habitat: &Arc<Habitat>,
     species: &[usize],
     homes: &[(f64, f64)],
-    own_mask: u8,
+    own_mask: u16,
     taken: &mut Taken,
     random: &mut Random,
 ) -> Herd {
@@ -445,7 +445,7 @@ fn herd_of(
     };
     // how broad the way between two places has to be: a wild animal sets out from wherever it has strayed to
     let wild = matches!(main.home, Home::Territory { .. });
-    let fits = |shift: (f64, f64), mask_at_end: u8, travel: u8| {
+    let fits = |shift: (f64, f64), mask_at_end: u16, travel: u16| {
         homes.iter().all(|home| {
             let to = (home.0 + shift.0, home.1 + shift.1);
             let radius = clear_radius(main, mask_at_end == SWIM);
@@ -505,7 +505,7 @@ fn herd_of(
         let shift = (way.cos() * far, way.sin() * far);
         // a flock that swims looks for water to go to, one of them at least
         let wants_water = amphibious && !stations.iter().any(|station| station.water);
-        let ends: &[u8] = if amphibious {
+        let ends: &[u16] = if amphibious {
             if wants_water {
                 &[SWIM]
             } else {

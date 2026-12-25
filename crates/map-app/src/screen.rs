@@ -750,6 +750,30 @@ impl Screen {
         self.animals.clear_placed();
     }
 
+    /// A walker who goes by a scenario's word for the animals to notice, instead of the person (`walker:`).
+    pub fn set_walker(&mut self, walk: Option<crate::animals::Walk>) {
+        self.animals.set_walk(walk);
+    }
+
+    /// What the animals have to take notice of: the person where they walk on the ground (the map seen from above has
+    /// nobody on it), and the weather.
+    fn animals_notice(&self) -> crate::animals::Notice {
+        let wind = self.wind();
+        let [east, north] = wind.towards();
+        crate::animals::Notice {
+            person: self
+                .camera
+                .as_ref()
+                .filter(|camera| camera.is_walking())
+                .map(|camera| (camera.view().east, camera.view().north)),
+            weather: crate::animals::Weather {
+                wind: wind.speed() as f32,
+                blows: north.atan2(east) as f32,
+                rain: self.weather().rain() as f32,
+            },
+        }
+    }
+
     /// The animal at a point of the ground at this moment, if one is there.
     pub fn animal_at(&self, east: f64, north: f64) -> Option<crate::animals::Found> {
         self.animals
@@ -1973,6 +1997,7 @@ impl Screen {
                         &self.steps,
                         |east, north| self.terrain.height_or_paper(east, north),
                         self.animal_sky(),
+                        self.animals_notice(),
                     )
                 })
             })

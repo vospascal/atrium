@@ -1380,8 +1380,7 @@ The models take about 30 MB of graphics memory, nearly three quarters of it pose
 that have been seen. With their shadows in the trees' mask and their own courses on the water (2026-12-25, best of
 five, load 99 to 136): 7.9 ms a frame with the 590 animals and 7.7 without, 0.2 ms.
 
-Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
-night.
+Not there yet: no herd leaves the chunk it lives in, and only geese go from water to land.
 
 ### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
 
@@ -1433,9 +1432,82 @@ none inside another or a fence, and the most of each on a map (one fox on a 30 b
 frame on `animals-across-a-wide-land-tiles` and 0.0 to 0.3 ms over the whole start map at 560 m, all animals
 against none (`--bench-profile`). Their poses take graphics memory only once a species has been seen.
 
-Not there yet: no seal swims, nothing flees from the person, the heron's strike does not splash, the heron keeps
+Not there yet: no seal swims, the heron's strike does not splash, the heron keeps
 a thin slit at the back of its neck (the scan's shape), and the legs have no joint between hip and hock (two
 bones and a foot), so close up they still bend stiffly.
+
+### What an animal does when somebody comes, and in foul weather (2026-12-25)
+
+An animal that has a walker come near lifts its head and stands still, walks off a little if its kind does, runs or
+goes to the water, looks back, and after a while walks home to what it was doing. Only a person walking on the ground
+counts: seen from above, the map has nobody on it.
+
+- **Life stays a function of the time; only what reacts is remembered** (`reactions.rs`). An animal is taken out of its
+  life where it is, stepped ten times a second, and put back into it where its life is by then: it looks ahead for a
+  moment its life stays in one place for 4 s, walks there and takes up its loop. So nothing else changed: no picture
+  approved before has a walker in it, and none moved.
+- **The steps run a tick ahead of the picture**, which shows what lies between the last two. That is why there is no
+  jump and no delay at 10 steps a second.
+- **What it does next is pure** (`wary.rs`: mood, time in it, walker, distances), and so are where it goes
+  (`flight.rs`), how it moves (`body.rs`: speed, turning and lean within what its kind can, steps as long as the ground
+  covered, one loop after another by the half second the life has) and what the weather is to it (`foul.rs`).
+- **A walker is feared by how they come.** One who comes straight on is given the whole distance, one who passes 0.7 of
+  it, one who stands half. The published distance is never exceeded.
+- **A herd is as wild as its field**: its distance is drawn once for all of it, and each animal has its own quickness.
+  Sheep, geese, ducks, swans, storks, roe deer and seals go as one, in the same direction, those in front first; cows,
+  hares, foxes and herons each by itself. Where no way is free for all, each finds its own to where the first went.
+- **It goes away from the walker, over ground it may be on**: no fence, no water it does not swim, no other animal.
+  Cover draws it (hare: rough ground; fox and roe deer: wood; geese: the water, through the reeds they do not graze;
+  seal: the sea). With nowhere to go it stays on its guard. Back it goes straight, or round what is between by the
+  metre grid.
+- **Foul weather** is a gale (17.2 m/s), or heavy rain (4 mm/h) in a strong wind (11 m/s), mixed between. Sheep, cows
+  and roe deer draw together to half their spacing, tails to the wind, in the lee of trees within 32 m if there are
+  any; birds sit where they are, bill to the wind; hares and foxes are not out; seals do not mind. Each herd goes and
+  comes back up to 25 s after the weather turns. A herd first seen when the weather has long been foul is there already,
+  and standing it costs nothing.
+- **The run** is a loop of its own for hare, fox, roe deer, sheep and cow, added to the rigged models by
+  `scripts/run-gait.py` (run it after a rig script: it changes nothing else in the file). Each leg is solved for the
+  points of its own sole, not for its ankle: solved for the ankle, a hoof turned down in its swing went 2 cm into the
+  ground and dragged there. A sole that is down slides less than the one pose it lands in (`pose.rs`).
+
+| | flees from (m) | lifts its head | goes, m/s | from |
+|---|---|---|---|---|
+| sheep | 5.7 to 11.4 | 2.5 times as far | 4.5 | Merinos in a 2 m and a 4 m lane, [Hutson 1982](https://www.cambridge.org/core/journals/animal-science/article/abs/flight-distance-in-merino-sheep/797D9337104EBD2CC304029B0E0E0901) (abstract) |
+| cow | 1.5 to 7.6 | 2 | 3.2 | feedlot cattle, Grandin 1980, through [Wikipedia](https://en.wikipedia.org/wiki/Flight_zone); 30 m on ranges |
+| greylag goose | 20 to 77 | 1.5 | 1.2 | on foot, 12 m in Norwegian towns to 180 m on Danish farmland, by [NatureScot 1283](https://www.nature.scot/doc/naturescot-research-report-1283-disturbance-distances-review-updated-literature-review-disturbance); the range between by eye |
+| mallard | 32 to 92 | 1.3 | 0.7 | 92 ± 60 m, **from a motorboat**, [Mayer 2019](https://pmc.ncbi.nlm.nih.gov/articles/PMC6634859/) |
+| mute swan | 23 to 60 | 1.5 | 1.0 | 119 ± 96 m from a motorboat (the same); less on foot by eye |
+| heron | 30 to 60 | 1.5 | 0.9 | 193 ± 58 m from a motorboat (the same); less by eye |
+| hare | 22 to 70 | 1.3 | 10 | 22 m in towns, 70 m on farmland, Mayer, "New to town" (search summary, not read) |
+| roe deer | 42 to 65 | 1.5 | 9 | 42 m upwind, 65 m downwind, de Boer 2004 (search summary) |
+| grey seal | 100 to 165 | 1.5 | 0.9 | harbour seals, 165 m and more on foot, Andersen 2012; keep 100 m off, Sea Watch (search summaries) |
+| fox, stork | 40 to 60, 30 to 60 | 1.5 | 8, 1.4 | by eye |
+
+By eye besides: how far off every head goes up, every speed in the table (hare and fox reach 20 m/s and roe deer 17 at
+their fastest: Garland 1983), how far each goes at a time, how long it looks before it goes and after, how much less
+one who stands or passes is feared, and that a crown shelters to 8 m behind it. That ewes seek shelter from 11 m/s is
+a Welsh study's (search summary).
+
+Looks wrong and is right:
+
+- **A walker in the app sends off more than one on a real walk would**: they walk at 6 m/s. The distances are kept.
+- **A few ducks stay put**, one in six that a walker comes right up to: they are in a ditch with the walker at one end of
+  it, and have no wings to use.
+- **An animal turns before it runs**: it goes no faster than its way is straight ahead, or it swung out through a fence.
+
+Checked (`animals/reaction_tests.rs`; the last on 160 maps of the three coasts, a walker through each of 2575 herds):
+none flees beyond its alert distance, each inside its flight distance goes within its reaction time and 3 s, none is off
+its ground or through a fence, no loop, speed, heading or step snaps, every one comes back, and the groups keep
+together (one in thirty is parted, mostly ducks). The same through a storm that comes and clears.
+
+**Cost** (2026-12-25, release, load 28 on 14 cores): the steps take 0.001 ms a frame on average with a walker crossing
+a start map of 174 animals, less in a storm, nothing when nobody walks and the weather is fair; the one worst frame of
+6000 took 2.3 ms, when ways were looked for (at most two searches for a way back a step). Drawing is as it was. The check over the
+160 maps takes 110 s, and ten minutes on a machine that three other suites run on.
+
+Not there yet: no bird takes wing, so geese, ducks and herons walk and paddle off; no animal flees out of its chunk; the
+seal slips under and does not swim; a hare is gone in foul weather by fading out; roe deer do not mind the wind a
+walker is in; nothing hears a thunderclap.
 
 ## Living water (2026-12-10)
 
@@ -2193,7 +2265,10 @@ of that radius over the place at that height, drifts with the scenario's `wind`,
 `times` say where in its flight it is, and it first comes into sight at time 0.
 
 A scene of tiles has the map's animals with `animals: on` (none otherwise), and either kind may have one put
-down by hand, `animal: <species> at=east,north [heading=degrees] [doing=loop]` ("Animals").
+down by hand, `animal: <species> at=east,north [heading=degrees] [doing=loop]` ("Animals"). `walker: from=east,north
+to=east,north [speed=1.4] [at=0]` sends a person, not drawn, over the ground for the animals to notice, setting out at
+`at` seconds. With one the animals are followed from 0 seconds, when the weather breaks too, so a picture at a time
+shows what both brought about.
 
 `times` are the clock's seconds; every one gets an approved picture. `weather` (optional) is the cloud cover and
 rain, as `weather: 0.45`; without it the sky is clear. `pins` (optional)
