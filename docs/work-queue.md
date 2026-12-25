@@ -1099,6 +1099,8 @@ Left over on the stormy sea:
 - Some short straight edges of white are still in the estuary's sea (the front of a breaking crest, a thin line off the
   south shore of the island).
 - A gale still costs what it did, about 1.5 ms over a calm sea; the streaks are the dearest of its new parts.
+- Measured in `look-all` with the showers also in (2560x1720, quiet machine): the storm on the beach 10.3 ms a frame,
+  the estuary 15.7, the slate headland 14.5 (10.5, 15.3 and 13.9 before both); the rain of a storm pays the showers' cost.
 
 ## Left over on smooth frames (2026-12-25)
 
