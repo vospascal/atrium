@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 
 use atrium_tiles::{Place, TileKind, TileMap};
 
-use crate::api::{Air, Bed, BedKind, Listener, Nearest, Sea};
+use crate::api::{Air, Bed, BedKind, Caller, Listener, Nearest, Sea, Voice};
 use crate::bearings::bearing;
 use crate::choice::{choose, Held};
 use crate::line::Segment;
 use crate::stand::{self, Stand};
 use crate::stream::{self, Stream};
-use crate::{gust, rain, reeds, shore, surf, wind, wood};
+use crate::voices::{self, HeldVoices};
+use crate::{gust, rain, reeds, shore, singers, surf, wind, wood};
 
 /// A bed quieter than this at the listener is not worth playing: a quiet countryside is 25 to
 /// 35 dB(A).
@@ -27,6 +28,7 @@ pub struct Earshot {
     /// The tiles of `reeds`.
     reed_places: HashSet<Place>,
     streams: Vec<Stream>,
+    pub(crate) singers: Vec<Caller>,
 }
 
 impl Earshot {
@@ -45,6 +47,7 @@ impl Earshot {
                 .collect(),
             reeds,
             streams: stream::find(&tiles),
+            singers: singers::find(&tiles),
             tiles,
         }
     }
@@ -91,6 +94,26 @@ impl Earshot {
         beds.retain(|bed| bed.level_db_spl >= LEAST_LEVEL_DECIBELS);
         beds.sort_by(|first, second| second.level_db_spl.total_cmp(&first.level_db_spl));
         beds
+    }
+
+    /// The creatures heard over `beds` (what `follow` gave for the same listener and air), the loudest first and at
+    /// most [`MOST_VOICES`](crate::MOST_VOICES): the map's own singers and `callers`, the creatures the caller of
+    /// this has, with the sun `sun_degrees` over the horizon. `held` is what was heard at the asking before.
+    pub fn voices(
+        &self,
+        listener: Listener,
+        air: Air,
+        sun_degrees: f64,
+        callers: &[Caller],
+        beds: &[Bed],
+        held: &mut HeldVoices,
+    ) -> Vec<Voice> {
+        // As the beds are chosen: in the mean wind, so that no gust takes a bird away.
+        let over = beds
+            .iter()
+            .map(|bed| bed.level_db_spl - gust::over_the_mean_decibels(bed.kind, air));
+        let callers = self.singers.iter().chain(callers);
+        voices::heard(callers, listener, air, sun_degrees, over, held)
     }
 
     /// Where the nearest wood, reed bed and running water are from a point, metres east and north: those the map

@@ -477,6 +477,27 @@ impl Screen {
         crate::sound::Sky::new(self.weather.clone(), self.carried, f64::from(self.seconds))
     }
 
+    /// The birds and the animals as a listener at a point of the ground may hear them.
+    pub(crate) fn creatures(&self, east: f64, north: f64) -> crate::sound::Creatures {
+        let animals = if self.animals_on {
+            let (time, sky) = (f64::from(self.seconds), self.animal_sky());
+            let reach = crate::sound::REACH_METRES;
+            self.animals.within_earshot(east, north, reach, time, sky)
+        } else {
+            Vec::new()
+        };
+        crate::sound::Creatures {
+            birds: self.birds.clone(),
+            sky: self
+                .sky
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            animals,
+            ground: self.terrain.height_or_paper(east, north),
+        }
+    }
+
     fn clouds_drift(&self) -> [f32; 4] {
         self.carried.clouds(f64::from(self.seconds))
     }

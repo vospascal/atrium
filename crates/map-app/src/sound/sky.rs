@@ -7,6 +7,7 @@ use atrium_earshot::Air;
 use crate::carried::Carried;
 use crate::daytime::Day;
 use crate::gusts;
+use crate::sun::Sun;
 use crate::weather::{Quantity, Running, Showers};
 
 /// The weather of a world at a moment, with all that says where its gusts and its showers are.
@@ -35,6 +36,16 @@ impl Sky {
 
     pub(crate) fn weather(&self) -> &Running {
         &self.weather
+    }
+
+    /// How high the sun is over the horizon, in degrees.
+    pub(crate) fn sun_degrees(&self) -> f64 {
+        Sun::at(self.weather.moment().hour).elevation.to_degrees()
+    }
+
+    /// The world's time, in seconds.
+    pub(crate) fn seconds(&self) -> f64 {
+        self.seconds
     }
 
     /// The air at `at`, metres east and north.

@@ -53,7 +53,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 1. What the thunderstorm (built, map-app README) left out on purpose: the sea's swell that stays after the wind, hail, and
    its sound (sound step 5 reads `Flash::thunder_at`).
-2. Sound steps 4 to 6 (`docs/map-sound-plan.md`): birds and animals with the choosing of the sixteen sources; thunder;
+2. Sound steps 5 and 6 (`docs/map-sound-plan.md`; step 4, birds and animals, is built): thunder;
    speakers. Steps 2 (rain and the weather over time) and 3 (woods, reeds and streams as their own beds) are built.
 3. GPU savings: the water and the near tufts are done (in `look-all` and local `main`, not pushed; a mixed-land frame at
    2560x1720 13.2 to 10.3 ms, a sea bay 17.0 to 8.8). The far ground mesh is built too:
@@ -1151,7 +1151,7 @@ again on an idle machine):
   README, "Far ground, far grass and far trees drawn as far as they are"). The about 9 ms left are pixels: the ground's
   shader, not its triangles.
 
-## Sound on the map (2026-12-25, steps 1 to 3 of 6 built)
+## Sound on the map (2026-12-25, steps 1 to 4 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
@@ -1170,6 +1170,12 @@ Built: step 3. The wind in one wood or reed bed and one stream at a time, from w
 distance from published measurements and the gusts of step 2; the `sound` tool also says where the nearest of each is.
 For Pascal: a reed sound is missing (`even-soft-wind` plays for it), and whether a sandy lowland stream should be as loud
 as the stony one its level was measured at. No start map lets one hear its reeds, as louder woods stand beside them.
+
+Built: step 4. Gulls, four songbirds, frogs and crickets are heard from where they are, by the sun's height and the
+weather; ten voices beside the six beds, the loudest, none coming or going within two seconds (map-app README, "Who
+calls"). For Pascal: the voices that are missing (buzzard, crow, stork, every water bird and mammal; the list is there), and
+the levels without a source (gull, frog, crickets). Open: a walker hears no gull, as the sky's birds come only to the view
+from afar; the engine's air takes too much near 5 kHz (some 3 dB in 80 m); how far apart singers live is by choice.
 
 Not yet judged by ear, and the window's sound thread has never run on a sound device: the
 first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB

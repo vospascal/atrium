@@ -672,6 +672,7 @@ impl App {
             (view.east, view.north),
             view.turn_degrees,
             &self.screen.sky(),
+            &self.screen.creatures(view.east, view.north),
         );
         self.sound_behind = !sound.hear(around);
     }

@@ -11,6 +11,7 @@ mod buzzard;
 mod carrion_crow;
 mod choice;
 mod course;
+mod earshot;
 mod flight;
 mod habit;
 mod herring_gull;
@@ -19,6 +20,7 @@ mod white_stork;
 
 use crate::skeleton::Rigged;
 pub use choice::Underfoot;
+pub use earshot::within_earshot;
 use sky::InSight;
 pub use sky::{Called, Comes, Sky, View};
 

@@ -6,6 +6,7 @@ From a map and a place: what is heard there. No audio, no graphics, no device; d
 let earshot = Earshot::new(&map);              // once for each map
 let beds = earshot.heard(listener, air, sea);  // loudest first; under 20 dB(A) left out
 let beds = earshot.follow(listener, air, sea, &mut held);  // the same for a walker: `held` keeps the wood heard before
+let voices = earshot.voices(listener, air, sun_degrees, &callers, &beds, &mut held);  // who calls, at most ten
 let nearest = earshot.nearest(east, north);    // wood, reed bed, running water: bearing and distance, heard or not
 ```
 
@@ -62,6 +63,23 @@ prints a start map as text with listener places and what is heard at each. Level
   gust in a wood is the one round the listener, not the one at the wood: some seconds early or late, 100 m off.
 - **The rain covers too**: it is among what a wood or a stream has to be heard over, so a cloudburst takes a stream away.
 
+- **Voices are not beds.** A bed is a stretch of land, always there; a voice (`voices.rs`) is one creature at one place
+  that calls and rests. Its level is that of a call, and it is given twice: at the listener, by which it is chosen, and
+  at 1 m less the wind's shadow, for a player that does distance and air itself.
+- **Sixteen in all: six places for the beds, ten for the voices** (`MOST_VOICES`), each side its own. A voice never takes
+  a bed's place, so a bird cannot switch the wind off, and a free bed place is not lent out.
+- **The map's own singers are here, the drawn creatures are not** (`singers.rs`). Songbirds, frogs and crickets have no
+  body on the map, so their place is a rule over the tiles; a gull is a `Caller` the map app hands in.
+- **A singer lives on the tile whose own number is the lowest within its distance.** No two of a kind are nearer than that,
+  the smallest copse still has one, and a painted tile moves only the singers near it.
+- **Two of a kind in one direction are one voice**, the louder, under 10 degrees apart, and two again past 15; measured
+  as the way between them against the nearer's distance, so passing one close by does not merge it with one far behind.
+- **Who is heard is held as the beds are**: 3 dB before another takes its place. The mean wind chooses, not the gust.
+- **The weather that silences a kind has to drop to 0.8 of it before it calls again**, or a wind about the limit would turn
+  a wood on and off.
+- **The day is the sun's height, not the clock**, so it holds on any day of the year. The season is the caller's: the map has
+  one day, the first of June, when all of these do call.
+
 ## The laws and their sources
 
 | What | Source | Read? |
@@ -84,6 +102,16 @@ prints a start map as text with listener places and what is heard at each. Level
 | Rain on leaves (wood, carr, willows, orchard): `L_Aeq = 45.4 + 8.37 log10(R)`, R in mm/h | Sato, Kurisu, Morimoto and Maeda, Applied Acoustics 172 (2021) 107616, figure 9, site 1 (a campus with many trees), at night, the dry background taken off | the paper |
 | Rain on everything else: `L_Aeq = 32.6 + 12.8 log10(R)` | the same figure, site 3 (a vacant gravel lot, 1.5 m up) | the paper; that gravel stands for all other ground is **by choice** |
 | Rain under 1.3 and over about 41 mm/h, by the same lines | not measured | by choice |
+| Songbirds at 1 m, dB(A) of a phrase: blackbird 79.2, robin 77.8, dunnock 74.5, blue tit 74.3 | Brumm et al. 2025, Proc. R. Soc. B 292: 20251088, as the presets in `sources/creatures/birds` have it | by the presets' notes; plus the A-weighting measured on the recordings |
+| Gull 70.6, frog 66.0, cricket 66.6 dB(A) at 1 m | none found; the presets' own 70, 65 and 68 dB with the A-weighting of the recordings | **no source** |
+| Air for a call, at the middle of its spectrum (measured on the recordings): gull 4.6 dB/km (1.25 kHz), frog 8.8, blackbird 10.2, robin 26, dunnock and cricket 44, blue tit 52 | ISO 9613-1 formula, 10 °C, 80 % | computed |
+| A call under 20 dB below the beds is covered | the critical ratio, about 20 dB at 3 kHz (Hawkins and Stevens 1950), over a noise ten kilohertz wide | from knowledge, not reread |
+| First song before sunrise: robin 58 minutes, blackbird 53, blue tit 16, as sun heights of -6.9, -6.4 and -2.6 degrees; no evening rule of its own | a study of six species | **a search summary only**, the paper was not read; the dunnock's is the blackbird's, by choice |
+| Songbirds silent from 3.5 mm/h; frog from 8.5 mm/h or 9.5 m/s; cricket from 4 mm/h | the presets' own rules, where their song reaches nothing | by the presets, which are by ear |
+| Songbirds and crickets silent from 11 m/s (Beaufort 6), a gull from 17.2 (Beaufort 8, as the map's birds sit a gale out; rain does not stop it) | none | by choice |
+| Crickets from sunset to sunrise | none | by choice |
+| Least distance between two of a kind: robin 70 m, blackbird and blue tit 80, dunnock and cricket 100, frog 120; heights 8 m (blackbird), 6 (tit), 3 (robin), 1.5 (dunnock), 0.1 | no density for each kind was found | by choice |
+| Homes: blackbird and blue tit on any tile of trees, robin in wood and carr, dunnock on trees beside a field, frog on a pond, a ditch or a marsh away from the sea, cricket on heath and hay | none | by choice |
 | Under 1 m/s at 10 m nothing rustles; bed threshold 20 dB(A) (quiet countryside 25 to 35) | Beaufort scale | by choice |
 
 With no wind a 1 m sea on 1.5 km of coast is dropped about 3.5 km inland and a 3 m sea about 5.5 km (on flat land
@@ -101,4 +129,6 @@ with nothing in the way; tested under 5 km for 1 m). Real dunes and dikes would 
 - The reeds along ditches, ponds and lakes are not heard, only a marsh. A stream's course is that of its tiles, some
   metres off the drawn one, and its lower end is as loud when the tide stands in it.
 - Rain dripping from a wood after it stopped, and rain on a roof or an umbrella, are not here. Hail and snow neither.
-- Animals are not here. Each is a file beside `surf.rs`, `rain.rs` and `wood.rs`, asked in `earshot.rs`.
+- Voices: a bird's own loudness (its preset spreads one from another by 1.5 to 3.8 dB) is not known here, so the ten are the
+  loudest by kind and place. A singer never moves, and its height is over the listener's ground, whatever the relief.
+  Nothing but the wind shadows a call: a wood between takes nothing from it. Frogs and crickets are the same on all coasts.

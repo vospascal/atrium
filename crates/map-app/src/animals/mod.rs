@@ -10,6 +10,7 @@
 mod behaviour;
 mod body;
 mod cow;
+mod earshot;
 mod flight;
 mod foul;
 mod fox;

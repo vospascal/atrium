@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use super::{read, ToolError};
 use crate::control::roots::Roots;
 use crate::control::world::World;
-use crate::sound::{self, RenderRequest, Surroundings};
+use crate::sound::{self, Kind, RenderRequest, Surroundings};
 
 /// How long a render is when only its file is asked for.
 const RENDER_SECONDS: f64 = 10.0;
@@ -29,7 +29,7 @@ pub(super) struct Arguments {
     seconds: Option<f64>,
     /// How many hours of the day go by in those seconds.
     hours: Option<u32>,
-    /// The one kind of bed to play.
+    /// The one kind of bed or voice to play.
     only: Option<String>,
     /// The WAV file to write, under the write root.
     path: Option<String>,
@@ -57,12 +57,13 @@ pub(super) fn run(
     let only = arguments
         .only
         .map(|name| {
-            sound::kind_named(&name).ok_or_else(|| {
-                ToolError::failed(format!("only is one of {}", sound::KIND_NAMES.join(", ")))
+            Kind::named(&name).ok_or_else(|| {
+                ToolError::failed(format!("only is one of {}", Kind::names().join(", ")))
             })
         })
         .transpose()?;
     let sky = world.sky();
+    let creatures = world.creatures(at.0, at.1);
     let map = Arc::new(world.map().clone());
     let plays = arguments.seconds.is_some() || arguments.path.is_some();
     if !plays && (arguments.hours.is_some() || only.is_some()) {
@@ -90,14 +91,18 @@ pub(super) fn run(
             wave_height: arguments.waves,
             only,
         };
-        sound::render(&map, sky, &request)?
+        sound::render(&map, sky, &creatures, &request)?
     } else {
-        let mut around = Surroundings::new(map, world.revision(), at, facing_degrees, &sky);
+        let mut around =
+            Surroundings::new(map, world.revision(), at, facing_degrees, &sky, &creatures);
         if let Some(height) = arguments.waves {
             around.wave_height = height;
         }
+        let (beds, voices) = sound::heard(&around);
         json!({
-            "beds": sound::beds_said(&sound::heard(&around)),
+            "beds": sound::beds_said(&beds),
+            "voices": sound::voices_said(&voices),
+            "silent": sound::silent_said(&around),
             "nearest": sound::nearest_said(&around),
             "air": sound::air_said(around.air),
             "facing_degrees": around.facing_degrees,

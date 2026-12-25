@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use atrium::config::SceneConfig;
 use atrium_analysis::{analyse, Settings, Signal};
-use atrium_session::{Document, SceneKind};
+use atrium_earshot::{BedKind, VoiceKind};
+use atrium_session::{Command, Document, SceneKind};
 use atrium_tiles::{Coast, Place, Start, TileMap};
 
 use super::*;
@@ -32,6 +33,7 @@ fn around(map: &Arc<TileMap>, at: (f64, f64), facing: f64) -> Surroundings {
         at,
         facing,
         &Sky::at_the_start(weather, None),
+        &Creatures::default(),
     );
     around.air = Air::steady(0.0, 225.0);
     around.wave_height = 1.0;
@@ -45,6 +47,7 @@ fn with_wind(mut around: Surroundings, speed: f64) -> Surroundings {
 
 fn surf(around: &Surroundings) -> Option<Bed> {
     heard(around)
+        .0
         .into_iter()
         .find(|bed| bed.kind == BedKind::Surf)
 }
@@ -206,6 +209,7 @@ fn wind_at(map: &Arc<TileMap>, spot: (f64, f64), speed: f64) -> (Surroundings, f
     let mut around = with_wind(around(map, spot, 0.0), speed);
     around.wave_height = 0.0;
     let level = heard(&around)
+        .0
         .into_iter()
         .find(|bed| bed.kind == BedKind::Wind)
         .expect("the wind is heard")
@@ -245,7 +249,7 @@ fn the_rain_is_all_round_and_plays_at_the_level_of_its_rate() {
         let mut around = around(&map, middle(), 0.0);
         around.wave_height = 0.0;
         around.air.rain = rain;
-        let bed = heard(&around)[0];
+        let bed = heard(&around).0[0];
         assert_eq!(bed.kind, BedKind::Rain);
         let (_, ears) = played(&around);
         eprintln!(
@@ -276,9 +280,16 @@ fn sky_of(seed: u64, day: u32, hour: f64, pins: &str) -> Sky {
 }
 
 fn heard_under(map: &Arc<TileMap>, sky: &Sky) -> (Air, Vec<Bed>) {
-    let mut around = Surroundings::new(Arc::clone(map), 0, middle(), 0.0, sky);
+    let mut around = Surroundings::new(
+        Arc::clone(map),
+        0,
+        middle(),
+        0.0,
+        sky,
+        &Creatures::default(),
+    );
     around.wave_height = 0.0;
-    (around.air, heard(&around))
+    (around.air, heard(&around).0)
 }
 
 fn level_of(beds: &[Bed], kind: BedKind) -> Option<f64> {
@@ -419,7 +430,7 @@ fn a_day_going_by_is_played_as_it_was_said() {
         only: None,
     };
     let sky = sky_of(1, 1, 8.0, "wind_speed=2,gustiness=1.2,rain=6,showery=0");
-    let answer = render(&plain("pa"), sky, &request);
+    let answer = render(&plain("pa"), sky, &Creatures::default(), &request);
     std::fs::remove_dir_all(&folder).unwrap();
     let answer = answer.unwrap();
     let hours = answer["by_hour"].as_array().unwrap();
@@ -448,7 +459,7 @@ fn a_calm_inland_place_holds_no_sound_at_all() {
 }
 
 /// A walk of a thousand ticks along the shore with the wind blowing: the engine's history stays
-/// one step, the six kinds of bed are all there ever are, and a tick costs well under a frame.
+/// one step, never more than the engine's sixteen sources are there, and a tick costs well under a frame.
 #[test]
 fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
     let map = dutch();
@@ -472,7 +483,7 @@ fn a_thousand_ticks_of_a_walk_do_not_pile_up() {
         }
         // enough for the audio thread to take what was sent
         host.engine().advance(0.02);
-        assert!(host.engine().scene().sources.len() <= 6);
+        assert!(host.engine().scene().sources.len() <= 16);
     }
     eprintln!(
         "a tick: {:.3} ms (mean after the beds came: {:.3} ms)",
@@ -796,4 +807,312 @@ fn the_wood_and_the_reeds_gust_with_the_weather_and_not_by_themselves() {
             );
         }
     }
+}
+
+/// The singer of `kind` that lives on the one tile of its ground in the middle of a field.
+fn singer_of(map: &TileMap, kind: VoiceKind) -> Caller {
+    let (east, north) = Place::new(12, 12).centre();
+    let listener = atrium_earshot::Listener {
+        east,
+        north,
+        height: 1.7,
+    };
+    let sun = if kind == VoiceKind::Cricket {
+        -10.0
+    } else {
+        50.0
+    };
+    let (air, mut held) = (Air::steady(0.0, 0.0), HeldVoices::default());
+    Earshot::new(map)
+        .voices(listener, air, sun, &[], &[], &mut held)
+        .into_iter()
+        .map(|voice| voice.caller)
+        .find(|caller| caller.kind == kind)
+        .expect("its ground is there")
+}
+
+/// Every rest of what plays now is taken away, so that a call can be measured at any moment.
+fn without_rests(host: &Host) {
+    for source in host.engine().scene().sources {
+        host.engine()
+            .execute(Command::SoundGap {
+                sound: source.id,
+                shortest: 0.0,
+                longest: 0.0,
+            })
+            .unwrap();
+    }
+}
+
+/// The level of the stretches that sound, both ears together: the quarters of a second within 15 dB of the loudest.
+fn while_it_sounds(samples: &[f32]) -> f64 {
+    let quarters: Vec<f64> = samples
+        .chunks_exact(SAMPLE_RATE as usize / 4 * 2)
+        .map(|quarter| power(measured_of(quarter).level()))
+        .collect();
+    let least = quarters.iter().copied().fold(0.0, f64::max) / power(15.0);
+    let sounding = quarters.iter().filter(|quarter| **quarter >= least);
+    let count = sounding.clone().count() as f64;
+    10.0 * (sounding.sum::<f64>() / count).log10()
+}
+
+/// A gull circles over a listener on silent sand who looks north: its call comes from the side it is on, second by
+/// second, as loud as is said.
+#[test]
+fn a_gulls_call_comes_from_where_it_flies() {
+    let map = plain("sa");
+    let (east, north) = middle();
+    let bird = format!("herring-gull at={east},{north} up=25 radius=40");
+    let creatures = Creatures {
+        birds: vec![Bird::parse(&bird).unwrap()],
+        ..Creatures::default()
+    };
+    let mut sky = sky_of(1, 1, 12.0, "wind_speed=1,gustiness=1,rain=0");
+    let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+    let mut rows = Vec::new();
+    for second in 0..32 {
+        let mut samples = Vec::new();
+        let mut said = None;
+        for tick in 0..10 {
+            let mut around =
+                Surroundings::new(Arc::clone(&map), 0, middle(), 0.0, &sky, &creatures);
+            around.wave_height = 0.0;
+            host.tick(&around, 0.1);
+            if tick == 5 {
+                said = host.voices().first().copied();
+            }
+            samples.extend(host.engine().advance(0.1));
+            sky.pass(0.1, 0.0, middle(), None);
+        }
+        if second == 0 {
+            without_rests(&host);
+        }
+        let Some(said) = said else { continue };
+        let ears = measured_of(&samples);
+        // the recording has pauses of its own
+        if second > 1 && ears.level() > said.level_db_spl - 10.0 {
+            rows.push((said, ears));
+        }
+    }
+    println!("| bearing | said dB(A) | left, right dB(A) | right less left |");
+    let (mut to_a_side, mut right_side) = (0, 0);
+    for (said, ears) in &rows {
+        let difference = ears.right - ears.left;
+        println!(
+            "| {:.0} | {:.1} | {:.1}, {:.1} | {difference:+.1} |",
+            said.bearing_degrees, said.level_db_spl, ears.left, ears.right
+        );
+        let side = said.bearing_degrees.to_radians().sin();
+        if side.abs() > 0.5 {
+            to_a_side += 1;
+            right_side += usize::from(difference * side.signum() > 2.0);
+        }
+    }
+    assert!(to_a_side >= 8, "{to_a_side} of {}", rows.len());
+    assert_eq!(right_side, to_a_side, "every call from the side it is on");
+    let easts = rows.iter().filter(|(said, _)| said.bearing_degrees < 180.0);
+    assert!((1..rows.len()).contains(&easts.count()), "both sides");
+}
+
+/// Each voice alone, in the open, at three distances: what is played falls as is said, but for the engine's air:
+/// its one shelf takes up to 0.04 dB a metre more at 4 to 6 kHz than ISO 9613-1 does; and those whose kind has no spread
+/// between one and another are as loud, within what the ears add to 2 kHz from ahead.
+#[test]
+fn a_voice_is_played_at_the_level_that_is_said() {
+    let cases = [
+        (VoiceKind::Gull, "sa", "sa"),
+        (VoiceKind::Blackbird, "sa", "wo"),
+        (VoiceKind::Robin, "sa", "wo"),
+        (VoiceKind::BlueTit, "sa", "wo"),
+        // a tree beside a field, as a dunnock has it
+        (VoiceKind::Dunnock, "pa", "wo"),
+        (VoiceKind::Frog, "sa", "po"),
+        (VoiceKind::Cricket, "sa", "he"),
+    ];
+    let measured = |(kind, ground, code): (VoiceKind, &str, &str)| {
+        let map = field_with((25, 25), ground, code, |row, column| {
+            (row, column) == (12, 12)
+        });
+        let home = Place::new(12, 12).centre();
+        let (home, creatures) = if kind == VoiceKind::Gull {
+            let gull = Creature {
+                species: "herring-gull",
+                name: 1,
+                east: home.0,
+                north: home.1,
+                height: 25.0,
+            };
+            let creatures = Creatures {
+                animals: vec![gull],
+                ..Creatures::default()
+            };
+            (home, creatures)
+        } else {
+            let singer = singer_of(&map, kind);
+            ((singer.east, singer.north), Creatures::default())
+        };
+        [10.0, 40.0, 120.0].map(|metres| {
+            let hour = if kind == VoiceKind::Cricket {
+                0.0
+            } else {
+                12.0
+            };
+            let sky = sky_of(1, 1, hour, "wind_speed=0,gustiness=1,rain=0");
+            let at = (home.0, home.1 - metres);
+            let around = Surroundings::new(Arc::clone(&map), 0, at, 0.0, &sky, &creatures);
+            let mut around = Surroundings {
+                wave_height: 0.0,
+                ..around
+            };
+            around.air = Air::steady(0.0, 0.0);
+            let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+            host.play_only(Some(Kind::Voice(kind)));
+            settle(&mut host, &around, Duration::ZERO);
+            without_rests(&host);
+            let said = host.voices().first().copied()?;
+            host.engine().advance(1.0);
+            let played = while_it_sounds(&host.engine().advance(20.0));
+            Some((metres, said.level_db_spl, played))
+        })
+    };
+    let all: Vec<_> = std::thread::scope(|scope| {
+        let running: Vec<_> = cases
+            .into_iter()
+            .map(|case| scope.spawn(move || (case.0, measured(case))))
+            .collect();
+        running.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    for (kind, rows) in &all {
+        let name = Kind::Voice(*kind).name();
+        let rows: Vec<(f64, f64, f64)> = rows.iter().flatten().copied().collect();
+        println!("{name}: {rows:.1?} (metres, said, played)");
+        assert!(rows.len() >= 2, "{name}: {rows:?}");
+        for pair in rows.windows(2) {
+            let (said, played) = (pair[0].1 - pair[1].1, pair[0].2 - pair[1].2);
+            let high = !matches!(
+                kind,
+                VoiceKind::Gull | VoiceKind::Blackbird | VoiceKind::Frog
+            );
+            let shelf = if high {
+                0.04 * (pair[1].0 - pair[0].0)
+            } else {
+                0.0
+            };
+            let more = played - said;
+            assert!((-2.5..2.5 + shelf).contains(&more), "{name}: {rows:?}");
+        }
+        if matches!(kind, VoiceKind::Gull | VoiceKind::Frog | VoiceKind::Cricket) {
+            assert!((rows[0].1 - rows[0].2).abs() < 5.0, "{name}: {rows:?}");
+        }
+    }
+}
+
+/// A songbird sings as loud as its kind, over many of them: the presets draw how loud each one is, as birds differ. The
+/// level said is that of the place without a listener; the ears add up to some 5 dB of their own to a call of 2 to
+/// 4 kHz from ahead (on two speakers a robin and a blackbird are within 2 dB of the gull), so no closer than that.
+#[test]
+fn songbirds_are_as_loud_as_their_kind_on_the_mean() {
+    let map = field_with((25, 25), "pa", "wo", |row, column| {
+        (row, column) == (12, 12)
+    });
+    let sky = sky_of(1, 1, 12.0, "wind_speed=0,gustiness=1,rain=0");
+    let kinds = [
+        VoiceKind::Blackbird,
+        VoiceKind::Robin,
+        VoiceKind::BlueTit,
+        VoiceKind::Dunnock,
+    ];
+    let over = |kind: VoiceKind, seed: u64| {
+        let singer = singer_of(&map, kind);
+        let at = (singer.east, singer.north - 10.0);
+        let mut around =
+            Surroundings::new(Arc::clone(&map), 0, at, 0.0, &sky, &Creatures::default());
+        around.air = Air::steady(0.0, 0.0);
+        let mut host = Host::stepped(&assets(), seed).unwrap();
+        host.play_only(Some(Kind::Voice(kind)));
+        settle(&mut host, &around, Duration::ZERO);
+        without_rests(&host);
+        let said = host.voices()[0].level_db_spl;
+        host.engine().advance(1.0);
+        while_it_sounds(&host.engine().advance(10.0)) - said
+    };
+    std::thread::scope(|scope| {
+        for kind in kinds {
+            let over = &over;
+            scope.spawn(move || {
+                let all: Vec<f64> = (0..12).map(|seed| over(kind, seed)).collect();
+                let mean = all.iter().sum::<f64>() / all.len() as f64;
+                let name = Kind::Voice(kind).name();
+                println!("{name}: {mean:+.1} dB on the mean: {all:.1?}");
+                assert!(mean.abs() < 6.0, "{name}: {mean:+.1} dB");
+            });
+        }
+    });
+}
+
+/// What the wind's shadow takes is taken from the voice from its first call on: a frog the wind blows away from is as
+/// much softer than one it blows from as is said.
+#[test]
+fn a_voice_against_the_wind_is_played_softer_from_the_start() {
+    let map = field_with((25, 25), "sa", "po", |row, column| {
+        (row, column) == (12, 12)
+    });
+    let frog = singer_of(&map, VoiceKind::Frog);
+    let sky = sky_of(1, 1, 12.0, "wind_speed=0,gustiness=1,rain=0");
+    let at = (frog.east, frog.north - 80.0);
+    let of_wind_from = |degrees: f64| {
+        let mut around =
+            Surroundings::new(Arc::clone(&map), 0, at, 0.0, &sky, &Creatures::default());
+        around.wave_height = 0.0;
+        around.air = Air::steady(6.0, degrees);
+        let mut host = Host::stepped(&assets(), RENDER_SEED).unwrap();
+        host.play_only(Some(Kind::Voice(VoiceKind::Frog)));
+        settle(&mut host, &around, Duration::ZERO);
+        without_rests(&host);
+        let said = host.voices().first().map(|voice| voice.level_db_spl);
+        host.engine().advance(1.0);
+        said.map(|said| (said, while_it_sounds(&host.engine().advance(10.0))))
+    };
+    let (from_it, to_it) = (of_wind_from(0.0).unwrap(), of_wind_from(180.0).unwrap());
+    println!("with the wind {from_it:.1?}, against it {to_it:.1?} (said, played)");
+    assert!(from_it.0 - to_it.0 > 3.0);
+    assert!((from_it.0 - to_it.0 - (from_it.1 - to_it.1)).abs() < 0.5);
+}
+
+/// A gull is over a place for 20 to 45 s, so the shortest visit has to have a call in it, in every world.
+#[test]
+fn a_gull_that_stays_the_shortest_visit_is_heard_in_it() {
+    let creatures = Creatures {
+        animals: vec![Creature {
+            species: "herring-gull",
+            name: 1,
+            east: middle().0,
+            north: middle().1 + 20.0,
+            height: 25.0,
+        }],
+        ..Creatures::default()
+    };
+    let map = plain("sa");
+    let sky = sky_of(1, 1, 12.0, "wind_speed=0,gustiness=1,rain=0");
+    let mut around = Surroundings::new(Arc::clone(&map), 0, middle(), 0.0, &sky, &creatures);
+    around.wave_height = 0.0;
+    around.air = Air::steady(0.0, 0.0);
+    let calls = |seed: u64| {
+        let mut host = Host::stepped(&assets(), seed).unwrap();
+        host.tick(&around, 0.1);
+        (0..20).position(|_| measured_of(&host.engine().advance(1.0)).level() > 25.0)
+    };
+    let first: Vec<Option<usize>> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..12)
+            .map(|seed| {
+                scope.spawn({
+                    let calls = &calls;
+                    move || calls(seed)
+                })
+            })
+            .collect();
+        running.into_iter().map(|one| one.join().unwrap()).collect()
+    });
+    println!("the second of the first call, by world: {first:?}");
+    assert!(first.iter().all(Option::is_some));
 }

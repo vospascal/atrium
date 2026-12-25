@@ -20,6 +20,7 @@ mod clock;
 mod clouds;
 mod command_line;
 mod control;
+mod creature;
 mod day_panel;
 mod day_panel_svg;
 mod daytime;
@@ -167,8 +168,9 @@ fn main() -> ExitCode {
             source,
             pins,
             weather_at,
+            birds,
             request,
-        }) => sound::render_command(&source, &pins, weather_at, &request),
+        }) => sound::render_command(&source, &pins, weather_at, &birds, &request),
         Ok(Command::Forecast { from, days, pins }) => {
             print!("{}", weather::forecast(from, 24 * days, &pins));
             Ok(())

@@ -3701,13 +3701,15 @@ known, only that it is under 91 ms.
 
 The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side, the wind in
 the grass and the rain all round, and the wind in the nearest wood or reed bed and the nearest stream from where they
-are, as `atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`, steps 1 to 3). It is **off
+are, as `atrium-earshot` says they are heard where the listener is; and over them the gulls, the songbirds, the frogs and the
+crickets (`docs/map-sound-plan.md`, steps 1 to 4). It is **off
 unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a sound device; a
 picture, the bench and a headless world never do (a test names the files that can).
 
 Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
-[--seconds <n>] [--hours <n>] [--only surf|wind|rain|wood|reeds|stream] [--weather-at <seed>,<day>,<hour>]`, and the MCP
-tool `sound` (the beds where one stands, `nearest`: the bearing and distance of the nearest wood, reed bed and running
+[--seconds <n>] [--hours <n>] [--only <a bed or a voice>] [--weather-at <seed>,<day>,<hour>]
+[--bird '<species> at=<east>,<north> up=<metres> radius=<metres>']...`, and the MCP tool `sound` (the beds and the `voices`
+where one stands, `silent`: the birds and animals within 300 m that have no recording, `nearest`: the bearing and distance of the nearest wood, reed bed and running
 water, heard or not, and with `seconds` or `path` a render with each ear's level). Both run the window's own host on a
 stepped engine, ticked as the window ticks it. With `--hours` that many hours of weather go by in the render, and the
 answer has a row an hour: the forecast, the air at the listener, the level that was said and the level measured.
@@ -3830,7 +3832,84 @@ mean, facing them; the reeds' own ruffles are what moves from second to second):
 | 6 m/s | 55.0 / 54.9, 54.8 to 55.0 | 37.9 / 37.8, 36.0 to 38.9 |
 | 10 m/s | 61.6 / 61.5, 61.4 to 61.6 | 42.9 / 42.8, 41.0 to 43.9 |
 
-Missing: thunder, animals and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
+**Who calls (step 4).** The queries are `birds::within_earshot` and `Animals::within_earshot`: everyone within 300 m, where
+it is drawn and only while it is. `sound/creatures.rs` says which species has a voice. Asking takes 0.012 ms a frame (30x26, release), and
+nothing with the sound off.
+
+- **Voices are points at their real place**; the engine does distance, air and ground, and is told the level at 1 m. One
+  that comes begins with a rest of its preset, so it is not faded in; one that goes fades over a second and keeps its
+  source until then, so there are never more than sixteen (`voices.rs`, pure).
+- **Foul weather**: the drawn ones follow the birds' and the animals' own rules, as only those that are there are asked for.
+  A gull is silent in a gale as well. The songbirds, frogs and crickets stop at the rain and the wind of the earshot README.
+- **The engine's daylight follows the sun**, from 0 at 12 degrees under the horizon to 1 at it, by choice: the presets sing
+  less in the dark, and at the clock's daylight the dawn chorus would be held down.
+- **A gull rests 10 to 15 s and not its preset's 25 to 50**, by choice. A sound opens with a part of its longest rest,
+  the same part each time in one world, and a gull stays 20 to 45 s: before, in 7 of 12 worlds a short visit never had a
+  call. The first render of a gull was 90 s of silence while the list said it was there.
+- **What is said is the level without a head.** The ears add to 2 to 4 kHz from ahead: over 12 worlds a robin plays 4.4 and
+  a blackbird 3.3 dB over what is said, and on two speakers both are within 2 dB of the gull. The beds' offsets were
+  measured through the head, so beside a bed such a call is that much louder than the numbers say.
+
+A gull circles on a radius of 40 m, 25 m up, over a listener who looks north (`a_gulls_call_comes_from_where_it_flies`,
+its rests taken away; a second for each row, some of them shown). In all 30 seconds that sound, the ear on its side is the
+louder one:
+
+| Bearing | said, dB(A) | left, right dB(A) | right less left |
+|---|---|---|---|
+| 268 | 37.0 | 36.2, 29.5 | -6.7 |
+| 232 | 36.4 | 34.8, 27.3 | -7.6 |
+| 201 | 35.8 | 30.7, 28.3 | -2.3 |
+| 174 | 35.5 | 35.5, 35.7 | +0.3 |
+| 149 | 35.8 | 24.7, 29.3 | +4.6 |
+| 124 | 36.9 | 28.2, 35.3 | +7.1 |
+| 95 | 38.8 | 30.6, 38.6 | +8.0 |
+| 47 | 41.2 | 33.4, 39.4 | +6.0 |
+| 351 | 41.6 | 38.2, 38.0 | -0.2 |
+| 303 | 40.3 | 42.9, 34.7 | -8.3 |
+| 275 | 38.2 | 33.8, 25.4 | -8.4 |
+
+Each voice alone in calm air, before the listener, dB(A) said / played (one world, so a songbird has its own loudness in it):
+
+| Voice | 10 m | 40 m | 120 m |
+|---|---|---|---|
+| Gull (25 m up) | 42.5 / 42.4 | 37.1 / 38.3 | 28.3 / 28.3 |
+| Blackbird | 57.7 / 65.1 | 46.6 / 54.4 | 36.4 / 44.2 |
+| Robin | 57.5 / 65.7 | 44.7 / 52.7 | 33.0 / 39.7 |
+| Blue tit | 53.1 / 54.9 | 40.1 / 40.5 | 26.4 / 24.5 |
+| Dunnock | 54.1 / 53.5 | 40.7 / 39.0 | 27.7 / 23.1 |
+| Frog | 45.8 / 50.0 | 33.6 / 36.2 | 23.4 / 23.9 |
+| Crickets | 46.0 / 44.9 | 32.8 / 29.8 | under 20 |
+
+The calls near 5 kHz fall faster than said: the engine's air is one shelf that takes about 0.035 dB a metre more there than
+ISO 9613-1. The frog falls 2 dB a step faster, likely the ground under its lowest notes; that was not isolated.
+
+The choosing, on a walk of 200 s over each of 384 start maps (three coasts; 20x16, 30x26 and 44x36 of forty seeds, 100x100 of
+eight), by day and by night, five gulls circling (`atrium-earshot`, `tests_voices.rs`):
+
+| Walks | Steps of 0.5 s | Most voices | Steps with all ten | Comings and goings | Shortest stay | Shortest away |
+|---|---|---|---|---|---|---|
+| 768 | 307,200 | 10 | 45,658 | 1,876 | 2.5 s | 3.5 s |
+
+At every tenth step whoever is left out is covered by the beds, one with a louder of its kind, or no more than the hold of
+3 dB louder than the softest of the ten.
+
+**Voices that are missing** (they stay silent, nothing stands in for them), for Pascal to record or find:
+
+| | |
+|---|---|
+| Birds that are drawn | buzzard, carrion crow, white stork |
+| Water birds | mallard, mute swan, goose, heron |
+| Animals | sheep, cow, hare, fox, roe deer, grey seal |
+| Not drawn, no recording either | a reed's birds (reed warbler, bittern), the skylark and the lapwing of the open field |
+
+The great tit has a recording (`assets/birds/koolmees`) and no preset, so no measured level: it is not heard yet.
+
+Known gaps of the voices: birds of the sky come only while the map is seen from afar, so **a walker hears no gull** unless one
+was called with `spawn`; a kind that comes again in one world begins with the same phrases in the same order; the herring
+gull's, frog's and crickets' levels have no published source; nobody hears thunder and falls silent; and whether it sounds
+like a wood at dawn has not been judged by ear.
+
+Missing: thunder and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
 (the map has no weir and no fall of water, see the earshot README). The asset folder is the one the app was built from.
 
 ## Known gaps

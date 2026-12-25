@@ -409,6 +409,10 @@ impl World for App {
         self.screen.sky()
     }
 
+    fn creatures(&mut self, east: f64, north: f64) -> crate::sound::Creatures {
+        self.screen.creatures(east, north)
+    }
+
     fn spawn(&mut self, spawn: &Spawn) -> Result<crate::birds::Called, String> {
         self.screen
             .set_seconds(self.clock.seconds(self.now()) as f32);
