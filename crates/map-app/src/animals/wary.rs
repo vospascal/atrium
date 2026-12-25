@@ -122,6 +122,8 @@ pub enum Mood {
     /// Walking a few steps off.
     Edging,
     Fleeing,
+    /// In the air, or running to be (`wing.rs`).
+    Flying,
     /// Away, looking back.
     Watching,
     /// On its way back to its life, or to its place in the shelter.

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use atrium_tiles::Piece;
 
-use super::behaviour::{Kept, PADDLE_REACH};
-use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, EDGE, GRAZE, SWIM};
+use super::behaviour::{Kept, HOMEWARD, PADDLE_REACH};
+use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, EDGE, GRAZE, SWIM, WATERSIDE};
 use super::route::Route;
 use super::species::{Clip, Home, Species, ALL};
 
@@ -264,9 +264,20 @@ impl Herd {
         }
     }
 
-    /// Whether it lives on the water only.
+    /// Whether it never leaves the water.
     pub fn swimmers(&self) -> bool {
         self.stations.iter().all(|station| station.water)
+    }
+
+    /// Whether its home is on the water, though it may walk ashore.
+    pub fn at_home_on_water(&self) -> bool {
+        self.stations[0].water
+    }
+
+    /// The station where birds of the water go ashore, the last of theirs.
+    pub fn ashore(&self) -> Option<usize> {
+        let last = self.stations.len() - 1;
+        (self.at_home_on_water() && !self.stations[last].water).then_some(last)
     }
 }
 
@@ -427,7 +438,7 @@ fn herd_of(
     random: &mut Random,
 ) -> Herd {
     let main = ALL[species[0]];
-    let amphibious = main.swims() && main.grazes();
+    let amphibious = matches!(main.home, Home::Waterside { .. });
     let origin = (
         homes.iter().map(|home| home.0).sum::<f64>() / homes.len() as f64,
         homes.iter().map(|home| home.1).sum::<f64>() / homes.len() as f64,
@@ -814,7 +825,86 @@ pub fn of_piece(piece: Piece, habitat: &Arc<Habitat>, joined: &Joined) -> Vec<He
     }
     make_room(&mut herds);
     territories(piece, habitat, &mut taken, &mut herds);
+    // last, so that it moves no other animal of the map
+    walk_ashore(&mut herds, habitat, &mut taken);
     herds
+}
+
+/// How long birds of the water swim and walk to their place ashore at the most, in seconds: under half a round.
+const ASHORE_WITHIN: f64 = 35.0;
+
+/// Gives the groups that live on the water a place ashore, the nearest the whole group can go straight to from home,
+/// clear of where any other gets. Where the banks are steep, overgrown or too far off, they have none.
+fn walk_ashore(herds: &mut [Herd], habitat: &Habitat, taken: &mut Taken) {
+    for index in 0..herds.len() {
+        let herd = &herds[index];
+        let main = ALL[herd.members[0].species];
+        if !matches!(main.home, Home::Pairs { .. } | Home::Flocks { .. }) {
+            continue;
+        }
+        let of = |herd: &Herd| -> Vec<(f64, f64)> {
+            let origin = herd.origin;
+            let home = |member: &Member| (origin.0 + member.home.0, origin.1 + member.home.1);
+            herd.members.iter().map(home).collect()
+        };
+        let homes = of(herd);
+        let radius = clear_radius(main, false);
+        let wide = main.wander * 0.5 + 0.2;
+        let others: Taken = (taken.iter().copied())
+            .filter(|(from, _, _)| !homes.contains(from))
+            .collect();
+        // where the other groups paddle about
+        let paddling: Vec<((f64, f64), f64)> = (herds.iter().enumerate())
+            .filter(|(other, theirs)| *other != index && theirs.room > 0.0)
+            .flat_map(|(_, theirs)| {
+                let round = f64::from(theirs.room + clear_radius(main, true) + radius + APART);
+                let stations = theirs.stations.iter().filter(|station| station.water);
+                stations.flat_map(move |station| {
+                    let shift = station.shift;
+                    let there = move |home: (f64, f64)| (home.0 + shift.0, home.1 + shift.1);
+                    of(theirs).into_iter().map(move |home| (there(home), round))
+                })
+            })
+            .collect();
+        let dry = |at: (f64, f64)| {
+            (0..8).all(|turn| {
+                let way = f64::from(turn) * std::f64::consts::FRAC_PI_4;
+                let far = f64::from(radius);
+                habitat.depth(at.0 + way.cos() * far, at.1 + way.sin() * far) == 0.0
+            })
+        };
+        let first = unit(herd.seed, 18) * std::f64::consts::TAU;
+        let longest = ASHORE_WITHIN * f64::from(main.swim_speed * HOMEWARD);
+        let shift = (4..=(longest * 2.0) as u32)
+            .flat_map(|half_metres| (0..32).map(move |turn| (half_metres, turn)))
+            .map(|(half_metres, turn)| {
+                let way = first + f64::from(turn) * std::f64::consts::TAU / 32.0;
+                let far = f64::from(half_metres) * 0.5;
+                (way.cos() * far, way.sin() * far)
+            })
+            .find(|shift| {
+                homes.iter().all(|&home| {
+                    let to = (home.0 + shift.0, home.1 + shift.1);
+                    habitat.clear(to.0, to.1, radius, WATERSIDE)
+                        && dry(to)
+                        && habitat.corridor(home, to, wide, SWIM | WATERSIDE)
+                        && keeps_off(&others, home, to, radius)
+                        && (paddling.iter()).all(|&(at, round)| off_way(at, home, to) >= round)
+                })
+            });
+        let Some(shift) = shift else { continue };
+        let herd = &mut herds[index];
+        herd.stations.push(Station {
+            shift,
+            water: false,
+        });
+        for home in homes {
+            let to = (home.0 + shift.0, home.1 + shift.1);
+            taken.push((home, to, radius));
+            let far = (to.0 - herd.origin.0).hypot(to.1 - herd.origin.1) as f32;
+            herd.reach = herd.reach.max(far + main.length + main.wander);
+        }
+    }
 }
 
 /// Whether `piece` is the one of its `span` by `span` pieces that may hold a species.

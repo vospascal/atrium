@@ -52,6 +52,8 @@ pub struct Species {
     /// Sizes differ by up to this share either way.
     pub size_spread: f32,
     pub home: Home,
+    /// The bird of the sky it is in the air, if there is a model of it flying: it takes wing from a walker (`wing.rs`).
+    pub flies: Option<crate::birds::Species>,
     /// How it takes a walker and bad weather (`wary.rs`).
     pub wary: Wary,
 }
@@ -144,10 +146,6 @@ impl Species {
 
     pub fn swims(&self) -> bool {
         self.swim_speed > 0.0
-    }
-
-    pub fn grazes(&self) -> bool {
-        self.graze_speed > 0.0
     }
 
     pub fn index(&self) -> usize {

@@ -15,12 +15,15 @@ mod earshot;
 mod flight;
 mod habit;
 mod herring_gull;
+mod outing;
 mod sky;
 mod white_stork;
 
 use crate::skeleton::Rigged;
 pub use choice::Underfoot;
 pub use earshot::within_earshot;
+use outing::{Afoot, Grounded};
+pub use outing::{Moment, Outing, Wish};
 use sky::InSight;
 pub use sky::{Called, Comes, Sky, View};
 
@@ -60,6 +63,9 @@ struct Form {
     name: &'static str,
     model: &'static [u8],
     span: f64,
+    /// How one that also stands on the map as an animal takes off and lands (`outing.rs`): its model has the clips
+    /// `Reach`, `Run` and `Fold` besides (`scripts/bird-afoot.py`).
+    grounded: Option<Grounded>,
     habit: Habit,
 }
 
@@ -217,9 +223,43 @@ pub struct InTheAir {
     pub casting: Vec<Bar>,
 }
 
+/// An animal of the map that is up in the air, or running to be (`Outing`), as it is drawn: at its own size, on its
+/// way back to where it lives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Aloft {
+    pub species: Species,
+    pub moment: Moment,
+    /// How long it has been gone, in seconds.
+    pub into: f64,
+    /// How many times its species' size it is.
+    pub size: f64,
+    /// How light its own coat is, 1 in the middle.
+    pub coat: f64,
+}
+
+impl Aloft {
+    /// Whether it still runs, or runs again.
+    #[cfg(test)]
+    pub fn on_the_ground(&self) -> bool {
+        self.moment.afoot.runs == 1.0
+    }
+
+    /// How high its feet are over ground at a level, in metres.
+    pub fn over(&self, ground: f64) -> f64 {
+        (self.moment.feet[2] - ground).max(0.0)
+    }
+}
+
 /// The birds as they are in the air `seconds` into the living water's time, in a wind (how far the air moves
-/// east and north, in metres a second), those put there by hand and those of the sky.
-pub fn flying(birds: &[Bird], sky: &Sky, seconds: f64, wind: [f64; 2]) -> InTheAir {
+/// east and north, in metres a second), those put there by hand, those of the sky and
+/// the animals of the map that are `aloft`.
+pub fn flying(
+    birds: &[Bird],
+    sky: &Sky,
+    aloft: &[Aloft],
+    seconds: f64,
+    wind: [f64; 2],
+) -> InTheAir {
     let in_sight: Vec<InSight> = birds
         .iter()
         .filter_map(|bird| {
@@ -230,9 +270,26 @@ pub fn flying(birds: &[Bird], sky: &Sky, seconds: f64, wind: [f64; 2]) -> InTheA
                 into,
                 // its height is said, so it is not one of the higher or the lower: the middle size
                 size: drawn(0.5),
+                afoot: Afoot::default(),
+                coat: 1.0,
             })
         })
         .chain(sky.flying(seconds))
+        .chain(aloft.iter().map(|animal| {
+            InSight {
+                species: animal.species,
+                flying: animal.moment.flying,
+                into: animal.into,
+                size: animal.size,
+                afoot: animal.moment.afoot,
+                coat: animal.coat
+                    * animal
+                        .species
+                        .form()
+                        .grounded
+                        .map_or(1.0, |grounded| grounded.white),
+            }
+        }))
         .collect();
     let mut casting = Vec::new();
     let drawn = Species::ALL
@@ -267,10 +324,26 @@ fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>, casting: &mut Vec
     if flying.spread > 0.0 {
         held = held.mixed(&rigged.pose(clip("Soar"), into), flying.spread as f32);
     }
-    let pose = held.mixed(
+    let mut pose = held.mixed(
         &rigged.pose(clip("Flap"), flying.beat),
         flying.flapping as f32,
     );
+    // a bird of the sky is never on its feet, and may have no clips for it
+    let Afoot {
+        reaches,
+        runs,
+        stride,
+        folded,
+    } = bird.afoot;
+    for (name, seconds, share) in [
+        ("Reach", 0.0, reaches),
+        ("Run", stride, runs),
+        ("Fold", 0.0, folded),
+    ] {
+        if share > 0.0 {
+            pose = rigged.overlaid(pose, clip(name), seconds, share as f32);
+        }
+    }
     let (bank_sin, bank_cos) = flying.bank.sin_cos();
     let (heading_sin, heading_cos) = flying.heading.sin_cos();
     // a way in the model's axes, as east, north and up
@@ -308,7 +381,8 @@ fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>, casting: &mut Vec
                 colour: {
                     let [keeps, white, spare, _] =
                         crate::landmarks::lit(turned(point.normal.map(f64::from)));
-                    [keeps, white, spare, seen]
+                    let coat = |share: u8| (f64::from(share) * bird.coat).round() as u8;
+                    [coat(keeps), coat(white), spare, seen]
                 },
             }
         })

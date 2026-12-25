@@ -37,7 +37,7 @@ fn moments(bird: &Bird, wind: [f64; 2]) -> Vec<(f64, flight::Flying)> {
 
 /// The triangles of birds put there by hand, under an empty sky.
 fn by_hand(birds: &[Bird], seconds: f64, wind: [f64; 2]) -> Vec<(Species, Arc<[ModelledVertex]>)> {
-    flying(birds, &Sky::default(), seconds, wind).drawn
+    flying(birds, &Sky::default(), &[], seconds, wind).drawn
 }
 
 /// How many times life size a gull put there by hand is drawn: the middle of its species' sizes.
@@ -94,6 +94,8 @@ fn a_bird_casts_the_shadow_of_its_own_shape_and_none_when_it_is_drawn_as_large_a
             },
             into: 3.0,
             size,
+            afoot: outing::Afoot::default(),
+            coat: 1.0,
         };
         let (mut triangles, mut casting) = (Vec::new(), Vec::new());
         placed(&in_sight(1.0), &mut triangles, &mut casting);
@@ -419,5 +421,71 @@ fn a_birds_model_is_light_and_as_wide_as_the_living_bird() {
         );
         let soars = matches!(form.habit, Habit::Soars(_));
         assert_eq!(rigged.clip("Soar").is_some(), soars, "{species:?}");
+    }
+}
+
+#[test]
+fn a_stork_put_up_on_open_ground_runs_lifts_off_into_the_wind_and_stands_on_its_place_again() {
+    const FROM: [f64; 3] = [3.0, 4.0, 2.0];
+    const STEP: f64 = 0.05;
+    // still air, and a wind from the north
+    for wind in [STILL, [0.0, -5.0]] {
+        let wish = outing::Wish {
+            from: FROM,
+            places: &[[20.0, -10.0, 2.0]],
+            wind,
+            person: Some([3.0, -30.0]),
+            size: 1.0,
+            higher: 0.0,
+            firm: &|_| true,
+            over: &|_| [2.0, 0.0],
+            free: &|_, _| true,
+        };
+        let outing =
+            outing::Outing::plan(Species::WhiteStork, &wish).expect("nothing is in its way");
+        assert_eq!((outing.leaves(), outing.lands()), (FROM, wish.places[0]));
+        if wind != STILL {
+            let off_the_wind = (outing.leaves_on().sin()).acos().to_degrees();
+            assert!(
+                off_the_wind < 46.0,
+                "it runs off {off_the_wind} degrees off the wind"
+            );
+        }
+        let lasts = outing.asks_at(0) + outing.comes_down_in();
+        let mut before = outing.at(0.0, 0);
+        assert_eq!((before.feet, before.standing), (FROM, 1.0));
+        let mut highest: f64 = 0.0;
+        for step in 1..=(lasts / STEP) as usize {
+            let into = step as f64 * STEP;
+            let now = outing.at(into, 0);
+            let [east, north, up] = [0, 1, 2].map(|axis| now.feet[axis] - before.feet[axis]);
+            assert!(
+                east.hypot(north) < 17.0 * STEP && up.abs() < 2.6 * STEP,
+                "{into}"
+            );
+            assert!(now.standing.max(now.flying.seen) == 1.0, "{into}");
+            highest = highest.max(now.feet[2]);
+            if now.afoot.runs == 1.0 && now.flying.seen > 0.0 {
+                // its soles are on the ground, or a foot of a stride off it
+                let aloft = Aloft {
+                    species: Species::WhiteStork,
+                    moment: now,
+                    into,
+                    size: 1.0,
+                    coat: 1.0,
+                };
+                let drawn = flying(&[], &Sky::default(), &[aloft], into, wind).drawn;
+                let lowest = drawn[0]
+                    .1
+                    .iter()
+                    .map(|point| point.position[2])
+                    .fold(f32::MAX, f32::min);
+                assert!((1.9..2.15).contains(&lowest), "{lowest} at {into}");
+            }
+            before = now;
+        }
+        assert!(highest > 12.0, "it climbs to {highest}");
+        let down = outing.at(lasts, 0);
+        assert_eq!((down.feet, down.standing), (outing.lands(), 1.0));
     }
 }

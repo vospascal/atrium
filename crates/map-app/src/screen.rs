@@ -482,7 +482,9 @@ impl Screen {
         let animals = if self.animals_on {
             let (time, sky) = (f64::from(self.seconds), self.animal_sky());
             let reach = crate::sound::REACH_METRES;
-            self.animals.within_earshot(east, north, reach, time, sky)
+            let ground = |east, north| self.terrain.height_or_paper(east, north);
+            self.animals
+                .within_earshot(east, north, reach, time, ground, sky)
         } else {
             Vec::new()
         };
@@ -2019,23 +2021,7 @@ impl Screen {
             crate::frame_spans::timed("walls", || crate::walls::triangles(rim, &self.terrain))
         });
         let hover_light = self.hover_light();
-        let birds = crate::frame_spans::timed("birds", || {
-            let (seconds, wind) = (f64::from(self.seconds), self.wind_blows());
-            let mut sky = self
-                .sky
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if let Some(view) = self.sky_view() {
-                let comes = match (self.sky_birds, self.only_bird) {
-                    (false, _) => crate::birds::Comes::Nobody,
-                    (true, None) => crate::birds::Comes::Any,
-                    (true, Some(species)) => crate::birds::Comes::Only(species),
-                };
-                sky.keep(seconds, &view, comes, &self.underfoot, wind);
-            }
-            crate::birds::flying(&self.birds, &sky, seconds, wind)
-        });
-        let animals = camera
+        let mut animals = camera
             .as_ref()
             .filter(|_| self.animals_on)
             .map(|camera| {
@@ -2050,8 +2036,25 @@ impl Screen {
                     )
                 })
             })
-            .filter(|drawing| !drawing.is_empty())
-            .map(Arc::new);
+            .unwrap_or_default();
+        let birds = crate::frame_spans::timed("birds", || {
+            let (seconds, wind) = (f64::from(self.seconds), self.wind_blows());
+            let mut sky = self
+                .sky
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(view) = self.sky_view() {
+                let comes = match (self.sky_birds, self.only_bird) {
+                    (false, _) => crate::birds::Comes::Nobody,
+                    (true, None) => crate::birds::Comes::Any,
+                    (true, Some(species)) => crate::birds::Comes::Only(species),
+                };
+                sky.keep(seconds, &view, comes, &self.underfoot, wind);
+            }
+            let aloft = std::mem::take(&mut animals.aloft);
+            crate::birds::flying(&self.birds, &sky, &aloft, seconds, wind)
+        });
+        let animals = (!animals.is_empty()).then(|| Arc::new(animals));
         let light = self.hour.map(Light::at);
         let [east, north, up] = crate::trees::light_direction();
         let clouds = CloudWords::of(

@@ -25,6 +25,7 @@ pub const SPECIES: Species = Species {
         water_square_metres: 1500.0,
         share: 0.35,
     },
+    flies: None,
     wary: Wary {
         flight: [20.0, 77.0],
         alert: 1.5,

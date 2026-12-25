@@ -37,6 +37,7 @@ pub const SPECIES: Species = Species {
             (0.04, Deed::Move(Clip::Walk, [4.0, 9.0], 3.0)),
         ],
     },
+    flies: None,
     wary: Wary {
         flight: [22.0, 70.0],
         alert: 1.3,

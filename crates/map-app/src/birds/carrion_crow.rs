@@ -23,6 +23,7 @@ pub const FORM: Form = Form {
     name: "carrion-crow",
     model: include_bytes!("../../../../art/map/birds/carrion-crow.glb"),
     span: 0.91,
+    grounded: None,
     habit: Habit::Passes(Passing {
         speed: 11.0,
         turns_most: 0.2,

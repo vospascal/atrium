@@ -30,6 +30,8 @@ mod route;
 mod seal;
 mod sheep;
 #[cfg(test)]
+mod shore_tests;
+#[cfg(test)]
 mod skin_tests;
 mod species;
 mod stork;
@@ -38,6 +40,9 @@ mod swan;
 mod tests;
 mod view;
 mod wary;
+mod wing;
+#[cfg(test)]
+mod wing_tests;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -290,6 +295,16 @@ impl Noticed {
     }
 }
 
+/// How high a wood may be: the trees of a chunk without a habitat, in metres.
+const MAY_BE_A_WOOD: f64 = 40.0;
+
+/// How high over the ground what stands at a point reaches, in metres: a chunk nothing is known of may be a wood.
+fn stands(habitats: &BTreeMap<Piece, Arc<Habitat>>, east: f64, north: f64) -> f64 {
+    habitats
+        .get(&Piece::at(east, north))
+        .map_or(MAY_BE_A_WOOD, |habitat| habitat.top(east, north))
+}
+
 /// How long a person's speed takes to be believed, in seconds: a frame's is uneven.
 const PACE_SETTLES: f64 = 0.25;
 
@@ -417,6 +432,10 @@ impl Animals {
             time,
             || all(&made, &self.placed),
             around,
+            &wing::Country {
+                ground: &ground,
+                stands: &|east, north| stands(&self.habitats, east, north),
+            },
             |herd, reach| view::herd_seen(herd, reach, eye, steps, &ground).is_some(),
         );
         let herds = all(&made, &self.placed);
@@ -445,6 +464,9 @@ impl Animals {
             for member in 0..herd.members.len() {
                 let (state, present) = reactions.state(herd, member, time, sky);
                 let species = ALL[herd.members[member].species];
+                let present = reactions
+                    .aloft(herd, member, time)
+                    .map_or(present, |up| present.max(up.moment.flying.seen as f32));
                 let off = (state.east - east).hypot(state.north - north);
                 if off <= f64::from(species.length) * 0.6
                     && present > 0.5

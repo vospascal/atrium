@@ -25,6 +25,7 @@ pub const FORM: Form = Form {
     name: "herring-gull",
     model: include_bytes!("../../../../art/map/birds/zeemeeuw-overhead.glb"),
     span: 1.36,
+    grounded: None,
     habit: Habit::Visits {
         manner: Manner {
             soars_at: 8.0,

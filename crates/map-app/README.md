@@ -1304,7 +1304,8 @@ Known gaps: the herring gull has one way of flying at one height, and in the las
 bank eases off while it still turns at the full rate, then the turn stops and the speed jumps from 8 to
 10 m/s (the three later birds do not; the gull is left as its approved pictures have it). No bird goes
 anywhere in particular (a real one to the shore, a ploughed field, its nest), though which species comes
-follows the ground; a buzzard does not sit, a stork does not walk, crows do not land. A soarer's climb does
+follows the ground; a buzzard does not sit, crows do not land, and the storks of the sky are not those of the meadows
+(which fly too: "A stork takes wing"). A soarer's climb does
 not stop at a cloud and there are no thermals to see; two buzzards together do not happen. No bird comes while
 the horizon is in the window; in a strong wind a gull is blown far along; a change of wind moves a hand-put
 bird at once; ground higher than the bird flies is flown through; birds do not take
@@ -1349,6 +1350,11 @@ animals to be in the game, moving so that they look natural, with everything sti
 - **A paddling bird has its own course** round the group's: a bow of up to 0.6 m, the same side for all, and each
   strays a little to either side and along it in its own time, sets off up to 0.8 s after the first and goes a little
   faster or slower, so a pair is now abreast, now one behind.
+- **Mallards and swans walk ashore** and graze there, some of them, some of the time, as the geese go to the water and back. Their home
+  stays the water. Each group has at most one place ashore, the nearest within 35 s where a bank lets all of it up:
+  shallow water beside dry pasture or damp grass, gently sloping, with no reed, path, fence, tall growth or quay on
+  the way, and nobody else's. It is chosen after every animal of the chunk is placed, so no other moved for it. Six
+  times in ten that it leaves its spot it goes there, for two rounds, and in half of the second ones it lies down. A walker sends it back to the water.
 - **An animal looks before it turns**: in a turn on the spot the head goes first (a mammal's in one glide, a
   bird's in two quick steps), then the shoulders, then the hindquarters. It is not a loop of the rig: the shader
   bends the points ahead of the shoulders and behind the hips, by weights worked out from the standing pose
@@ -1376,8 +1382,8 @@ Numbers, and where they are from:
 |---|---|---|---|
 | sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.08 |
 | cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.09 |
-| mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45 |
-| mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6 |
+| mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45, grazes 0.08 |
+| mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6, grazes 0.1 |
 | greylag goose | on 35 in 100 fields of 0.15 ha or more beside 1500 m² of water, 12 to 18 a hectare | 76 cm (74 to 91) | 0.55, 0.1, swims 0.45 |
 
 By eye: the walking and swimming speeds, the mallards' and geese's densities, how often a field has geese, how
@@ -1393,7 +1399,9 @@ Decisions that look wrong and are right:
 - **A clear disk is measured with the whole half diagonal of a sample** (0.71 m). With less, one mallard in a few
   thousand floated on the bank.
 - **A goose may be on grass or water, at any depth of it**: afloat against a steep bank its nearest sample can
-  be grass. A sheep or a swan has one ground only.
+  be grass. A sheep has one ground only; a mallard and a swan have the water, and the bank only at their place ashore.
+- **A bird is afloat by five points under its body, not by its middle**: on a bank with a ledge the middle alone turned it
+  from walking to swimming and back in 0.2 s.
 - **A group on the water paddles one route for all of it,** each bird keeping its own place in it: with a route
   each, two of a pair ran into each other. How far it may go is half of what parts it from everywhere the next
   group gets to, ways between spots too (a duck swam through another on 1 map in 160 when only spots counted).
@@ -1409,7 +1417,12 @@ Decisions that look wrong and are right:
 
 Checked (`animals/tests.rs`, ignored, four sizes and forty seeds, the three coasts in turn): every animal on its
 own ground at eight times, none inside another, one kind to a field, the stocking within the published range,
-and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals.
+and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals. Ashore
+(`animals/shore_tests.rs`, 160 maps): 232 of 3077 groups of mallards and 20 of 336 pairs of swans have a place there
+(reeds, paths, steep banks and tall growth take the rest, and that a group goes as one shape). All but four of the
+mallards went within 1600 s, a group with a place is ashore 29 % of the time and 216 s at the longest; no bird walked a bank steeper than 0.6 m
+a metre. Every one got back to its water, and each of the 223 groups a walker met ashore did too, and was back in its life in
+284 s at most.
 
 **What it costs** (2026-12-25, M-series Mac, 2560x1720, `animals-across-a-wide-land-tiles`, 590 animals
 drawn): 0.08 ms a frame on the processor and 0.03 ms or less on the graphics card, which is the noise of the
@@ -1420,7 +1433,8 @@ The models take about 30 MB of graphics memory, nearly three quarters of it pose
 that have been seen. With their shadows in the trees' mask and their own courses on the water (2026-12-25, best of
 five, load 99 to 136): 7.9 ms a frame with the 590 animals and 7.7 without, 0.2 ms.
 
-Not there yet: no herd leaves the chunk it lives in, and only geese go from water to land.
+Not there yet: no herd leaves the chunk it lives in. A bird afloat whose next loop is shorter than the half second one
+takes to go over into another cuts that short, a small twitch any water bird can show (the shore check lets it pass).
 
 ### Animals seldom seen: heron, stork, hare, fox, roe deer and grey seal (2026-12-25)
 
@@ -1454,8 +1468,7 @@ has enough of its ground; a piece looks only at itself, so painting changes only
   fox 70 to 90 cm with a tail of 70 %, roe 63 to 67 cm at the shoulder, grey seal 1.6 to 2.3 m. The fox's trot
   and the roe's walk are Froude numbers 1 and 0.25 of their legs (Alexander's dynamic similarity, recalled and not read again); every other speed, rate, angle and
   density is by eye, the hare set rare against 5 to 9 on 100 ha in Polish fields.
-- **The walking stork is not the flying one** (`birds/white_stork.rs`): it lives on the same kinds of land, but
-  one does not land to become the other.
+- **The stork flies when a walker comes too near** ("A stork takes wing"), as the stork of `birds/white_stork.rs`.
 - **A seal plants no foot**, so the check that walking feet do not slide leaves it out; it heaves along on its
   belly.
 
@@ -1523,7 +1536,7 @@ sitting down, and lying sheep and cows have their folded legs in the ground.
 ### What an animal does when somebody comes, and in foul weather (2026-12-25)
 
 An animal that has a walker come near lifts its head and stands still, walks off a little if its kind does, runs or
-goes to the water, looks back, and after a while walks home to what it was doing. Only a person walking on the ground
+goes to the water, or takes wing if it is a stork, looks back, and after a while goes home to what it was doing. Only a person walking on the ground
 counts: seen from above, the map has nobody on it.
 
 - **Life stays a function of the time; only what reacts is remembered** (`reactions.rs`). An animal is taken out of its
@@ -1582,7 +1595,7 @@ Looks wrong and is right:
 
 - **A walker in the app sends off more than one on a real walk would**: they walk at 6 m/s. The distances are kept.
 - **A few ducks stay put**, one in six that a walker comes right up to: they are in a ditch with the walker at one end of
-  it, and have no wings to use.
+  it, and there is no model of them flying.
 - **An animal turns before it runs**: it goes no faster than its way is straight ahead, or it swung out through a fence.
 
 Checked (`animals/reaction_tests.rs`; the last on 160 maps of the three coasts, a walker through each of 2575 herds):
@@ -1595,9 +1608,77 @@ a start map of 174 animals, less in a storm, nothing when nobody walks and the w
 6000 took 2.3 ms, when ways were looked for (at most two searches for a way back a step). Drawing is as it was. The check over the
 160 maps takes 110 s, and ten minutes on a machine that three other suites run on.
 
-Not there yet: no bird takes wing, so geese, ducks and herons walk and paddle off; no animal flees out of its chunk; the
+Not there yet: only the stork takes wing, so geese, ducks, swans and herons walk and paddle off (the models it needs are listed
+under "A stork takes wing"); no animal flees out of its chunk on the ground; the
 seal slips under and does not swim; a hare is gone in foul weather by fading out; roe deer do not mind the wind a
 walker is in; nothing hears a thunderclap.
+
+### A stork takes wing, and what the other birds would need (2026-12-25)
+
+A stork a walker comes too near to lifts its head, runs a few steps into the wind, beats its wings, lifts off, climbs in
+circles, and when the walker has gone comes down into the wind on its own meadow and is the standing stork again
+(`animals/wing.rs`: when and where; `birds/outing.rs`: the flight, planned whole before it starts; `birds/course.rs`
+flies its legs). Only a species with `flies` set does this, and today that is the stork.
+
+- **It stays in its herd and its chunk while it is away.** A bird in the air is the same member of the same herd, whose
+  reaction says it is flying; only where it is drawn, heard and pointed at moves. So nothing is handed over, it is one
+  bird to `within_earshot` in either state, and its place on the ground is never outside its chunk. The storks of the sky
+  (`birds/sky.rs`) are others, and belong to the view.
+- **How the join between the two models is hidden.** The flying model can stand: `scripts/bird-afoot.py` gives it legs, a neck
+  that bends and wings that fold, and the clips `Fold`, `Reach` and `Run`. The change is made in the run, while the wings
+  are still shut: the flying one comes in over the standing one in 0.2 s, both are there for 0.1 s, then the standing one
+  goes in 0.2 s, so there is never less than a whole bird. Both are at the same place, heading, size and head height, with
+  the same shade of coat, and the flying one's white is brought down to 0.96, which is what the standing model's measures.
+  Without the last two the eye saw a flash. On landing the same, backwards.
+- **The whole flight is planned before it runs**, and it goes only if there is one: every leg is held against the height of
+  the land and of what stands on it (`Habitat::tops`), and against the others in the air. If there is none it walks off
+  as before. It comes down within 20 m of the middle of its herd's ground, on meadow with 1.5 m free round it, over 5 m from another, from where
+  it can walk back into its life. While the walker is near it goes round once more on still wings and asks again.
+- **It does not take off in foul weather**; one that is up when it turns foul comes down unless the walker is within 15 m
+  of the place.
+
+| | | from |
+|---|---|---|
+| runs before it lifts off | about 3 m in 1.3 to 1.5 s, to 4.5 m/s at most | that a stork must run, beating its wings: search summaries; the length worked out from the next line |
+| air speed when it lifts off | 8.0 m/s | worked out: 3.4 kg, 0.54 m², a lift coefficient of 1.5 to 1.6 (a Canada goose's running take-off has 1.38, Usherwood 2003 as quoted in arXiv 2512.20894) |
+| climbs away and comes in | 11 m/s | the slow end, as the stork of the sky; beating over land 13.6 to 13.9 measured, [Blas and others 2020](https://doi.org/10.1038/s41598-020-77273-x), fig. 2 |
+| circles | 9.5 m/s, 21.7 m | as the stork of the sky ("Birds") |
+| climbs | 0.9 m/s lifting off, 2.0 beating, 1.3 in a circle | by eye; soaring storks gain 1.9 (search summary) |
+| comes down | 2.2 m/s at most, touching down at 7.5 | by eye |
+| into the wind | lifts off within 45 degrees of it 7 times in 10, never lands with it from behind (measured in the check below) | landing: a steppe eagle, [Jiménez & Smith 2015](https://doi.org/10.1017/S0001924000010484) |
+
+Checked (`animals/wing_tests.rs`, ignored, 160 maps, every one of 445 storks walked up to in still air, 4 and 9 m/s): of
+1335, 98 went off on foot first and 23 (1.7 %) never flew, hemmed in by trees and hedges. All 1316 landings were on
+their own meadow, within 21 m of its middle; none passed through a tree, a roof, a cliff or another stork (the
+nearest two were 3.3 m apart); 83 in 100 were within 45 degrees of the wind and the rest within 90, where of the take-offs
+6 in 100 went off with it, between trees; the highest was at 47 m, the longest flight took 118 s, and every one was back in its life within 172 s
+of the walker's going (240 allowed).
+
+**Cost** (2026-12-25, release, a walker through the storks of 35 start maps of 34 to 215 animals): reacting takes 0.0001 to 0.005 ms a frame, at the
+median 0.0003, so no more than before. A stork in the air is posed on the processor as the birds of the sky are, 0.018 ms a frame each. Planning
+a flight takes about 1 ms, once, in the frame it takes wing; the worst frame of any map took 7 ms.
+
+Gaps: across the wind it is drawn along its way over the ground, not turned into the wind as a real one is; two storks
+use the same circle at different heights; its shadow goes at 3 m up; nothing says that it is flushed at 30 to 60 m but
+the eye (Kasprzykowski and Golawski 2024 measured it and could not be read).
+
+**The flying models that are missing.** These walk or swim away because there is none. With one, a heron, or a goose on the
+grass, flies by numbers alone; from the water the planner has something to learn (below):
+
+| | wingspan | loops beside `Glide` | bones |
+|---|---|---|---|
+| grey heron | 1.55 to 1.75 m | `Flap` | five of the wings and body; its neck is drawn in as it flies |
+| greylag goose | 1.47 to 1.80 m | `Flap` | the five |
+| mallard, drake | 0.81 to 0.98 m | `Flap` | the five |
+| mallard, duck | 0.81 to 0.98 m | `Flap`, as the drake | the five |
+| mute swan | 2.0 to 2.4 m | `Flap` | the five |
+
+Each: a scan with its wings spread, seen from above as the other four; 600 to 800 triangles and a picture of 512 pixels
+(`scripts/optimize-model.py`); the bones `Body`, `Shoulder.L/R` and `Wrist.L/R` with its loops at its own wingbeat rate
+(`scripts/rig-bird.py`; the stork's `Soar` is for one that circles on still wings, which none of these does); its size
+and coat those of the standing model; then its own numbers in `scripts/bird-afoot.py` for legs, neck and folded wings
+(the legs of ducks, geese and swans are short: they may do without `Ankle`), and in the app a species file with its speeds. Ducks, geese and swans
+also leave from the water and come down on it, which the planner does not do. The wingspans are recalled, not looked up.
 
 ## Living water (2026-12-10)
 

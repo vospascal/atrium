@@ -263,7 +263,7 @@ mod tests {
                 (Clip::GrazeWalk, measures.stride_graze),
                 (Clip::Run, measures.stride_run),
             ] {
-                if clip == Clip::GrazeWalk && !species.grazes() || stride == 0.0 {
+                if clip == Clip::GrazeWalk && species.graze_speed == 0.0 || stride == 0.0 {
                     continue;
                 }
                 let most = most_slid(&baked, clip, stride, &feet);

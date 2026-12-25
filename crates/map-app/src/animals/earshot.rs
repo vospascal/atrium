@@ -13,6 +13,7 @@ impl Animals {
         north: f64,
         reach: f64,
         time: f64,
+        ground: impl Fn(f64, f64) -> f64,
         sky: Sky,
     ) -> Vec<Creature> {
         let made = self.made();
@@ -25,13 +26,16 @@ impl Animals {
             }
             for (index, member) in herd.members.iter().enumerate() {
                 let (state, present) = reactions.state(herd, index, time, sky);
+                // in the air it is the same one, higher up
+                let aloft = reactions.aloft(herd, index, time);
+                let present = aloft.map_or(present, |up| present.max(up.moment.flying.seen as f32));
                 if present > 0.5 && (state.east - east).hypot(state.north - north) <= reach {
                     near.push(Creature {
                         species: ALL[member.species].name,
                         name: herd.seed.wrapping_add(index as u64),
                         east: state.east,
                         north: state.north,
-                        height: 0.0,
+                        height: aloft.map_or(0.0, |up| up.over(ground(state.east, state.north))),
                     });
                 }
             }

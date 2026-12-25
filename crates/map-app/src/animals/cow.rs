@@ -24,6 +24,7 @@ pub const SPECIES: Species = Species {
         least_hectares: 0.4,
         share: 0.45,
     },
+    flies: None,
     wary: Wary {
         flight: [1.5, 7.6],
         alert: 2.0,

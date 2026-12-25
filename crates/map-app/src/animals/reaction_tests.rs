@@ -16,7 +16,7 @@ use super::tests::{followed, goes_over, over_every_map, Peopled};
 use super::wary::{Foul, Mood};
 
 /// Low water, and the hour at which every kind is out.
-const SKY: Sky = Sky {
+pub(super) const SKY: Sky = Sky {
     fall: 1.9,
     hour: Some(5.0),
 };
@@ -72,7 +72,7 @@ fn shown(state: &State) -> [f32; Clip::ALL.len()] {
 }
 
 /// What is wrong from one look to the next, `step` seconds later, with an animal that reacts at either.
-fn snaps(
+pub(super) fn snaps(
     herd: &Herd,
     index: usize,
     before: &State,
@@ -99,7 +99,9 @@ fn snaps(
     if spun > f64::from(species.turn_rate) * step * 1.3 + 1.2 {
         wrong.push(format!("turned {spun:.0} degrees in {step:.2} s"));
     }
-    let most = step as f32 / super::behaviour::CROSSFADE * 1.1 + 0.03;
+    // over a ledge a bird is on or off the water a little sooner than a loop fades
+    let ledge = if before.wet == now.wet { 0.0 } else { 0.1 };
+    let most = step as f32 / super::behaviour::CROSSFADE * 1.1 + 0.03 + ledge;
     let (old, new) = (shown(before), shown(now));
     for (index, clip) in Clip::ALL.iter().enumerate() {
         if (new[index] - old[index]).abs() > most {
@@ -197,16 +199,11 @@ fn follow(
         // frames do not fall on the ticks
         let time = f64::from(ticks) * TICK - 0.037;
         ticks += 1;
-        reactions.follow(
-            time,
-            || std::iter::once(herd),
-            |moment| Around {
-                person: person(moment),
-                weather: weather(moment),
-                sky: SKY,
-            },
-            |_, _| true,
-        );
+        map.follow(&mut reactions, time, herd, |moment| Around {
+            person: person(moment),
+            weather: weather(moment),
+            sky: SKY,
+        });
         let now = look(&reactions, time);
         let person = person(time);
         let mut at_life = true;
@@ -224,6 +221,10 @@ fn follow(
                 "a {} at {:.1},{:.1} at {time:.1} s, {mood:?} after {was:?}, {:?} from {:?}: ",
                 own.name, at.0, at.1, state.clip, state.from
             );
+            // in the air it is `wing_tests.rs`' to hold
+            if mood == Mood::Flying || was == Mood::Flying {
+                continue;
+            }
             for why in snaps(
                 herd,
                 index,
@@ -485,16 +486,11 @@ fn in_a_storm_the_grazers_stand_with_their_backs_to_the_wind_nearer_together() {
             };
             let before = wide(&reactions, 0.0);
             for second in 1..110 {
-                reactions.follow(
-                    f64::from(second),
-                    || std::iter::once(herd),
-                    |moment| Around {
-                        person: None,
-                        weather: storm(moment),
-                        sky: SKY,
-                    },
-                    |_, _| true,
-                );
+                map.follow(&mut reactions, f64::from(second), herd, |moment| Around {
+                    person: None,
+                    weather: storm(moment),
+                    sky: SKY,
+                });
             }
             let name = ALL[herd.members[0].species].name;
             for index in 0..herd.members.len() {

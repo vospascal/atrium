@@ -15,6 +15,7 @@ use super::choice::{self, Underfoot};
 use super::course::Course;
 use super::flight::{chance, Flight, Flying, Visit};
 use super::habit::{Habit, Passing, Soaring, DRIFT_MOST, OVER_AT};
+use super::outing::Afoot;
 use super::{drawn, Species};
 
 /// How many of a gull's circles the window shows across its narrower way, at least, for the map to be seen
@@ -275,6 +276,9 @@ pub struct InSight {
     pub flying: Flying,
     pub into: f64,
     pub size: f64,
+    pub afoot: Afoot,
+    /// How light it is, as a share of its picture.
+    pub coat: f64,
 }
 
 /// What a slot of the clock brings, if a bird comes in it: the moment, where in the room the window has for
@@ -605,6 +609,8 @@ impl Sky {
                     flying: visitor.flight.at(into, STILL)?,
                     into,
                     size: visitor.size,
+                    afoot: Afoot::default(),
+                    coat: 1.0,
                 })
             })
             .collect()

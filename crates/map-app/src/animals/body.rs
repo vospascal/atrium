@@ -47,6 +47,8 @@ pub enum Drive {
     },
     /// Go along its way at most this fast.
     Go(f32),
+    /// Be here, facing this way: its feet go as far as it is moved (`wing.rs`).
+    Carried { at: Point, heading: f32 },
     /// Take up the life it left: this is what it would be doing.
     Join(State),
 }
@@ -252,6 +254,15 @@ impl Body {
                 self.speed == 0.0 && !turning
             }
             Drive::Go(top) => self.go(species, top, footing, time),
+            Drive::Carried { at, heading } => {
+                let gone = apart(self.at, at) as f32;
+                (self.speed, self.spin) = (gone / DT, 0.0);
+                (self.at, self.heading) = (at, heading);
+                self.covered += gone;
+                self.look(species, None);
+                self.stride(species, false, time);
+                true
+            }
             Drive::Join(life) => self.join(species, member, &life, water, time),
         };
         self.advance(species, member, time);
@@ -261,6 +272,14 @@ impl Body {
 
     fn brake(species: &Species, top: f32) -> f32 {
         (species.walk_speed.max(species.swim_speed) / TO_A_WALK).max(top / TO_A_RUN)
+    }
+
+    /// About where it comes to stand if it stops now.
+    pub fn stops_at(&self, species: &Species) -> Point {
+        let brake = Self::brake(species, self.speed.max(species.wary.speed));
+        let far = f64::from(self.speed * self.speed / (2.0 * brake));
+        let (north, east) = f64::from(self.heading).sin_cos();
+        (self.at.0 + east * far, self.at.1 + north * far)
     }
 
     /// Slows down where it goes, and comes to stand.
