@@ -630,3 +630,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-24 `rain-over-mixed-land-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25
 - 2026-12-24 `rain-on-a-pond-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25
 - 2026-12-24 `rain-on-sand-and-rock-tiles@0.png`: new: the rain; Pascal approved, 2026-12-25
+- 2026-12-25 `storm-estuary-tiles@0.png`: new: the estuary in a storm, without the dark arcs on the bar's crest; approved by the lead under Pascal's work order of 2026-12-25
