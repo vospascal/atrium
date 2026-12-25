@@ -139,6 +139,7 @@ impl Show {
             .set_weather(scenario.weather.unwrap_or(self.weather));
         self.screen.set_birds(scenario.birds.clone());
         self.screen.set_sky_birds(scenario.sky_birds);
+        self.screen.set_only_bird(scenario.only_bird);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);

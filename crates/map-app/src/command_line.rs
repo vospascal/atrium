@@ -80,7 +80,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                from half as far, high never (the Q key steps through them in the window)
   --no-plants  with --picture: without the grass and its flowers on the ground
   --no-trees   with --picture: without the trees and their shadows
-  --no-birds   with --picture: without the gulls that come into the view while the map is seen from afar (the B
+  --no-birds   with --picture: without the birds that come into the view while the map is seen from afar (the B
                key in the window)
   --layer      with --picture: what the map shows, as the layers' button in the window's bottom left picks it:
                look (everything), drawing (the generator's blueprint without the living water, the grass, the
@@ -142,8 +142,9 @@ controls (Pascal's own choice, 2026-12-10; not tried by hand yet):
   T             top view and 50 degrees, looking at the same point
   W             the living water on and off
   G             the grass and its flowers on and off
-  B             the gulls that come into the window while the map is seen from afar on and off
-  N             a gull comes now, in the middle of the view (the spawn tool; with more things, each in turn)
+  B             the birds that come into the window while the map is seen from afar on and off
+  N             a bird comes now, in the middle of the view: a gull, buzzard, crow and stork in turn (the spawn
+                tool)
   H             the day's clock to the next whole hour, the sun and the tide together (from noon);
                 shift-H the drawing's own light
   T             the day's clock runs or stands (the panel at the top); shift-T its next speed

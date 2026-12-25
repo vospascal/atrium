@@ -21,6 +21,8 @@ pub struct Staged {
     pub rim: Vec<crate::rim::Side>,
     /// What its sea is besides the wind's (`Screen::set_map_sea`).
     pub map_sea: crate::screen::MapSea,
+    /// What its tiles are, which says which birds come over it; nothing of a faked ground.
+    pub underfoot: crate::birds::Underfoot,
 }
 
 impl Staged {
@@ -33,6 +35,7 @@ impl Staged {
         let drawn: Vec<Piece> = self.chunks.iter().map(|(piece, _)| *piece).collect();
         screen.page_arrived(1, self.extent, self.pieces, &drawn);
         screen.set_map_sea(self.map_sea);
+        screen.set_underfoot(self.underfoot);
         for (piece, chunk) in self.chunks {
             if screen.chunk_arrived(piece, &chunk.land) {
                 renderer.set_chunk(piece, &chunk.levels);
