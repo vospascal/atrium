@@ -18,7 +18,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use atrium_analysis::{analyse, Settings, Signal};
-use atrium_earshot::{Air, Bed, BedKind};
+use atrium_earshot::{Air, Bed, BedKind, Earshot};
 use atrium_session::Roots;
 use atrium_tiles::TileMap;
 use serde_json::{json, Value};
@@ -170,14 +170,17 @@ fn kind_name(kind: BedKind) -> &'static str {
         BedKind::Surf => "surf",
         BedKind::Wind => "wind",
         BedKind::Rain => "rain",
+        BedKind::Wood => "wood",
+        BedKind::Reeds => "reeds",
+        BedKind::Stream => "stream",
     }
 }
 
 /// The kinds of bed by name, to play one alone.
-pub(crate) const KIND_NAMES: [&str; 3] = ["surf", "wind", "rain"];
+pub(crate) const KIND_NAMES: [&str; 6] = ["surf", "wind", "rain", "wood", "reeds", "stream"];
 
 pub(crate) fn kind_named(name: &str) -> Option<BedKind> {
-    [BedKind::Surf, BedKind::Wind, BedKind::Rain]
+    plan::KINDS
         .into_iter()
         .find(|kind| kind_name(*kind) == name)
 }
@@ -197,9 +200,24 @@ pub(crate) fn beds_said(beds: &[Bed]) -> Value {
         .collect()
 }
 
+/// Where the nearest wood, reed bed and running water are, heard or not, as the tools say them.
+pub(crate) fn nearest_said(around: &Surroundings) -> Value {
+    Earshot::new(&around.map)
+        .nearest(around.east, around.north)
+        .iter()
+        .map(|near| {
+            json!({
+                "kind": kind_name(near.kind),
+                "bearing_degrees": near.bearing_degrees.round(),
+                "distance_metres": near.distance_metres.round(),
+            })
+        })
+        .collect()
+}
+
 /// What is heard at `around` now, with no engine.
 pub(crate) fn heard(around: &Surroundings) -> Vec<Bed> {
-    atrium_earshot::Earshot::new(&around.map).heard(
+    Earshot::new(&around.map).heard(
         atrium_earshot::Listener {
             east: around.east,
             north: around.north,
@@ -359,6 +377,7 @@ pub(crate) fn render(
     let around = standing.around();
     let mut answer = json!({
         "beds": beds_said(host.beds()),
+        "nearest": nearest_said(&around),
         "air": air_said(around.air),
         "facing_degrees": around.facing_degrees,
         "wave_height_metres": around.wave_height,

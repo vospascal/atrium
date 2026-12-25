@@ -163,7 +163,7 @@ fn main() {
         coast.name(),
         sea.significant_wave_height
     );
-    println!("place      tile      shore m  surf from  width  surf dB(A)  wind dB(A)  rain dB(A)");
+    println!("place      tile      shore m  surf from  width  surf dB(A)  wind dB(A)  rain dB(A)  near: from, width, dB(A)");
     for (name, place) in places {
         let (east, north) = place.centre();
         let beds = earshot.heard(
@@ -186,12 +186,23 @@ fn main() {
                     format!("{:.0}", bed.width_degrees),
                 )
             });
+        let near: Vec<String> = beds
+            .iter()
+            .filter(|bed| !matches!(bed.kind, BedKind::Surf | BedKind::Wind | BedKind::Rain))
+            .map(|bed| {
+                format!(
+                    "{:?} {:.0}, {:.0}, {:.0}",
+                    bed.kind, bed.bearing_degrees, bed.width_degrees, bed.level_db_spl
+                )
+            })
+            .collect();
         println!(
-            "{name:<10} {:<9} {distance:>7}  {bearing:>9}  {width:>5}  {:>10}  {:>10}  {:>10}",
+            "{name:<10} {:<9} {distance:>7}  {bearing:>9}  {width:>5}  {:>10}  {:>10}  {:>10}  {}",
             tiles[&place].name(),
             level_text(surf),
             level_text(wind),
             level_text(rain),
+            near.join("; "),
         );
     }
 }

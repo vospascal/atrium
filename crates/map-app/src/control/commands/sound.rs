@@ -98,6 +98,7 @@ pub(super) fn run(
         }
         json!({
             "beds": sound::beds_said(&sound::heard(&around)),
+            "nearest": sound::nearest_said(&around),
             "air": sound::air_said(around.air),
             "facing_degrees": around.facing_degrees,
             "wave_height_metres": around.wave_height,

@@ -3700,32 +3700,38 @@ known, only that it is under 91 ms.
 ### Sound (2026-12-25)
 
 The map is heard through Atrium's engine, in this process, on headphones: the sea from the shore's side, the wind in
-the plants and the rain all round, as `atrium-earshot` says they are heard where the listener is
-(`docs/map-sound-plan.md`, steps 1 and 2). It is **off unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a
-sound device; a picture, the bench and a headless world never do (a test names the files that can).
+the grass and the rain all round, and the wind in the nearest wood or reed bed and the nearest stream from where they
+are, as `atrium-earshot` says they are heard where the listener is (`docs/map-sound-plan.md`, steps 1 to 3). It is **off
+unless asked for**: `--sound`, the `Y` key, or `world {"sound": true}`. Only the window opens a sound device; a
+picture, the bench and a headless world never do (a test names the files that can).
 
 Without ears: `atrium-map --sound-render out.wav --at <east>,<north> [--facing <bearing>] [--waves <metres>]
-[--seconds <n>] [--hours <n>] [--only surf|wind|rain] [--weather-at <seed>,<day>,<hour>]`, and the MCP tool `sound`
-(the beds where one stands, and with `seconds` or `path` a render with each ear's level). Both run the window's own host
-on a stepped engine, ticked as the window ticks it. With `--hours` that many hours of weather go by in the render, and
-the answer has a row an hour: the forecast, the air at the listener, the level that was said and the level measured.
+[--seconds <n>] [--hours <n>] [--only surf|wind|rain|wood|reeds|stream] [--weather-at <seed>,<day>,<hour>]`, and the MCP
+tool `sound` (the beds where one stands, `nearest`: the bearing and distance of the nearest wood, reed bed and running
+water, heard or not, and with `seconds` or `path` a render with each ear's level). Both run the window's own host on a
+stepped engine, ticked as the window ticks it. With `--hours` that many hours of weather go by in the render, and the
+answer has a row an hour: the forecast, the air at the listener, the level that was said and the level measured.
 
 What is decided, in `src/sound/`:
 
 - **The listener** is the walker, or in the map view the point the camera looks at, at eye height, facing as the camera
   looks. The air is the running weather's (`sky.rs`); the sea is the wave height the map draws at its shore.
-- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `even-wind` for the wind, `synth-rain-v2` for the rain), put on its
-  bearing with its width. The map never changes how a preset sounds.
+- **A bed is one ambient sound** of one preset (`synth-waves` for surf, `even-wind` for the wind, `synth-rain-v2` for the
+  rain, `even-canopy-wind` for a wood, `stream` for a stream), put on its bearing with its width. The map never changes
+  how a preset sounds.
+- **The reeds play `even-soft-wind`**, wind over grass with grains of brushing stems: the nearest there is, and not a
+  reed's dry rattle. A reed sound is a missing voice. The `river` preset is not used: no water of the map breaks like one.
 - **`plan.rs` is pure**: levels and bearings approach over half a second, a bed fades over about a second, and nothing is
   sent for less than 0.5 dB or 2 degrees. All commands of a walk are one undo step of the engine.
-- **A preset's level is measured, not assumed** (`host.rs`, `SURF_OFFSETS`, `WIND_OFFSETS`, `RAIN_OFFSETS`): `sound.level` is an
-  unweighted level of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured
-  again (`cargo test --release -p atrium-map measure_the_offsets -- --ignored --nocapture`, with the tables at 0); the
-  level tests fail until it is.
+- **A preset's level is measured, not assumed** (`host.rs`, the `_OFFSETS` tables): `sound.level` is an unweighted level
+  of a generator that follows the wind itself, earshot's is dB(A). A changed preset has to be measured again
+  (`cargo test --release -p atrium-map measure_the_offsets -- --ignored --nocapture` prints all tables but the surf's);
+  the level tests fail until it is.
 - **A gust is heard as it is drawn** (`gusts.rs`): the same field in the same place at the same moment as the grass bows
   to, copied from `wind.wgsl` and held to it by a test on the GPU (off by at most 0.00001). What is heard is the wind on
   the plants from 2 to 100 m round, so a gust comes and goes over seconds and never as sharply as on one stalk. The
-  sound has no gusts of its own: `field-wind` makes some from noise, so `even-wind` is that preset with them taken out.
+  sound has no gusts of its own: `field-wind` makes some from noise, so `even-wind` is that preset with them taken out,
+  and `even-canopy-wind` and `even-soft-wind` are the wood's and the reeds': one gust is heard in all of them at once.
 - **Heard gusts follow the weather's gustiness, drawn ones do not yet.** The heart of a gust is the mean wind times the
   gustiness; a lull is 0.55 of the mean at the gustiness that is drawn (1.5) and `0.55^((g - 1) / 0.5)` at another. The
   power 2.5 that joins the places and the shape of the lull are by choice.
@@ -3737,7 +3743,8 @@ What is decided, in `src/sound/`:
 - **The window's sound has its own thread** (adding a sound renders the generator once); the frame only hands it what is
   around the listener and never waits.
 
-A tick costs about 0.01 ms once the beds play; with sound off nothing is made and nothing runs.
+A tick costs 0.05 to 0.2 ms on a 100x100 map (`Earshot::follow`, release; most of it the woods within a kilometre), on the
+sound's own thread; with sound off nothing is made and nothing runs.
 
 **The proof, without ears.** The dutch 30x26 map of seed 1, on the heath at 735,-610, 540 m from the sea, in the
 weather of seed 3. An hour is what goes by from half an hour before it to half an hour after; `there` is the mean of the
@@ -3747,51 +3754,84 @@ clock runs ahead and gusts do not, so its wind there is not quite the forecast's
 Day 3, a depression passes, warm front and cold front (`--weather-at 3,3,0 --hours 23 --seconds 460`; the hours between
 are alike):
 
-| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | all, dB(A): said / measured |
-|---|---|---|---|---|---|---|
-| 00:00 | 0.0 / 0.0 | - / - | 3.2, 4 / 3.7 | 38.3 | - | 38.3 / 38.2 |
-| 03:00 | 0.0 / 0.0 | - / - | 7.5, 10 / 7.9 | 45.9 | 40.2 | 46.9 / 47.0 |
-| 05:00 | 0.0 / 0.0 | 11.3 / - | 7.1, 10 / 8.2 | 46.2 | 40.1 | 47.1 / 47.1 |
-| 06:00 | 1.6 / 1.4 | 34.8 / 34.6 | 6.4, 9 / 6.7 | 44.2 | 38.9 | 45.7 / 46.4 |
-| 07:00 | 2.6 / 2.6 | 38.0 / 37.4 | 7.1, 10 / 7.4 | 45.2 | 41.5 | 47.3 / 47.4 |
-| 08:00 | 3.3 / 3.1 | 39.0 / 38.7 | 7.9, 11 / 7.8 | 45.7 | 44.4 | 48.6 / 48.9 |
-| 09:00 | 1.1 / 1.2 | 33.9 / 35.4 | 9.0, 12 / 8.9 | 47.0 | 46.7 | 50.0 / 50.3 |
-| 12:00 | 0.7 / 0.7 | 30.5 / 31.0 | 8.8, 12 / 10.5 | 48.6 | 46.6 | 50.8 / 51.4 |
-| 15:00 | 0.7 / 0.7 | 30.5 / 31.3 | 10.0, 14 / 10.8 | 48.9 | 48.3 | 51.7 / 51.9 |
-| 17:00 | 0.7 / 0.7 | 30.5 / 30.6 | 9.4, 14 / 10.0 | 48.3 | 47.9 | 51.1 / 51.5 |
-| 18:00 | 3.1 / 4.1 | 41.0 / 40.7 | 10.3, 17 / 12.9 | 50.8 | 49.5 | 53.5 / 54.0 |
-| 19:00 | 11.4 / 14.2 | 48.3 / 47.4 | 12.6, 24 / 15.5 | 52.5 | 53.6 | 56.8 / 57.2 |
-| 20:00 | 0.0 / 0.0 | - / - | 10.8, 19 / 12.2 | 50.4 | 53.3 | 55.1 / 55.8 |
-| 23:00 | 0.0 / 0.0 | - / - | 7.5, 12 / 9.7 | 47.9 | 46.9 | 50.4 / 51.0 |
+| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | wood said | all, dB(A): said / measured |
+|---|---|---|---|---|---|---|---|
+| 00:00 | 0.0 / 0.0 | - / - | 3.2, 4 / 3.7 | 38.3 | - | 41.5 | 43.2 / 43.0 |
+| 03:00 | 0.0 / 0.0 | - / - | 7.5, 10 / 7.9 | 45.9 | 40.2 | 51.4 | 52.7 / 52.6 |
+| 05:00 | 0.0 / 0.0 | 11.3 / - | 7.1, 10 / 8.2 | 46.2 | 40.1 | 51.7 | 53.0 / 53.0 |
+| 06:00 | 1.6 / 1.4 | 34.8 / 34.6 | 6.4, 9 / 6.7 | 44.2 | 38.9 | 49.1 | 50.8 / 50.9 |
+| 07:00 | 2.6 / 2.6 | 38.0 / 37.4 | 7.1, 10 / 7.4 | 45.2 | 41.5 | 50.4 | 52.1 / 52.2 |
+| 08:00 | 3.3 / 3.1 | 39.0 / 38.7 | 7.9, 11 / 7.8 | 45.7 | 44.4 | 51.1 | 53.0 / 52.9 |
+| 09:00 | 1.1 / 1.2 | 33.9 / 35.4 | 9.0, 12 / 8.9 | 47.0 | 46.7 | 52.9 | 54.7 / 54.8 |
+| 12:00 | 0.7 / 0.7 | 30.5 / 31.0 | 8.8, 12 / 10.5 | 48.6 | 46.6 | 55.0 | 56.4 / 56.6 |
+| 15:00 | 0.7 / 0.7 | 30.5 / 31.3 | 10.0, 14 / 10.8 | 48.9 | 48.3 | 55.3 | 56.9 / 57.0 |
+| 17:00 | 0.7 / 0.7 | 30.5 / 30.6 | 9.4, 14 / 10.0 | 48.3 | 47.9 | 54.6 | 56.2 / 56.4 |
+| 18:00 | 3.1 / 4.1 | 41.0 / 40.7 | 10.3, 17 / 12.9 | 50.8 | 49.5 | 58.1 | 59.4 / 59.2 |
+| 19:00 | 11.4 / 14.2 | 48.3 / 47.4 | 12.6, 24 / 15.5 | 52.5 | 53.6 | 60.4 | 62.0 / 61.9 |
+| 20:00 | 0.0 / 0.0 | - / - | 10.8, 19 / 12.2 | 50.4 | 53.3 | 57.9 | 59.7 / 59.9 |
+| 23:00 | 0.0 / 0.0 | - / - | 7.5, 12 / 9.7 | 47.9 | 46.9 | 54.3 | 55.8 / 55.7 |
 
 Day 4, a showery westerly (`--weather-at 3,4,8 --hours 11 --seconds 600`):
 
-| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | all, dB(A): said / measured |
-|---|---|---|---|---|---|---|
-| 08:00 | 0.0 / 0.0 | - / - | 4.8, 8 / 4.3 | 40.0 | 38.0 | 42.1 / 42.1 |
-| 09:00 | 6.2 / 0.7 | 33.7 / 31.3 | 5.9, 12 / 7.9 | 46.1 | 39.1 | 47.1 / 47.0 |
-| 10:00 | 0.0 / 0.0 | - / - | 5.3, 8 / 6.7 | 44.3 | 38.2 | 45.2 / 45.3 |
-| 11:00 | 0.0 / 0.0 | - / - | 6.2, 10 / 7.0 | 44.8 | 39.4 | 45.9 / 46.0 |
-| 12:00 | 0.0 / 0.0 | - / - | 6.4, 11 / 6.9 | 44.7 | 41.9 | 46.5 / 46.7 |
-| 13:00 | 2.9 / 1.6 | 37.2 / 36.2 | 7.5, 15 / 8.7 | 47.0 | 44.2 | 49.1 / 49.2 |
-| 14:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.8 | 44.4 | 38.4 | 45.4 / 45.7 |
-| 15:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.0 | 43.1 | 38.9 | 44.5 / 44.7 |
-| 16:00 | 2.5 / 0.4 | 30.7 / 28.7 | 7.6, 15 / 8.7 | 47.1 | 44.8 | 49.1 / 49.4 |
-| 17:00 | 0.0 / 0.0 | - / - | 6.1, 10 / 8.0 | 46.0 | 40.7 | 47.2 / 47.2 |
-| 18:00 | 7.2 / 6.3 | 44.5 / 43.6 | 7.4, 15 / 8.4 | 46.7 | 43.8 | 49.9 / 50.0 |
-| 19:00 | 0.0 / 0.0 | - / - | 4.9, 8 / 4.5 | 40.4 | 39.1 | 42.8 / 43.6 |
+| hour | rain, mm/h: forecast / there | rain alone, dB(A): said / measured | wind, m/s: forecast, gusts / there | wind said | surf said | wood said | all, dB(A): said / measured |
+|---|---|---|---|---|---|---|---|
+| 08:00 | 0.0 / 0.0 | - / - | 4.8, 8 / 4.3 | 40.0 | 38.0 | 43.8 | 46.1 / 46.0 |
+| 09:00 | 6.2 / 0.7 | 33.7 / 31.3 | 5.9, 12 / 7.9 | 46.1 | 39.1 | 52.0 | 53.2 / 53.1 |
+| 10:00 | 0.0 / 0.0 | - / - | 5.3, 8 / 6.7 | 44.3 | 38.2 | 49.6 | 51.0 / 50.9 |
+| 11:00 | 0.0 / 0.0 | - / - | 6.2, 10 / 7.0 | 44.8 | 39.4 | 50.2 | 51.6 / 51.5 |
+| 12:00 | 0.0 / 0.0 | - / - | 6.4, 11 / 6.9 | 44.7 | 41.9 | 50.2 | 51.7 / 51.7 |
+| 13:00 | 2.9 / 1.6 | 37.2 / 36.2 | 7.5, 15 / 8.7 | 47.0 | 44.2 | 53.3 | 54.7 / 54.7 |
+| 14:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.8 | 44.4 | 38.4 | 49.8 | 51.1 / 51.2 |
+| 15:00 | 0.0 / 0.0 | - / - | 5.4, 9 / 6.0 | 43.1 | 38.9 | 48.0 | 49.6 / 49.8 |
+| 16:00 | 2.5 / 0.4 | 30.7 / 28.7 | 7.6, 15 / 8.7 | 47.1 | 44.8 | 53.4 | 54.8 / 54.9 |
+| 17:00 | 0.0 / 0.0 | - / - | 6.1, 10 / 8.0 | 46.0 | 40.7 | 51.9 | 53.2 / 53.0 |
+| 18:00 | 7.2 / 6.3 | 44.5 / 43.6 | 7.4, 15 / 8.4 | 46.7 | 43.8 | 52.8 | 54.6 / 54.8 |
+| 19:00 | 0.0 / 0.0 | - / - | 4.9, 8 / 4.5 | 40.4 | 39.1 | 44.5 | 46.7 / 47.1 |
 
-All together the measured level is within 0.8 dB of what was said at every hour of both days, and no hour without rain
+All together, the wood beside the heath with its gusts too, the measured level is within 0.4 dB of what was said at
+every hour of both days, and no hour without rain
 has any. The rain alone is within 1.5 dB on the front's day and 1 to 2.5 dB low in the showers: at 65 times the clock a
 shower is over in one to four seconds, and the bed's fade of a second takes the first of them. On open ground the rain
-mostly lies under the wind.
+mostly lies under the wind, and here under the wood.
 
 - **A showery day has to be rendered at 60 times the clock or little faster.** The drawn clouds never go faster than 60
   seconds a second, so at 180 times the shower that was forecast is over before its cell has come (three of the four
   showers of day 4 were missed).
 
-Missing: thunder, water other than the sea, animals and everything else of the plan's later steps. Front and back of an
-arc on headphones are not tested. The asset folder is the one the app was built from.
+**The proof of step 3** (`round_one_wood_...`, `round_one_reed_bed_...`, `a_stream_is_heard_...` in `sound/tests.rs`; 6 m/s
+of wind, 30 s on headphones; a wood or a reed bed of 5 by 5 tiles in silent sand, 130 m from its middle, facing
+north; a stream 10 m to the south, the head turned):
+
+| Place | Bearing expected, said | Width | Left, right dB(A) | Law, played dB(A) |
+|---|---|---|---|---|
+| Wood, south of it (before one) | 0, 1 | 81 | 52.2, 52.2 | 52.5, 52.2 |
+| Wood, north of it (behind one) | 180, 179 | 81 | 50.2, 50.2 | 52.6, 50.2 |
+| Wood, east of it | 270, 270 | 86 | 55.8, 46.3 | 53.0, 53.3 |
+| Wood, west of it | 90, 90 | 74 | 46.1, 55.7 | 52.8, 53.2 |
+| Reeds, south of it | 0, 356 | 77 | 31.5, 30.4 | 31.5, 31.0 |
+| Reeds, north of it | 180, 180 | 76 | 30.7, 30.7 | 34.0, 30.7 |
+| Reeds, east of it | 270, 270 | 81 | 37.3, 24.9 | 34.6, 34.5 |
+| Reeds, west of it | 90, 93 | 74 | 22.8, 35.1 | 32.5, 32.3 |
+| Stream, facing it | 180, 183 | 151 | 38.8, 39.2 | 38.7, 39.0 |
+| Stream, facing away | 180, 183 | 151 | 37.5, 36.9 | 38.7, 37.2 |
+| Stream, facing east | 180, 183 | 151 | 32.2, 40.8 | 38.7, 38.4 |
+| Stream, facing west | 180, 183 | 151 | 41.0, 32.3 | 38.7, 38.5 |
+
+From 1 kHz up the near ear is 7 to 20 dB louder at the sides and the two are within 2 dB before and behind. **Front
+against back**: the same bed is about 2 dB quieter behind the head than before it, and the tests hold that; whether
+a person hears it as behind is not tested. Not told apart for the surf.
+
+In a gust the wood and the reeds are as much louder as is said, and by themselves they blow evenly (wind of 6 m/s on the
+mean, facing them; the reeds' own ruffles are what moves from second to second):
+
+| Wind of the moment | Wood, dB(A): said / played, second to second | Reeds |
+|---|---|---|
+| 4 m/s | 49.7 / 49.6, 49.5 to 49.7 | 33.9 / 33.8, 32.0 to 34.9 |
+| 6 m/s | 55.0 / 54.9, 54.8 to 55.0 | 37.9 / 37.8, 36.0 to 38.9 |
+| 10 m/s | 61.6 / 61.5, 61.4 to 61.6 | 42.9 / 42.8, 41.0 to 43.9 |
+
+Missing: thunder, animals and everything else of the plan's later steps; a reed's own sound; a river, a weir and a mouth
+(the map has no weir and no fall of water, see the earshot README). The asset folder is the one the app was built from.
 
 ## Known gaps
 

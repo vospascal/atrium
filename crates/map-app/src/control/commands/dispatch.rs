@@ -193,8 +193,10 @@ pub fn description(tool: Tool) -> &'static str {
             the window stands for a second or two. `panel` shows or hides the panel in the window. `says` is the \
             panel's lines.",
         Tool::Sound => "What is heard where the listener is (the walker, or the point the camera looks at, at ear height, \
-            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, rain), compass bearing, width, \
-            distance and A-weighted level, and `air`: the mean wind, the wind of the moment (its gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
+            facing as the camera looks): `beds`, loudest first, each with its kind (surf, wind, rain, wood, reeds, \
+            stream), compass bearing, width, distance and A-weighted level; `nearest`, where the nearest wood, reed \
+            bed and running water are from there, heard or not; and `air`: the mean wind, the wind of the moment (its \
+            gusts) and the rain there. With `seconds` or `path` it also plays them on headphones with no sound device \
             into a WAV file under the write root and answers with what the capture measured: each ear's level and how much \
             louder the right is than the left in each octave; with `hours` so much of the day goes by in it, and `by_hour` \
             has each hour's forecast beside the level said and measured. It never opens a device and never plays aloud; the person \

@@ -19,7 +19,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                    [--timings] [--threads <n>] [--no-water]
                    [--control <port|0>] [--read-root <dir>] [--write-root <dir>] [--sound]
        atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>] [--hours <n>]
-                   [--only surf|wind|rain]
+                   [--only surf|wind|rain|wood|reeds|stream]
                   [--waves <metres>] [--start ...] [--coast ...] [--seed ...] [--file ...] [--wind ...]
                   [--weather ...] [--pin ...] [--weather-at ...]
        atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--coast ...] [--seed <n>] [--file <path>]

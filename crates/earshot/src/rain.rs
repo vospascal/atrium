@@ -48,7 +48,7 @@ pub(crate) fn heard(tiles: &HashMap<Place, TileKind>, listener: Listener, air: A
         return None;
     }
     let (mut near, mut intensity) = (0u32, 0.0);
-    for kind in tiles_near(tiles, listener) {
+    for (_, kind) in tiles_near(tiles, listener) {
         near += 1;
         intensity += 10f64.powf(Law::on(kind).level(air.rain) / 10.0);
     }
