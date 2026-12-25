@@ -18,6 +18,7 @@ pub mod probe;
 pub mod roots;
 pub mod snapshot;
 pub mod survey;
+pub mod timber;
 pub mod world;
 
 #[cfg(test)]

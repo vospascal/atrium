@@ -48,37 +48,8 @@ impl Model {
 
     /// The model in a `.glb` file that is already opened.
     pub(crate) fn from_file(file: &File) -> Result<Model, String> {
+        let (points, triangles) = mesh(file)?;
         let primitive = &file.json["meshes"][0]["primitives"][0];
-        let attribute = |name: &str| {
-            primitive["attributes"][name]
-                .as_u64()
-                .ok_or(format!("it has no {name}"))
-        };
-        let positions = file.floats(attribute("POSITION")?, 3)?;
-        let normals = file.floats(attribute("NORMAL")?, 3)?;
-        let uvs = file.floats(attribute("TEXCOORD_0")?, 2)?;
-        if normals.len() != positions.len() || uvs.len() != positions.len() {
-            return Err("its attributes are not as many".to_owned());
-        }
-        let points = (0..positions.len())
-            .map(|index| ModelPoint {
-                position: [
-                    positions[index][0],
-                    positions[index][1],
-                    positions[index][2],
-                ],
-                normal: [normals[index][0], normals[index][1], normals[index][2]],
-                uv: [uvs[index][0], uvs[index][1]],
-            })
-            .collect::<Vec<_>>();
-        let indices = file.indices(primitive["indices"].as_u64().ok_or("it has no indices")?)?;
-        if indices.len() % 3 != 0 || indices.iter().any(|index| *index as usize >= points.len()) {
-            return Err("its triangles are not whole".to_owned());
-        }
-        let triangles = indices
-            .chunks_exact(3)
-            .map(|three| [three[0], three[1], three[2]])
-            .collect();
 
         let material = primitive["material"].as_u64().ok_or("it has no material")?;
         let texture = file.json["materials"][material as usize]["pbrMetallicRoughness"]
@@ -118,6 +89,43 @@ impl Model {
         }
         (least, most)
     }
+}
+
+/// The points and the triangles of the first primitive of a file's first mesh: a model that is painted from a
+/// picture of its own (`props`) has no more.
+pub(crate) fn mesh(file: &File) -> Result<(Vec<ModelPoint>, Vec<[u32; 3]>), String> {
+    let primitive = &file.json["meshes"][0]["primitives"][0];
+    let attribute = |name: &str| {
+        primitive["attributes"][name]
+            .as_u64()
+            .ok_or(format!("it has no {name}"))
+    };
+    let positions = file.floats(attribute("POSITION")?, 3)?;
+    let normals = file.floats(attribute("NORMAL")?, 3)?;
+    let uvs = file.floats(attribute("TEXCOORD_0")?, 2)?;
+    if normals.len() != positions.len() || uvs.len() != positions.len() {
+        return Err("its attributes are not as many".to_owned());
+    }
+    let points = (0..positions.len())
+        .map(|index| ModelPoint {
+            position: [
+                positions[index][0],
+                positions[index][1],
+                positions[index][2],
+            ],
+            normal: [normals[index][0], normals[index][1], normals[index][2]],
+            uv: [uvs[index][0], uvs[index][1]],
+        })
+        .collect::<Vec<_>>();
+    let indices = file.indices(primitive["indices"].as_u64().ok_or("it has no indices")?)?;
+    if indices.len() % 3 != 0 || indices.iter().any(|index| *index as usize >= points.len()) {
+        return Err("its triangles are not whole".to_owned());
+    }
+    let triangles = indices
+        .chunks_exact(3)
+        .map(|three| [three[0], three[1], three[2]])
+        .collect();
+    Ok((points, triangles))
 }
 
 /// An opened `.glb` file: its JSON and its binary chunk.

@@ -206,17 +206,6 @@ fn a_map_of_one_kind_has_no_borders_in_its_legend() {
 }
 
 #[test]
-fn a_bridge_is_as_long_as_the_water_it_spans_and_two_and_a_half_metres_more() {
-    let map = TileMap::parse("pa pa cn pa pa\n pa pa cn pa pa\npa pa cn pa pa\n pa pa cn pa pa\n")
-        .unwrap();
-    let svg = Layout::new(&map, 3).svg(View::Top);
-    assert!(
-        svg.contains("width=\"10.50\" height=\"2.20\""),
-        "a bridge over 8 m of canal"
-    );
-}
-
-#[test]
 fn a_lane_is_a_pale_track_under_the_water_lines_and_its_willows_are_grey_green_crowns() {
     let map = TileMap::parse("pa wi wi wi wi pa\n pa pa pa di di pa\n").unwrap();
     let svg = Layout::new(&map, 2).svg(View::Top);
@@ -488,12 +477,15 @@ fn the_top_view_of_the_three_demo_maps_is_what_the_shaded_drawing_was_byte_for_b
     // path runs another way, its line and casing 676 bytes shorter each, its two gates and its label moved, and 32
     // trees stand where it ran; 2,261 bytes longer (it was 0x8fd5_05f5_94ff_e010, 182,066 bytes). The ditch between
     // fields did not move.
+    // Then the timber became props (`Pieces::props`): no bar for a gate or a bridge, no dashed line for a
+    // fence, and the path's line stops at a bridge's ends (they were 0xc5b4_57f6_b15f_a96d, 152,479 bytes;
+    // 0xa6cc_4a0b_108a_92da, 184,327; 0xbee0_70d5_8c84_fa70, 551,172).
     let drawn = [
-        (0xc5b4_57f6_b15f_a96d, 152_479),
-        (0xa6cc_4a0b_108a_92da, 184_327),
+        (0xc2c5_3a31_eac7_6d24, 152_791),
+        (0x9b51_c9d3_e4d7_c02f, 183_850),
         // the big pick's bog pools lobed (`ponds::lobed`; it was 0x2a7c_6218_c3ae_1593, the same length), then their
         // peat water lighter, #65594c for #3d3326 (it was 0xd18b_0d16_937a_9032, the same length)
-        (0xbee0_70d5_8c84_fa70, 551_172),
+        (0x0496_221c_f19a_d265, 550_703),
     ];
     for ((name, map, seed), (expected, length)) in the_demo_maps().into_iter().zip(drawn) {
         let svg = Layout::new(&map, seed).svg(View::Top);

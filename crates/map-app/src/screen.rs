@@ -166,6 +166,8 @@ pub struct Screen {
     lamps: std::sync::OnceLock<Vec<crate::landmarks::Lamp>>,
     /// What casts the landmarks' shadows by the sun, found with the landmarks.
     casters: std::sync::OnceLock<Arc<[crate::trees::TreeInstance]>>,
+    /// The timber props of the chunks, placed.
+    props: crate::props::Placed,
     /// The birds put over the map by hand (a scenario's): where each is comes from the living water's time
     /// and the wind.
     birds: Vec<crate::birds::Bird>,
@@ -215,6 +217,8 @@ pub struct Screen {
     plants: bool,
     /// Whether the trees and their shadows are drawn.
     trees: bool,
+    /// Whether the fences, gates, stiles and bridges are drawn.
+    timber: bool,
     /// The hour of the day the light is the sun's of; the drawing's own light when `None`.
     hour: Option<f64>,
     /// The tide in hours after high water: 0, high water, is the drawing's sea.
@@ -305,6 +309,7 @@ impl Screen {
             landmarks: std::sync::OnceLock::new(),
             lamps: std::sync::OnceLock::new(),
             casters: std::sync::OnceLock::new(),
+            props: crate::props::Placed::default(),
             birds: Vec::new(),
             sky_birds: false,
             animals: crate::animals::Animals::default(),
@@ -330,6 +335,7 @@ impl Screen {
             living: true,
             plants: true,
             trees: true,
+            timber: true,
             hour: None,
             tide: 0.0,
             day: crate::daytime::Day::default(),
@@ -455,6 +461,15 @@ impl Screen {
 
     pub fn plants(&self) -> bool {
         self.plants
+    }
+
+    /// Whether the fences, gates, stiles and bridges are drawn.
+    pub fn set_timber(&mut self, timber: bool) {
+        self.timber = timber;
+    }
+
+    pub fn timber(&self) -> bool {
+        self.timber
     }
 
     /// Whether the trees and their shadows are drawn.
@@ -1088,6 +1103,7 @@ impl Screen {
         for piece in &dropped {
             self.terrain.remove(*piece);
             self.animals.remove(*piece);
+            self.props.changed(*piece);
             self.forget_what_stands_on_the_chunks();
             self.waters.remove(piece);
             self.sheltered.remove(*piece);
@@ -1133,6 +1149,7 @@ impl Screen {
         if counts {
             self.terrain.insert(piece, land);
             self.animals.insert(piece, land.habitat.clone());
+            self.props.changed(piece);
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
             self.ground_shadows.insert(piece, land);
@@ -1752,6 +1769,7 @@ impl Screen {
             casters: self
                 .casters
                 .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
+            props: &self.props,
             birds: &birds,
             animals: animals.as_ref(),
             sight: sight.as_ref(),
@@ -1773,6 +1791,7 @@ impl Screen {
                 .eye_above_ground()
                 .map_or(1.0, crate::plants::share_at_height),
             trees: self.trees,
+            timber: self.timber,
             hover_through: hover::weaker(
                 &hover_light,
                 f64::from(self.frame_look.scalar("hover_through")),

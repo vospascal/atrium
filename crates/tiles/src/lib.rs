@@ -36,6 +36,7 @@ mod parallel;
 mod piece;
 mod place;
 mod point;
+mod prop;
 mod random;
 mod share;
 mod smoothing;
@@ -67,6 +68,10 @@ pub use layout::{
 pub use lift::Lift;
 pub use piece::Piece;
 pub use place::Place;
+pub use prop::{
+    Prop, PropKind, NARROW_GATE_METRES, RAIL_BAY_METRES, STILE_METRES, WIDE_GATE_METRES,
+    WIRE_BAY_METRES,
+};
 pub use smoothing::{smoothed_line, SMOOTHING_METRES};
 pub use species::Species;
 pub use standing::{Growth, StandingTree};

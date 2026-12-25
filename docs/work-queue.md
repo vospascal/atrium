@@ -32,8 +32,7 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
 cows, mallards, mute swans and geese (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
 `art/map/animals/`), five bench scenarios `animals-*`, not yet approved (his or the lead's eye first). Next, each
-one species file plus its model: heron, standing stork, hare, fox, roe deer, grey seal. Not done: fences do not
-keep animals in (there are none yet; `habitat.rs` must block them once they stand), no water bird walks ashore
+one species file plus its model: heron, standing stork, hare, fox, roe deer, grey seal. Fences, gates and stiles bound the fields. Not done: no water bird walks ashore
 but the goose, no herd leaves its chunk, nothing flees or reacts to the person or to weather or night.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
@@ -1063,8 +1062,15 @@ The target is `docs/sketches/eendenkooi-swans-tile.png` and, since the second ro
 `dutch-3d-layouts`). Built: the pasture, the sketches' measured colours on all grass and fresh water, a trodden path,
 sheaves of reed, a muddy bank, the map's edge of earth (map-app README, "Grass and flowers", "One water across a join").
 Pascal approved the look and its bench pictures on 2026-12-24. Still in the sketches and not on
-the map: fences and gates, reed screens and the bird hide, pollard willows (ask first: he
+the map: reed screens and the bird hide, pollard willows (ask first: he
 chose weeping ones for the lanes).
+
+## Timber props (2026-12-25, in `look-all`, pictures approved)
+
+Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
+map-app README, "Timber"). Open: shadows for the timber; a fence reads as
+bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
+walking on a bridge's deck; the woven reed screen; props recomputed for the whole map on a paint.
 
 ## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 

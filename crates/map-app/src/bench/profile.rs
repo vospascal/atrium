@@ -20,11 +20,12 @@ pub enum Part {
     Water,
     Landmarks,
     Animals,
+    Timber,
     Passes,
 }
 
 impl Part {
-    pub const ALL: [Part; 8] = [
+    pub const ALL: [Part; 9] = [
         Part::Ground,
         Part::Plants,
         Part::Trees,
@@ -32,6 +33,7 @@ impl Part {
         Part::Water,
         Part::Landmarks,
         Part::Animals,
+        Part::Timber,
         Part::Passes,
     ];
 
@@ -44,6 +46,7 @@ impl Part {
             Part::Water => "water",
             Part::Landmarks => "landmarks",
             Part::Animals => "animals",
+            Part::Timber => "timber props",
             Part::Passes => "passes over the frame",
         }
     }
@@ -70,6 +73,7 @@ impl Part {
                 | (Part::Water, Draw::Water { .. })
                 | (Part::Landmarks, Draw::Modelled(..))
                 | (Part::Animals, Draw::Animals(_))
+                | (Part::Timber, Draw::Props { .. })
                 | (Part::Passes, Draw::Passes(_))
         )
     }

@@ -84,6 +84,16 @@ pub fn toggle_plants(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `J`: the timber (fences, gates, stiles and bridges) on and off. Returns whether it is drawn now.
+pub fn toggle_timber(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().timber;
+    world.change_state(&StateChange {
+        timber: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
 /// `B`: the birds of the sky on and off. Returns whether they come now.
 pub fn toggle_birds(world: &mut dyn World) -> Result<bool, String> {
     let on = !world.state().birds;

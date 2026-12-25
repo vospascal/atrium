@@ -33,7 +33,7 @@ const INVALID_PARAMS: i64 = -32602;
 const INSTRUCTIONS: &str = "The atrium map: a hex-tile landscape with living water. Use `screenshot` to see it and \
 `probe` to ask what is at a point (the tile, the ground height, and for water its kind, depth, flow and sea \
 share, as the shader is given them) instead of guessing from a picture; `map` lists the water features with \
-positions (mouths, places a line meets open water, closed lakes, ponds); `view` moves the camera and `world` sets \
+positions (mouths, places a line meets open water, closed lakes, ponds) and the fences, gates, stiles and bridges; `view` moves the camera and `world` sets \
 wind, time and the living water; `pointer` says what the person is pointing at; `paint`, `way`, `erase_way`, `storm`, `start` and `undo` edit the map \
 (`way` draws a path; `erase_way` takes a stretch of a drawn path, or the generated path, away; `storm` says how many days \
 it is since a storm, which the bar and the muis of a sandy beach follow; `start` replaces the map by another start map: its size, coast or seed); `choose` picks a row of \

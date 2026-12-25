@@ -51,7 +51,6 @@ enum Layer {
     Rim,
     Reeds,
     Path,
-    Crossings,
     WaterLines,
     Lanes,
     Dikes,
@@ -65,7 +64,7 @@ enum Layer {
 }
 
 impl Layer {
-    const ALL: [Layer; 23] = [
+    const ALL: [Layer; 22] = [
         Layer::FlowArrows,
         Layer::Trees,
         Layer::Drifts,
@@ -79,7 +78,6 @@ impl Layer {
         Layer::Rim,
         Layer::Reeds,
         Layer::Path,
-        Layer::Crossings,
         Layer::WaterLines,
         Layer::Lanes,
         Layer::Dikes,
@@ -109,7 +107,6 @@ impl Layer {
             Layer::Rim => layers::rim(drawing),
             Layer::Reeds => layers::reeds(drawing),
             Layer::Path => layers::path(drawing),
-            Layer::Crossings => layers::crossings(drawing),
             Layer::WaterLines => layers::water_lines(drawing, Seen::Whole),
             Layer::Lanes => layers::lanes(drawing),
             Layer::Dikes => layers::dikes(drawing),
@@ -182,7 +179,6 @@ pub(super) fn assemble(
     sheet.add_over(take(Layer::Reeds));
     sheet.add_over(take(Layer::Path));
     sheet.add(take(Layer::Trees));
-    sheet.add_over(take(Layer::Crossings));
     // Written after the flipped group so that the text is not mirrored, and
     // over everything, so that no tree covers a number.
     sheet.labels = labels::group(&notes.labels);

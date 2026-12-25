@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use atrium_tiles::{Heights, Landmark, Piece, StandingTree};
+use atrium_tiles::{Heights, Landmark, Piece, Prop, StandingTree};
 
 use crate::ground::Ground;
 
@@ -52,6 +52,8 @@ struct Grid {
     trees: Arc<[StandingTree]>,
     /// What stands on the chunk drawn from a model of its own.
     landmarks: Arc<[Landmark]>,
+    /// The timber props of the chunk (`props`).
+    props: Arc<[Prop]>,
     /// The highest sample of the ground.
     highest: f64,
     /// The highest top of a crown over the paper, or 0 if there are no trees.
@@ -103,6 +105,7 @@ impl Terrain {
             heights: Arc::clone(&land.heights),
             trees: Arc::clone(&land.trees),
             landmarks: Arc::clone(&land.landmarks),
+            props: Arc::clone(&land.props),
             highest,
             tallest: highest,
             widest: land
@@ -131,6 +134,11 @@ impl Terrain {
             .fold(highest, f64::max);
         grid.tallest = tallest;
         self.grids.insert(piece, grid);
+    }
+
+    /// The timber props of `piece`, if its land is held.
+    pub fn props(&self, piece: Piece) -> &[Prop] {
+        self.grids.get(&piece).map_or(&[], |grid| &grid.props)
     }
 
     pub fn remove(&mut self, piece: Piece) {

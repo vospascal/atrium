@@ -79,6 +79,8 @@ pub struct PictureRequest {
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// Whether the fences, gates, stiles and bridges are drawn (`--no-timber` leaves them out).
+    pub timber: bool,
     /// Whether the birds that come into the view from afar are drawn (`birds/sky.rs`).
     pub birds: bool,
     /// Whether the animals of the map are drawn (`animals`).

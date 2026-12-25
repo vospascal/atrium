@@ -20,6 +20,7 @@ use crate::look::Look;
 use crate::model::ModelledVertex;
 use crate::passes::PassPlan;
 use crate::plants;
+use crate::props::{ChunkProps, Placed};
 use crate::shelter::Shelter;
 use crate::sight::Sight;
 use crate::sun::Light;
@@ -207,6 +208,15 @@ pub enum Draw {
     Modelled(Pictured, Arc<[ModelledVertex]>),
     /// The animals of the map in view (`animals`), their instances and their shadows.
     Animals(Arc<crate::animals::Drawing>),
+    /// A chunk's timber props (`props`), drawn instanced.
+    Props {
+        piece: Piece,
+        props: Arc<ChunkProps>,
+        /// How many metres across a pixel is at its nearest, and where a detail of one metre is gone
+        /// (`ChunkProps::seen`).
+        footprint: f64,
+        gone: f64,
+    },
     /// The shadows on the ground of some of a chunk's trees (`Cast`).
     Shadows { piece: Piece, cast: Cast },
     /// The shadows by the sun of the landmarks (`landmarks::casters_on`), cast in the trees' pass.
@@ -298,6 +308,8 @@ pub struct Frame<'a> {
     pub landmarks: &'a [(LandmarkKind, Arc<[ModelledVertex]>)],
     /// What casts the landmarks' shadows by the sun (`landmarks::casters_on`): made again with them.
     pub casters: &'a Arc<[TreeInstance]>,
+    /// The timber props of the chunks, placed as they are first drawn.
+    pub props: &'a Placed,
     /// The birds in the air at this frame's moment, by species (`birds::flying`): made again every frame.
     pub birds: &'a [(Species, Arc<[ModelledVertex]>)],
     /// The animals in view at this frame's moment (`animals::Animals::frame`), if any is.
@@ -317,6 +329,8 @@ pub struct Frame<'a> {
     pub plants_share: f64,
     /// Whether the trees and their shadows are drawn.
     pub trees: bool,
+    /// Whether the fences, gates, stiles and bridges are drawn.
+    pub timber: bool,
     /// The light of the sun at the hour asked for (`sun.rs`); the drawing's own light when `None`.
     pub light: Option<Light>,
     /// The walls along the sides of tiles with no tile beside them (`walls::triangles`), made again only when
@@ -485,6 +499,19 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                             camera.pixels_per_metre_at((depth - highest).max(NEAREST_METRES))
                         })
                 });
+                if frame.timber {
+                    let props = frame.props.of(frame.terrain, chunk.piece);
+                    let footprint = 1.0 / pixels_per_metre;
+                    let gone = f64::from(frame.steps.detail_words()[1]);
+                    if props.seen(footprint, gone) {
+                        draws.push(Draw::Props {
+                            piece: chunk.piece,
+                            props,
+                            footprint,
+                            gone,
+                        });
+                    }
+                }
                 draws.push(Draw::Mesh {
                     stride: crate::terrain::mesh_stride(pixels_per_metre, &frame.steps),
                     surface: if chunk.detailed {
@@ -1161,6 +1188,7 @@ mod tests {
         spots: &'a [FlatHex],
     ) -> Frame<'a> {
         static NO_TERRAIN: std::sync::LazyLock<Terrain> = std::sync::LazyLock::new(Terrain::new);
+        static NO_PROPS: std::sync::LazyLock<Placed> = std::sync::LazyLock::new(Placed::default);
         static NO_CASTERS: std::sync::LazyLock<Arc<[TreeInstance]>> =
             std::sync::LazyLock::new(|| Arc::from([]));
         Frame {
@@ -1170,6 +1198,7 @@ mod tests {
             terrain: &NO_TERRAIN,
             landmarks: &[],
             casters: &NO_CASTERS,
+            props: &NO_PROPS,
             birds: &[],
             animals: None,
             walls: &[],
@@ -1188,6 +1217,7 @@ mod tests {
             plants: true,
             plants_share: 1.0,
             trees: true,
+            timber: true,
             light: None,
             water: None,
             weather: Weather::default(),
@@ -1234,7 +1264,9 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) | Draw::Modelled(..) | Draw::Animals(_) => Thing::Wall,
+                Draw::Solid(_) | Draw::Modelled(..) | Draw::Animals(_) | Draw::Props { .. } => {
+                    Thing::Wall
+                }
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
                 Draw::Shadows { .. } | Draw::Casters(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,

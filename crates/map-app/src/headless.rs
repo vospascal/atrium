@@ -313,6 +313,7 @@ impl World for Headless {
             sizes: self.screen.steps(),
             plants: self.screen.plants(),
             trees: self.screen.trees(),
+            timber: self.screen.timber(),
             birds: self.screen.sky_birds(),
             animals: self.screen.animals_on(),
             hour: self.screen.hour(),
@@ -390,6 +391,9 @@ impl World for Headless {
         }
         if let Some(trees) = change.trees {
             self.screen.set_trees(trees);
+        }
+        if let Some(timber) = change.timber {
+            self.screen.set_timber(timber);
         }
         if let Some(birds) = change.birds {
             self.screen.set_sky_birds(birds);

@@ -636,3 +636,23 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `buzzard-soaring-close-tiles@4.png`: new: buzzard, carrion crow and white stork in the air; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `crow-passing-close-tiles@6.png`: new: buzzard, carrion crow and white stork in the air; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `stork-soaring-close-tiles@4.png`: new: buzzard, carrion crow and white stork in the air; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `birches-on-a-bog-close-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `birds-from-afar-tiles@6.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `canal-into-lake-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `canal-with-a-bridge-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `damp-ground-with-rushes-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `ditch-into-canal-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `ditch-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `meadow-hay-and-pasture-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `orchard-rows-close-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `pines-on-a-heath-close-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-cliff-top-fences-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-field-gate-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-gate-on-a-dam-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-handrail-bridge-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-plank-over-a-ditch-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-post-at-a-fork-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-stile-on-a-coast-path-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `timber-wide-tiles@0.png`: new: the timber props (fences, gates, stiles, posts, bridges); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `tulip-field-edge-by-pasture-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `wheat-by-a-dike-tiles@0.png`: the timber props now stand in it (fence posts, or a bridge model for the drawn one); approved by the lead under Pascal's work order of 2026-12-25

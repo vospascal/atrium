@@ -25,6 +25,7 @@ use crate::layout::{CurrentTides, Layout, Pool};
 use crate::parallel::in_parallel;
 use crate::piece::Piece;
 use crate::point::Point;
+use crate::prop::Prop;
 use crate::standing::StandingTree;
 use crate::steps::Clock;
 use crate::stretch::Stretch;
@@ -96,6 +97,8 @@ struct Entry {
     drifts: Vec<Drift>,
     /// What stands on the piece drawn from a model of its own: the beach posts, the lighthouse.
     landmarks: Vec<Landmark>,
+    /// The fences, gates, stiles, bridges and posts whose middle is on the piece, in the layout's order.
+    props: Vec<Prop>,
     /// The stretches of every path that come within `Pieces::PATH_MARGIN` of the piece's square: those
     /// of the generated path first, then those of each drawn way, each from start to end.
     paths: Vec<Stretch>,
@@ -253,6 +256,12 @@ impl Pieces {
             .map_or(&[], |index| &self.entries[index].landmarks)
     }
 
+    /// The timber whose middle is on a piece, so every prop of the map is in one piece: fence posts and
+    /// bays, gates, stiles and bridges (`crate::Prop`). The piece's drawing does not show them.
+    pub fn props(&self, piece: Piece) -> &[Prop] {
+        self.entry(piece).map_or(&[], |entry| &entry.props)
+    }
+
     /// The paths where they come within `PATH_MARGIN` of a piece's square: the stretches of the path the
     /// generator makes, then those of each way drawn on the map, each from one point of the line to the
     /// next (metres east and north) from the path's start to its end, with the width the drawing gives
@@ -277,6 +286,7 @@ impl Pieces {
                     + std::mem::size_of_val(entry.reeds.as_slice())
                     + std::mem::size_of_val(entry.drifts.as_slice())
                     + std::mem::size_of_val(entry.landmarks.as_slice())
+                    + std::mem::size_of_val(entry.props.as_slice())
                     + std::mem::size_of_val(entry.paths.as_slice())
                     + entry.water.as_ref().map_or(0, Water::held_bytes)
             })
@@ -422,6 +432,11 @@ pub(super) fn cut(
             .or_default()
             .push(landmark);
     }
+    let mut props: BTreeMap<Piece, Vec<Prop>> = BTreeMap::new();
+    for prop in layout.props() {
+        let (east, north) = prop.middle();
+        props.entry(Piece::at(east, north)).or_default().push(*prop);
+    }
     let mut paths: BTreeMap<Piece, Vec<Stretch>> = BTreeMap::new();
     for walking in &layout.paths {
         for pair in walking.line.windows(2) {
@@ -554,6 +569,7 @@ pub(super) fn cut(
             .into_iter()
             .flatten()
             .fold(hash, mix_landmark);
+        let hash = props.get(piece).into_iter().flatten().fold(hash, mix_prop);
         let hash = paths
             .get(piece)
             .into_iter()
@@ -583,6 +599,7 @@ pub(super) fn cut(
                     reeds: reeds.remove(piece).unwrap_or_default(),
                     drifts: drifts.remove(piece).unwrap_or_default(),
                     landmarks: landmarks.remove(piece).unwrap_or_default(),
+                    props: props.remove(piece).unwrap_or_default(),
                     paths: paths.remove(piece).unwrap_or_default(),
                     water: made.water,
                     given: made.given,
@@ -1245,6 +1262,14 @@ fn mix_landmark(hash: u64, landmark: &Landmark) -> u64 {
         .map_or(hash, |bed| mix_point(hash, bed.level, bed.rise))
 }
 
+/// A prop mixed into a fingerprint: what it is, its ends and whether a gate stands open.
+pub(super) fn mix_prop(hash: u64, prop: &Prop) -> u64 {
+    let hash = (hash ^ (prop.kind() as u64 + 1) ^ (u64::from(prop.open()) << 8))
+        .wrapping_mul(0x0000_0100_0000_01b3);
+    let (from, to) = (prop.from(), prop.to());
+    mix_point(mix_point(hash, from.0, from.1), to.0, to.1)
+}
+
 pub(super) fn mix_point(hash: u64, east: f64, north: f64) -> u64 {
     [east, north]
         .into_iter()
@@ -1411,6 +1436,7 @@ mod tests {
                 .landmarks(*piece)
                 .iter()
                 .fold(with_trees, mix_landmark);
+            let with_trees = pieces.props(*piece).iter().fold(with_trees, mix_prop);
             let with_trees = pieces
                 .paths(*piece)
                 .iter()

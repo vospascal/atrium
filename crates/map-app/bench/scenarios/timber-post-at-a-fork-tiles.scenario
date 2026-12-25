@@ -1,0 +1,15 @@
+shows:  A lone post where a track forks off a footpath
+scene:  tiles
+seed:   1
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+  path off
+  way footpath 72,4 74,-30 70,-90
+  way track 74,-30 100,-42 150,-40
+camera: view=72,-31,10 tilt=55 turn=20
+wind:   4,225
+hour:   14
+times:  0

@@ -1,0 +1,34 @@
+shows:  The most fenced quarter of a Cornish start map from high up, for what the fences cost there
+scene:  tiles
+seed:   1
+map:
+  se  se  se  se  se  se  se  se  se  sl+ sl+ sl+ sl+ sl  sl  sl  he  he  wo  wo  wo  wo  me  me  me  me  me  me  me  pa
+    se  se  se  se  se  se  se  se  sl+ wo  sl+ sl+ sl  sl  sl  he  he  ha  wo  wo  ma  wo  pa  pa  pa  pa  pa  pa  pa  pa
+  se  se  se  se  se  se  se  se  se  sl+ wo  sl+ sl+ sl  sl  sl  he  wo  wo  se  se  ma  ma  wo  ha  ha  ha  pa  pa  pa
+    se  se  se  se  se  se  se  se  se  se  wo  wo  sl  sl  sl  he  wo  wo  se  se  se  st  ma  wo  cr  cr  ha  ha  pa  pa
+  se  se  se  se  se  se  se  se  se  se  se  wo  wo  sl  sl  he  wo  se  se  wo  ma  ma  st  st  ma  cr  ha  wo  wo  wo
+    se  se  se  se  se  se  se  se  se  se  se  se  wo  wo  wo  wo  se  se  wo  wo  wo  ma  ma  st  ma  me  pa  wo  wo  wo
+  se  se  se  se  se  se  se  se  sl+ sl+ se  se  se  wo  wo  wo  se  wo  wo  pa  pa  pa  wo  ma  st  st  me  me  wo  wo
+    se  se  se  se  se  se  se  sl+ sl+ wo  wo  se  se  se  se  se  wo  wo  pa  pa  ha  pa  pa  ma  ma  st  st  st  st  st
+  se  se  se  se  se  se  se  se  sl+ sl+ sl+ wo  wo  se  se  se  wo  me  me  pa  wo  wo  wo  pa  wo  me  me  me  me  me
+    se  se  se  se  se  se  se  sl+ sl+ sl+ sl  wo  wo  wo  wo  wo  he  me  pa  wo  wo  wo  wo  wo  wo  me  pa  ha  ha  ha
+  se  se  se  se  se  se  se  sl+ sl+ sl  sl  sl  sl  wo+ wo  wo+ he  pa  pa  ha  wo  wo  wo  wo  wo  me  pa  pa  pa  pa
+    se  se  se  se  se  se  se  sl+ sl+ sl  sl  sl  sl  wo+ wo+ he+ ha  pa  ha  ha  ha  pa  pa  pa  pa  pa  pa  pa  pa  pa
+  se  se  se  se  se  se  se  se  sa  sa  sa  sl  sl  sl  wo  wo  wo  wo  ha  ha  ha  pa  pa  pa  pa  pa  pa  pa  pa  pa
+    se  se  se  se  se  se  se  se  se  se  sa  sl  sl  sl  st  st  st  wo  wo  pa  pa  pa  wo  pa  pa  pa  pa  wo  wo  wo
+  se  se  se  se  se  se  se  se  se  se  se  st  st  st  st  sl  wo  st  st  wo  me  me  wo  st  st  st  pa  wo  wo  wo
+    se  se  se  se  se  se  se  se  se  sa  sa  sl  sl  sl  sl  he  wo  st  st  wo  wo  wo  st  pa  pa  st  st  wo  wo  cr
+  se  se  se  se  se  se  se  se  sa  sa  sl  sl  sl  sl  he  he  pa  wo  wo  st  wo  st  st  pa  pa  pa  pa  st  pa  wo
+    se  se  se  se  se  se  se  sl+ sl+ sl  sl  sl  sl  he  he  me  me  me  wo  st  st  pa  pa  ha  ha  ha  pa  st  st  st
+  se  se  se  sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl  sl  sl  he  he  he  me  me  me  pa  pa  pa  pa  wo  wo  ha  pa  me  wo  st
+    se  se  se  se  sl+ sl+ sl+ sl+ sl+ sl  sl  sl  sl  he  he  me  me  pa  pa  me  me  pa  wo  wo  wo  pa  pa  pa  pa  me
+  se  se  se  sl+ sl+ sl+ sl+ sl+ sl+ sl+ sl  sl  sl  he  he  he  pa  pa  pa  me  me  pa  wo  wo  wo  wo  pa  ha  pa  me
+    se  se  se  se  sl+ sl+ sl+ sl+ sl+ sl  sl  sl  sl  he  he  he  pa  pa  pa  me  me  wo  wo  wo  wo  pa  ha  ha  pa  me
+  se  se  se  se  se  se  se  sl+ sl+ sl+ sl  sl  sl  he  he  he  wo  wo  wo  wo  wo  wo  wo  wo  wo  wo  ha  ha  ha  pa
+    se  se  se  se  se  se  se  sl+ sl+ sl  sl  sl  he  he  he  he  wo  wo  wo  wo  wo  wo  wo  wo  wo  ha  ha  cr  ha  pa
+  se  se  se  se  se  se  se  sl+ sl+ sl+ sl  sl  sl  he  he  he  wo  wo  wo  wo  wo  wo  wo  wo  wo  wo  ha  cr  ha  pa
+    se  se  se  se  se  se  sl+ sl+ sl+ sl+ sl  sl  sl  he  he  he  wo  pa  pa  ha  ha  pa  pa  pa  pa  ha  ha  ha  pa  me
+camera: view=800,-460,150 tilt=50 turn=90
+wind:   4,225
+hour:   14
+times:  0

@@ -11,6 +11,7 @@
 //! reader of files to tell them apart, so the text, the constants and the order they are in cannot
 //! drift between the two.
 
+use crate::props;
 use crate::rain;
 use std::path::Path;
 
@@ -24,6 +25,7 @@ pub enum ShaderId {
     Trees,
     Rain,
     Animals,
+    Props,
 }
 
 /// A WGSL file: its name, and its text as the program was built with it.
@@ -138,6 +140,18 @@ pub const LIST: &[Shader] = &[
         own: &[File {
             name: "animals.wgsl",
             compiled_in: include_str!("animals.wgsl"),
+        }],
+    },
+    Shader {
+        id: ShaderId::Props,
+        name: "props",
+        shared: SHARED,
+        clouds: CLOUDS,
+        wet: WET,
+        constants: props::constants,
+        own: &[File {
+            name: "props.wgsl",
+            compiled_in: include_str!("props.wgsl"),
         }],
     },
 ];
@@ -295,6 +309,7 @@ mod tests {
                     "vertex_animal_shadow",
                     "animal_shadow_main",
                 ],
+                ShaderId::Props => &["vertex_prop", "modelled_main"],
             };
             for name in wanted {
                 assert!(

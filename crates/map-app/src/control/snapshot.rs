@@ -115,6 +115,9 @@ pub fn redraw_command(
     if !state.animals {
         command.push_str(" --no-animals");
     }
+    if !state.timber {
+        command.push_str(" --no-timber");
+    }
     if !state.birds {
         command.push_str(" --no-birds");
     }
@@ -246,6 +249,7 @@ mod tests {
             },
             plants: false,
             trees: false,
+            timber: false,
             birds: false,
             animals: false,
             hour: Some(19.5),

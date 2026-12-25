@@ -214,6 +214,7 @@ fn chunk(source: &FakedWater, piece: Piece, trees: &[StandingTree]) -> Drawn {
                 .copied()
                 .collect(),
             landmarks: Arc::from([]),
+            props: Arc::from([]),
             water: field.map(Arc::new),
             plants: None,
             habitat: None,
