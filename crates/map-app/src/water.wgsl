@@ -1423,6 +1423,20 @@ fn depth_slope(uv_data: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(east, north) / (2.0 * SLOPE_BASE);
 }
 
+// How much the depth changes from a point to SLOPE_BASE metres off it, per metre: the most of the four ways. On a
+// slope it is the slope; on the crest of a bar or the floor of a gully, where the slope passes through nothing, it
+// still says the bed is not flat.
+fn bed_relief(uv_data: vec2<f32>) -> f32 {
+    let step_uv = SLOPE_BASE / f32(DATA_ACROSS);
+    let here = field_at(uv_data).x;
+    var most = 0.0;
+    for (var way = 0; way < 4; way = way + 1) {
+        let offset = array<vec2<f32>, 4>(vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0))[way];
+        most = max(most, abs(field_at(uv_data + offset * step_uv).x - here));
+    }
+    return most / SLOPE_BASE;
+}
+
 // The depth with the creases rounded: the mean over a ring a few metres round the point (`look_surf_smooth`, no
 // more than the field's margin). Where two coasts meet the depth has a crease (the nearest shore changes), which
 // in the depth of a wave's phase would be a sharp chevron in every row of the surf; over a few metres it is a
@@ -1662,6 +1676,7 @@ fn swell(
     footprint: f32,
     shore: ShoreFound,
     thrown_back: f32,
+    relief: f32,
 ) -> vec2<f32> {
     let steepness = length(slope);
     var tone = 0.0;
@@ -1673,7 +1688,9 @@ fn swell(
         return vec2<f32>(0.0);
     }
     let toward = world.wind.yz;
-    let near = near_share(steepness, depth);
+    // in a storm the whole of a shallow bed is white, and the sliver at a bar's crest where the slope is nothing
+    // would be a line of the floor's sea drawn through it: what is not flat (`bed_relief`) stays a beach there
+    let near = max(near_share(steepness, depth), storm_strength() * near_share(relief, depth));
     let far = 1.0 - near;
     // the floor: a plane wave, as long and as high as it is over the depth the bed has
     if (far > 0.0) {
@@ -1704,7 +1721,9 @@ fn swell(
         let phase = wobbled(surf_phase(depth, time), point) + storm_bend(point, time, footprint);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
-        let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
+        // (in a storm it turns over gently at a crest, not at once)
+        let up_slope = slope / max(steepness, mix(1e-5, 2.0 * BEACH_FROM, storm_strength()));
+        let raised = raised_by_current(depth, dot(flow, up_slope));
         let grown = height_deep * shoaling_at(depth) * raised;
         let height = grown * relative.y;
         // the bore: a wave that has broken is held at the breaker index of the depth
@@ -2289,7 +2308,11 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             patches = max(patches, storm_strength() * storm_foot(point, shore, time, footprint));
         }
         shore_foam = swell_share * max(white.x, patches);
-        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
+        var relief = 0.0;
+        if (storm_strength() > 0.0) {
+            relief = bed_relief(uv_data);
+        }
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y, relief);
         colour = colour * (1.0 + swell_share * moving.x);
         if (storm_strength() > 0.0) {
             let storm = swell_share * storm_strength() * reached(point) * smoothstep(0.15, 1.2, raw_depth);

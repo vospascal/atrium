@@ -4069,6 +4069,12 @@ band at a steep shore's foot, the spray's cloud.
   about 5 m/s, so a breeze pays nothing for the storm's code. It is the only look the wind asks for and no vertex, and
   every mix of looks has a version with it: with two of them the chunks of a marsh or a pasture by the water fell back
   to the whole shader in a storm.
+- **In a storm a shallow bed is a beach wherever it is not flat** (`bed_relief`), not only where it slopes. On the
+  crest of a bar the slope passes through nothing, `near_share` gave the floor's sea a sliver there, and where all
+  round was white that sliver was a thin dark arc along the shore. Under 8 m/s the gate is the slope's as before.
+- **Nothing is carried by a way that changes from place to place times the clock**: the surf's lace drifted up the
+  slope like that, shearing more the longer the world ran and tearing where the slope turns over. It drifts down the
+  wind.
 - **Spray needs a step of a steep shore** (`steep_shore::spray_sites` reads `near_map`): deep water beside dry land
   alone put spray off a river's cut bank.
 - **Shelter is the shelter the shader already had**, with the fetch and the depth: creeks, harbours and ponds keep
@@ -4091,7 +4097,8 @@ A storm costs 1.5 to 1.7 ms (aim 1.5); each part of the sea about 0.2 ms of it.
 
 ### Known gaps
 
-- The streaks are so faint that from most views they are hardly seen as bands.
+- The streaks are so faint that from most views they are hardly seen as bands; over a whole map they are thin
+  straight lines.
 - The surf's rows of broken waves on a flat beach are less to be told apart than its foam.
 - 24 m/s differs from 17 by more foam, paler air and longer waves, not by the waves' height, which is drawn as a tone.
 - The run-up stops at high water: the sand above is the land's part of the shader.
