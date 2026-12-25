@@ -1315,7 +1315,7 @@ and over twenty minutes of four maps no jump, spin or sliding step, the same map
 **What it costs** (2026-12-25, M-series Mac, 2560x1720, `animals-across-a-wide-land-tiles`, 590 animals
 drawn): 0.08 ms a frame on the processor and 0.03 ms or less on the graphics card, which is the noise of the
 measurement. The program of each animal's round is worked out once and kept: without that the same frame spent
-0.44 ms on behaviour alone. A chunk's ground for animals is read where the chunk is made, 0.5 ms each; after a
+0.44 ms on behaviour alone. With no animal in view the frame's list takes 0.005 ms longer at most. A chunk's ground for animals is read where the chunk is made, 0.5 ms each; after a
 paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remakes a chunk's herds in 0.03 ms.
 The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
 that have been seen.
