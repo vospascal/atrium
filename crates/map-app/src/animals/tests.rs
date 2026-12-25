@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use atrium_tiles::{Coast, Layout, Piece, Pieces, Start, TileMap};
+use atrium_tiles::{Coast, Layout, Piece, Pieces, PropKind, Start, TileMap};
 
 use super::behaviour::{self, State};
 use super::habitat::{Habitat, ACROSS, GRAZE, SWIM};
@@ -22,7 +22,11 @@ struct Peopled {
     habitats: BTreeMap<Piece, Arc<Habitat>>,
     joined: Joined,
     herds: Vec<Herd>,
+    /// The fences, gates and stiles, each from one end to the other.
+    fences: Vec<Line>,
 }
+
+type Line = ((f64, f64), (f64, f64));
 
 impl Peopled {
     fn of(name: String, pieces: &Pieces) -> Peopled {
@@ -35,11 +39,18 @@ impl Peopled {
             .iter()
             .flat_map(|(&piece, habitat)| herds::of_piece(piece, habitat, &joined))
             .collect();
+        let fences = pieces
+            .fingerprints()
+            .flat_map(|(piece, _)| pieces.props(piece))
+            .filter(|prop| !matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge))
+            .map(|prop| (prop.from(), prop.to()))
+            .collect();
         Peopled {
             name,
             habitats,
             joined,
             herds,
+            fences,
         }
     }
 
@@ -117,6 +128,27 @@ fn ground_of(home: &Home) -> u8 {
     }
 }
 
+/// How far a point is from a fence's line.
+fn off_line(point: (f64, f64), (from, to): Line) -> f64 {
+    let along = (to.0 - from.0, to.1 - from.1);
+    let length = along.0 * along.0 + along.1 * along.1;
+    let share = if length > 0.0 {
+        (((point.0 - from.0) * along.0 + (point.1 - from.1) * along.1) / length).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (point.0 - from.0 - along.0 * share).hypot(point.1 - from.1 - along.1 * share)
+}
+
+/// Whether the step from `before` to `now` goes over a fence's line.
+fn goes_over(before: (f64, f64), now: (f64, f64), (from, to): Line) -> bool {
+    let side = |from: (f64, f64), to: (f64, f64), at: (f64, f64)| {
+        (to.0 - from.0) * (at.1 - from.1) - (to.1 - from.1) * (at.0 - from.0)
+    };
+    side(before, now, from) * side(before, now, to) < 0.0
+        && side(from, to, before) * side(from, to, now) < 0.0
+}
+
 type Squares = Vec<(f64, f64, f32)>;
 
 /// Where the animals of a map are at `time`, and those of them that are where they may not be.
@@ -146,6 +178,14 @@ fn misplaced(map: &Peopled, time: f64) -> Vec<String> {
         }
         // none inside another: their middles no nearer than the two are broad
         let broad = species.shadow[1];
+        let here = (state.east, state.north);
+        if state.wet == 0.0
+            && map.fences.iter().any(|&line| {
+                (line.0 .0 - here.0).abs() < 8.0 && off_line(here, line) < f64::from(broad)
+            })
+        {
+            wrong.push(format!("{} stands in a fence", what()));
+        }
         let cell = (
             (state.east / 4.0).floor() as i64,
             (state.north / 4.0).floor() as i64,
@@ -290,6 +330,11 @@ fn nothing_jumps_spins_or_slides() {
     const STEP: f64 = 0.2;
     let mut wrong = Vec::new();
     for map in followed() {
+        assert!(
+            !map.fences.is_empty(),
+            "{} has no fence to keep to",
+            map.name
+        );
         for (herd, index) in map.animals() {
             let member = &herd.members[index];
             let species = ALL[member.species];
@@ -307,6 +352,14 @@ fn nothing_jumps_spins_or_slides() {
                     "{}: a {} at {time:.1} s, {:?} after {:?}",
                     map.name, species.name, now.clip, before.clip
                 );
+                if now.wet == 0.0
+                    && map.fences.iter().any(|&line| {
+                        (line.0 .0 - now.east).abs() < 8.0
+                            && goes_over((before.east, before.north), (now.east, now.north), line)
+                    })
+                {
+                    wrong.push(format!("{what} went through a fence"));
+                }
                 if moved > fastest * STEP * 1.1 + 0.005 {
                     wrong.push(format!("{what} moved {moved:.2} m in {STEP} s"));
                 }

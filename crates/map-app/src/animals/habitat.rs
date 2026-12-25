@@ -2,10 +2,11 @@
 //! are water it can swim on, and which of each hang together. Pure: from what the generator says of the piece.
 //!
 //! An animal stays on its samples by keeping a disk round each place it goes to clear (`clear`), so a land
-//! animal never gets onto water, a path, a dike or another ground, and a water bird never onto land. The side
+//! animal never gets onto water, a path, a dike or another ground, nor through a fence, and a water bird never
+//! onto land. The side
 //! of a piece is kept clear of too: a herd belongs to one piece, so a painted piece changes only its own.
 
-use atrium_tiles::{Heights, Piece, Pieces, TileKind, WaterKind};
+use atrium_tiles::{Heights, Piece, Pieces, PropKind, TileKind, WaterKind};
 
 use crate::plants;
 
@@ -24,6 +25,9 @@ const SWIM_DEPTH: f32 = 0.1;
 const OFF_PATH: f32 = 1.0;
 const OFF_TRUNK: f64 = 1.0;
 const OFF_LANDMARK: f64 = 3.0;
+/// How far to either side of a fence, a gate or a stile no sample is grazed: over half the diagonal of a sample's
+/// square, so that no run of samples leaks through the line, at whatever slant it lies.
+const OFF_FENCE: f64 = 0.75;
 /// How far from a field's samples water counts as beside it, in samples.
 const BESIDE: isize = 6;
 /// Half the diagonal of a sample's square: a disk is clear if every sample within its radius and this is, so
@@ -177,6 +181,27 @@ impl Habitat {
                 }
             }
         }
+        // fences, gates and stiles bound a field, and no bird swims through a bridge's deck
+        let mut fenced = vec![false; ACROSS * ACROSS];
+        let mut bridged = vec![false; ACROSS * ACROSS];
+        for column_step in -1..=1 {
+            for row_step in -1..=1 {
+                let near = Piece::new(piece.column() + column_step, piece.row() + row_step);
+                for prop in pieces.props(near) {
+                    let (marked, reach) = match prop.kind() {
+                        PropKind::Post
+                        | PropKind::RailBay
+                        | PropKind::WireBay
+                        | PropKind::Gate
+                        | PropKind::Stile => (&mut fenced, OFF_FENCE),
+                        PropKind::Bridge | PropKind::PlankBridge => {
+                            (&mut bridged, prop.width() / 2.0 + OFF_FENCE)
+                        }
+                    };
+                    mark_line(marked, corner, prop.from(), prop.to(), reach);
+                }
+            }
+        }
         let habitat = Habitat::new(corner, |column, row| {
             let index = row * ACROSS + column;
             let water_here = water.and_then(|water| water.kind(column, row));
@@ -189,7 +214,7 @@ impl Habitat {
                     | WaterKind::Canal,
                 ) => water
                     .map(|water| water.depth(column, row))
-                    .filter(|depth| *depth >= SWIM_DEPTH),
+                    .filter(|depth| *depth >= SWIM_DEPTH && !bridged[index]),
                 _ => None,
             };
             let graze = grounds.at(column, row) == Some(TileKind::Pasture)
@@ -198,6 +223,7 @@ impl Habitat {
                 && !grounds.in_a_pool(column, row)
                 && !reed[index]
                 && !taken[index]
+                && !fenced[index]
                 && off_path[index] >= OFF_PATH;
             Sample { graze, swim }
         });
@@ -275,6 +301,42 @@ impl Habitat {
                 mask,
             )
         })
+    }
+}
+
+/// Marks the samples within `reach` of the straight way from `from` to `to`.
+fn mark_line(
+    marked: &mut [bool],
+    corner: (f64, f64),
+    from: (f64, f64),
+    to: (f64, f64),
+    reach: f64,
+) {
+    // in samples: east of the corner and south of it
+    let at = |point: (f64, f64)| (point.0 - corner.0, corner.1 - point.1);
+    let (from, to) = (at(from), at(to));
+    let span = |one: f64, other: f64| {
+        let low = (one.min(other) - reach).max(0.0).ceil() as usize;
+        let high = (one.max(other) + reach).min((ACROSS - 1) as f64).floor();
+        (high >= 0.0).then_some(low..=high as usize)
+    };
+    let (Some(columns), Some(rows)) = (span(from.0, to.0), span(from.1, to.1)) else {
+        return;
+    };
+    let along = (to.0 - from.0, to.1 - from.1);
+    let length = along.0 * along.0 + along.1 * along.1;
+    for row in rows {
+        for column in columns.clone() {
+            let point = (column as f64 - from.0, row as f64 - from.1);
+            let share = if length > 0.0 {
+                ((point.0 * along.0 + point.1 * along.1) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            if (point.0 - along.0 * share).hypot(point.1 - along.1 * share) <= reach {
+                marked[row * ACROSS + column] = true;
+            }
+        }
     }
 }
 
@@ -374,5 +436,28 @@ mod tests {
         assert_eq!(habitat.fields.parts[0].beside, vec![1]);
         let area: u32 = habitat.fields.parts.iter().map(|part| part.samples).sum();
         assert_eq!(area, (128 - 11) * (128 - 3));
+    }
+
+    #[test]
+    fn a_fence_at_any_slant_parts_a_pasture_in_two() {
+        // from one side of the piece to the other, level, upright and across at several slants
+        let fences = [
+            ((0.0, -64.0), (128.0, -64.0)),
+            ((64.0, 0.0), (64.0, -128.0)),
+            ((0.0, 0.0), (128.0, -128.0)),
+            ((0.0, -10.3), (128.0, -71.9)),
+            ((31.7, 0.0), (44.2, -128.0)),
+        ];
+        for (from, to) in fences {
+            let mut fenced = vec![false; ACROSS * ACROSS];
+            mark_line(&mut fenced, (0.0, 0.0), from, to, OFF_FENCE);
+            let habitat = Habitat::new((0.0, 0.0), |column, row| Sample {
+                graze: !fenced[row * ACROSS + column],
+                swim: None,
+            });
+            // a part of a few samples cut off in a corner is no field
+            let fields = habitat.fields.parts.iter().filter(|part| part.samples > 50);
+            assert_eq!(fields.count(), 2, "{from:?} to {to:?}");
+        }
     }
 }

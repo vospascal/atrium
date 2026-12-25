@@ -32,8 +32,9 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
 cows, mallards, mute swans and geese (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
 `art/map/animals/`), five bench scenarios `animals-*`, not yet approved (his or the lead's eye first). Next, each
-one species file plus its model: heron, standing stork, hare, fox, roe deer, grey seal. Fences, gates and stiles bound the fields. Not done: no water bird walks ashore
-but the goose, no herd leaves its chunk, nothing flees or reacts to the person or to weather or night.
+one species file plus its model: heron, standing stork, hare, fox, roe deer, grey seal. Fences, gates and
+stiles bound the fields. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal
+walks through a gate, nothing flees or reacts to the person or to weather or night.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 

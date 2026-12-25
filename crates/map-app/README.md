@@ -1333,6 +1333,10 @@ Decisions that look wrong and are right:
 - **A group on the water paddles one route for all of it,** each bird keeping its own place in it: with a route
   each, two of a pair ran into each other. How far it may go is half of what parts it from everywhere the next
   group gets to, ways between spots too (a duck swam through another on 1 map in 160 when only spots counted).
+- **A closed gate and an open one stop an animal alike:** none walks through a gate yet. Fences, gates and
+  stiles take the pasture within 0.75 m of their line, and a bridge takes the water under it, so no duck swims
+  through a deck. The generator's fences run along field edges almost everywhere, so the checks over many maps
+  seldom meet one: that a line at any slant parts a pasture is its own test (`animals/habitat.rs`).
 - **The flocks are thrown down at random with a least distance**, not set on a lattice: nine cows on a lattice
   stood in a diamond.
 - **The heads of grazing sheep and cows are not brought down by the neck alone.** The body tips forward a little,
@@ -1351,8 +1355,7 @@ paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remak
 The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
 that have been seen.
 
-Not there yet: a fence does not stop an animal (a field ends at water, a path, a dike or other ground), no herd
-leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
+Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
 night, and seen very close the swan's neck shows a notch where it leaves the body as it dabbles.
 
 ## Living water (2026-12-10)
