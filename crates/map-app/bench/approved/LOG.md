@@ -707,3 +707,13 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `sea-fog-on-a-cornish-coast-tiles@0.png`: the rock's cells at the waterline are bare rock to the mesh now, so no fill of the sea or turf shows through the slate's toe
 - 2026-12-25 `slate-foot-in-a-walk-tiles@0.png`: new: the slate's foot from a walker's height, joints between whole blocks and no hole in the rock
 - 2026-12-25 `timber-cliff-top-fences-tiles@0.png`: a crag seen this near has joints between whole blocks, where dark bands lay across them
+- 2026-12-25 `animals-flee-geese-tiles@11.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-geese-tiles@24.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-geese-tiles@45.png`: new: a walker comes on geese; heads up, a few walk off, all swim out
+- 2026-12-25 `animals-flee-hare-tiles@24.png`: new: a walker comes on a hare; it sits up, then runs
+- 2026-12-25 `animals-flee-hare-tiles@27.5.png`: new: a walker comes on a hare; it sits up, then runs
+- 2026-12-25 `animals-flee-roe-deer-tiles@16.png`: new: a walker comes on a roe deer at a wood's edge; head up, then it runs for the wood
+- 2026-12-25 `animals-flee-roe-deer-tiles@34.5.png`: new: a walker comes on a roe deer at a wood's edge; head up, then it runs for the wood
+- 2026-12-25 `animals-storm-sheep-tiles@0.png`: new: sheep in a gale with rain draw together, tails to the wind
+- 2026-12-25 `animals-storm-sheep-tiles@25.png`: new: sheep in a gale with rain draw together, tails to the wind
+- 2026-12-25 `animals-storm-sheep-tiles@60.png`: new: sheep in a gale with rain draw together, tails to the wind

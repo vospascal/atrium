@@ -1,0 +1,15 @@
+shows:  Sheep in a gale with heavy rain: bunched, their backs to the wind
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa
+   pa pa pa pa pa
+  pa pa pa pa pa
+   pa pa pa pa pa
+hour:   15
+camera: view=36,-16,26 tilt=45 turn=0
+wind:   19,225
+weather: 1
+pins:   rain=6,cloud_cover=1
+walker: from=900,900 to=901,900
+times:  0,25,60

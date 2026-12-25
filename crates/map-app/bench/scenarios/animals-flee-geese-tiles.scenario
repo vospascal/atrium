@@ -1,0 +1,14 @@
+shows:  A walker comes on geese on the grass by a lake: heads up, then all to the water
+scene:  tiles
+animals: on
+map:
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  la la la pa pa pa
+   la la la la pa pa
+  la la la la la la
+wind:   4,225
+hour:   15
+camera: view=17,-35,44 tilt=45 turn=0
+walker: from=60,60 to=24,-26 speed=1.4
+times:  11,24,45

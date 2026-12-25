@@ -260,15 +260,30 @@ mod tests {
             for (clip, stride) in [
                 (Clip::Walk, measures.stride_walk),
                 (Clip::GrazeWalk, measures.stride_graze),
+                (Clip::Run, measures.stride_run),
             ] {
-                if clip == Clip::GrazeWalk && !species.grazes() {
+                if clip == Clip::GrazeWalk && !species.grazes() || stride == 0.0 {
                     continue;
                 }
                 let most = most_slid(&baked, clip, stride, &feet);
-                slid.push((species.name, clip, (most * 1000.0).round() / 1000.0));
+                // a foot that runs lands or leaves within one pose
+                let allowed = if clip == Clip::Run {
+                    stride / clip.keys() as f32
+                } else {
+                    0.04
+                };
+                slid.push((
+                    species.name,
+                    clip,
+                    (most * 1000.0).round() / 1000.0,
+                    allowed,
+                ));
             }
         }
-        let worst: Vec<_> = slid.iter().filter(|(.., most)| *most > 0.04).collect();
+        let worst: Vec<_> = slid
+            .iter()
+            .filter(|(.., most, allowed)| most > allowed)
+            .collect();
         assert!(worst.is_empty(), "soles slide: {worst:?} of {slid:?}");
     }
 

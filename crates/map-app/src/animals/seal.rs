@@ -2,8 +2,9 @@
 //! "Grey seal"), a few together on a sandbank or a quiet beach above the water's edge. It lies, lifts its head
 //! and now and then shuffles. A bank the tide covers has none. It does not swim yet. Speeds and how often are
 //! by eye.
-use super::habitat::HAUL;
+use super::habitat::{HAUL, SEA};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "grey-seal",
@@ -34,5 +35,18 @@ pub const SPECIES: Species = Species {
             (0.13, Deed::Move(Clip::Walk, [0.4, 1.2], 1.0)),
             (0.1, Deed::Stay(Clip::Stand, [4.0, 10.0])),
         ],
+    },
+    wary: Wary {
+        flight: [100.0, 165.0],
+        alert: 1.5,
+        reaction: [1.0, 2.5],
+        alarm: Clip::Look,
+        edges: false,
+        speed: 0.9,
+        far: 45.0,
+        cover: SEA,
+        over: HAUL | SEA,
+        together: true,
+        foul: Foul::Unmoved,
     },
 };

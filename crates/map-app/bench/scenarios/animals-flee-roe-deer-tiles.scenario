@@ -1,0 +1,17 @@
+shows:  A walker comes on a roe deer at a wood's edge: head up, a few steps off, then away into the wood
+scene:  tiles
+animals: on
+map:
+  wo wo wo wo wo wo wo wo wo wo wo wo
+   wo wo wo wo wo wo wo wo wo wo wo wo
+  wo wo wo wo wo wo wo wo wo wo wo wo
+   me me me me me me me me me me me me
+  me me me me me me me me me me me me
+   me me me me me me me me me me me me
+  me me me me me me me me me me me me
+   me me me me me me me me me me me me
+wind:   4,225
+hour:   18.5
+camera: view=264,-79,20 tilt=62 turn=0
+walker: from=262,-180 to=262,-90 speed=1.4
+times:  16,34.5

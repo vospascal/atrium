@@ -1,7 +1,9 @@
 //! Mallards: drake and duck, 0.57 and 0.54 m bill to tail. Small groups on any fresh water, a drake with a
 //! duck beside it first. How many a water holds is by eye; the README says why.
 
-use super::species::{Home, Species};
+use super::habitat::SWIM;
+use super::species::{Clip, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const DRAKE: Species = Species {
     name: "mallard-male",
@@ -22,6 +24,19 @@ pub const DRAKE: Species = Species {
         most: 6,
         mate: 3,
     },
+    wary: Wary {
+        flight: [32.0, 92.0],
+        alert: 1.3,
+        reaction: [0.6, 1.5],
+        alarm: Clip::Float,
+        edges: false,
+        speed: 0.7,
+        far: 25.0,
+        cover: 0,
+        over: SWIM,
+        together: true,
+        foul: Foul::FaceWind(Clip::Sleep),
+    },
 };
 
 pub const DUCK: Species = Species {
@@ -39,4 +54,17 @@ pub const DUCK: Species = Species {
     wander: 0.35,
     size_spread: 0.05,
     home: Home::Mate,
+    wary: Wary {
+        flight: [32.0, 92.0],
+        alert: 1.3,
+        reaction: [0.6, 1.5],
+        alarm: Clip::Float,
+        edges: false,
+        speed: 0.7,
+        far: 25.0,
+        cover: 0,
+        over: SWIM,
+        together: true,
+        foul: Foul::FaceWind(Clip::Sleep),
+    },
 };

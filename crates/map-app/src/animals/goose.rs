@@ -1,7 +1,9 @@
 //! Greylag geese: 0.76 m bill to tail. A flock grazes the grass beside a water and swims on it. How many a
 //! field holds is by eye.
 
-use super::species::{Home, Species};
+use super::habitat::{GRAZE, SHORE, SWIM};
+use super::species::{Clip, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "goose",
@@ -22,5 +24,18 @@ pub const SPECIES: Species = Species {
         least_hectares: 0.15,
         water_square_metres: 1500.0,
         share: 0.35,
+    },
+    wary: Wary {
+        flight: [20.0, 77.0],
+        alert: 1.5,
+        reaction: [0.8, 1.8],
+        alarm: Clip::Stand,
+        edges: true,
+        speed: 1.2,
+        far: 30.0,
+        cover: SWIM,
+        over: GRAZE | SWIM | SHORE,
+        together: true,
+        foul: Foul::FaceWind(Clip::Lie),
     },
 };

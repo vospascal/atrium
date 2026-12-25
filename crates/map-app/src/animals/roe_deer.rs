@@ -2,8 +2,9 @@
 //! three at a wood's edge or in a clearing, never far from cover. It grazes, lifts its head to look, walks a few
 //! steps and sometimes lies. Its walk is Froude number 0.25 of its leg (Alexander's dynamic similarity, 1.1
 //! m/s); the rest is by eye. In the open it is mostly out at dusk and night (the same page), so fewer at noon.
-use super::habitat::COVER;
+use super::habitat::{COVER, LAND, WOOD};
 use super::species::{Clip, Deed, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "roe-deer",
@@ -36,5 +37,18 @@ pub const SPECIES: Species = Species {
             (0.05, Deed::Lie([30.0, 80.0])),
             (0.03, Deed::Move(Clip::Walk, [2.0, 5.0], 1.0)),
         ],
+    },
+    wary: Wary {
+        flight: [42.0, 65.0],
+        alert: 1.5,
+        reaction: [0.7, 1.5],
+        alarm: Clip::Stand,
+        edges: true,
+        speed: 9.0,
+        far: 60.0,
+        cover: WOOD,
+        over: LAND,
+        together: true,
+        foul: Foul::Bunch,
     },
 };

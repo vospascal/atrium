@@ -1,7 +1,9 @@
 //! Cows: black-and-white, 1.45 m at the back. A herd grazes a pasture field, 6 to 8 a hectare (IPLO, README).
 //! Speeds and spacing by eye.
 
-use super::species::{Home, Species};
+use super::habitat::GRAZE;
+use super::species::{Clip, Home, Species};
+use super::wary::{Foul, Wary};
 
 pub const SPECIES: Species = Species {
     name: "cow",
@@ -21,5 +23,18 @@ pub const SPECIES: Species = Species {
         per_hectare: [6.0, 8.0],
         least_hectares: 0.4,
         share: 0.45,
+    },
+    wary: Wary {
+        flight: [1.5, 7.6],
+        alert: 2.0,
+        reaction: [1.2, 2.5],
+        alarm: Clip::Stand,
+        edges: true,
+        speed: 3.2,
+        far: 9.0,
+        cover: 0,
+        over: GRAZE,
+        together: false,
+        foul: Foul::Bunch,
     },
 };

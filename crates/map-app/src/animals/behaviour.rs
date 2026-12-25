@@ -22,14 +22,14 @@ use super::route::{away_from_edge, Route};
 use super::species::{Clip, Deed, Home, Species, ALL};
 
 /// How long it takes a new loop to take over from the last.
-const CROSSFADE: f32 = 0.5;
+pub(super) const CROSSFADE: f32 = 0.5;
 /// The share of a turn on the spot the body takes over: before it the head has begun to look the new way, and
 /// after it the hindquarters come round (by eye).
 const BODY_TURNS: f32 = 0.65;
 const BODY_FROM: f32 = 0.2;
 const HINDQUARTERS_FROM: f32 = 0.35;
 /// How far the head and neck, and the hindquarters, bend from the body at the most, radians.
-const HEAD_BENDS: f32 = 1.3;
+pub(super) const HEAD_BENDS: f32 = 1.3;
 const HIND_BENDS: f32 = 0.6;
 /// How far a paddling bird strays to either side of and along the group's course, over how long a paddle it
 /// settles into that, and how far the group's course bows off the straight at the most, in metres and seconds (by
@@ -59,7 +59,7 @@ const LEGS: usize = 3;
 /// How often the way of a leg is looked at for water, in metres.
 const LOOK_EVERY: f32 = 0.2;
 /// How long lying down takes, and getting up.
-const LIE_DOWN: f32 = 3.0;
+pub(super) const LIE_DOWN: f32 = 3.0;
 /// The most steps one round's program has.
 const STEPS: usize = 64;
 /// How long a grazer is from one step to the next, about, and the most walks of a round's grazing.
@@ -1042,7 +1042,17 @@ fn afloat(depth: f32) -> f32 {
     share * share * (3.0 - 2.0 * share)
 }
 
-/// Where the `member`th animal of a herd is and what it shows at `time`, in seconds.
+/// How far afloat an animal of the herd is at a place, 0 to 1.
+pub(super) fn afloat_at(herd: &Herd, at: (f64, f64)) -> f32 {
+    afloat(
+        herd.habitat
+            .as_ref()
+            .map_or(0.0, |habitat| habitat.depth(at.0, at.1)),
+    )
+}
+
+/// Where the `member`th animal of a herd is and what it shows at `time`, in seconds, while nothing disturbs it
+/// (`reactions.rs`).
 pub fn state(herd: &Herd, index: usize, time: f64) -> State {
     let member = &herd.members[index];
     let species = ALL[member.species];
@@ -1138,11 +1148,13 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
         },
     };
     if species.swims() && !herd.swimmers() {
-        let depth = herd
-            .habitat
-            .as_ref()
-            .map_or(0.0, |habitat| habitat.depth(east, north));
-        wade(&mut state, species, member, time, afloat(depth));
+        wade(
+            &mut state,
+            species,
+            member,
+            time,
+            afloat_at(herd, (east, north)),
+        );
     }
     state
 }
@@ -1151,17 +1163,8 @@ pub fn state(herd: &Herd, index: usize, time: f64) -> State {
 /// its bank, and some of the animals that are mostly out at dawn and dusk are not to be seen at noon.
 pub fn presence(herd: &Herd, state: &State, sky: Sky) -> f32 {
     let species = ALL[herd.members[0].species];
-    let Home::Territory {
-        ground,
-        out_at_noon,
-        ..
-    } = species.home
-    else {
+    let Home::Territory { ground, .. } = species.home else {
         return 1.0;
-    };
-    let smooth = |share: f64| {
-        let share = share.clamp(0.0, 1.0);
-        (share * share * (3.0 - 2.0 * share)) as f32
     };
     let mut presence = 1.0;
     if ground == HAUL && herd.fixed.is_none() {
@@ -1173,13 +1176,25 @@ pub fn presence(herd: &Herd, state: &State, sky: Sky) -> f32 {
             presence *= smooth((sky.fall - f64::from(covered)) / 0.1);
         }
     }
-    if let (Some(hour), true) = (sky.hour, herd.fixed.is_none()) {
-        // all out before 6 and after 20, as few as at noon from 11 to 15 (by eye)
-        let towards_night = f64::from(smooth(((hour - 13.0).abs() - 2.0) / 5.0));
-        let out = f64::from(out_at_noon) + (1.0 - f64::from(out_at_noon)) * towards_night;
-        presence *= smooth((out - unit(herd.seed, 13)) / 0.05 + 1.0);
-    }
-    presence
+    presence * out_at(herd, sky)
+}
+
+/// Whether the animals of a herd are out at this hour, 0 to 1.
+pub(super) fn out_at(herd: &Herd, sky: Sky) -> f32 {
+    let (Home::Territory { out_at_noon, .. }, Some(hour), None) =
+        (&ALL[herd.members[0].species].home, sky.hour, herd.fixed)
+    else {
+        return 1.0;
+    };
+    // all out before 6 and after 20, as few as at noon from 11 to 15 (by eye)
+    let towards_night = f64::from(smooth(((hour - 13.0).abs() - 2.0) / 5.0));
+    let out = f64::from(*out_at_noon) + (1.0 - f64::from(*out_at_noon)) * towards_night;
+    smooth((out - unit(herd.seed, 13)) / 0.05 + 1.0)
+}
+
+fn smooth(share: f64) -> f32 {
+    let share = share.clamp(0.0, 1.0);
+    (share * share * (3.0 - 2.0 * share)) as f32
 }
 
 /// A bird that walks in and out of the water: as it comes afloat it goes over from walking to paddling.
@@ -1213,12 +1228,12 @@ fn fixed(herd: &Herd, member: &Member, clip: Clip, heading: f32, time: f64) -> S
     let species = ALL[member.species];
     let phase = match clip {
         Clip::LieDown => 1.0,
-        Clip::Walk | Clip::GrazeWalk => {
+        Clip::Walk | Clip::GrazeWalk | Clip::Run => {
             let measures = species.measures();
-            let (speed, stride) = if clip == Clip::Walk {
-                (species.walk_speed, measures.stride_walk)
-            } else {
-                (species.graze_speed, measures.stride_graze)
+            let (speed, stride) = match clip {
+                Clip::Walk => (species.walk_speed, measures.stride_walk),
+                Clip::GrazeWalk => (species.graze_speed, measures.stride_graze),
+                _ => (species.wary.speed, measures.stride_run.max(0.1)),
             };
             (time * f64::from(speed / stride)).rem_euclid(1.0) as f32
         }
@@ -1253,5 +1268,6 @@ pub fn doing(state: &State) -> &'static str {
         Clip::Preen => "preening",
         Clip::Sleep => "asleep",
         Clip::Strike => "striking",
+        Clip::Run => "running",
     }
 }

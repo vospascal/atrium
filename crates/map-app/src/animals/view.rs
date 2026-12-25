@@ -4,9 +4,10 @@
 
 use bytemuck::{Pod, Zeroable};
 
-use super::behaviour::{self, Sky, State};
+use super::behaviour::{Sky, State};
 use super::herds::Herd;
 use super::pose;
+use super::reactions::Reactions;
 use super::species::{Clip, ALL};
 use crate::by_size::Steps;
 use crate::camera::Eye;
@@ -77,15 +78,17 @@ pub fn seen(steps: &Steps, pixels: f64) -> f32 {
     (share * share * (3.0 - 2.0 * share)) as f32
 }
 
-/// The depth of a herd's near side, if it is in view and its largest animal would be drawn there.
+/// The depth of a herd's near side, if it is in view and its largest animal would be drawn there. Its animals are at
+/// most `reach` metres from its origin.
 pub fn herd_seen(
     herd: &Herd,
+    reach: f32,
     eye: &Eye,
     steps: &Steps,
     ground: &impl Fn(f64, f64) -> f64,
 ) -> Option<f64> {
     let (east, north) = herd.origin;
-    let reach = f64::from(herd.reach) + BODY;
+    let reach = f64::from(reach) + BODY;
     let depth = eye.depth_of_ball([east, north, ground(east, north)], reach)?;
     // nothing of it can be larger on the screen than at its near side
     let longest = herd
@@ -100,6 +103,7 @@ pub fn herd_seen(
 /// The frame's animals at `time`: of `herds`, what `eye` sees, on the ground `ground` says.
 pub fn frame<'a>(
     herds: impl Iterator<Item = &'a Herd>,
+    reactions: &Reactions,
     time: f64,
     eye: &Eye,
     steps: &Steps,
@@ -111,11 +115,11 @@ pub fn frame<'a>(
         shadows: Vec::new(),
     };
     for herd in herds {
-        if herd_seen(herd, eye, steps, &ground).is_none() {
+        if herd_seen(herd, reactions.reach(herd), eye, steps, &ground).is_none() {
             continue;
         }
         for member in 0..herd.members.len() {
-            let state = behaviour::state(herd, member, time);
+            let (state, present) = reactions.state(herd, member, time, sky);
             let member = &herd.members[member];
             let species = ALL[member.species];
             let surface = ground(state.east, state.north);
@@ -126,7 +130,7 @@ pub fn frame<'a>(
                 continue;
             };
             let pixels = f64::from(length) * eye.pixels_per_metre_at(depth.max(1.0));
-            let alpha = seen(steps, pixels) * behaviour::presence(herd, &state, sky);
+            let alpha = seen(steps, pixels) * present;
             if alpha <= 0.0 {
                 continue;
             }

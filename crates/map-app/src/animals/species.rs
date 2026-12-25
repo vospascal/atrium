@@ -8,6 +8,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+use super::wary::Wary;
 use crate::model::File;
 
 /// Every species, in the order instances are drawn in and counts are given.
@@ -51,6 +52,8 @@ pub struct Species {
     /// Sizes differ by up to this share either way.
     pub size_spread: f32,
     pub home: Home,
+    /// How it takes a walker and bad weather (`wary.rs`).
+    pub wary: Wary,
 }
 
 /// Where a species lives and how many of it there are.
@@ -91,7 +94,7 @@ pub enum Home {
     /// hold a group of `group` of them, with `share`, if it has at least `least_samples` square metres of `ground`
     /// (`habitat`). It looks at its own piece only, so a painted piece changes only its own.
     Territory {
-        ground: u8,
+        ground: u16,
         span: i32,
         share: f32,
         group: [u32; 2],
@@ -123,6 +126,8 @@ pub enum Deed {
 pub struct Measures {
     pub stride_walk: f32,
     pub stride_graze: f32,
+    /// The stride of its run, 0 for one that has none (`scripts/run-gait.py`).
+    pub stride_run: f32,
     /// How high above its feet the water stands when it swims.
     pub waterline: f32,
     /// How high it stands, to the top of its head.
@@ -183,6 +188,7 @@ fn read_measures(bytes: &[u8]) -> Result<Measures, String> {
         height: height as f32,
         stride_walk: number("stride_walk")?,
         stride_graze: number("stride_graze")?,
+        stride_run: number("stride_run").unwrap_or(0.0),
         waterline: number("waterline")?,
     })
 }
@@ -204,6 +210,8 @@ pub enum Clip {
     Sleep,
     /// A stab of a heron's or a stork's bill at the ground or the water.
     Strike,
+    /// A gallop, a bound: what a four-legged animal flees in.
+    Run,
 }
 
 impl Clip {
@@ -215,7 +223,7 @@ impl Clip {
             .find(|clip| clip.name().eq_ignore_ascii_case(&word))
     }
 
-    pub const ALL: [Clip; 13] = [
+    pub const ALL: [Clip; 14] = [
         Clip::Stand,
         Clip::Walk,
         Clip::Graze,
@@ -229,6 +237,7 @@ impl Clip {
         Clip::Preen,
         Clip::Sleep,
         Clip::Strike,
+        Clip::Run,
     ];
 
     /// The name the model gives it.
@@ -247,6 +256,7 @@ impl Clip {
             Clip::Preen => "Preen",
             Clip::Sleep => "Sleep",
             Clip::Strike => "Strike",
+            Clip::Run => "Run",
         }
     }
 
@@ -255,7 +265,7 @@ impl Clip {
     pub fn period(self) -> f64 {
         match self {
             Clip::Stand => 6.0,
-            Clip::Walk | Clip::GrazeWalk => 1.0,
+            Clip::Walk | Clip::GrazeWalk | Clip::Run => 1.0,
             Clip::Graze => 4.0,
             Clip::Look => 8.0,
             Clip::LieDown => 3.0,
@@ -285,6 +295,8 @@ impl Clip {
             Clip::Preen => 48,
             Clip::Sleep => 8,
             Clip::Strike => 32,
+            // a foot is down a tenth of a stride
+            Clip::Run => 24,
         }
     }
 
