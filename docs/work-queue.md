@@ -27,6 +27,15 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## Animals on the map (2026-12-25, built)
+
+Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
+cows, mallards, mute swans and geese (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
+`art/map/animals/`), five bench scenarios `animals-*`, not yet approved (his or the lead's eye first). Next, each
+one species file plus its model: heron, standing stork, hare, fox, roe deer, grey seal. Fences, gates and
+stiles bound the fields. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal
+walks through a gate, nothing flees or reacts to the person or to weather or night.
+
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 
 Broken rock in stretches (apron, uneven ribs, islets), bare rock shoulders and boulders at the foot of slate
@@ -1065,7 +1074,7 @@ The target is `docs/sketches/eendenkooi-swans-tile.png` and, since the second ro
 `dutch-3d-layouts`). Built: the pasture, the sketches' measured colours on all grass and fresh water, a trodden path,
 sheaves of reed, a muddy bank, the map's edge of earth (map-app README, "Grass and flowers", "One water across a join").
 Pascal approved the look and its bench pictures on 2026-12-24. Still in the sketches and not on
-the map: swans and ducks swimming, reed screens and the bird hide, sheep, pollard willows (ask first: he
+the map: reed screens and the bird hide, pollard willows (ask first: he
 chose weeping ones for the lanes).
 
 ## Timber props (2026-12-25, in `look-all`, pictures approved)

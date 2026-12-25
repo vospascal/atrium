@@ -30,7 +30,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                   [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]... [--storm <days>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--coast ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--quality low|medium|high] [--no-plants] [--no-trees] [--no-timber] [--no-birds] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
+                  [--quality low|medium|high] [--no-plants] [--no-trees] [--no-timber] [--no-birds] [--no-animals] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
                   [--world-scale <0.5 to 1>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
@@ -89,6 +89,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                from half as far, high never (the Q key steps through them in the window)
   --no-plants  with --picture: without the grass and its flowers on the ground
   --no-trees   with --picture: without the trees and their shadows
+  --no-animals with --picture: without the sheep, cows, ducks, swans and geese (the A key in the window)
   --no-timber  with --picture: without the fences, gates, stiles and bridges (the J key)
   --no-birds   with --picture: without the birds that come into the view while the map is seen from afar (the B
                key in the window)
@@ -267,6 +268,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut trees = true;
     let mut timber = true;
     let mut birds = true;
+    let mut animals = true;
     let mut hour = None;
     let mut tide = 0.0;
     let mut world_scale = 1.0;
@@ -496,6 +498,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--no-birds");
                 birds = false;
             }
+            "--no-animals" => {
+                picture_option_seen = Some("--no-animals");
+                animals = false;
+            }
             "--layer" => {
                 picture_option_seen = Some("--layer");
                 let name = value("--layer")?;
@@ -511,6 +517,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 plants = change.plants.unwrap_or(plants);
                 trees = change.trees.unwrap_or(trees);
                 birds = change.birds.unwrap_or(birds);
+                animals = change.animals.unwrap_or(animals);
                 passes.occlusion = change.ao.unwrap_or(passes.occlusion);
                 debug = change.debug.unwrap_or(debug);
             }
@@ -715,6 +722,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 trees,
                 timber,
                 birds,
+                animals,
                 hour: hour.or(weather_at.map(|moment| moment.hour)),
                 tide,
                 world_scale,

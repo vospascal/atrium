@@ -180,6 +180,9 @@ pub struct Screen {
     /// Whether birds come into the window while the map is seen from afar, and those that have
     /// (`birds::Sky`): brought to the frame's moment and view when the frame's draws are asked for.
     sky_birds: bool,
+    /// The animals of the chunks that are shown (`animals`), and whether they are drawn.
+    animals: crate::animals::Animals,
+    animals_on: bool,
     sky: std::sync::Mutex<crate::birds::Sky>,
     /// The one species that comes by the clock, or each as the ground under the window says.
     only_bird: Option<crate::birds::Species>,
@@ -315,6 +318,8 @@ impl Screen {
             props: crate::props::Placed::default(),
             birds: Vec::new(),
             sky_birds: false,
+            animals: crate::animals::Animals::default(),
+            animals_on: true,
             only_bird: None,
             underfoot: crate::birds::Underfoot::default(),
             sky: std::sync::Mutex::default(),
@@ -637,6 +642,32 @@ impl Screen {
         }
     }
 
+    /// The animals are drawn from now on, or not.
+    pub fn set_animals(&mut self, on: bool) {
+        self.animals_on = on;
+    }
+
+    pub fn animals_on(&self) -> bool {
+        self.animals_on
+    }
+
+    /// One animal put down by hand, to do one thing (a scenario's `animal:` line).
+    pub fn place_animal(&mut self, placed: &crate::animals::Placed) {
+        self.animals.place(placed);
+    }
+
+    /// The animals put down by hand are taken away.
+    pub fn clear_placed_animals(&mut self) {
+        self.animals.clear_placed();
+    }
+
+    /// The animal at a point of the ground at this moment, if one is there.
+    pub fn animal_at(&self, east: f64, north: f64) -> Option<crate::animals::Found> {
+        self.animals
+            .at(east, north, f64::from(self.seconds))
+            .filter(|_| self.animals_on)
+    }
+
     /// Whether birds come into the window while the map is seen from afar.
     pub fn sky_birds(&self) -> bool {
         self.sky_birds
@@ -703,6 +734,14 @@ impl Screen {
             || !self.birds.is_empty()
             || self.sky.lock().is_ok_and(|sky| sky.any())
             || self.sky_birds && self.sky_view().is_some_and(|view| view.afar())
+            || self.animals_on
+                && self.camera.as_ref().is_some_and(|camera| {
+                    let camera = camera.scaled(self.world_scale);
+                    self.animals
+                        .any_seen(&camera.eye(), &self.steps, |east, north| {
+                            self.terrain.height_or_paper(east, north)
+                        })
+                })
             || self.living
                 && self.camera.as_ref().is_some_and(|camera| {
                     let sight = camera.sight();
@@ -1132,6 +1171,7 @@ impl Screen {
         self.ground_shadows.page(on_page);
         for piece in &dropped {
             self.terrain.remove(*piece);
+            self.animals.remove(*piece);
             self.props.changed(*piece);
             self.forget_what_stands_on_the_chunks();
             self.waters.remove(piece);
@@ -1181,6 +1221,7 @@ impl Screen {
         let counts = self.shown.chunk_arrived(piece);
         if counts {
             self.terrain.insert(piece, land);
+            self.animals.insert(piece, land.habitat.clone());
             self.props.changed(piece);
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
@@ -1760,6 +1801,19 @@ impl Screen {
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
         };
+        let animals = camera
+            .as_ref()
+            .filter(|_| self.animals_on)
+            .map(|camera| {
+                self.animals.frame(
+                    f64::from(self.seconds),
+                    &camera.eye(),
+                    &self.steps,
+                    |east, north| self.terrain.height_or_paper(east, north),
+                )
+            })
+            .filter(|drawing| !drawing.is_empty())
+            .map(Arc::new);
         let light = self.hour.map(Light::at);
         let [east, north, up] = crate::trees::light_direction();
         let clouds = CloudWords::of(
@@ -1789,6 +1843,7 @@ impl Screen {
                 .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
             props: &self.props,
             birds: &birds,
+            animals: animals.as_ref(),
             sight: sight.as_ref(),
             ground_sight: ground_sight.as_ref(),
             walls: &walls,
@@ -2533,6 +2588,8 @@ pub(crate) mod tests {
         let mut screen = screen_with_relief();
         let (east, north) = sea_in_the_west();
         screen.look_at(east, north, 60.0, 60.0, 0.0);
+        // an animal in sight moves the picture too, and there is one near this shore
+        screen.set_animals(false);
         assert!(screen.animating(), "water in sight, the key on");
         screen.water_toggled();
         assert!(!screen.animating(), "the key off");

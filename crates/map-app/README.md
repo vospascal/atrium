@@ -1270,6 +1270,95 @@ feathering are thin close to. The gull's wingbeat rate is from a search result's
 Condor (1948), its speeds remembered from Alerstam and others (2007), and its numbers otherwise by eye. The
 gull's body is 0.75 m long at its wingspan, where a herring gull is about 0.57 m: the scan's own proportions.
 
+### Animals: sheep, cows, mallards, swans and geese (2026-12-25)
+
+Sheep and cows graze the pastures, mallards and a pair of mute swans live on the waters, geese graze beside water
+and swim on it (`animals/`: which live where in `herds.rs`, on what ground in `habitat.rs`, what each does in
+`behaviour.rs`, the baked poses in `pose.rs`, what a frame draws in `view.rs` and `gpu.rs`, the shader in
+`animals.wgsl`; a species is one file of numbers plus its two models). Pascal made the models and asked for the
+animals to be in the game, moving so that they look natural, with everything still smooth.
+
+- **The models** are made from his scans in Blender, by script: `scripts/optimize-model.py` makes a scan light
+  (the sheep's and goose's wool and feathers come out as shreds, so `scripts/animal-shape.py` gives them a clean
+  shape to bake onto), `scripts/rig-animal.py` turns each to face forward at its real size
+  (`scripts/animal_align.py`), gives it bones and its loops (Stand, Walk, Graze, GrazeWalk, Look, LieDown, Lie;
+  birds also Swim, Float, Dabble, Preen, Sleep) and writes `art/map/animals/<species>.glb` (500 triangles) and
+  `<species>-far.glb` (120), each with a picture of 512 pixels. The model says how far its own steps carry it and
+  how deep it floats.
+- **The animals belong to the map**, not to the view (the birds do): which live where follows from the ground and
+  the seed, and what each does from that and the clock, so a bench picture of them can be approved. A field or a
+  water that runs over several chunks is one (`herds::join`); painting a tile remakes the herds only of the
+  chunks whose ground, fields or waters changed.
+- **What each does** is a function of herd, animal and time (`behaviour::state`), with no memory: time is cut
+  into rounds of 90 to 300 s, and each round is worked out from where the last one ended and where this one
+  ends. So a herd can be asked about at any moment without stepping up to it, and a herd out of view costs
+  nothing. A grazer walks with its herd to another spot, then grazes (short walks of a few centimetres a second
+  with the head down, standing between, a look up now and then) or lies down to ruminate, a quarter of the
+  rounds, most of the flock together with stragglers. A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few
+  metres together, up to three legs a round, and back.
+  A walking step is as long as the model's own (the feet do not slide), turns are limited.
+- **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
+  place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
+  far between them, size and coat, and the vertex shader blends. Nothing is skinned on the processor, unlike the
+  birds.
+- **Keys and tools:** `A` in the window and the bench, `world {"animals": false}`, `--no-animals` on a
+  `--picture`; the window, the headless world and a `--picture` have them, the drawing's layer does not. In a
+  scenario `animals: on`, and one put down by hand with `animal: <species> at=east,north [heading=degrees]
+  [doing=loop]` (a compass heading). `probe` says which animal is under a point and what it does, `map` how many
+  of each species there are.
+
+Numbers, and where they are from:
+
+| | stocking | size | speed: walking, grazing, swimming (m/s) |
+|---|---|---|---|
+| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.12 |
+| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.15 |
+| mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45 |
+| mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6 |
+| greylag goose | on 35 in 100 fields of 0.15 ha or more beside 1500 m² of water, 12 to 18 a hectare | 76 cm (74 to 91) | 0.55, 0.1, swims 0.45 |
+
+By eye: the walking and swimming speeds, the mallards' and geese's densities, how often a field has geese, how
+often a herd lies (a ewe grazes 8.6 of 14 daylight hours, ruminates 1.4 and idles 3.2:
+[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a quarter of the
+rounds are spent lying), spacing and how far each strays, turn rates, every angle of every loop, the sizes from
+which the near form (45 px) and the shadow (5 px) are drawn, and that sizes differ by a few percent.
+
+Decisions that look wrong and are right:
+
+- **A field's small slivers keep no animals of their own.** A part of a field under 3500 m² (where it runs over a
+  chunk's side) hands its share to the field's largest part; without it a lone sheep stood 30 m from its flock.
+- **A clear disk is measured with the whole half diagonal of a sample** (0.71 m). With less, one mallard in a few
+  thousand floated on the bank.
+- **A goose may be on grass or water, at any depth of it**: afloat against a steep bank its nearest sample can
+  be grass. A sheep or a swan has one ground only.
+- **A group on the water paddles one route for all of it,** each bird keeping its own place in it: with a route
+  each, two of a pair ran into each other. How far it may go is half of what parts it from everywhere the next
+  group gets to, ways between spots too (a duck swam through another on 1 map in 160 when only spots counted).
+- **A closed gate and an open one stop an animal alike:** none walks through a gate yet. Fences, gates and
+  stiles take the pasture within 0.75 m of their line, and a bridge takes the water under it, so no duck swims
+  through a deck. The generator's fences run along field edges almost everywhere, so the checks over many maps
+  seldom meet one: that a line at any slant parts a pasture is its own test (`animals/habitat.rs`).
+- **The flocks are thrown down at random with a least distance**, not set on a lattice: nine cows on a lattice
+  stood in a diamond.
+- **The heads of grazing sheep and cows are not brought down by the neck alone.** The body tips forward a little,
+  the neck blends over a wide band, and a cow's neck also stretches: turning the neck as far as the scans ask
+  folds it into the chest.
+
+Checked (`animals/tests.rs`, ignored, four sizes and forty seeds, the three coasts in turn): every animal on its
+own ground at eight times, none inside another, one kind to a field, the stocking within the published range,
+and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals.
+
+**What it costs** (2026-12-25, M-series Mac, 2560x1720, `animals-across-a-wide-land-tiles`, 590 animals
+drawn): 0.08 ms a frame on the processor and 0.03 ms or less on the graphics card, which is the noise of the
+measurement. The program of each animal's round is worked out once and kept: without that the same frame spent
+0.44 ms on behaviour alone. With no animal in view the frame's list takes 0.005 ms longer at most. A chunk's ground for animals is read where the chunk is made, 0.2 to 0.5 ms each; after a
+paint a 100x100 map (1700 animals) joins its fields and waters in 1 ms and remakes a chunk's herds in 0.03 ms.
+The models take about 30 MB of graphics memory, nearly three quarters of it poses, and only those of species
+that have been seen.
+
+Not there yet: no herd leaves the chunk it lives in, only geese go from water to land, nothing reacts to the person, the weather or the
+night, and seen very close the swan's neck shows a notch where it leaves the body as it dabbles.
+
 ## Living water (2026-12-10)
 
 Water the shaders paint over the generator's drawing, a look for each kind. The drawing stays underneath
@@ -1989,6 +2078,9 @@ must see the map from afar: `birds::Sky`), and birds put over a place by hand, o
 herring-gull at=east,north up=metres radius=metres` (`birds::Bird::parse`): that bird comes to soar in circles
 of that radius over the place at that height, drifts with the scenario's `wind`, flies on and comes again; the
 `times` say where in its flight it is, and it first comes into sight at time 0.
+
+A scene of tiles has the map's animals with `animals: on` (none otherwise), and either kind may have one put
+down by hand, `animal: <species> at=east,north [heading=degrees] [doing=loop]` ("Animals").
 
 `times` are the clock's seconds; every one gets an approved picture. `weather` (optional) is the cloud cover and
 rain, as `weather: 0.45`; without it the sky is clear. `pins` (optional)

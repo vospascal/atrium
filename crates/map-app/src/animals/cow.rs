@@ -1,0 +1,24 @@
+//! Cows: black-and-white, 1.45 m at the back. A herd grazes a pasture field, 6 to 8 a hectare (IPLO, README).
+//! Speeds and spacing by eye.
+
+use super::species::{Home, Species};
+
+pub const SPECIES: Species = Species {
+    name: "cow",
+    near: include_bytes!("../../../../art/map/animals/cow.glb"),
+    far: include_bytes!("../../../../art/map/animals/cow-far.glb"),
+    length: 2.4,
+    shadow: [1.15, 0.5],
+    walk_speed: 1.0,
+    graze_speed: 0.15,
+    swim_speed: 0.0,
+    turn_rate: 45.0,
+    spacing: 7.5,
+    wander: 1.6,
+    size_spread: 0.05,
+    home: Home::Pasture {
+        per_hectare: [6.0, 8.0],
+        least_hectares: 0.4,
+        share: 0.45,
+    },
+};

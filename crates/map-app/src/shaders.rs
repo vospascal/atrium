@@ -24,6 +24,7 @@ pub enum ShaderId {
     Plants,
     Trees,
     Rain,
+    Animals,
     Props,
 }
 
@@ -132,6 +133,19 @@ pub const LIST: &[Shader] = &[
         own: &[File {
             name: "rain.wgsl",
             compiled_in: include_str!("rain.wgsl"),
+        }],
+    },
+    Shader {
+        id: ShaderId::Animals,
+        name: "animals",
+        shared: SHARED,
+        clouds: CLOUDS,
+        wet: WET,
+        // the shared file asks for numbers of the ground and of what grows, which the trees' shader has
+        constants: crate::trees_shader::constants,
+        own: &[File {
+            name: "animals.wgsl",
+            compiled_in: include_str!("animals.wgsl"),
         }],
     },
     Shader {
@@ -335,6 +349,12 @@ mod tests {
                     "parts_main",
                 ],
                 ShaderId::Rain => &["rain_streak", "rain_colour"],
+                ShaderId::Animals => &[
+                    "vertex_animal",
+                    "animal_main",
+                    "vertex_animal_shadow",
+                    "animal_shadow_main",
+                ],
                 ShaderId::Props => &["vertex_prop", "modelled_main"],
             };
             for name in wanted {

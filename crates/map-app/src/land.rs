@@ -10,6 +10,7 @@ use atrium_tiles::{
     WaterKind,
 };
 
+use crate::animals::{self, Habitat};
 use crate::carr;
 use crate::dunes;
 use crate::ground::{BulbGround, Ground};
@@ -29,6 +30,8 @@ pub struct Land {
     pub water: Option<Arc<WaterField>>,
     /// Where what grows on it (`plants.rs`), if anything does.
     pub plants: Option<Arc<PlantField>>,
+    /// Where an animal may graze or swim on it (`animals`), if anywhere.
+    pub habitat: Option<Arc<Habitat>>,
 }
 
 /// How far in a drift of marram sand must be for the marram to hold it, so the wind does not ripple it: by
@@ -795,6 +798,7 @@ impl Land {
             props: pieces.props(piece).into(),
             water: WaterField::of(pieces, piece).map(Arc::new),
             plants: plants.map(Arc::new),
+            habitat: animals::habitat_of(pieces, piece),
         })
     }
 }

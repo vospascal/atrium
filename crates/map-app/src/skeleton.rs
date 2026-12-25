@@ -88,7 +88,6 @@ const NO_TRANSFORM_ERROR: f32 = 1e-6;
 
 impl Clip {
     /// How long once through it is, in seconds.
-    #[cfg(test)]
     pub fn seconds(&self) -> f64 {
         self.seconds
     }
@@ -737,7 +736,7 @@ fn multiply(left: &Matrix, right: &Matrix) -> Matrix {
 mod tests {
     use super::*;
 
-    const GULL: &[u8] = include_bytes!("../../../../art/map/birds/zeemeeuw-overhead.glb");
+    const GULL: &[u8] = include_bytes!("../../../art/map/birds/zeemeeuw-overhead.glb");
 
     fn gull() -> Rigged {
         Rigged::read(GULL).expect("the gull reads")
@@ -897,7 +896,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_rigged_model_is_refused() {
         assert!(Rigged::read(b"not a model").is_err());
-        let post = include_bytes!("../../../../art/map/models/strandpaal.glb");
+        let post = include_bytes!("../../../art/map/models/strandpaal.glb");
         let why = Rigged::read(post).err().expect("a post has no skeleton");
         assert!(why.contains("no skeleton"), "{why}");
     }

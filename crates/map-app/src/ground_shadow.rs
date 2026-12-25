@@ -842,6 +842,7 @@ mod tests {
             props: Arc::from([]),
             water: None,
             plants: None,
+            habitat: None,
         }
     }
 
