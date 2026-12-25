@@ -15,6 +15,6 @@ map:
   se se se se se se se se se se se se se
 camera: view=170,-170,520 tilt=50 turn=20
 wind:   3,225
-pins:   visibility=220,fog_depth=60,humidity=0.98,temperature=12,sea_fog=1,fog_front=150
+pins:   visibility=160,fog_depth=45,humidity=0.98,temperature=12,sea_fog=1,fog_front=0
 hour:   7.5
 times:  0

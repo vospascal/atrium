@@ -79,9 +79,11 @@ pub struct FogWords {
     /// How far the fog's banks have drifted, east and north in metres, the share of it in patches, and the share
     /// of it that is a bank off the sea.
     pub drift: [f32; 4],
-    /// The front of that bank in metres in from the coast, and the size of the fog's patches as a share of a
-    /// deep one's.
+    /// The front of that bank in metres downwind past the coast's middle, the size of the fog's patches as a share
+    /// of a deep one's, how much denser it is where the cold air collects, and its ground under the eye.
     pub front: [f32; 4],
+    /// The coast's middle (east, north) and the way downwind.
+    pub coast: [f32; 4],
     /// The fog's ground (`fog_field.rs`): the west and north of its first cell, a cell's size, and 1 when it is
     /// given.
     pub place: [f32; 4],
@@ -104,7 +106,13 @@ fn smooth(from: f64, to: f64, value: f64) -> f64 {
     along * along * (3.0 - 2.0 * along)
 }
 
-/// The fog's colours towards the sun and away from it in `light`, from `frame.look`.
+/// The most a light's tint reaches in the night and by day, between which a fog goes from being lit as the land is to
+/// being as pale as it is by day.
+const LIT: [f64; 2] = [0.425, 0.50];
+
+/// The fog's colours towards the sun and away from it in `light`, from `frame.look`. By day, and in the twilight, a
+/// fog is pale whatever the hour: it takes only a little of the light's colour, not its dimness; in the night it is
+/// as dark as the land.
 pub fn colours(light: Option<&Light>, look: &Look) -> [[f32; 3]; 2] {
     let [white, warm, cool] =
         ["fog_white", "fog_warm", "fog_cool"].map(|key| look.colour(key).map(f64::from));
@@ -118,11 +126,14 @@ pub fn colours(light: Option<&Light>, look: &Look) -> [[f32; 3]; 2] {
     });
     let warm = if light.towards.is_some() { warm } else { cool };
     let taken = f64::from(look.scalar("fog_tint"));
+    let tint = light.tint.map(f64::from);
+    let day = smooth(LIT[0], LIT[1], tint.into_iter().fold(0.0, f64::max));
+    let mean = tint.iter().sum::<f64>() / 3.0;
     [warm, cool].map(|colour| {
         [0, 1, 2].map(|at| {
             let shown = white[at] + (colour[at] - white[at]) * low;
-            let tint = 1.0 + (f64::from(light.tint[at]) - 1.0) * taken;
-            (shown * tint) as f32
+            let hue = 1.0 + (tint[at] / mean - 1.0) * taken;
+            (shown * (tint[at] + (hue - tint[at]) * day)).min(1.0) as f32
         })
     })
 }
@@ -133,11 +144,12 @@ fn patch_size(depth: f64) -> f64 {
 }
 
 /// The share of the fog that is in banks and thin places when it takes `extinction` a metre and stands `depth`
-/// metres high: a thin fog, and a shallow one, lie in patches; a dense, deep one only for the share `least`.
+/// metres high: a thin fog lies all in patches and a shallow one a little more than a deep one; a dense, deep one only for the share
+/// `least`.
 fn patchiness(extinction: f64, depth: f64, least: f64) -> f64 {
     let thin = 1.0 - smooth(0.1, 0.5, extinction / DENSE_EXTINCTION);
     let shallow = 1.0 - smooth(SHALLOW[0], SHALLOW[1], depth);
-    least + (1.0 - least) * thin.max(shallow)
+    least + (1.0 - least) * thin.max(0.25 * shallow)
 }
 
 /// What the passes are given of the air of `weather` under `light`, looking as `look` (`frame.look`) says. The haze
@@ -149,6 +161,8 @@ pub fn words(weather: &Weather, light: Option<&Light>, look: &Look) -> FogWords 
     if fog <= 0.0 && haze <= 0.0 {
         return FogWords::default();
     }
+    // the wind comes from `WindFrom` and goes the other way
+    let from = weather.value(Quantity::WindFrom).to_radians();
     let [towards, away] = colours(light, look).map(|[red, green, blue]| [red, green, blue, 0.0]);
     FogWords {
         layer: [
@@ -170,9 +184,11 @@ pub fn words(weather: &Weather, light: Option<&Light>, look: &Look) -> FogWords 
         front: [
             weather.value(Quantity::FogFront) as f32,
             patch_size(weather.fog_depth()) as f32,
-            0.0,
+            // the cold air collects under a fog of the land, not under one off the sea
+            look.scalar("fog_low") * (1.0 - weather.value(Quantity::SeaFog) as f32),
             0.0,
         ],
+        coast: [0.0, 0.0, -from.sin() as f32, -from.cos() as f32],
         place: [0.0; 4],
         sun: light
             .and_then(|light| light.towards)
@@ -248,14 +264,29 @@ mod tests {
     }
 
     #[test]
-    fn a_low_sun_warms_the_fog_towards_it_and_cools_it_away() {
-        let [towards, away] = colours(Some(&Light::at(4.5)), &FRAME.defaults());
+    fn a_low_sun_warms_the_fog_towards_it_and_cools_it_away_and_it_stays_pale() {
+        let look = FRAME.defaults();
+        let lightness = |colour: [f32; 3]| colour.into_iter().sum::<f32>() / 3.0;
+        let [towards, away] = colours(Some(&Light::at(4.5)), &look);
         assert!(towards[0] / towards[2] > away[0] / away[2]);
-        let [towards, away] = colours(Some(&Light::at(12.0)), &FRAME.defaults());
+        for hour in [3.0, 4.0, 4.5, 8.0, 12.0, 20.0] {
+            for colour in colours(Some(&Light::at(hour)), &look) {
+                assert!(
+                    (0.84..=1.0).contains(&lightness(colour)),
+                    "{hour} {colour:?}"
+                );
+            }
+        }
+        let [night, _] = colours(Some(&Light::at(0.0)), &look);
+        assert!(lightness(night) < 0.7, "{night:?}");
+        let [towards, away] = colours(Some(&Light::at(12.0)), &look);
         assert!((towards[0] - away[0]).abs() < 1e-3);
-        assert!(
-            patchiness(extinction(100.0), 50.0, 0.4) < patchiness(extinction(2000.0), 50.0, 0.4)
-        );
-        assert!(patchiness(extinction(100.0), 2.0, 0.4) > patchiness(extinction(100.0), 50.0, 0.4));
+    }
+
+    #[test]
+    fn a_thin_fog_is_more_in_patches_than_a_dense_one() {
+        let at = |seen, depth| patchiness(extinction(seen), depth, 0.4);
+        assert!(at(100.0, 50.0) < at(2000.0, 50.0));
+        assert!(at(100.0, 2.0) > at(100.0, 50.0));
     }
 }

@@ -27,6 +27,13 @@ const STILL_DEPTH: f64 = 2.0;
 const STIRRED_DEPTH: f64 = 150.0;
 const STIRRED_FROM: f64 = 0.5;
 const STIRRED_FULL: f64 = 3.5;
+/// A fog that has just formed lies on the ground: this high in metres, and twice as high after each so many hours,
+/// until it is as high as the breeze would have it. Ground fog is from tens of centimetres deep (Wikipedia, "Fog");
+/// how fast it grows is by eye. A bank off the sea comes in at its height.
+const FIRST_DEPTH: f64 = 0.8;
+const DOUBLES_HOURS: f64 = 1.5;
+/// Under this share of a dense fog there is none that has stood.
+const STANDING: f64 = 0.05;
 /// A sun this high, and higher, takes a dense fog of the night in this many hours; a lower sun in proportion to
 /// the sine of its height. With it the fog of a calm night is mostly gone two to four hours after a June sunrise, as
 /// the research's "fog gone 2-4 h after sunrise". By eye.
@@ -68,10 +75,22 @@ pub(super) fn extinction(amount: f64) -> f64 {
     super::sight::extinction(DENSEST_VISIBILITY) * amount
 }
 
-/// How high fog of `amount` stands over the ground in a wind of `speed` m/s, in metres.
-pub(super) fn depth(amount: f64, speed: f64) -> f64 {
+/// How many hours a fog has stood after `hours` more with `amount` of it: none where there is none.
+pub(super) fn age(before: f64, amount: f64, hours: f64) -> f64 {
+    if amount < STANDING {
+        0.0
+    } else {
+        before + hours
+    }
+}
+
+/// How high fog of `amount` stands over the ground in a wind of `speed` m/s, in metres, when it has stood `age`
+/// hours; `sea_fog` is the share of it that came off the sea, which does not grow from the ground.
+pub(super) fn depth(amount: f64, speed: f64, age: f64, sea_fog: f64) -> f64 {
     let stirred = eased(STIRRED_FROM, STIRRED_FULL, speed);
-    (STILL_DEPTH + (STIRRED_DEPTH - STILL_DEPTH) * stirred) * amount.cbrt()
+    let full = (STILL_DEPTH + (STIRRED_DEPTH - STILL_DEPTH) * stirred) * amount.cbrt();
+    let grown = full.min(FIRST_DEPTH * (age / DOUBLES_HOURS).exp2());
+    grown + (full - grown) * sea_fog
 }
 
 #[cfg(test)]
@@ -97,7 +116,7 @@ mod tests {
             assert_eq!(
                 (
                     extinction(amount(spread, speed)),
-                    depth(amount(spread, speed), speed)
+                    depth(amount(spread, speed), speed, 8.0, 0.0)
                 ),
                 (0.0, 0.0)
             );
@@ -115,9 +134,22 @@ mod tests {
 
     #[test]
     fn a_calm_night_s_fog_is_shallow_and_a_breeze_stirs_it_deep() {
-        assert_eq!(depth(1.0, 0.2), 2.0);
-        assert!(depth(1.0, 1.0) < 20.0);
-        assert!(depth(1.0, 2.8) > 60.0);
+        let old = |speed| depth(1.0, speed, 24.0, 0.0);
+        assert_eq!(old(0.2), 2.0);
+        assert!(old(1.0) < 20.0);
+        assert!(old(2.8) > 60.0);
+    }
+
+    #[test]
+    fn a_fog_begins_on_the_ground_and_grows_deeper_and_a_sea_bank_comes_in_whole() {
+        let after = |hours| depth(1.0, 1.0, hours, 0.0);
+        assert!((0.5..1.0).contains(&after(0.0)), "{}", after(0.0));
+        assert!((1.5..4.0).contains(&after(2.0)), "{}", after(2.0));
+        assert!(after(4.0) > after(2.0));
+        assert_eq!(after(20.0), depth(1.0, 1.0, f64::INFINITY, 0.0));
+        assert_eq!(depth(1.0, 3.0, 0.0, 1.0), depth(1.0, 3.0, 24.0, 0.0));
+        assert_eq!(age(3.0, 0.0, 1.0), 0.0);
+        assert_eq!(age(3.0, 0.5, 1.0), 4.0);
     }
 
     #[test]

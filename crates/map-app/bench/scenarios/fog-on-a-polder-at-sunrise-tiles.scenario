@@ -13,6 +13,6 @@ map:
   pa pa pa pa pa dk la la
 camera: view=100,-110,380 tilt=45 turn=20
 wind:   0.8,100
-pins:   visibility=200,fog_depth=15,humidity=0.98,temperature=9
+pins:   visibility=120,fog_depth=5,humidity=0.98,temperature=9
 hour:   4.6
 times:  0

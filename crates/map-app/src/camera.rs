@@ -55,7 +55,7 @@ pub const WALK_FIELD_OF_VIEW_DEGREES: f64 = 60.0;
 
 /// Walking, the distance the scale is said at and what stands for the distance to the target.
 /// By eye: a few houses away.
-const WALK_FOCUS_METRES: f64 = 20.0;
+pub(crate) const WALK_FOCUS_METRES: f64 = 20.0;
 
 /// Walking, what the camera sees ends this far away: past the far side of the start map.
 pub const WALK_FAR_METRES: f64 = 3000.0;

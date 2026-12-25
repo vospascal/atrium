@@ -388,12 +388,13 @@ fn fs_compose(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var shown = world_at(at, seen_z);
     var fog_depths = vec2<f32>(0.0);
     if (seen_z < FAR_FROM && (foggy || params.ao.y > 2.5)) {
-        let water = fog_ground(shown.xy).y;
+        let ground = fog_ground(shown.xy);
+        let water = ground.y;
         if (shown.z < water && eye.z > water) {
             shown = eye + (shown - eye) * ((eye.z - water) / (eye.z - shown.z));
         }
         if (foggy) {
-            fog_depths = fog_depth_to(eye, shown);
+            fog_depths = fog_depth_to(eye, shown, ground);
         }
     }
     if (params.ao.y > 2.5) {

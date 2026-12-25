@@ -1,11 +1,11 @@
 //! The ground the fog lies on: the ground and the water's surface smoothed over some tens of metres, the water's
-//! surface as it is, and how far each place is from the sea, one texel every `CELL` metres over the map. Fog is
+//! surface as it is, and how much the cold air collects there, one texel every `CELL` metres over the map. Fog is
 //! measured from the smoothed height, so it is deeper in hollows and over ditches, and a dike or a dune's top
 //! stands out of a shallow one.
 //!
 //! Made only when there is a fog or a haze to draw: when a frame first needs it, and again after a chunk or the
 //! tide (by `TIDE_STEP`) has changed, never once a frame. A chunk's own cells are kept, so a change redoes one
-//! chunk's and then joins, smooths and measures the whole field: 0.7 ms for a map of 9 chunks and 1.8 ms for one
+//! chunk's and then joins and smooths the whole field: 0.7 ms for a map of 9 chunks and 1.8 ms for one
 //! of 17, all of them new (M-series, other work running).
 
 use std::cell::RefCell;
@@ -27,10 +27,11 @@ const MOST_ACROSS: usize = 1024;
 /// taken: twice gives a weight that falls off in a straight line to nothing at twice the reach.
 const SMOOTHED_REACH: usize = 24;
 const SMOOTHED_TIMES: usize = 2;
-/// The water's surface where there is no water (far under any ground, and still a number the texture holds), and
-/// the distance to a sea that is not there (the most it holds).
+/// The water's surface where there is no water: far under any ground, and still a number the texture holds.
 const DRY: f32 = -1000.0;
-const NO_SEA: f32 = 60_000.0;
+/// A cell this far in metres under the smoothed ground, and any with water in it, is where the cold air collects
+/// wholly: a fog is densest there. By eye.
+const LOWEST: f32 = 0.6;
 /// The tide is taken in steps of this many metres: a smaller change moves no fog.
 const TIDE_STEP: f32 = 0.25;
 
@@ -96,8 +97,8 @@ impl Chunk {
     }
 }
 
-/// The field: its cells, row by row from the north, each the smoothed ground, the water's surface, the metres to
-/// the sea and nothing.
+/// The field: its cells, row by row from the north, each the smoothed ground, the water's surface, how much the
+/// cold air collects there (0 to 1) and nothing.
 #[derive(Debug, PartialEq)]
 pub struct FogField {
     revision: u64,
@@ -109,7 +110,8 @@ pub struct FogField {
     texels: Vec<[f32; 4]>,
     /// The same in 16 bit floats, as the texture has them: it is read between its texels.
     halves: Vec<[u16; 4]>,
-    sea: bool,
+    /// The middle of its coast (east, north), where there is sea and land.
+    coast: Option<[f32; 2]>,
 }
 
 impl FogField {
@@ -130,9 +132,19 @@ impl FogField {
         ]
     }
 
-    /// Whether there is any sea on the map.
-    pub fn has_sea(&self) -> bool {
-        self.sea
+    /// The middle of the coast (east, north), which the front of a bank off the sea is measured from; `None` with
+    /// no coast.
+    pub fn coast(&self) -> Option<[f32; 2]> {
+        self.coast
+    }
+
+    /// The smoothed ground at (east, north), the nearest cell's.
+    pub fn ground_at(&self, east: f64, north: f64) -> f32 {
+        let along =
+            |way: f64, cells: usize| ((way / self.cell) as isize).clamp(0, cells as isize - 1);
+        let column = along(east - self.west, self.across);
+        let row = along(self.north - north, self.down);
+        self.texels[row as usize * self.across + column as usize][0]
     }
 
     pub fn bytes(&self) -> &[u8] {
@@ -211,7 +223,7 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
     let cells = across * down;
     let (mut sum, mut count) = (vec![0.0f32; cells], vec![0.0f32; cells]);
     let mut water = vec![DRY; cells];
-    let mut to_sea = vec![NO_SEA; cells];
+    let mut sea = vec![false; cells];
     for (piece, own) in chunks {
         let column_from = (piece.column() - first.column()) as usize * CELLS;
         let row_from = (piece.row() - first.row()) as usize * CELLS;
@@ -224,15 +236,17 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
                     count[index] += 1.0;
                 }
                 water[index] = water[index].max(own.water[at]);
-                if own.sea[at] {
-                    to_sea[index] = 0.0;
-                }
+                sea[index] |= own.sea[at];
             }
         }
     }
     let cell = (CELL * coarser) as f32;
-    let sea = to_sea.contains(&0.0);
-    measure_to_sea(&mut to_sea, across, cell);
+    // each cell's own height before the smoothing: what lies under the ground round it
+    let own_height: Vec<Option<f32>> = sum
+        .iter()
+        .zip(&count)
+        .map(|(sum, count)| (*count > 0.0).then(|| sum / count))
+        .collect();
     let reach = (SMOOTHED_REACH as f32 / cell).round().max(1.0) as usize;
     // the sums and counts of what there is, each smoothed, so that the map's rim is the mean of what is inside it
     for _ in 0..SMOOTHED_TIMES {
@@ -240,6 +254,7 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
             box_sums(values, across, down, reach);
         }
     }
+    let wet: Vec<bool> = water.iter().map(|surface| *surface > DRY).collect();
     let water = widened(&water, across);
     let texels: Vec<[f32; 4]> = (0..cells)
         .map(|index| {
@@ -248,10 +263,19 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
             } else {
                 0.0
             };
-            [ground, water[index], to_sea[index], 0.0]
+            let low =
+                own_height[index].map_or(0.0, |own| ((ground - own) / LOWEST).clamp(0.0, 1.0));
+            let collects = if wet[index] { 1.0 } else { low };
+            [ground, water[index], collects, 0.0]
         })
         .collect();
     let (west, north) = first.corner();
+    let coast = middle_of_coast(&sea, &own_height, across).map(|[column, row]| {
+        [
+            (west + f64::from(column + 0.5) * f64::from(cell)) as f32,
+            (north - f64::from(row + 0.5) * f64::from(cell)) as f32,
+        ]
+    });
     static REVISIONS: AtomicU64 = AtomicU64::new(1);
     Some(FogField {
         revision: REVISIONS.fetch_add(1, Ordering::Relaxed),
@@ -262,7 +286,7 @@ fn joined(chunks: &BTreeMap<Piece, Own>) -> Option<FogField> {
         down,
         halves: texels.iter().map(|texel| texel.map(half)).collect(),
         texels,
-        sea,
+        coast,
     })
 }
 
@@ -322,34 +346,23 @@ fn box_sums(values: &mut [f32], across: usize, down: usize, reach: usize) {
     }
 }
 
-/// The distance of every cell to the nearest of those that are nought, in metres, by the two sweeps of a
-/// chamfer (a straight step `cell`, a slanted one 1.414 of it).
-fn measure_to_sea(away: &mut [f32], across: usize, cell: f32) {
-    let down = away.len() / across;
-    let slanted = cell * std::f32::consts::SQRT_2;
-    for backwards in [false, true] {
-        for index in 0..away.len() {
-            let index = if backwards {
-                away.len() - 1 - index
-            } else {
-                index
-            };
-            let (column, row) = ((index % across) as isize, (index / across) as isize);
-            let way: isize = if backwards { 1 } else { -1 };
-            for (east, south, step) in [
-                (way, 0, cell),
-                (0, way, cell),
-                (way, way, slanted),
-                (-way, way, slanted),
-            ] {
-                let (column, row) = (column + east, row + south);
-                if (0..across as isize).contains(&column) && (0..down as isize).contains(&row) {
-                    let other = away[row as usize * across + column as usize] + step;
-                    away[index] = away[index].min(other);
-                }
-            }
+/// The mean column and row of the sea's cells that have land beside them.
+fn middle_of_coast(sea: &[bool], height: &[Option<f32>], across: usize) -> Option<[f32; 2]> {
+    let land = |index: usize| height.get(index).is_some_and(Option::is_some) && !sea[index];
+    let (mut columns, mut rows, mut count) = (0.0, 0.0, 0.0);
+    for index in (0..sea.len()).filter(|index| sea[*index]) {
+        let column = index % across;
+        let beside = column > 0 && land(index - 1)
+            || column + 1 < across && land(index + 1)
+            || index >= across && land(index - across)
+            || land(index + across);
+        if beside {
+            columns += column as f32;
+            rows += (index / across) as f32;
+            count += 1.0;
         }
     }
+    (count > 0.0).then(|| [columns / count, rows / count])
 }
 
 #[cfg(test)]
@@ -385,7 +398,10 @@ mod tests {
         assert!(4.0 - smoothed(40) > 3.0, "{}", smoothed(40));
         assert!(-1.5 - smoothed(90) < -1.0, "{}", smoothed(90));
         assert!(smoothed(4).abs() < 1.0);
-        assert!(!field.has_sea());
+        let collects = |column: usize| field.texels[16 * 32 + column / CELL][2];
+        assert_eq!(collects(90), 1.0);
+        assert_eq!(collects(40), 0.0);
+        assert!(field.coast().is_none());
         assert_eq!(grounds.under(0.1).unwrap().revision(), field.revision());
     }
 
@@ -394,16 +410,15 @@ mod tests {
         assert_eq!(half(0.0), 0);
         assert_eq!(half(1.0), 0x3c00);
         assert_eq!(half(-2.0), 0xc000);
-        assert_eq!(half(NO_SEA), 0x7b53);
         assert_eq!(half(1.0e9), 0x7bff);
     }
 
     #[test]
-    fn a_way_to_the_sea_is_measured_across_the_cells() {
-        let mut away = vec![NO_SEA; 25];
-        away[0] = 0.0;
-        measure_to_sea(&mut away, 5, 4.0);
-        assert_eq!(away[4], 16.0);
-        assert!((away[24] - 16.0 * std::f32::consts::SQRT_2).abs() < 1e-3);
+    fn the_coast_s_middle_is_between_the_land_and_the_sea() {
+        // land in the west two columns of a 4 by 3 field, sea in the east two
+        let sea: Vec<bool> = (0..12).map(|index| index % 4 >= 2).collect();
+        let height: Vec<Option<f32>> = vec![Some(0.0); 12];
+        assert_eq!(middle_of_coast(&sea, &height, 4), Some([2.0, 1.0]));
+        assert_eq!(middle_of_coast(&[true; 12], &height, 4), None);
     }
 }

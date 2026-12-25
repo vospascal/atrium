@@ -120,7 +120,8 @@ impl Course<'_> {
         // the fog there has been is still there, thinned by what the sun has taken of it since
         let held = [Quantity::FogDepth, Quantity::Visibility].map(|held| self.pins.get(held));
         if held.iter().any(Option::is_none) {
-            self.set_fog(&mut weather, self.fog(hours));
+            let (amount, age) = self.fog(hours);
+            self.set_fog(&mut weather, amount, age);
         }
         let dew = self.pins.get(Quantity::Dew);
         weather.set(Quantity::Dew, dew.unwrap_or_else(|| self.dew(hours)));
@@ -202,13 +203,20 @@ impl Course<'_> {
             weather.set(Quantity::CloudCover, weather.sky_cover());
         }
         let amount = fog::amount(weather.spread(), speed);
-        self.set_fog(&mut weather, amount);
+        // as deep as this fog gets: how long it has stood is followed by `fog`
+        self.set_fog(&mut weather, amount, f64::INFINITY);
         weather
     }
 
-    /// The fog of `amount` (`fog::amount`) in `weather`: how high it stands and how far one sees through it.
-    fn set_fog(&self, weather: &mut Weather, amount: f64) {
-        let depth = fog::depth(amount, weather.value(Quantity::WindSpeed));
+    /// The fog of `amount` (`fog::amount`) in `weather` that has stood `age` hours: how high it stands and how far
+    /// one sees through it.
+    fn set_fog(&self, weather: &mut Weather, amount: f64, age: f64) {
+        let depth = fog::depth(
+            amount,
+            weather.value(Quantity::WindSpeed),
+            age,
+            weather.value(Quantity::SeaFog),
+        );
         let seen = sight::visibility(weather.humidity(), weather.rain(), fog::extinction(amount));
         for (quantity, value) in [(Quantity::FogDepth, depth), (Quantity::Visibility, seen)] {
             let [least, most] = quantity.range();
@@ -220,27 +228,28 @@ impl Course<'_> {
         }
     }
 
-    /// The fog's amount at `hours`, followed from the evening before: it is there as soon as the air allows it,
-    /// and what was there goes as the sun burns it off (`fog::after`).
-    fn fog(&self, hours: f64) -> f64 {
+    /// The fog's amount at `hours` and how many hours it has stood, followed from the evening before: it is there
+    /// as soon as the air allows it, and what was there goes as the sun burns it off (`fog::after`).
+    fn fog(&self, hours: f64) -> (f64, f64) {
         let evening = (hours - DEW_FROM).div_euclid(24.0) * 24.0 + DEW_FROM;
-        let followed = self.followed(
+        let (followed, age) = self.followed(
             evening,
             hours,
             DEW_STEP,
-            0.0,
-            |amount, weather, at, step| {
-                fog::after(
+            (0.0, 0.0),
+            |(amount, age), weather, at, step| {
+                let after = fog::after(
                     amount,
                     weather,
                     Sun::at(at.rem_euclid(24.0)).elevation,
                     step,
-                )
+                );
+                (after, fog::age(age, after, step))
             },
         );
         // the last step ends at the middle of its own: what the air allows at the very moment is never less
         let now = self.at_the_moment(hours);
-        fog::after(followed, &now, 0.0, 0.0)
+        (fog::after(followed, &now, 0.0, 0.0), age)
     }
 
     /// The dew at `hours`, followed from the evening before.
@@ -263,14 +272,14 @@ impl Course<'_> {
 
     /// A value that `next` changes from step to step, from its `first` at `from` to `hours`: each step is
     /// taken in the weather of its middle.
-    fn followed(
+    fn followed<Value: Copy>(
         &self,
         from: f64,
         hours: f64,
         step: f64,
-        first: f64,
-        next: impl Fn(f64, &Weather, f64, f64) -> f64,
-    ) -> f64 {
+        first: Value,
+        next: impl Fn(Value, &Weather, f64, f64) -> Value,
+    ) -> Value {
         let mut value = first;
         let mut at = from;
         while at < hours - 1.0e-9 {

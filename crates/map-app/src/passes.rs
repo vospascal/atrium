@@ -235,9 +235,15 @@ impl PassPlan {
             self.uniform.fog.place = [west, north, cell, 1.0];
             self.uniform.fog.drift[0] = air[0];
             self.uniform.fog.drift[1] = air[1];
-            // with no sea on the map a bank off it is a fog everywhere
-            if !field.has_sea() {
-                self.uniform.fog.drift[3] = 0.0;
+            let [east, north, ..] = self.uniform.position;
+            self.uniform.fog.front[3] = field.ground_at(f64::from(east), f64::from(north));
+            // with no coast on the map a bank off the sea is a fog everywhere
+            match field.coast() {
+                Some([east, north]) => {
+                    self.uniform.fog.coast[0] = east;
+                    self.uniform.fog.coast[1] = north;
+                }
+                None => self.uniform.fog.drift[3] = 0.0,
             }
             self.fog_ground = Some(field);
         }
