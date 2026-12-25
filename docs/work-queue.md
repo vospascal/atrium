@@ -30,10 +30,9 @@ up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 ## Animals on the map (2026-12-25, built)
 
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
-cows, mallards, mute swans and geese, and on `claude/animals-wild` the rest of his sketches: heron, standing
+cows, mallards, mute swans and geese, and the rest of his sketches: heron, standing
 stork, hare, fox, roe deer and grey seal (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
-`art/map/animals/`), bench scenarios `animals-*` (the first five approved, in `look-all`; the new ones await the
-lead). Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal walks through a
+`art/map/animals/`), bench scenarios `animals-*`, all approved, in `look-all`. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal walks through a
 gate, nothing flees or reacts to the person or to the weather, no seal swims, the walking stork is not the flying
 one. Still off to the eye: the cows' black patches read grey-mauve, the animals' soft shadows are faint, a grazing
 flock hardly moves seen from map height, a pair of ducks paddles in lockstep, a swan's neck has a notch when it
@@ -1011,6 +1010,12 @@ colder than the air by some degrees on a clear calm night, so it should fall on 
 within the hour after sunrise (fog is thickest just after sunrise and lifts through the morning, dew stays one to
 three hours); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering front on a
 fast clock pays in most frames.
+
+## Sound on the map (2026-12-25, planned)
+
+The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
+the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
+where one stands, on headphones, proved by a measured render). Nothing of it is built.
 
 ## Parked
 

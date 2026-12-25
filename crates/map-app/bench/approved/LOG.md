@@ -662,3 +662,10 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-geese-by-the-water-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `animals-on-a-pond-and-a-lake-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
 - 2026-12-25 `animals-sheep-in-a-pasture-tiles@20.png`: new: sheep, cows, mallards, swans and geese on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-fox-along-an-edge-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-grey-seals-on-the-sand-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-hare-on-open-land-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-heron-by-a-ditch-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-roe-deer-at-a-wood-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-stork-on-a-meadow-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
+- 2026-12-25 `animals-wild-ones-together-tiles@20.png`: new: heron, stork, hare, fox, roe deer and grey seal on the map; approved by the lead under Pascal's work order of 2026-12-25
