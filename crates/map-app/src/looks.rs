@@ -9,7 +9,9 @@
 
 use std::fmt::Write;
 
-use crate::ground::{CROP_SAMPLE, DIKE_MARK, HEATH_MARK, MEADOW_MARK};
+use atrium_tiles::Heights;
+
+use crate::ground::{Ground, CROP_SAMPLE, DIKE_MARK, HEATH_MARK, MEADOW_MARK};
 use crate::plants::Form;
 use crate::terrain::MeshVertex;
 
@@ -87,9 +89,13 @@ pub fn constants() -> String {
 /// The look of a rough sea, which a chunk with water is drawn with while the wind makes one.
 pub const STORM: Looks = 1 << GroundLook::Storm as u32;
 
-/// Whether a ground with `looks` has slate.
-pub fn has_slate(looks: Looks) -> bool {
-    looks & (1 << GroundLook::Slate as u32) != 0
+/// The number of slate in the low bits of a rock's byte (`rock::rock_byte`).
+const SLATE_ROCK: u8 = 2;
+
+/// Whether some of a chunk's ground is slate.
+pub fn ground_has_slate(ground: &Ground) -> bool {
+    (0..Heights::ACROSS)
+        .any(|row| (0..Heights::ACROSS).any(|column| ground.rock(column, row)[0] & 3 == SLATE_ROCK))
 }
 
 /// The looks of a chunk's ground. What the shader asks of a point is mixed between the corners of a triangle, or one
@@ -106,7 +112,7 @@ pub fn of_ground(vertices: &[MeshVertex]) -> Looks {
                 // (its share is in the byte of a cliff's foot, which may be mixed into a triangle of no rock)
                 GroundLook::SaltMarsh => vertex.rock[1] > 0,
                 GroundLook::Chalk => rock & 3 == 1,
-                GroundLook::Slate => rock & 3 == 2,
+                GroundLook::Slate => rock & 3 == SLATE_ROCK,
                 GroundLook::Hay => vertex.hay,
                 GroundLook::Carr => vertex.carr > 0.0,
                 GroundLook::Orchard => vertex.orchard > 0.0,

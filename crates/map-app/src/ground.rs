@@ -985,6 +985,13 @@ impl Ground {
         let height = self.samples[row * Heights::ACROSS + column];
         (!height.is_nan()).then_some(height)
     }
+
+    /// Whether the cell with its north-west corner at this sample has a height at each corner, and so is ground.
+    pub fn has_cell(&self, column: usize, row: usize) -> bool {
+        [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .into_iter()
+            .all(|(across, down)| self.at(column + across, row + down).is_some())
+    }
 }
 
 #[cfg(test)]

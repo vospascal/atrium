@@ -194,6 +194,9 @@ pub enum Draw {
     /// A chunk's ground: its mesh with its picture, a cell every `stride` metres (`terrain::STRIDES`,
     /// `terrain::mesh_stride`).
     Mesh { surface: Surface, stride: usize },
+    /// The chunks of the map that are not in sight, with the metres of the cells each would have if one turned to it:
+    /// nothing to draw, but what is to be ready (`grounds_gpu.rs`).
+    GroundOutOfSight(Vec<(Piece, usize)>),
     /// Flat triangles in window pixels, three vertices each.
     Triangles(Vec<Vertex>),
     /// Opaque triangles standing in the world, three vertices each.
@@ -487,6 +490,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
             }
             // the ground is nearer the camera than the paper under it, by no more than this
             let highest = frame.terrain.highest();
+            let mut out_of_sight = Vec::new();
             for chunk in frame.chunks {
                 // a chunk out of sight is not drawn: each one drawn costs the CPU its draw, so the frame would
                 // follow the chunks the page holds. The ground sight is the hull of the ground at the paper and at
@@ -495,6 +499,11 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                     .ground_sight
                     .is_some_and(|sight| !sight.sees(chunks::ground(chunk.piece)))
                 {
+                    let depth =
+                        SEEN_SOONER * camera.distance_to(chunks::ground(chunk.piece), highest);
+                    let pixels_per_metre = camera.pixels_per_metre_at(depth.max(NEAREST_METRES));
+                    let stride = crate::terrain::mesh_stride(pixels_per_metre, &frame.steps);
+                    out_of_sight.push((chunk.piece, stride));
                     continue;
                 }
                 // the scale where the chunk is nearest
@@ -526,6 +535,9 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                         Surface::Chunk(chunk.piece)
                     },
                 });
+            }
+            if !out_of_sight.is_empty() {
+                draws.push(Draw::GroundOutOfSight(out_of_sight));
             }
             if !frame.walls.is_empty() {
                 draws.push(Draw::Solid(frame.walls.to_vec()));
@@ -1040,6 +1052,10 @@ fn plants_in_sight(frame: &Frame, camera: &Camera) -> Vec<(Surface, Vec<plants::
 /// anyway, and a depth of nothing has no scale.
 const NEAREST_METRES: f64 = 1.0;
 
+/// The ground out of sight is held as if it were nearer than it is by this: a point as far off is less deep at a
+/// corner of the view than in its middle, and a chunk one turns to should be ready wherever it comes in.
+const SEEN_SOONER: f64 = 0.7;
+
 /// A square of the paper with a picture on it, of which `uv` (left, top, right,
 /// bottom, each from 0 to 1) is the square. Each corner is worked out from the
 /// ground's own corner, so that two squares that share an edge on the ground
@@ -1274,6 +1290,7 @@ mod tests {
     fn things(draws: &[Draw]) -> Vec<Thing> {
         draws
             .iter()
+            .filter(|draw| !matches!(draw, Draw::GroundOutOfSight(_)))
             .map(|draw| match draw {
                 Draw::View(..) => Thing::View,
                 Draw::Water { .. } => Thing::Water,
@@ -1294,6 +1311,7 @@ mod tests {
                 Draw::Passes(_) => Thing::Passes,
                 Draw::Over => Thing::Over,
                 Draw::WorldScale(_) => Thing::WorldScale,
+                Draw::GroundOutOfSight(_) => unreachable!("it draws nothing"),
             })
             .collect()
     }

@@ -23,6 +23,8 @@ use crate::weather::{Moment, Pins, Running};
 
 /// The frames drawn before the measuring begins, which build what a first frame builds.
 const WARM_UP: u32 = 60;
+/// How far `Hitch::zoom` goes in, in lines of a mouse wheel: thirty times nearer.
+const ZOOMED_LINES: f64 = 36.0;
 const FRAME: f64 = 1.0 / 60.0;
 /// A frame over this is one the eye sees as a hitch (60 frames a second), and a part over `SLOW_PART` is more than
 /// the frame's thread may be given for the clock or the weather moving.
@@ -40,6 +42,8 @@ pub struct Hitch {
     /// Hours of the day a real second.
     pub speed: f64,
     pub walk: bool,
+    /// Whether the camera goes from where it opens down to the ground and up again, once over the hours.
+    pub zoom: bool,
     /// The seed and the day of the weather; the scenario's own or the first day of seed 1.
     pub day: Option<Moment>,
     pub size: (u32, u32),
@@ -103,6 +107,8 @@ struct Frame {
     hour: f64,
     took: Duration,
     parts: Vec<(&'static str, Duration)>,
+    /// How many times as coarse as the frame asked for the ground was of each chunk in sight that waited for it.
+    coarser: Vec<Option<usize>>,
 }
 
 fn measure(
@@ -133,6 +139,11 @@ fn measure(
     screen.set_worker(Some(
         Worker::spawn(|| {}).uploading_to(renderer.device().clone()),
     ));
+    renderer.make_grounds_on(
+        (0..crate::grounds_gpu::WORKERS)
+            .map(|_| Worker::spawn(|| {}))
+            .collect(),
+    );
     let renderer_target = target(renderer, hitch.size);
     renderer.draw_by_looks(true);
     let frames = ((hitch.hours[1] - hitch.hours[0]) / hitch.speed / FRAME).round() as u32;
@@ -146,6 +157,11 @@ fn measure(
         let began = Instant::now();
         screen.set_seconds(seconds as f32);
         timed("walk", || screen.walk_on(Duration::from_secs_f64(seconds)));
+        if hitch.zoom && number >= WARM_UP {
+            let nearer = number - WARM_UP < frames / 2;
+            let lines = ZOOMED_LINES / f64::from(frames / 2).max(1.0);
+            screen.wheeled(if nearer { lines } else { -lines });
+        }
         // the clock stands while the frames that are not counted are drawn
         if number >= WARM_UP {
             let hours = hitch.speed * FRAME;
@@ -172,6 +188,7 @@ fn measure(
                 hour: screen.hour().unwrap_or_default(),
                 took,
                 parts: frame_spans::take(),
+                coarser: renderer.grounds_awaited().collect(),
             });
         }
         renderer
@@ -222,7 +239,11 @@ fn says(hitch: &Hitch, frames: &[Frame]) -> String {
     let mut text = format!(
         "{}{}, hours {:.1} to {:.1} at {} h/s: {} frames\n  the frame's thread: median {:.2} ms, 99th {:.2} ms, worst {:.2} ms; {} frames over {:.1} ms",
         hitch.target,
-        if hitch.walk { ", walking" } else { "" },
+        match (hitch.walk, hitch.zoom) {
+            (true, _) => ", walking",
+            (false, true) => ", zooming in and out",
+            (false, false) => "",
+        },
         hitch.hours[0],
         hitch.hours[1],
         hitch.speed,
@@ -249,6 +270,25 @@ fn says(hitch: &Hitch, frames: &[Frame]) -> String {
             milliseconds(all) / f64::from(runs)
         ));
     }
+    let coarser = || frames.iter().map(|frame| &frame.coarser);
+    let times = |times: Option<usize>| {
+        let all = coarser().flatten();
+        all.filter(|waited| **waited == times).count()
+    };
+    text.push_str(&format!(
+        "\n  chunks in sight with coarser ground than asked: in {} frames, {} in a row, {} at once; {} times a chunk twice as coarse, {} four times, {} eight times, {} with none",
+        coarser().filter(|chunks| !chunks.is_empty()).count(),
+        frames
+            .split(|frame| frame.coarser.is_empty())
+            .map(<[Frame]>::len)
+            .max()
+            .unwrap_or(0),
+        coarser().map(Vec::len).max().unwrap_or(0),
+        times(Some(2)),
+        times(Some(4)),
+        times(Some(8)),
+        times(None),
+    ));
     let mut slowest: Vec<&Frame> = frames.iter().collect();
     slowest.sort_by_key(|frame| std::cmp::Reverse(frame.took));
     text.push_str("\n  the slowest frames:");

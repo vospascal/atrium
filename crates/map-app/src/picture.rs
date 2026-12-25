@@ -182,6 +182,11 @@ pub fn run(
                 "  the renderer holds, MB: {}",
                 crate::held::holders(&renderer.held())
             );
+            eprintln!(
+                "  the ground's meshes: {:.1} MB; chunks by the metres of a cell: {:?}",
+                renderer.ground_bytes() as f64 / 1e6,
+                renderer.ground_strides()
+            );
         }
         // the first frame has the GPU's pipelines to set up; the next ones are what each frame of the window costs
         // (drawn, finished on the GPU and read back: the read back is the same whatever is on)

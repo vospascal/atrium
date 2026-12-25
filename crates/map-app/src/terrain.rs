@@ -371,16 +371,12 @@ pub struct MeshVertex {
     pub orchard: f32,
 }
 
-/// The mesh a chunk's ground is drawn as: a vertex at every sample, in rows from
-/// the north side.
+/// A chunk's ground as the points a mesh of it is made of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroundMesh {
+    /// A vertex at every sample, in rows from the north side.
     pub vertices: Vec<MeshVertex>,
-    /// The triangles' corners when some cell has no height and is left out, or when much of the chunk is even ground
-    /// drawn as few (`even_ground.rs`); else, which is most land, it is `None` and the triangles are
-    /// `complete_indices()`, which all such chunks share.
-    pub own_indices: Option<Vec<u16>>,
-    /// Whether every cell has its heights, so that the chunk may be drawn at any of `STRIDES`.
+    /// Whether every cell has its heights.
     pub complete: bool,
 }
 
@@ -391,13 +387,34 @@ const EVEN_SHARE: usize = 2;
 impl MeshVertex {
     /// Whether two points are the same ground at the same height, wherever each is.
     fn same_ground(&self, other: &MeshVertex) -> bool {
-        self.position[2] == other.position[2]
-            && *self
-                == MeshVertex {
-                    position: self.position,
-                    uv: self.uv,
-                    ..*other
-                }
+        self.position[2] == other.position[2] && self.looks_as(other)
+    }
+
+    /// Whether two points are the same ground, wherever and however high each is; its slope too, exactly: sand, rock and
+    /// what the sea leaves at their foot are drawn by it, and two steps of its byte are seen from afar.
+    pub fn looks_as(&self, other: &MeshVertex) -> bool {
+        *self
+            == MeshVertex {
+                position: self.position,
+                uv: self.uv,
+                ..*other
+            }
+    }
+
+    /// Whether two points of a chunk's side are the same kind of ground: by the marks the two chunks there have the same
+    /// of nearly every sample, or all of a side is drawn (`far_ground::Runs::beside`); not a bulb field, a landmark's
+    /// grass or the slope, which are worked out from the ground round a sample.
+    pub fn is_the_ground_of(&self, other: &MeshVertex) -> bool {
+        let marks = |vertex: &MeshVertex| {
+            (
+                [vertex.bare_sand, vertex.sand, vertex.moss, vertex.floor],
+                [vertex.trodden, vertex.damp, vertex.hay, vertex.pasture],
+                [vertex.strand, vertex.sea_mud, vertex.earth_path],
+                [vertex.reed_marsh, vertex.carr, vertex.orchard],
+                [vertex.rock[0], vertex.rock[1]],
+            )
+        };
+        marks(self) == marks(other)
     }
 }
 
@@ -445,74 +462,6 @@ pub fn mesh_stride(pixels_per_metre: f64, steps: &crate::by_size::Steps) -> usiz
         .rev()
         .find(|stride| *stride as f64 * pixels_per_metre <= GROUND_CELL_PIXELS)
         .unwrap_or(1)
-}
-
-/// The triangles of a complete chunk drawn with a cell every `stride` metres (`STRIDES`) over the same
-/// vertices: inside, a quad every `stride`; round it a band in which the full row of points on the
-/// chunk's side is joined to the coarse ring inside it. The side is the same points at every stride, so
-/// a chunk meets its neighbour on the same line whatever either is drawn with, and no crack opens.
-pub fn stride_indices(stride: usize) -> Vec<u16> {
-    if stride <= 1 {
-        return complete_indices();
-    }
-    let across = Heights::ACROSS;
-    let index = |(column, row): (usize, usize)| (row * across + column) as u16;
-    let mut indices = Vec::new();
-    // the corners in the same turn as a full cell's north-west, south-west, south-east
-    let mut triangle = |a: (usize, usize), b: (usize, usize), c: (usize, usize)| {
-        let turn = (b.0 as i64 - a.0 as i64) * (c.1 as i64 - a.1 as i64)
-            - (b.1 as i64 - a.1 as i64) * (c.0 as i64 - a.0 as i64);
-        if turn < 0 {
-            indices.extend([index(a), index(b), index(c)]);
-        } else if turn > 0 {
-            indices.extend([index(a), index(c), index(b)]);
-        }
-    };
-    for row in (stride..CELLS - stride).step_by(stride) {
-        for column in (stride..CELLS - stride).step_by(stride) {
-            let north_west = (column, row);
-            let north_east = (column + stride, row);
-            let south_west = (column, row + stride);
-            let south_east = (column + stride, row + stride);
-            triangle(north_west, south_west, south_east);
-            triangle(north_west, south_east, north_east);
-        }
-    }
-    // the four bands: the side's every point, and the coarse ring's, along the side
-    let along: Vec<usize> = (0..=CELLS).collect();
-    let ring: Vec<usize> = (stride..=CELLS - stride).step_by(stride).collect();
-    // each side as a point along it at the chunk's edge, and on the coarse ring inside
-    type Along<'a> = &'a dyn Fn(usize) -> (usize, usize);
-    let sides: [(Along, Along); 4] = [
-        (&|at| (at, 0), &|at| (at, stride)),
-        (&|at| (at, CELLS), &|at| (at, CELLS - stride)),
-        (&|at| (0, at), &|at| (stride, at)),
-        (&|at| (CELLS, at), &|at| (CELLS - stride, at)),
-    ];
-    for (side, inside) in sides {
-        let (mut outer, mut inner) = (0, 0);
-        while outer + 1 < along.len() || inner + 1 < ring.len() {
-            // the next point is the one that comes first along the side
-            let take_outer = inner + 1 == ring.len()
-                || (outer + 1 < along.len() && along[outer + 1] <= ring[inner + 1]);
-            if take_outer {
-                triangle(
-                    side(along[outer]),
-                    inside(ring[inner]),
-                    side(along[outer + 1]),
-                );
-                outer += 1;
-            } else {
-                triangle(
-                    side(along[outer]),
-                    inside(ring[inner]),
-                    inside(ring[inner + 1]),
-                );
-                inner += 1;
-            }
-        }
-    }
-    indices
 }
 
 impl GroundMesh {
@@ -566,24 +515,22 @@ impl GroundMesh {
                 });
             }
         }
-        let own_indices = crate::even_ground::indices(
-            |column, row| {
-                [(0, 0), (1, 0), (0, 1), (1, 1)]
-                    .iter()
-                    .all(|(across, down)| heights.at(column + across, row + down).is_some())
-            },
-            |one, other| vertices[one].same_ground(&vertices[other]),
-            if complete {
+        GroundMesh { vertices, complete }
+    }
+
+    /// The triangles of the chunk in full when some cell has no height and is left out, or when much of the chunk is
+    /// even ground drawn as few (`even_ground.rs`); else, which is most land, it is `None` and they are
+    /// `complete_indices()`, which all such chunks share. `heights` is what it is of.
+    pub fn own_indices(&self, heights: &Ground) -> Option<Vec<u16>> {
+        crate::even_ground::indices(
+            |column, row| heights.has_cell(column, row),
+            |one, other| self.vertices[one].same_ground(&self.vertices[other]),
+            if self.complete {
                 CELLS * CELLS * 6 / EVEN_SHARE
             } else {
                 usize::MAX
             },
-        );
-        GroundMesh {
-            vertices,
-            own_indices,
-            complete,
-        }
+        )
     }
 }
 
@@ -593,54 +540,6 @@ mod tests {
     use crate::camera::Camera;
     use crate::fixtures::{highest_piece, started_pieces, started_terrain};
     use crate::geometry::{MetreRect, PixelRect};
-
-    /// The corners of a triangle of a chunk's indices, as (column, row).
-    fn corners(triangle: &[u16]) -> [(i64, i64); 3] {
-        let across = Heights::ACROSS as i64;
-        [0, 1, 2].map(|corner| {
-            let index = i64::from(triangle[corner]);
-            (index % across, index / across)
-        })
-    }
-
-    #[test]
-    fn a_coarse_mesh_covers_its_chunk_once_in_one_turn_and_keeps_every_point_of_its_sides() {
-        for stride in STRIDES {
-            let indices = stride_indices(stride);
-            let mut area = 0;
-            let mut side_edges = std::collections::BTreeMap::new();
-            for triangle in indices.chunks(3) {
-                let [a, b, c] = corners(triangle);
-                let turn = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-                assert!(
-                    turn < 0,
-                    "stride {stride}: every triangle turns as a full cell's"
-                );
-                area -= turn;
-                for (from, to) in [(a, b), (b, c), (c, a)] {
-                    let on_a_side = (from.0 == to.0 && (from.0 == 0 || from.0 == CELLS as i64))
-                        || (from.1 == to.1 && (from.1 == 0 || from.1 == CELLS as i64));
-                    if on_a_side {
-                        *side_edges.entry((from.min(to), from.max(to))).or_insert(0) += 1;
-                    }
-                }
-            }
-            // twice the chunk's area: every metre of it under exactly one triangle, as none lies outside it
-            assert_eq!(area, 2 * (CELLS * CELLS) as i64, "stride {stride}");
-            // the sides in metre-long pieces, each once: the same line as a neighbour's at any stride
-            assert_eq!(side_edges.len(), 4 * CELLS, "stride {stride}");
-            assert!(
-                side_edges.values().all(|count| *count == 1),
-                "stride {stride}"
-            );
-            assert!(side_edges
-                .keys()
-                .all(|(from, to)| (from.0 - to.0).abs() + (from.1 - to.1).abs() == 1));
-        }
-        assert_eq!(stride_indices(1), complete_indices());
-        // a far chunk is about a sixteenth of the triangles
-        assert!(stride_indices(4).len() * 10 < complete_indices().len());
-    }
 
     #[test]
     fn a_chunk_is_drawn_with_the_coarsest_cells_that_stay_a_few_pixels() {
@@ -676,7 +575,7 @@ mod tests {
     /// the indices the GPU is given, by barycentric coordinates: independent of `Terrain::height`.
     fn mesh_height(piece: Piece, heights: &Ground, east: f64, north: f64) -> Option<f64> {
         let mesh = GroundMesh::of(piece, heights, false);
-        let indices = mesh.own_indices.clone().unwrap_or_else(complete_indices);
+        let indices = mesh.own_indices(heights).unwrap_or_else(complete_indices);
         for triangle in indices.chunks(3) {
             let [a, b, c] = [triangle[0], triangle[1], triangle[2]]
                 .map(|index| mesh.vertices[usize::from(index)].position)
@@ -767,7 +666,7 @@ mod tests {
             let whole = (0..Heights::ACROSS)
                 .all(|row| (0..Heights::ACROSS).all(|column| heights.at(column, row).is_some()));
             assert_eq!(mesh.complete, whole);
-            match &mesh.own_indices {
+            match &mesh.own_indices(heights) {
                 None => {
                     assert!(whole);
                     shared += 1;

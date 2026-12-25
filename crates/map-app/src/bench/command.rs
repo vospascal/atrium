@@ -37,7 +37,7 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    shader costs, by a frame in which it does nothing. The
                                                    shaders as built, or as the source folder has them now
   atrium-map --bench-hitch <scenario>|dutch|chalk|cornish [--start <columns>x<rows>] [--hours <from>..<to>]
-                                                   [--speed <hours of the day a second>] [--walk] [--day <seed>,<day>]
+                                                   [--speed <hours of the day a second>] [--walk | --zoom] [--day <seed>,<day>]
                                                    [--size <w>x<h>]
                                                    the day's clock run fast over it without a window, and the
                                                    slowest frames of the frame's thread with what ran in them
@@ -436,12 +436,17 @@ fn hitch_of(rest: Vec<String>) -> Result<Command, String> {
         hours: [0.0, 24.0],
         speed: 1.0,
         walk: false,
+        zoom: false,
         day: None,
         size: (1440, 900),
     };
     while let Some(word) = words.next() {
         if word == "--walk" {
             hitch.walk = true;
+            continue;
+        }
+        if word == "--zoom" {
+            hitch.zoom = true;
             continue;
         }
         let text = words.next().ok_or(format!("{word} needs a value"))?;
