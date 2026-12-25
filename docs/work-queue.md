@@ -983,6 +983,12 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
+## A more realistic weather (2026-12-25, planned)
+
+One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
+puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
+the figures and their sources in `docs/realistic-weather-research.md`. Nothing of it is built.
+
 ## Parked
 
 - Raising land more than once (a cap of three levels was proposed).
@@ -1081,7 +1087,7 @@ The buzzard, the carrion crow and the white stork (2026-12-25) fly each its own 
 glide; straight beating passes in ones to threes; a wider, slower circle and a glide with deep beats), and which
 of the four comes is by what is under the window; figures and sources in the README. Scenarios
 `buzzard-soaring-close-tiles`, `crow-passing-close-tiles`, `stork-soaring-close-tiles` and `birds-from-afar-tiles`
-have no approved pictures yet, and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
+are approved (2026-12-25), and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
 the ground, where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
 before the turn stops), Pennycuick's tables.
 
