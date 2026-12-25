@@ -12,6 +12,9 @@ pub enum Quantity {
     CloudHeaped,
     Rain,
     Showery,
+    Thunder,
+    StormFront,
+    StormFrom,
     Temperature,
     Humidity,
     Visibility,
@@ -24,7 +27,7 @@ pub enum Quantity {
 }
 
 impl Quantity {
-    pub const COUNT: usize = 17;
+    pub const COUNT: usize = 20;
 
     pub const ALL: [Quantity; Quantity::COUNT] = [
         Quantity::WindSpeed,
@@ -35,6 +38,9 @@ impl Quantity {
         Quantity::CloudHeaped,
         Quantity::Rain,
         Quantity::Showery,
+        Quantity::Thunder,
+        Quantity::StormFront,
+        Quantity::StormFrom,
         Quantity::Temperature,
         Quantity::Humidity,
         Quantity::Visibility,
@@ -55,6 +61,16 @@ impl Quantity {
         Quantity::Wetness,
     ];
 
+    /// What a thunderstorm brings with it: where it is, its cloud and its rain. A hand that holds a storm lets go of
+    /// these, unless it holds them too (`Pins::under`).
+    pub(super) const A_STORM_BRINGS: [Quantity; 5] = [
+        Quantity::StormFront,
+        Quantity::StormFrom,
+        Quantity::CloudCover,
+        Quantity::Rain,
+        Quantity::Showery,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Quantity::WindSpeed => "wind_speed",
@@ -65,6 +81,9 @@ impl Quantity {
             Quantity::CloudHeaped => "cloud_heaped",
             Quantity::Rain => "rain",
             Quantity::Showery => "showery",
+            Quantity::Thunder => "thunder",
+            Quantity::StormFront => "storm_front",
+            Quantity::StormFrom => "storm_from",
             Quantity::Temperature => "temperature",
             Quantity::Humidity => "humidity",
             Quantity::Visibility => "visibility",
@@ -107,6 +126,15 @@ impl Quantity {
             }
             Quantity::Rain => "rain in mm an hour",
             Quantity::Showery => "0 steady rain to 1 showers (told, not drawn yet)",
+            Quantity::Thunder => {
+                "a thunderstorm, 0 none to 1 the heaviest: it brings its own cloud, rain and lightning, and held it stands over the map (storm_front) until it is let go"
+            }
+            Quantity::StormFront => {
+                "how many metres the edge of a thunderstorm's rain has still to go to the map: 3000 its gust front comes, 0 its rain, down to -9500 the burst, to -39500 lighter rain"
+            }
+            Quantity::StormFrom => {
+                "compass degrees a thunderstorm comes from: it goes its own way, not the wind's at the ground"
+            }
             Quantity::Temperature => "the air in degrees Celsius",
             Quantity::Humidity => "the air's relative humidity, 0 to 1",
             Quantity::Visibility => {
@@ -131,11 +159,13 @@ impl Quantity {
     pub fn range(self) -> [f64; 2] {
         match self {
             Quantity::WindSpeed => [0.0, crate::wind::MAXIMUM_SPEED_METRES_PER_SECOND],
-            Quantity::WindFrom => [f64::MIN, f64::MAX],
+            Quantity::WindFrom | Quantity::StormFrom => [f64::MIN, f64::MAX],
+            Quantity::StormFront => [-super::thunderstorm::FAR, super::thunderstorm::FAR],
             Quantity::Gustiness => [1.0, 3.0],
             Quantity::CloudCover
             | Quantity::CloudHeaped
             | Quantity::Showery
+            | Quantity::Thunder
             | Quantity::Humidity
             | Quantity::SeaFog
             | Quantity::Wetness => [0.0, 1.0],
@@ -152,17 +182,21 @@ impl Quantity {
         }
     }
 
+    fn is_a_direction(self) -> bool {
+        matches!(self, Quantity::WindFrom | Quantity::StormFrom)
+    }
+
     /// `value` if it can be one, a direction brought into 0 up to 360, or why not.
     pub fn checked(self, value: f64) -> Result<f64, String> {
         let [least, most] = self.range();
         if !value.is_finite() || !(least..=most).contains(&value) {
-            return Err(if self == Quantity::WindFrom {
-                format!("wind_from is degrees of the compass, not {value}")
+            return Err(if self.is_a_direction() {
+                format!("{} is degrees of the compass, not {value}", self.name())
             } else {
                 format!("{} is from {least} to {most}, not {value}", self.name())
             });
         }
-        Ok(if self == Quantity::WindFrom {
+        Ok(if self.is_a_direction() {
             value.rem_euclid(360.0)
         } else {
             value
@@ -178,6 +212,8 @@ impl Quantity {
             Quantity::WindFrom => crate::wind::DEFAULT_FROM_DEGREES,
             Quantity::Gustiness => 1.5,
             Quantity::CloudBase => 900.0,
+            Quantity::StormFront => super::thunderstorm::FAR,
+            Quantity::StormFrom => 225.0,
             Quantity::CloudHeaped => 1.0,
             Quantity::Temperature => 17.0,
             Quantity::Humidity => 0.6,
@@ -185,6 +221,7 @@ impl Quantity {
             Quantity::CloudCover
             | Quantity::Rain
             | Quantity::Showery
+            | Quantity::Thunder
             | Quantity::FogDepth
             | Quantity::SeaFog
             | Quantity::FogFront

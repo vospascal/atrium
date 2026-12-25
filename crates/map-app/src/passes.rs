@@ -29,7 +29,7 @@ use crate::landmarks::LampsTold;
 use crate::look::{self, Look};
 use crate::rain;
 use crate::sun::{self, Light};
-use crate::weather::{AirWords, ShowerWords, Weather};
+use crate::weather::{AirWords, Bolt, ShowerWords, Weather, BOLT_POINTS};
 
 /// Depth of field up to this tilt from straight above is nothing.
 pub const TILT_NONE_BELOW: f64 = 8.0;
@@ -134,6 +134,9 @@ pub const VEIL_VERTICES: u32 = 6 * VEIL_ACROSS * VEIL_DOWN;
 /// How much of a shower's veil is shown over the map from above, where all of it would hide the land under a shower's
 /// heart. By eye.
 const VEIL_FROM_ABOVE: f32 = 0.6;
+/// The same of a thunderstorm's, which is whole over all of a map and as dark as its cloud makes it: more of it would
+/// leave no colour of the land to tell. By eye.
+const STORM_VEIL_FROM_ABOVE: f32 = 0.45;
 
 /// What `passes.wgsl`'s uniform holds before the look's numbers: written once a frame.
 #[repr(C)]
@@ -197,6 +200,47 @@ pub struct PassUniform {
     pub shower: ShowerWords,
     /// What a shower seen from outside is: its colour in the hour's light, and the share of it that is shown.
     pub veil: [f32; 4],
+    /// What a colour under a thunderstorm's darkest cloud is multiplied by.
+    pub storm_shade: [f32; 4],
+    /// The flash of lightning that is alight (`PassPlan::lit_by`): its place and how bright its light is.
+    pub flash: [f32; 4],
+    /// The hour's tint its light frees a colour of, and 1 if it reaches the ground.
+    pub flash_tint: [f32; 4],
+    /// Its channel; all nothing without one.
+    pub bolt: Bolt,
+}
+
+/// A flash of lightning as a frame sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lightning {
+    /// Where its light comes from: east, north, up, in metres.
+    pub place: [f64; 3],
+    /// How bright it is at this moment, 0 to 1.
+    pub light: f64,
+    /// Its channel to the ground, if it reaches it.
+    pub channel: Option<Bolt>,
+}
+
+/// The vertices that draw a channel (`vs_bolt`): a quad for each piece.
+pub const BOLT_VERTICES: u32 = 6 * (BOLT_POINTS as u32 - 1);
+
+/// The colour of the light under a thunderstorm against a clear day's, by its mean: a little green and blue. By eye.
+const STORM_COLOUR: [f32; 3] = [0.94, 1.01, 1.05];
+/// How much of its darkness there is with the sun down, when the light is dark already. By eye.
+const STORM_AT_NIGHT: f64 = 0.45;
+/// From this sine of the sun's height on it is whole.
+const STORM_WHOLE_FROM: f64 = 0.25;
+
+/// What a colour under a thunderstorm's darkest cloud is multiplied by in `light`.
+fn storm_shade(look: &Look, light: Option<&Light>) -> [f32; 4] {
+    let up = light.map_or(1.0, |light| {
+        light.towards.map_or(0.0, |towards| f64::from(towards[2]))
+    });
+    let whole = STORM_AT_NIGHT + (1.0 - STORM_AT_NIGHT) * (up / STORM_WHOLE_FROM).clamp(0.0, 1.0);
+    let dark = (1.0 - look.scalar("storm_light")) * whole as f32;
+    let [red, green, blue] =
+        STORM_COLOUR.map(|colour| (1.0 - dark) * (1.0 + (colour - 1.0) * dark / 0.4));
+    [red, green, blue, 0.0]
 }
 
 /// What a pass over the frame is given, decided before the GPU: the camera's terms and the numbers of the
@@ -230,6 +274,9 @@ pub struct PassPlan {
     pub veils: bool,
     /// The ground is wet place by place: what is under a crown is told from the rest by the trees' mask.
     pub covers: bool,
+    /// A flash of lightning is alight, and it has a channel to draw (`vs_bolt`).
+    pub lightning: bool,
+    pub bolt: bool,
     /// A debug view of the rain or the ground's water, which the last pass draws.
     pub shows_rain: bool,
     /// The crowns' shade on the dew, when some is kept.
@@ -250,6 +297,7 @@ impl PassPlan {
             || self.clouds
             || self.dew
             || self.veils
+            || self.lightning
             || self.covers
             || self.shows_rain
     }
@@ -263,6 +311,7 @@ impl PassPlan {
             || self.lamps
             || self.dew
             || self.veils
+            || self.lightning
             || self.covers
             || self.shows_rain
     }
@@ -277,7 +326,9 @@ impl PassPlan {
         self.uniform.shower = words;
         self.uniform.seconds[1] = if self.covers { 1.0 } else { 0.0 };
         if self.veils {
-            let shown = if self.haze { 1.0 } else { VEIL_FROM_ABOVE };
+            let from_above =
+                VEIL_FROM_ABOVE + (STORM_VEIL_FROM_ABOVE - VEIL_FROM_ABOVE) * words.storm[3];
+            let shown = if self.haze { 1.0 } else { from_above };
             let [red, green, blue, _] = self.uniform.dew_tint;
             // (walking, the sky at the horizon is its own colour and not the tinted one's)
             let light = if self.haze {
@@ -294,6 +345,29 @@ impl PassPlan {
                 }
             });
             self.uniform.veil = [mixed[0], mixed[1], mixed[2], shown];
+        }
+        self
+    }
+
+    /// The plan with the lightning that is alight. (There is none without a storm, whose rain or cloud has the last pass
+    /// run anyway; so a plan is never made for a flash alone.)
+    pub fn lit_by(mut self, lightning: Option<&Lightning>) -> PassPlan {
+        let strength = self.look.scalar("lightning");
+        if let Some(lightning) = lightning.filter(|_| strength > 0.0) {
+            let [east, north, up] = lightning.place.map(|part| part as f32);
+            self.uniform.flash = [east, north, up, strength * lightning.light as f32];
+            let [red, green, blue, _] = self.uniform.dew_tint;
+            let grounded = if lightning.channel.is_some() {
+                1.0
+            } else {
+                0.0
+            };
+            self.uniform.flash_tint = [red, green, blue, grounded];
+            if let Some(channel) = lightning.channel {
+                self.uniform.bolt = channel;
+                self.bolt = true;
+            }
+            self.lightning = true;
         }
         self
     }
@@ -542,6 +616,10 @@ pub fn plan(
         lamps,
         shower: ShowerWords::default(),
         veil: [0.0; 4],
+        storm_shade: storm_shade(frame_look, light),
+        flash: [0.0; 4],
+        flash_tint: [0.0; 4],
+        bolt: [[0.0; 4]; BOLT_POINTS],
     };
     Some(PassPlan {
         uniform,
@@ -558,6 +636,8 @@ pub fn plan(
         dew: dew.is_some(),
         veils,
         covers,
+        lightning: false,
+        bolt: false,
         shows_rain,
         dew_shade: dew.and_then(|dew| dew.shaded),
         look: frame_look.clone(),
@@ -567,6 +647,9 @@ pub fn plan(
 /// The shader's text: the constants and the look's functions in front of `passes.wgsl`.
 pub fn shader_text() -> String {
     let mut text = String::new();
+    text.push_str(&format!(
+        "// the points of a flash's channel (`weather/bolt.rs`)\nconst BOLT_POINTS: u32 = {BOLT_POINTS};\n"
+    ));
     text.push_str(&format!(
         "// how many lamps the pass is told of (`landmarks::MOST_LAMPS`), in how many words each\nconst LAMPS: i32 = {};\nconst LAMP_WORDS: i32 = {};\nconst LAMP_VECS: u32 = {};\n",
         crate::landmarks::MOST_LAMPS,
@@ -657,6 +740,16 @@ mod tests {
     }
 
     #[test]
+    fn a_storm_darkens_the_land_less_at_night_and_a_flash_can_be_switched_off() {
+        let look = look::FRAME.defaults();
+        let grey = |light: Option<&Light>| storm_shade(&look, light)[1];
+        let [noon, night] = [12.0, 0.0].map(Light::at);
+        assert!((grey(Some(&noon)) - look.scalar("storm_light")).abs() < 0.03);
+        assert!(grey(Some(&night)) > grey(Some(&noon)) + 0.1);
+        assert!(grey(Some(&night)) < 1.0);
+    }
+
+    #[test]
     fn every_word_of_a_pass_is_where_its_shader_reads_it() {
         use crate::shaders::{check, laid_out, laid_out_in_rust, Part};
         let text = Part {
@@ -671,7 +764,7 @@ mod tests {
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
             shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps,
-            shower, veil);
+            shower, veil, storm_shade, flash, flash_tint, bolt);
         assert_eq!(read, written);
     }
 

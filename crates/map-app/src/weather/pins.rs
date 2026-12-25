@@ -48,8 +48,17 @@ impl Pins {
         self
     }
 
-    /// The same with what `over` holds held as it says.
+    /// The same with what `over` holds held as it says. A thunderstorm brings its own sky and rain, so one that `over`
+    /// holds lets go of those held before it; and a sky or a rain held after a storm ends it.
     pub fn under(mut self, over: &Pins) -> Pins {
+        let storm = |pins: &Pins| pins.get(Quantity::Thunder).filter(|held| *held > 0.0);
+        let sky = [Quantity::CloudCover, Quantity::Rain];
+        if storm(over).is_some() {
+            self.release(&Quantity::A_STORM_BRINGS);
+        } else if storm(&self).is_some() && sky.iter().any(|held| over.get(*held).is_some()) {
+            self.hold(Quantity::Thunder, 0.0);
+            self.release(&[Quantity::StormFront, Quantity::StormFrom]);
+        }
         for (held, over) in self.held.iter_mut().zip(over.held) {
             *held = over.or(*held);
         }

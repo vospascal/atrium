@@ -3,6 +3,7 @@
 
 use super::chance::{eased, Chance};
 use super::kinds::{Air, Day};
+use super::thunderstorm::Thunderstorm;
 use super::{damp, dew, fog, sequence, sight, wetting, Pins, Quantity, Weather};
 use crate::sun::{self, Sun};
 
@@ -199,20 +200,44 @@ impl Course<'_> {
             Quantity::Humidity,
             damp::humidity(temperature, dew_point),
         );
+        let storm = self.storm(&mut weather, &air);
+        let (cloud, burst) = storm.map_or((0.0, 0.0), |storm| (storm.cloud(), storm.rain()));
         // rain needs the cloud it falls from: too little of it lets none fall, and a rain that is held closes the sky
         let cover = set(&mut weather, Quantity::CloudCover, air.cover);
-        set(
-            &mut weather,
-            Quantity::Rain,
-            air.rain * eased(NO_RAIN_UNDER, ALL_RAIN_FROM, cover),
-        );
+        let falls = air.rain * eased(NO_RAIN_UNDER, ALL_RAIN_FROM, cover);
+        set(&mut weather, Quantity::Rain, falls + burst);
         if self.pins.get(Quantity::CloudCover).is_none() {
-            weather.set(Quantity::CloudCover, weather.sky_cover());
+            weather.set(Quantity::CloudCover, weather.sky_cover().max(cloud));
         }
         let amount = fog::amount(weather.spread(), speed);
         // as deep as this fog gets: how long it has stood is followed by `fog`
         self.set_fog(&mut weather, amount, f64::INFINITY);
         weather
+    }
+
+    /// Puts the day's thunderstorm in `weather`, or the one a hand holds. A hand that holds the sky or the rain and
+    /// no storm keeps the day's away: it would bring its own.
+    fn storm(&self, weather: &mut Weather, air: &Air) -> Option<Thunderstorm> {
+        let held = self.pins.get(Quantity::Thunder);
+        let kept_away = [Quantity::CloudCover, Quantity::Rain]
+            .iter()
+            .any(|sky| self.pins.get(*sky).is_some());
+        let strength = held.unwrap_or(if kept_away { 0.0 } else { air.thunder });
+        let (front, from) = if held.is_some_and(|held| held > 0.0) {
+            // one that is held and does not say where is over the map, and comes with the wind
+            (Thunderstorm::held_at(), weather.value(Quantity::WindFrom))
+        } else {
+            (air.storm_front, air.storm_from)
+        };
+        let front = self.pins.get(Quantity::StormFront).unwrap_or(front);
+        let from = self.pins.get(Quantity::StormFrom).unwrap_or(from);
+        weather.set(Quantity::Thunder, strength);
+        weather.set(Quantity::StormFront, front);
+        weather.set(Quantity::StormFrom, from);
+        if held.is_some_and(|held| held > 0.0) && self.pins.get(Quantity::Showery).is_none() {
+            weather.set(Quantity::Showery, 1.0);
+        }
+        Thunderstorm::of(weather)
     }
 
     /// The fog of `amount` (`fog::amount`) in `weather` that has stood `age` hours: how high it stands and how far

@@ -144,7 +144,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
   scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds"). What a key sets of
-  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time").
+  the wind and the weather is held at that; `X` lets go of all of it ("The weather over time"). `Z` holds a
+  thunderstorm over the map and lets it go again ("The thunderstorm"); with Cmd it is undo, as ever.
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -3918,8 +3919,8 @@ wet of the land follow from those, each in its own function. Everything drawn re
 `docs/realistic-weather-plan.md`; fog ("Fog and mist") and dew ("Morning dew") are drawn from it. Gustiness, heaped
 cloud and showers are told and forecast and not yet drawn.
 
-- **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
-  westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
+- **Five kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
+  westerly, sea fog, and a hot, humid day ("The thunderstorm"). `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
   window opens on fair weather. Days are joined over the three hours round midnight.
 - **In the window it goes on by itself** with the day's clock, from the map's seed, and stands when the clock stands
   (then only the land dries). A map started again starts its weather again.
@@ -3974,7 +3975,7 @@ other work, 7 to 100).
 
 ### Known gaps
 
-- The seasons do not change it. No snow, frost or thunder.
+- The seasons do not change it. No snow, frost or hail.
 - At an hour a second the clouds go slower than the weather ("Showers and wet ground").
 - Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
 - Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
@@ -4353,6 +4354,88 @@ ground, sizes and colours, the splashes' size and light, the shower cloud's dark
   leave the ground's part out of the shader as a look of its own (`looks.rs`), to skip the cells where the clouds are whole
   already, or to leave the gust out of trees too far to be seen swaying. Not tried to the end: the cells' two reads for each
   pixel's cloud shade, and the wet of the leaves. A step of the water takes 0.05 ms of CPU, 0.1 at most, on 100 by 100 tiles.
+
+## The thunderstorm (2026-12-25)
+
+Step 5 of `docs/realistic-weather-plan.md`. A thunderstorm is one cell of a heavier kind beside the showers'
+(`weather/thunderstorm.rs`; `Showers` answers for both, `shower.wgsl` is the same arithmetic). It comes on the cold front
+of some depressions and late on most hot, humid days, never on another kind of day.
+
+**It passes in this order** over a place: the cloud closes and darkens from some 5 km ahead; the gust front 3 km ahead,
+4 to 6 minutes before the rain (the wind jumps and veers, the air cools 2 to 8 degrees); the burst, 9.5 km long, 12 to 20
+minutes; 40 to 60 minutes of lighter rain; clearing.
+
+**Lightning** (`weather/lightning.rs`) is a pure function of the seed and a span of time: when and where each flash is,
+whether it reaches the ground, its strokes. A flash that is seen (`Struck`) stays where it was while the storm goes on, and
+so does its thunder: `Flash::thunder_at(listener)` gives when it arrives, from where, and how far off it was. **Nothing
+makes a sound yet**; this is what the sound reads (`docs/map-sound-plan.md`, step 5).
+
+**Drawn** by the last pass over the frame (`passes.wgsl`, "a thunderstorm"): the dark under the cell, one light at the flash
+that fades with the distance, and the channel (`weather/bolt.rs`, midpoint displacement with three branches) laid over the
+picture where nothing is nearer. A flash that stays in the cloud lights the cloud alone.
+
+**Reached** by `Z`, `--pin thunder=1` (with `storm_front`, the metres its rain has still to come, and `storm_from`) and `world
+{"thunder": 1}`; the flashes to come with each one's thunder at the camera by `--lightning <seconds>` and `world {"lightning":
+60}`. The tool `storm` is another thing: the days since a storm on the beach.
+
+| what | figure | source |
+|---|---|---|
+| The way it goes | 8 to 13 m/s here; storms over Belgium 30 km/h in the median | Goudenhoofdt and Delobbe 2013 |
+| Its cold air | 2 to 8 degrees colder, gusts of 3 to 22 m/s; here up to 10 on top of the wind. Measured in West Africa: **no Dutch figure was found** | `docs/realistic-weather-research.md`, "Storms and thunder" |
+| A flash | 3 to 4 strokes as a rule, 40 to 50 ms apart, 0.2 to 0.5 s in all | [Lightning](https://en.wikipedia.org/wiki/Lightning), the same |
+| To the ground | half of them, near 60 degrees north | the same |
+| Flashes a minute | 1 to 10 by the storm's strength. **Not confirmed: no source was found** | |
+| Thunder | the distance over 343 m/s, heard to 16 km | NWS |
+
+**By eye**: the rain of the heaviest burst (50 mm/h, where "violent" begins), the lengths and edges of each part, how
+often a storm comes, where in the cell the flashes are and how high one in the cloud is, how fast a stroke's light dies
+(55 ms), how dark the land gets (`storm_light` 0.62 in `frame.look`, less at night), how far a flash's light carries and its caps,
+the channel's shape, its width in pixels, how far it is seen through rain, the share of the storm's veil shown from above (0.45).
+
+### Decisions that look wrong and are right
+
+- **Its place is a value of the weather, not the clouds' noise.** A shower may be anywhere; a storm that a forecast announces
+  for five o'clock must rain on the map at five. `storm_front` says how far off it is, as `fog_front` does for the fog.
+- **It has its own way** (`storm_from`): its gust front turns the wind at the ground, and a storm that went with that wind
+  would turn round as it came.
+- **Lightning goes by the world's seconds, not the day's clock.** At an hour a second a storm is over in under one, and has a
+  flash or none; a flash that went with the day would flicker as a frame each.
+- **A stroke is up at once and dies away**, sampled at the frame's time: one that falls between two frames shows in the
+  second, and a flash is as long at 60 frames a second as at 120.
+- **A held storm lets go of the cloud and the rain held before it, and a cloud or rain held after it ends it**: it brings its
+  own, and a clear sky with a burst in it is neither.
+- **The dark is laid on by the last pass and not by each surface**, once for a pixel: the cloud takes the sky's light as
+  well as the sun's, so what lay in shade gets darker too.
+- **`lightning = 0` in `frame.look` turns the flashes off** for eyes that cannot bear a flicker. A colour is only mixed towards
+  its own by day and never past 0.8 of the way, so nothing goes white but the channel.
+
+**Cost** (release, this Mac, `--bench-profile --size 2560x1720`, before and after in turn, least of five; the machine was loaded by other
+work, 40 to 90, so a difference under 0.3 ms says nothing), ms a frame:
+
+| view | before | with it |
+|---|---|---|
+| `clouds-over-mixed-land-tiles`, dry | 10.7 | 10.6 |
+| `pasture-round-a-pond-tiles`, dry | 5.3 | 5.3 |
+| `shower-crossing-mixed-land-tiles` | 7.4 | 7.5 |
+| the dusk scenario's view in a shower | 13.9 | 14.2 |
+| the same under the storm, no flash alight | | 14.2 |
+| the walk's view at 13:00 in a shower | 14.5 | 14.8 |
+| the same under the storm, no flash alight | | 14.8 |
+
+A flash alight, against the same storm a moment before (in turn in one run, least of seven and of five): 13.9 and 14.0 from above, 14.6 and
+15.2 in the walk, so nothing that shows. At its own hour the walk takes over 60 ms with or without a storm, and did before: some 50 are the
+trees' shadows under a low sun.
+
+### Known gaps
+
+- Nothing is heard, there is no hail, and no swell stays on the sea after the wind.
+- From above the edge of the rain hardly shows against land that is as dark as it.
+- In a walk in the burst the rain hides the cloud, so a flash inside the cloud lights only a little of the haze.
+- One storm at a time, and always over the map: none is seen passing far off.
+- A flash's light has no shadows. Where two are alight at once the brighter is drawn.
+- A flash may strike just past the map's edge: its channel then ends on the bare paper.
+- `--lightning` and the tool tell the flashes with the storm standing where it is; if the day's clock runs, they move with it.
+- Seen in the bench's pictures and a clip only; nobody has watched a storm in the window.
 
 ## The tide and ripples in sand (2026-12-13)
 
@@ -5082,8 +5165,8 @@ not one (this copy is a rewrite for the map's tools, so it has not been compared
 - **Wind and water (2026-12-10).** The fetch per compass point has no source. The ripple fetch ends at the
   chunk (128 m). The river's mouth is a shallow bar because that is the generator's depth, so there is no dark
   channel as in the sketch. The sea's swell is a plane wave along the wind away from a beach, so it does not
-  bend round a headland; behind one it is lower (the shelter map). The wind is one value for the map: no gusts in time or place, and rain, thunder
-  and the sound do not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
+  bend round a headland; behind one it is lower (the shelter map). The wind is one value for the map: no gusts in time or place, and the sound
+  of rain and thunder does not read it yet. Mark velocity is written twice (Rust, WGSL) and kept equal by reading.
 
 - **Input has only been tested as logic.** Nobody has watched the window since the camera: the left-drag
   turn and tilt, the grab of the ground, the wheel's and the pinch's size and sign, the trackpad's two-finger

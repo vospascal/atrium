@@ -151,27 +151,30 @@ fn shade_keeps_at_least_the_dew_the_sun_has_left() {
 }
 
 /// The most a value changes from one hour to the next, each named with what makes it.
-const MOST_AN_HOUR: [(Quantity, f64); 14] = [
-    // a cold front's squall, and a shower's gust
+const MOST_AN_HOUR: [(Quantity, f64); 15] = [
+    // a cold front's squall, a shower's gust and a thunderstorm's gust front
     (Quantity::WindSpeed, 7.0),
-    (Quantity::Gustiness, 0.6),
+    (Quantity::Gustiness, 0.9),
     // a shower's cloud comes over
     (Quantity::CloudCover, 0.75),
     // the sky lowering ahead of a warm front
     (Quantity::CloudBase, 1000.0),
     (Quantity::CloudHeaped, 0.7),
-    // a shower at its hardest, or a cold front's burst
-    (Quantity::Rain, 18.5),
+    // a thunderstorm's burst
+    (Quantity::Rain, 50.0),
+    // it comes from beyond the horizon and is gone there
+    (Quantity::Thunder, 1.0),
     (Quantity::Showery, 1.0),
-    // behind a cold front
-    (Quantity::Temperature, 5.0),
-    (Quantity::Humidity, 0.3),
+    // a thunderstorm's cold air, late on a hot day
+    (Quantity::Temperature, 9.0),
+    (Quantity::Humidity, 0.4),
     // the day of sea fog joined to another, and the bank coming in or going out
     (Quantity::SeaFog, 0.6),
     (Quantity::FogFront, 4000.0),
     (Quantity::Dew, 0.25),
     (Quantity::ShadeDew, 0.25),
-    (Quantity::Wetness, 1.0),
+    // dry land is wet through within two minutes of a thunderstorm's burst
+    (Quantity::Wetness, 1.5),
 ];
 
 #[test]
@@ -185,10 +188,14 @@ fn every_value_is_in_its_range_and_none_jumps() {
                 let value = weather.value(quantity);
                 assert_eq!(quantity.checked(value), Ok(value), "{when}: {quantity:?}");
             }
-            // an early summer on the Dutch coast
-            assert!((7.0..=26.0).contains(&weather.temperature()), "{when}");
-            assert!(weather.wind().speed() < 18.5, "{when}: {}", weather.wind());
-            assert!(weather.rain() < 18.5, "{when}: {}", weather.rain());
+            // an early summer on the Dutch coast, with a hot day now and then
+            assert!((7.0..=30.0).contains(&weather.temperature()), "{when}");
+            assert!(weather.wind().speed() < 20.0, "{when}: {}", weather.wind());
+            assert!(
+                weather.rain_beside_the_storm() < 18.5,
+                "{when}: {}",
+                weather.rain()
+            );
             assert!(
                 weather.visibility() >= 90.0,
                 "{when}: {}",
@@ -217,8 +224,8 @@ fn every_value_is_in_its_range_and_none_jumps() {
         assert!(change <= bound, "{} by {change}", quantity.name());
     }
     println!("the wind, its turn and its speed together, by at most {turned:.1} m/s an hour");
-    // the veer at a cold front
-    assert!(turned < 15.0, "{turned}");
+    // the veer at a cold front, or at a gust front
+    assert!(turned < 17.0, "{turned}");
 }
 
 #[test]
@@ -249,7 +256,7 @@ fn a_second_later_is_nearly_the_same_through_every_join() {
 
 #[test]
 fn each_kind_of_day_comes_and_follows_as_the_sequence_says() {
-    let mut days = [0; 4];
+    let mut days = [0; 5];
     for seed in 0..SEEDS {
         assert_eq!(
             sequence::around(seed, 0).map(|day| day.kind)[..2],
@@ -274,10 +281,15 @@ fn each_kind_of_day_comes_and_follows_as_the_sequence_says() {
         }
     }
     println!(
-        "of {} days: {days:?} (high, depression, showery, sea fog)",
+        "of {} days: {days:?} (high, depression, showery, sea fog, hot)",
         SEEDS * u64::from(DAYS)
     );
-    assert!(days.iter().all(|count| *count > 80), "{days:?}");
+    // (a hot day is a rarer thing in an early summer on the coast)
+    let [others @ .., hot] = days;
+    assert!(
+        others.iter().all(|count| *count > 80) && hot > 40,
+        "{days:?}"
+    );
 }
 
 #[test]
@@ -291,10 +303,10 @@ fn a_pinned_value_is_exactly_what_was_pinned() {
             };
             for (index, quantity) in Quantity::ALL.into_iter().enumerate() {
                 let [least, most] = match quantity {
-                    Quantity::WindFrom => [0.0, 359.0],
+                    Quantity::WindFrom | Quantity::StormFrom => [0.0, 359.0],
                     other => other.range(),
                 };
-                let share = 0.1 + 0.05 * index as f64;
+                let share = 0.05 + 0.9 * index as f64 / Quantity::COUNT as f64;
                 let value = least + (most - least) * share;
                 let pins = Pins::default().with(quantity, value).unwrap();
                 assert_eq!(weather_at(moment, &pins).value(quantity), value);
@@ -407,4 +419,110 @@ fn a_bank_off_the_sea_stays_into_the_morning_and_stands_off_the_coast_by_afterno
     }
     println!("{days} days of fog off the sea, {morning} still foggy at 8");
     assert!(days > 30 && morning * 2 > days);
+}
+
+#[test]
+fn a_thunderstorm_comes_at_a_cold_front_or_on_a_hot_damp_day_and_from_no_other() {
+    let (mut storms, mut hot) = (0, 0);
+    for (seed, course) in courses() {
+        for (hour, weather) in course.iter().enumerate() {
+            if weather.value(Quantity::Thunder) == 0.0 {
+                continue;
+            }
+            let [_, today, _] = sequence::around(seed, (hour / 24) as i64);
+            assert!(
+                matches!(today.kind, Kind::Depression | Kind::HotAndHumid),
+                "seed {seed}, hour {hour}: {today:?}"
+            );
+            assert!(today.storm().is_some());
+            // its burst falls from a whole sky and through no fog
+            let front = weather.value(Quantity::StormFront);
+            if (-thunderstorm::BURST..0.0).contains(&front) {
+                assert!(
+                    weather.cover() > 0.95 && weather.fog_extinction() == 0.0,
+                    "{weather:?}"
+                );
+            }
+        }
+        for day in 0..i64::from(DAYS) {
+            let today = sequence::around(seed, day)[1];
+            storms += usize::from(today.storm().is_some());
+            hot += usize::from(today.storm().is_some() && today.kind == Kind::HotAndHumid);
+        }
+    }
+    let days = SEEDS as f64 * f64::from(DAYS);
+    println!("{storms} storms in {days} days, {hot} of them on a hot day");
+    assert!((0.05..0.25).contains(&(storms as f64 / days)) && hot * 4 > storms);
+}
+
+/// Each storm of the days minute by minute, over the place its way is measured from.
+#[test]
+fn a_storm_passes_in_order_with_the_figures_that_were_measured() {
+    let (mut passed, mut coolest, mut warmest) = (0, f64::INFINITY, 0.0_f64);
+    for seed in 0..SEEDS {
+        for day in 0..DAYS {
+            let Some(storm) = sequence::around(seed, i64::from(day))[1].storm() else {
+                continue;
+            };
+            let minutes: Vec<Weather> = (0..240)
+                .map(|minute| {
+                    Moment {
+                        seed,
+                        day,
+                        hour: storm.hour,
+                    }
+                    .later((f64::from(minute) - 60.0) / 60.0)
+                })
+                .map(|moment| weather_at(moment, &Pins::default()))
+                .collect();
+            let when = format!("seed {seed}, day {day}");
+            let front = |weather: &Weather| weather.value(Quantity::StormFront);
+            let gust = minutes
+                .iter()
+                .position(|now| front(now) < thunderstorm::GUST_FRONT)
+                .unwrap();
+            let rain = minutes.iter().position(|now| front(now) < 0.0).unwrap();
+            assert!((3..=7).contains(&(rain - gust)), "{when}: {gust} {rain}");
+            // the wind has jumped and veered and the air cooled when the rain comes
+            let [before, after] = [&minutes[gust - 1], &minutes[rain + 2]];
+            let drop = before.temperature() - after.temperature();
+            (coolest, warmest) = (coolest.min(drop), warmest.max(drop));
+            assert!((2.0..=8.0).contains(&drop), "{when}: {drop}");
+            assert!(after.wind().speed() > before.wind().speed(), "{when}");
+            let heavy = 0.5 * 50.0 * storm.strength;
+            let burst = minutes.iter().filter(|now| now.rain() > heavy).count();
+            assert!((10..=21).contains(&burst), "{when}: {burst}");
+            let later = &minutes[rain + burst + 10];
+            assert!(
+                later.rain() > 0.0 && later.rain() < heavy,
+                "{when}: {later}"
+            );
+            passed += 1;
+        }
+    }
+    println!("{passed} storms, the air {coolest:.1} to {warmest:.1} degrees cooler");
+    assert!(passed > 50);
+}
+
+#[test]
+fn a_held_storm_brings_its_own_sky_and_a_held_sky_keeps_the_storm_away() {
+    let held = Pins::parse("thunder=1").unwrap();
+    let clear = Pins::parse("cloud_cover=0.1").unwrap();
+    for hour in 0..24 * 12 {
+        let moment = Moment {
+            seed: 3,
+            day: hour / 24,
+            hour: f64::from(hour % 24),
+        };
+        let storm = weather_at(moment, &held);
+        assert!(
+            storm.cover() == 1.0 && storm.rain() > 40.0 && storm.value(Quantity::Showery) == 1.0
+        );
+        let calm = weather_at(moment, &clear);
+        assert_eq!((calm.value(Quantity::Thunder), calm.rain()), (0.0, 0.0));
+    }
+    let raining = Pins::parse("rain=2,cloud_cover=1,showery=0").unwrap();
+    assert_eq!(raining.under(&held), held);
+    let ended = held.under(&clear).still();
+    assert_eq!((ended.value(Quantity::Thunder), ended.cover()), (0.0, 0.1));
 }

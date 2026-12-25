@@ -20,7 +20,7 @@ pub fn forecast(moment: Moment, hours: u32, pins: &Pins) -> String {
             day = Some(at.day);
             let _ = writeln!(text, "day {}: {}", at.day, called(at.seed, at.day));
             text.push_str(
-                " time  sky                 wind          gusts  rain  air   dew pt  damp  one sees  fog    dew  shade  ground\n",
+                " time  sky                 wind          gusts  rain  air   dew pt  damp  one sees  fog    dew  shade  ground  thunder\n",
             );
         }
         let _ = writeln!(
@@ -44,7 +44,7 @@ fn line(weather: &Weather) -> String {
     };
     let foggy = weather.visibility() < 1000.0 && weather.fog_extinction() > 0.0;
     format!(
-        "{:<19} {:>4.1} m/s {:<4} {:>5.1}  {:>4}  {:>4.1}  {:>5.1}  {:>3.0} %  {:>8}  {:>5}  {:>4}  {:>5}  {:>4}",
+        "{:<19} {:>4.1} m/s {:<4} {:>5.1}  {:>4}  {:>4.1}  {:>5.1}  {:>3.0} %  {:>8}  {:>5}  {:>4}  {:>5}  {:>6}  {}",
         sky(weather),
         wind.speed(),
         wind.compass_point(),
@@ -74,7 +74,26 @@ fn line(weather: &Weather) -> String {
             0.005,
             format!("{:.0} %", 100.0 * weather.wetness())
         ),
+        storm(weather),
     )
+}
+
+/// A thunderstorm in words: how heavy, and how far the edge of its rain is before the map or past it.
+pub(super) fn storm(weather: &Weather) -> String {
+    let [heavy, front] =
+        [super::Quantity::Thunder, super::Quantity::StormFront].map(|held| weather.value(held));
+    if heavy < 0.01 {
+        return "-".into();
+    }
+    let kilometres = front.abs() / 1000.0;
+    let place = if front > 0.0 {
+        format!("{kilometres:.0} km off")
+    } else if front > -super::thunderstorm::BURST {
+        "over the map".to_string()
+    } else {
+        format!("{kilometres:.0} km past")
+    };
+    format!("a thunderstorm of {:.0} % {place}", 100.0 * heavy)
 }
 
 /// The cloud in words: how much, and whether it lies in a layer or stands in heaps.

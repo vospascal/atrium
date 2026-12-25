@@ -603,6 +603,29 @@ mod tools {
     }
 
     #[test]
+    fn world_holds_a_thunderstorm_and_tells_its_lightning_with_the_thunder_at_the_camera() {
+        let (mut context, _) = context("world-thunderstorm");
+        let mut world = |arguments: Value| ask(&mut context, Tool::World, arguments);
+        assert_eq!(
+            world(json!({"lightning": 60}))["lightning"],
+            "no thunderstorm\n"
+        );
+        let storm = world(json!({"thunder": 1, "lightning": 600}));
+        assert_eq!(storm["state"]["weather"]["cloud_cover"], 1.0);
+        let told = storm["lightning"].as_str().unwrap();
+        // ten a minute
+        assert!((70..130).contains(&told.lines().count()), "{told}");
+        assert!(
+            told.contains("the ground") && told.contains(" s, at "),
+            "{told}"
+        );
+        // a sky that is held after it ends it
+        let calm = world(json!({"cloud_cover": 0.2, "lightning": 60}));
+        assert_eq!(calm["lightning"], "no thunderstorm\n");
+        assert_eq!(calm["state"]["weather"]["rain"], 0.0);
+    }
+
+    #[test]
     fn world_returns_every_look_key_and_sets_some_all_or_nothing() {
         let (mut context, _) = context("world-look");
         let all = ask(&mut context, Tool::World, json!({}));

@@ -74,6 +74,14 @@ struct Params {
     shower: Shower,
     // what a shower seen from outside is: its colour in the light of the hour, and the share of it that is shown
     veil: vec4<f32>,
+    // what a colour under a thunderstorm's darkest cloud is multiplied by
+    storm_shade: vec4<f32>,
+    // the flash of lightning that is alight: its place, and how bright its light is, 0 none to 1
+    flash: vec4<f32>,
+    // the light's tint its light frees a colour of, and 1 if it reaches the ground
+    flash_tint: vec4<f32>,
+    // its channel (`weather/bolt.rs`): points of the world, and how bright the piece that ends there is, 0 none
+    bolt: array<vec4<f32>, BOLT_POINTS>,
     look: array<vec4<f32>, FRAME_LOOK_VECS>,
 }
 
@@ -403,7 +411,7 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
     // glow and beams on it (seen walking, a lantern and its beams stand against the sky)
     if (seen_z >= FAR_FROM && params.sky.w > 0.5) {
         var sky = min(base.rgb / max(params.sky.rgb, vec3<f32>(1.0e-3)), vec3<f32>(1.0));
-        sky = clouds_over(sky, at, seen_z);
+        sky = clouds_over(sky * storm_gloom(eye.xy + way.xy * STORM_SKY_METRES), at, seen_z);
         if (fog_view()) {
             return vec4<f32>(fog_false_colour(fog_depth_to_sky(eye, way)), 1.0);
         }
@@ -490,6 +498,10 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
     if (z < FAR_FROM) {
         colour = colour * (vec3<f32>(1.0) + lamps_falling(at, z) / frame_lamp_night_lux());
     }
+    if (z < FAR_FROM) {
+        let point = world_at(at, z);
+        colour = flash_lit(colour * storm_gloom(point.xy), point);
+    }
     // Koschmieder's law: what is seen through air of optical depth t keeps exp(-t) of its own colour and is the
     // air's for the rest, 3.912 / V a metre of air in which one sees V metres (`fog.rs`). A walk's clear haze is
     // one part (its damp and rain in it), the damp's haze over the map and the fog the others, each its own
@@ -506,7 +518,7 @@ fn composed(frag: vec4<f32>, dimmed: Dimmed) -> vec4<f32> {
             if (fog_part > 0.0) {
                 air_colour = (params.haze.rgb * walk + fog_colour(way) * fog_part) / total;
             }
-            colour = mix(air_colour, colour, exp(-total));
+            colour = mix(flash_in_the_air(air_colour * storm_gloom(eye.xy), shown), colour, exp(-total));
         }
     }
     colour = clouds_over(veiled(colour, at, seen_z, dimmed), at, z) + lamp_light(at, z);
@@ -1051,6 +1063,138 @@ fn fs_ground_shadow(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32
     return vec4<f32>(shadow * field.w, 0.0, 0.0, 0.0);
 }
 
+// ---- a thunderstorm ----
+//
+// Its cloud takes light from all that is under it, whatever the sun does; a flash that reaches the ground gives the land
+// round it the colours of the day back, and lights the cloud from inside, as one that stays in the cloud does. The
+// lightning is one light at the flash's place. It is mixed in and capped, so that nothing goes white.
+
+// how far off on the way of a sky's pixel its darkness is asked for, m
+const STORM_SKY_METRES: f32 = 3000.0;
+// a flash's light on the land is half at this distance, and in the cloud, m. By eye.
+const FLASH_LAND_METRES: f32 = 450.0;
+const FLASH_CLOUD_METRES: f32 = 1200.0;
+const FLASH_AIR_METRES: f32 = 500.0;
+// the most of a colour it takes over: of the land, of the cloud and of the air before the eye. By eye.
+const FLASH_LAND_MOST: f32 = 0.8;
+const FLASH_CLOUD_MOST: f32 = 0.7;
+const FLASH_AIR_MOST: f32 = 0.35;
+const FLASH_COLOUR: vec3<f32> = vec3<f32>(0.90, 0.92, 1.0);
+
+fn storm_gloom(place: vec2<f32>) -> vec3<f32> {
+    if (params.shower.storm.w == 0.0) {
+        return vec3<f32>(1.0);
+    }
+    return mix(vec3<f32>(1.0), params.storm_shade.rgb, storm_dark(place, params.shower.storm));
+}
+
+fn flash_falls(distance: f32, half_at: f32) -> f32 {
+    let away = distance / half_at;
+    return params.flash.w / (1.0 + away * away);
+}
+
+// How far a point is from the light: from the channel, which stands over its foot, or from the place in the cloud.
+fn flash_distance(point: vec3<f32>) -> f32 {
+    let off = point - params.flash.xyz;
+    return select(length(off), length(off.xy), params.flash_tint.w > 0.0);
+}
+
+// A colour of the land at `point`, as the flash lights it.
+fn flash_lit(colour: vec3<f32>, point: vec3<f32>) -> vec3<f32> {
+    if (params.flash.w * params.flash_tint.w == 0.0) {
+        return colour;
+    }
+    let day = min(colour / max(params.flash_tint.rgb * storm_gloom(point.xy), vec3<f32>(0.05)), vec3<f32>(1.0));
+    return mix(colour, day * FLASH_COLOUR, FLASH_LAND_MOST * flash_falls(flash_distance(point), FLASH_LAND_METRES));
+}
+
+// The rain and the haze before `point`, lit through: by a flash near the eye or near what is looked at.
+fn flash_in_the_air(colour: vec3<f32>, point: vec3<f32>) -> vec3<f32> {
+    if (params.flash.w == 0.0) {
+        return colour;
+    }
+    return mix(colour, FLASH_COLOUR, FLASH_AIR_MOST * flash_falls(flash_distance(point), FLASH_AIR_METRES));
+}
+
+// The cloud over `place`, lit from inside.
+fn flash_in_the_cloud(colour: vec3<f32>, place: vec2<f32>) -> vec3<f32> {
+    if (params.flash.w == 0.0) {
+        return colour;
+    }
+    return mix(colour, FLASH_COLOUR, FLASH_CLOUD_MOST * flash_falls(length(place - params.flash.xy), FLASH_CLOUD_METRES));
+}
+
+// The channel itself, drawn over the finished picture where nothing of it is nearer: a bright line of some pixels
+// whatever the distance (its light is the eye's, not its width of centimetres), with a glow round it.
+
+// half the width of the line and of its glow, m and in thousandths of the picture's height. By eye.
+const BOLT_CORE: vec2<f32> = vec2<f32>(0.25, 1.1);
+const BOLT_GLOW: f32 = 6.0;
+// so much farther than a thing in daylight it is seen through the air. By eye.
+const BOLT_SEEN_FARTHER: f32 = 3.0;
+
+struct BoltOut {
+    @builtin(position) clip: vec4<f32>,
+    // how far across the line and its glow, -1 to 1; how bright; how far from the eye, m
+    @location(0) @interpolate(linear) across: f32,
+    @location(1) @interpolate(flat) bright: f32,
+    @location(2) @interpolate(linear) depth: f32,
+}
+
+// A point of the world in the picture's pixels, and its depth.
+fn pixel_of(point: vec3<f32>) -> vec3<f32> {
+    let off = point - params.position.xyz;
+    let depth = dot(off, params.forward.xyz);
+    let right = dot(off, params.right.xyz) / dot(params.right.xyz, params.right.xyz);
+    let up = dot(off, params.up.xyz) / dot(params.up.xyz, params.up.xyz);
+    return vec3<f32>(params.centre.xy + vec2<f32>(right, -up) / max(depth, 0.01), depth);
+}
+
+@vertex
+fn vs_bolt(@builtin(vertex_index) index: u32) -> BoltOut {
+    var corners = array<vec2<f32>, 6>(vec2<f32>(0.0, -1.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, -1.0), vec2<f32>(0.0, 1.0), vec2<f32>(1.0, 1.0));
+    let piece = index / 6u;
+    let corner = corners[index % 6u];
+    let ends = params.bolt[piece + 1u];
+    let from_pixel = pixel_of(params.bolt[piece].xyz);
+    let to_pixel = pixel_of(ends.xyz);
+    var out: BoltOut;
+    out.clip = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+    if (ends.w <= 0.0 || from_pixel.z < 1.0 || to_pixel.z < 1.0) {
+        return out;
+    }
+    let along = normalize(to_pixel.xy - from_pixel.xy + vec2<f32>(1.0e-4, 0.0));
+    let here = mix(from_pixel, to_pixel, corner.x);
+    let core = max(BOLT_CORE.x / (here.z * length(params.right.xyz)), 0.001 * BOLT_CORE.y * params.size.y) * mix(0.6, 1.0, ends.w);
+    let wide = BOLT_GLOW * core;
+    // (each piece goes on for half its core, so that a bend has no gap)
+    let at = here.xy + along * (2.0 * corner.x - 1.0) * 0.5 * core + vec2<f32>(-along.y, along.x) * corner.y * wide;
+    out.clip = vec4<f32>(at.x * 2.0 * params.size.z - 1.0, 1.0 - at.y * 2.0 * params.size.w, 0.0, 1.0);
+    out.across = corner.y;
+    out.depth = here.z;
+    // through the haze and the rain of a walk
+    var seen = 1.0;
+    if (params.haze.w > 0.0) {
+        let rain = 0.00025 * pow(max(shower_rain(vec3<f32>(params.position.xy, 0.0), params.shower), 0.0), 0.63);
+        seen = exp(-(3.912 / params.haze.w + rain) * here.z / BOLT_SEEN_FARTHER);
+    }
+    out.bright = params.flash.w * ends.w * seen;
+    return out;
+}
+
+@fragment
+fn fs_bolt(in: BoltOut) -> @location(0) vec4<f32> {
+    let at = vec2<i32>(in.clip.xy);
+    if (!inside_area_i(at) || depth_at(at) < in.depth) {
+        discard;
+    }
+    let off = abs(in.across) * BOLT_GLOW;
+    let core = 1.0 - smoothstep(0.6, 1.4, off);
+    let glow = 0.30 * pow(max(1.0 - off / BOLT_GLOW, 0.0), 2.0);
+    return vec4<f32>(mix(FLASH_COLOUR, vec3<f32>(1.0, 0.99, 0.97), core), in.bright * max(core, glow));
+}
+
 // ---- the clouds ----
 //
 // The clouds themselves, where they hide nothing that is looked at: in the sky seen walking, and thin over the land
@@ -1098,7 +1242,8 @@ fn clouds_over(colour: vec3<f32>, at: vec2<i32>, z: f32) -> vec3<f32> {
     if (params.clouds.sun.w > 0.0) {
         deep = 1.0 - SHOWER_CLOUD_DARK * params.clouds.sun.w * smoothstep(CELL_EDGE - CELL_CLOUD.y, CELL_EDGE + CELL_CLOUD.y, cell_depth(place, params.clouds.drift));
     }
-    return mix(colour, mix(CLOUD_WHITE, CLOUD_GREY, core) * params.clouds.look.rgb * deep, opacity);
+    let shown = mix(CLOUD_WHITE, CLOUD_GREY, core) * params.clouds.look.rgb * deep * storm_gloom(place);
+    return mix(colour, flash_in_the_cloud(shown, place), opacity);
 }
 
 // ---- showers from outside ----
@@ -1206,7 +1351,10 @@ fn veiled(colour: vec3<f32>, at: vec2<i32>, z: f32, dimmed: Dimmed) -> vec3<f32>
     let rain = mix(held[first], held[first + 1], along - f32(first));
     // little light comes through the heart of a shower: pale at its edge, it is darker the more rain one looks through
     let light = 1.0 - VEIL_HEART_DARK * params.veil.w * params.veil.w * (1.0 - exp(-0.4 * rain));
-    return mix(colour, params.veil.rgb * light, params.veil.w * (1.0 - exp(-rain)));
+    let end = params.position.xyz + way / distance * min(distance, 0.5 * VEIL_FAR);
+    // (seen from above a thunderstorm's rain is lit from above too: paler than the land it falls on)
+    let gloom = mix(vec3<f32>(1.0), storm_gloom(end.xy), select(0.3, 1.0, params.position.z <= params.shower.rain.w));
+    return mix(colour, flash_in_the_air(params.veil.rgb * light * gloom, end), params.veil.w * (1.0 - exp(-rain)));
 }
 
 // ---- under a crown ----
@@ -1253,7 +1401,7 @@ fn shower_debug(colour: vec3<f32>, point: vec3<f32>) -> vec3<f32> {
     let grey = vec3<f32>(dot(colour, vec3<f32>(0.299, 0.587, 0.114)) * 0.6);
     if (params.ao.y < 5.5) {
         var rain = params.shower.rain.x;
-        if (params.shower.rain.y > 0.0) {
+        if (uneven(params.shower)) {
             rain = shower_rain(point, params.shower);
         }
         let outflow = length(shower_outflow(point.xy, params.shower));
