@@ -7,12 +7,18 @@
 //! buttons move along the ground, the wheel zooms; on a trackpad two fingers move along the
 //! ground, with Option they turn and tilt, a pinch zooms and turning the fingers turns; `T` is
 //! between looking straight down and the tilted view. Which press is which is `gesture.rs`.
+//!
+//! The walk is in both windows too (Pascal, 2026-12-25: "can you make it so the bench also has the pov
+//! tools"): `E` stands a person on the ground under the pointer or goes back to the map (`walk_keyed`),
+//! and the arrows walk and turn (`walk_arrow`, held by `Screen::walk_arrow` and moved by `Screen::walk_on`).
 
 use winit::dpi::PhysicalPosition;
 use winit::event::{MouseScrollDelta, TouchPhase};
+use winit::keyboard::{Key, NamedKey};
 
 use crate::gesture;
 use crate::screen::Screen;
+use crate::walk::Arrow;
 
 /// A scroll: a mouse wheel's lines zoom; a trackpad's pixels move along the ground, or turn
 /// and tilt with Option (`alt`) held.
@@ -55,6 +61,36 @@ pub fn keyed(screen: &mut Screen, character: &str) -> bool {
         screen.tilt_toggled();
     }
     tilt
+}
+
+/// A key typed as `character` with no Command held, with the pointer at `pointer`: `E` stands a person on
+/// the ground under the pointer, or walking is the map again round where they stand. Whether they walk now,
+/// if it was the walk's key.
+pub fn walk_keyed(screen: &mut Screen, character: &str, pointer: (f64, f64)) -> Option<bool> {
+    character.eq_ignore_ascii_case("e").then(|| {
+        screen.walk_toggled(Some(pointer));
+        screen.walking()
+    })
+}
+
+/// What to say when the walk begins or ends (`walk_keyed`).
+pub fn walk_said(walking: bool) -> &'static str {
+    if walking {
+        "walking: the arrows walk and turn, Shift runs, a drag looks round"
+    } else {
+        "the map"
+    }
+}
+
+/// The arrow a key is for walking, if it is one.
+pub fn walk_arrow(key: &Key) -> Option<Arrow> {
+    match key {
+        Key::Named(NamedKey::ArrowUp) => Some(Arrow::Forward),
+        Key::Named(NamedKey::ArrowDown) => Some(Arrow::Back),
+        Key::Named(NamedKey::ArrowLeft) => Some(Arrow::Left),
+        Key::Named(NamedKey::ArrowRight) => Some(Arrow::Right),
+        _ => None,
+    }
 }
 
 /// A button went down at `at` on the map with `keys` held: the press it is, with the ground
@@ -153,6 +189,32 @@ mod tests {
         assert_eq!(view(&screen), pinched_view);
         assert!(rotated(&mut screen, 10.0, TouchPhase::Moved));
         assert_ne!(view(&screen).turn_degrees, pinched_view.turn_degrees);
+    }
+
+    #[test]
+    fn e_stands_a_person_and_is_the_map_again_and_the_arrows_are_the_walks_only_while_walking() {
+        let mut screen = shown();
+        let start = view(&screen);
+        assert_eq!(walk_keyed(&mut screen, "x", (640.0, 400.0)), None);
+        assert_eq!(view(&screen), start);
+        // looking at the map an arrow going down is not the walk's: the bench gives it to its clock
+        let forward = walk_arrow(&Key::Named(NamedKey::ArrowUp)).expect("an arrow");
+        assert!(!screen.walk_arrow(forward, true, false));
+        assert_eq!(walk_keyed(&mut screen, "E", (640.0, 400.0)), Some(true));
+        assert!(view(&screen).walking);
+        assert!(screen.walk_arrow(forward, true, false));
+        screen.walk_on(std::time::Duration::ZERO);
+        let stood = view(&screen);
+        // a frame of a twentieth of a second, at the walk's 6 m/s
+        assert!(screen.walk_on(std::time::Duration::from_millis(50)));
+        let walked = view(&screen);
+        let gone = (walked.east - stood.east).hypot(walked.north - stood.north);
+        assert!((gone - 0.3).abs() < 0.001, "{gone} m in a frame");
+        assert_eq!(walk_keyed(&mut screen, "e", (640.0, 400.0)), Some(false));
+        assert!(!view(&screen).walking);
+        // back at the map the arrow that was held walks no more
+        assert!(!screen.walk_on(std::time::Duration::from_millis(100)));
+        assert_eq!(walk_arrow(&Key::Named(NamedKey::Space)), None);
     }
 
     #[test]

@@ -348,9 +348,9 @@ impl ApplicationHandler<Event> for App {
             }
             // the arrows walk while they are held, so their going up counts as much as their going down
             WindowEvent::KeyboardInput { event, .. }
-                if walk_arrow(&event.logical_key).is_some() =>
+                if camera_input::walk_arrow(&event.logical_key).is_some() =>
             {
-                if let Some(arrow) = walk_arrow(&event.logical_key) {
+                if let Some(arrow) = camera_input::walk_arrow(&event.logical_key) {
                     let down = event.state == ElementState::Pressed;
                     if self
                         .screen
@@ -546,16 +546,12 @@ impl ApplicationHandler<Event> for App {
                         }
                     }
                     // `E`: a person standing on the ground under the pointer, or back to the map
-                    if !command && !event.repeat && character.eq_ignore_ascii_case("e") {
-                        self.screen.walk_toggled(Some(self.pointer));
-                        println!(
-                            "{}",
-                            if self.screen.walking() {
-                                "walking: the arrows walk and turn, Shift runs, a drag looks round"
-                            } else {
-                                "the map"
-                            }
-                        );
+                    if !command && !event.repeat {
+                        if let Some(walking) =
+                            camera_input::walk_keyed(&mut self.screen, character, self.pointer)
+                        {
+                            println!("{}", camera_input::walk_said(walking));
+                        }
                     }
                     // `0`: the whole map in view again, as the button over the zoom's does
                     if !command && !event.repeat && character == "0" {
@@ -1337,17 +1333,4 @@ pub fn open_window(
         config,
         renderer,
     })
-}
-
-/// The arrow a key is for walking, if it is one.
-fn walk_arrow(key: &Key) -> Option<crate::walk::Arrow> {
-    use crate::walk::Arrow;
-    use winit::keyboard::NamedKey;
-    match key {
-        Key::Named(NamedKey::ArrowUp) => Some(Arrow::Forward),
-        Key::Named(NamedKey::ArrowDown) => Some(Arrow::Back),
-        Key::Named(NamedKey::ArrowLeft) => Some(Arrow::Left),
-        Key::Named(NamedKey::ArrowRight) => Some(Arrow::Right),
-        _ => None,
-    }
 }

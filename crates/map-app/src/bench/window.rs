@@ -2,6 +2,9 @@
 //! source folder and loaded again when one is saved. A shader that does not build changes nothing on
 //! the screen: the last good one stays, and the error (file and line) is in the title and on stderr.
 //!
+//! A scenario can be walked through as the map can (`camera_input.rs`): `E` stands a person under the
+//! pointer, and while they walk the arrows are theirs and not the clock's.
+//!
 //! The decisions that are not the window's (what a key means, how the clock moves, what the
 //! title says) are in `Clock` and `title` below, which are pure and tested.
 
@@ -152,6 +155,7 @@ pub fn run(first: Option<&str>) -> Result<(), String> {
         window: None,
         show: None,
         clock: Clock::new(0.0),
+        started: Instant::now(),
         last_tick: Instant::now(),
         last_poll: Instant::now(),
         shader_status: "shader from the source folder".into(),
@@ -185,6 +189,8 @@ struct Bench {
     look_watch: LookWatch,
     frame_look_watch: LookWatch,
     clock: Clock,
+    /// When the window began: the walk is moved by the time since (`Screen::walk_on`).
+    started: Instant,
     last_tick: Instant,
     last_poll: Instant,
     shader_status: String,
@@ -358,6 +364,15 @@ impl Bench {
                 if camera {
                     return;
                 }
+                if !self.modifiers.super_key() {
+                    let walk = self.show.as_mut().and_then(|show| {
+                        camera_input::walk_keyed(show.screen_mut(), text, self.pointer)
+                    });
+                    if let Some(walking) = walk {
+                        eprintln!("{}", camera_input::walk_said(walking));
+                        return;
+                    }
+                }
                 if let Some(step) = wind_key(text, false) {
                     if let Some(show) = &mut self.show {
                         show.wind_stepped(step);
@@ -468,7 +483,7 @@ impl ApplicationHandler for Bench {
                 });
                 self.load();
                 eprintln!(
-                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, Q the quality (low, medium, high), H an hour later by the sun (shift-H the drawing's light), V the tide an hour later (shift-V high water), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted"
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, Q the quality (low, medium, high), H an hour later by the sun (shift-H the drawing's light), V the tide an hour later (shift-V high water), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted, E a person standing under the pointer (the arrows then walk and turn, Shift runs, a drag looks round) and E again the map"
                 );
             }
             Err(why) => {
@@ -500,10 +515,21 @@ impl ApplicationHandler for Bench {
                 );
             }
             WindowEvent::RedrawRequested => self.redraw(),
-            WindowEvent::KeyboardInput { event, .. }
-                if event.state == ElementState::Pressed && !event.repeat =>
-            {
-                self.key(&event.logical_key, event_loop);
+            WindowEvent::KeyboardInput { event, .. } => {
+                let down = event.state == ElementState::Pressed;
+                // walking, the arrows walk while they are held, so their going up counts as much as their
+                // going down; looking at the map they are the clock's, which only hears them go down
+                if let (Some(arrow), Some(show)) =
+                    (camera_input::walk_arrow(&event.logical_key), &mut self.show)
+                {
+                    let screen = show.screen_mut();
+                    if screen.walk_arrow(arrow, down, self.modifiers.shift_key()) {
+                        return;
+                    }
+                }
+                if down && !event.repeat {
+                    self.key(&event.logical_key, event_loop);
+                }
             }
             WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
             WindowEvent::CursorMoved { position, .. } => {
@@ -574,6 +600,9 @@ impl ApplicationHandler for Bench {
         let now = Instant::now();
         self.clock = self.clock.advanced(now - self.last_tick);
         self.last_tick = now;
+        if let Some(show) = &mut self.show {
+            show.screen_mut().walk_on(now - self.started);
+        }
         if now - self.last_poll >= POLL {
             self.last_poll = now;
             self.poll_shader();

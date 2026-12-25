@@ -53,6 +53,9 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
 - **The bench's window has the same controls** (`camera_input.rs`, one implementation for both windows,
   2026-12-13). It had its own and they drifted: a trackpad's two fingers zoomed in the bench, and it could
   not move along the ground at all (Pascal). The bench paints nothing, so its left button is only a turn.
+  The walk is in both too (2026-12-25, Pascal): `E` and the arrows as in the map's window. Looking at the
+  map the bench's arrows are its clock's (step the time, slower and faster); walking they walk, and the
+  clock is then moved with the space bar only. The bench has no person's button: it draws no panels.
 - **A click on the chosen row of the palette chooses none** (`Session::row_clicked`, 2026-12-17, Pascal: "can
   you also allow deselecting the option"). The session's choice is an `Option`: with none, a click or a stroke
   on the map changes nothing, no tile lights up under the pointer and no place past the rim is offered, so the
