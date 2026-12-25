@@ -3,9 +3,10 @@
 use std::fmt;
 
 use super::chance::eased;
-use super::thunderstorm::Thunderstorm;
+use super::thunderstorm::{Thunderstorm, A_USUAL_MAP};
 use super::wetting::{heaviness, settled};
 use super::{damp, sight, Pins, Quantity};
+use crate::geometry::MetreRect;
 use crate::wind::Wind;
 
 /// The eighths of the sky a cloud cover is said in (oktas).
@@ -44,6 +45,8 @@ pub(super) fn sun_through(cover: f64) -> f64 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Weather {
     values: [f64; Quantity::COUNT],
+    /// The ground of the map it is over: a storm's rain is there from its first corner to its last.
+    over: MetreRect,
 }
 
 impl Default for Weather {
@@ -51,11 +54,32 @@ impl Default for Weather {
     fn default() -> Weather {
         Weather {
             values: Quantity::ALL.map(Quantity::plain),
+            over: A_USUAL_MAP,
         }
     }
 }
 
 impl Weather {
+    /// The plain day over the ground of a map.
+    pub(super) fn plain_over(over: MetreRect) -> Weather {
+        Weather {
+            over,
+            ..Weather::default()
+        }
+    }
+
+    /// The ground of the map it is over.
+    pub(super) fn over(&self) -> MetreRect {
+        self.over
+    }
+
+    /// The plain day with a thunderstorm so heavy, so far off and from there.
+    #[cfg(test)]
+    pub(super) fn of_storm(strength: f64, front: f64, from: f64) -> Weather {
+        let pins = format!("thunder={strength},storm_front={front},storm_from={from}");
+        Pins::parse(&pins).unwrap().still()
+    }
+
     /// The plain day with `cover` of cloud and `rain` mm an hour.
     #[cfg(test)]
     pub fn of_sky(cover: f64, rain: f64) -> Weather {
@@ -203,7 +227,7 @@ impl Weather {
         // the ones the rest follows from come first (`Quantity::ALL`)
         for quantity in said.into_iter().chain(Quantity::ALL) {
             let value = self.value(quantity);
-            if all.still().value(quantity) != value {
+            if all.still_over(self.over).value(quantity) != value {
                 all.hold(quantity, value);
                 if !said.contains(&quantity) {
                     others.hold(quantity, value);

@@ -2,8 +2,9 @@
 
 use super::lightning::{self, Struck};
 use super::thunderstorm::Thunderstorm;
-use super::{weather_at, wetting, Flash, Moment, Pins, Quantity, Weather};
+use super::{weather_at, wetting, Flash, Moment, Pins, Quantity, Weather, A_USUAL_MAP};
 use crate::clouds;
+use crate::geometry::MetreRect;
 use crate::wet_ground::{History, Stretch};
 
 /// How long before a moment the ground is worked out from, in hours, and in which steps: after a day of sun and wind
@@ -32,13 +33,14 @@ pub struct Running {
 }
 
 impl Running {
-    /// The weather from `moment` on, with what `pins` holds held.
+    /// The weather from `moment` on, with what `pins` holds held: over a map of the usual size until it is said over
+    /// which (`set_over`).
     pub fn from(moment: Moment, pins: Pins) -> Running {
         Running {
             moment,
             pins,
             ground: None,
-            now: weather_at(moment, &pins),
+            now: weather_at(moment, &pins, A_USUAL_MAP),
             struck: Struck::default(),
         }
     }
@@ -49,6 +51,18 @@ impl Running {
         match at {
             Some(moment) => Running::from(moment, *pins),
             None => Running::from(Moment::start_of(seed), Pins::plain().under(pins)),
+        }
+    }
+
+    /// The ground of the map it is over.
+    pub fn over(&self) -> MetreRect {
+        self.now.over()
+    }
+
+    /// It is over the ground of this map from here on.
+    pub fn set_over(&mut self, map: MetreRect) {
+        if map != self.over() {
+            self.work_out(map);
         }
     }
 
@@ -93,7 +107,7 @@ impl Running {
             // the first days have no day before them: the time stands at the first midnight
             let moment = self.moment.later(-(before + 0.5 * step));
             before += step;
-            let weather = weather_at(moment, &self.pins);
+            let weather = weather_at(moment, &self.pins, self.over());
             let gone = clouds::carried_by(weather.wind()).map(|rate| (rate * step * 1800.0) as f32);
             let back = |drift: [f32; 4]| [0, 1, 2, 3].map(|part| drift[part] - gone[part]);
             drift = back(drift);
@@ -136,14 +150,14 @@ impl Running {
             self.moment = moment;
             self.ground = None;
             self.struck.forget();
-            self.work_out();
+            self.work_out(self.over());
         }
     }
 
     /// `hours` of the day go by.
     pub fn pass(&mut self, hours: f64) {
         self.moment = self.moment.later(hours);
-        self.work_out();
+        self.work_out(self.over());
         self.ground_after(hours);
     }
 
@@ -154,7 +168,7 @@ impl Running {
             return;
         };
         let wetness = wetting::after(wetness, self.now.rain(), hours);
-        let own = weather_at(self.moment, &self.pins).wetness();
+        let own = weather_at(self.moment, &self.pins, self.over()).wetness();
         self.ground = ((wetness - own).abs() > THE_SAME_WETNESS).then_some(wetness);
         self.now.set(Quantity::Wetness, self.ground.unwrap_or(own));
     }
@@ -178,12 +192,12 @@ impl Running {
         self.pins = pins;
         self.struck.forget();
         self.ground = (keeps_ground && pins.get(Quantity::Wetness).is_none()).then_some(was);
-        self.work_out();
+        self.work_out(self.over());
         self.ground_after(0.0);
     }
 
-    fn work_out(&mut self) {
-        self.now = weather_at(self.moment, &self.pins);
+    fn work_out(&mut self, over: MetreRect) {
+        self.now = weather_at(self.moment, &self.pins, over);
         if let Some(wetness) = self.ground {
             self.now.set(Quantity::Wetness, wetness);
         }

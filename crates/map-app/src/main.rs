@@ -176,7 +176,10 @@ fn main() -> ExitCode {
             request,
         }) => sound::render_command(&source, &pins, weather_at, &birds, &request),
         Ok(Command::Forecast { from, days, pins }) => {
-            print!("{}", weather::forecast(from, 24 * days, &pins));
+            print!(
+                "{}",
+                weather::forecast(from, 24 * days, &pins, weather::A_USUAL_MAP)
+            );
             Ok(())
         }
         Ok(Command::Lightning {

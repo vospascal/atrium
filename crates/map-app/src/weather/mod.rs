@@ -46,4 +46,5 @@ pub use running::Running;
 pub use shower::cell_cloud;
 pub use shower::{shower_constants, ShowerWords, Showers};
 pub use state::{Weather, OKTAS};
+pub use thunderstorm::A_USUAL_MAP;
 pub use words::AirWords;

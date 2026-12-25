@@ -81,7 +81,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 - Timber props ("Timber props"): a fence reads as bare posts from afar; nobody walks on a bridge's
   deck; the reed screen.
 - Birds ("Birds over the map"): no landing, the gull's roll-out.
-- The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 ms against a budget of 0.1;
+- The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 ms against a budget of 0.1
+  (what is left is its look);
   no source for how wide a sea fog's front is; how fast a ground fog deepens is by eye, though there is a figure now.
 - Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
   offsets stands between a bed's level and a preset's; front against back is measured (a head takes 1 to 3 dB from behind,
@@ -1106,7 +1107,8 @@ Left over on showers and wet ground:
 
 - From a walk a shower's shaft ends in a fairly straight, upright edge, so it reads a little like a wall.
 - Cost, over the same scene in even rain (0.5 ms a frame asked): 0.45 for a shower over the land, 0.3 on a track with
-  puddles, 0.55 close to a wet path, where the bare wet ground fills the view. What is in it is in the README's known gaps.
+  puddles, 0.55 close to a wet path, where the bare wet ground fills the view: over by a little still, and what is left is the
+  look (README, known gaps). The frames themselves are 0.3 ms cheaper since 2026-12-26, wet and even alike.
 - Under a bridge's deck the ground is not kept dry.
 - Shade does not slow the drying: a wood's edge dries as fast as its field.
 - The low corners of a field do not gather water: puddles lie where a noise has its hollows, not where the land is low.
@@ -1118,7 +1120,8 @@ Left over on showers and wet ground:
 - Seen in the bench's pictures and clips only; nobody has watched a shower in the window.
 
 Open on the dew: it costs 0.2 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays nothing), spread over
-its parts: only without both its sheen and its glints would it be 0.1 (map-app README, "Morning dew");
+its parts: only without its sheen and its glints would it be 0.1 (map-app README, "Morning dew"), though a dewy frame is
+0.4 ms cheaper than it was;
 the shade of a cliff or a dike is not counted; some glints run together into short dashes; the walker's glow
 has no shadow of the head in its middle.
 

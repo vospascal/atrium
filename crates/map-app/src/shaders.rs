@@ -623,6 +623,83 @@ mod tests {
         assert!(!called_from(&passes, "veiled").contains(&walks));
     }
 
+    /// A frame with no dew is composed by a shader that has none of it in its text: asked for by a number of the uniform
+    /// it cost 0.04 ms a frame. And what of the sun reaches a pixel, through the clouds and a fog, is asked for in one
+    /// place, for the trees' shadows and the glints together: two cost a dewy frame 0.05 ms, 0.1 in a fog (2026-12-25).
+    #[test]
+    fn a_dry_frame_has_no_dew_in_its_shader_and_a_dewy_one_asks_for_the_sun_once() {
+        use wgpu::naga::{Expression, Function, Handle, Literal, Statement};
+        let passes = check(&[Part {
+            name: "passes.wgsl".into(),
+            text: crate::passes::shader_text(),
+        }])
+        .unwrap();
+        let is_composed = |function: Handle<Function>| {
+            passes.functions[function].name.as_deref() == Some("composed")
+        };
+        for (entry, veils, dews) in [
+            ("fs_compose", false, false),
+            ("fs_compose_showers", true, false),
+            ("fs_compose_dew", false, true),
+            ("fs_compose_showers_and_dew", true, true),
+        ] {
+            let mut entries = passes.entry_points.iter();
+            let function = &entries.find(|other| other.name == entry).unwrap().function;
+            let given = (function.body.iter()).find_map(|statement| match statement {
+                Statement::Call {
+                    function: called,
+                    arguments,
+                    ..
+                } if is_composed(*called) => Some(arguments),
+                _ => None,
+            });
+            let given: Vec<_> = (given.unwrap().iter())
+                .filter_map(|argument| match function.expressions[*argument] {
+                    Expression::Literal(Literal::Bool(said)) => Some(said),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(given, [veils, dews], "{entry}");
+        }
+        let (_, composed) = (passes.functions.iter())
+            .find(|(_, function)| function.name.as_deref() == Some("composed"))
+            .unwrap();
+        for name in ["cloud_lost", "fog_sun_kept"] {
+            let calls = composed.expressions.iter().filter(|(_, expression)| {
+                matches!(expression, Expression::CallResult(called)
+                    if passes.functions[*called].name.as_deref() == Some(name))
+            });
+            assert_eq!(calls.count(), 1, "{name}");
+        }
+    }
+
+    /// By day no lamp of a lighthouse is lit, and what one would light is not worked out: each pixel's surface, from five
+    /// depths, and the way through it cost every composed frame 0.3 ms, by far the most of what a wet or a dewy frame
+    /// paid in this pass (2026-12-25). So both ask for the first lamp, out where all are, before anything else.
+    #[test]
+    fn no_pixel_works_out_a_lamps_light_where_none_is_lit() {
+        use wgpu::naga::Statement;
+        let passes = check(&[Part {
+            name: "passes.wgsl".into(),
+            text: crate::passes::shader_text(),
+        }])
+        .unwrap();
+        for name in ["lamps_falling", "lamp_light"] {
+            let mut functions = passes.functions.iter();
+            let (_, function) = functions
+                .find(|(_, function)| function.name.as_deref() == Some(name))
+                .unwrap();
+            let first = (function.body.iter())
+                .find(|statement| !matches!(statement, Statement::Emit(_)))
+                .unwrap();
+            assert!(
+                matches!(first, Statement::If { accept, .. }
+                    if accept.iter().any(|inner| matches!(inner, Statement::Return { .. }))),
+                "{name}"
+            );
+        }
+    }
+
     #[test]
     fn every_id_is_in_the_list_once_and_the_compiled_in_files_are_the_ones_on_disk() {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

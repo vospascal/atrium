@@ -5,9 +5,10 @@ use std::fmt::Write;
 use super::over_time::called;
 use super::{weather_at, Moment, Pins, Weather, OKTAS};
 use crate::daytime::clock_words;
+use crate::geometry::MetreRect;
 
-/// The hours `hours` from `moment` on, at whole steps of an hour, with what `pins` holds held.
-pub fn forecast(moment: Moment, hours: u32, pins: &Pins) -> String {
+/// The hours `hours` from `moment` on over the ground of a map, at whole steps of an hour, with what `pins` holds held.
+pub fn forecast(moment: Moment, hours: u32, pins: &Pins, over: MetreRect) -> String {
     let mut text = format!("the weather of seed {}", moment.seed);
     if !pins.is_empty() {
         let _ = write!(text, ", held: {pins}");
@@ -27,7 +28,7 @@ pub fn forecast(moment: Moment, hours: u32, pins: &Pins) -> String {
             text,
             "{:>5}  {}",
             clock_words(at.hour),
-            line(&weather_at(at, pins))
+            line(&weather_at(at, pins, over))
         );
     }
     text
@@ -120,7 +121,12 @@ mod tests {
     #[test]
     fn a_forecast_has_a_line_an_hour_and_says_each_day_and_what_is_held() {
         let moment = Moment::parse("5,0,20").unwrap();
-        let text = forecast(moment, 24, &Pins::parse("rain=3").unwrap());
+        let text = forecast(
+            moment,
+            24,
+            &Pins::parse("rain=3").unwrap(),
+            crate::weather::A_USUAL_MAP,
+        );
         assert!(text.starts_with("the weather of seed 5, held: rain=3\nday 0: calm"));
         assert!(text.contains("\nday 1: "));
         let hours: Vec<&str> = text.lines().filter(|line| line.contains("m/s")).collect();

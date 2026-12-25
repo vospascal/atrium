@@ -615,12 +615,7 @@ pub fn plan(
                     (1.0 / high) as f32,
                 ]
             }),
-        dew_tint: [
-            tint[0],
-            tint[1],
-            tint[2],
-            if dew.is_some() { 1.0 } else { 0.0 },
-        ],
+        dew_tint: [tint[0], tint[1], tint[2], 0.0],
         fog,
         clouds,
         lamps,
@@ -837,6 +832,9 @@ mod tests {
             "fs_linear",
             "fs_occlusion",
             "fs_compose",
+            "fs_compose_showers",
+            "fs_compose_dew",
+            "fs_compose_showers_and_dew",
             "fs_blur",
             "fs_shadow",
             "fs_shadow_count",

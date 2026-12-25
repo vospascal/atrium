@@ -344,7 +344,8 @@ pub(crate) fn render_command(
     request: &RenderRequest,
 ) -> Result<(), String> {
     let map = Arc::new(crate::map_file::load(source)?);
-    let weather = Running::from(weather_at.unwrap_or(Moment::start_of(source.seed)), *pins);
+    let mut weather = Running::from(weather_at.unwrap_or(Moment::start_of(source.seed)), *pins);
+    weather.set_over(crate::extent::page_of(&map));
     let sky = Sky::at_the_start(weather, map.days_since_storm());
     let creatures = Creatures {
         birds: birds.to_vec(),
@@ -573,7 +574,7 @@ fn by_hour(
         first += count;
 
         let moment = from.moment().later(hour as f64);
-        let forecast = weather_at(moment, from.pins());
+        let forecast = weather_at(moment, from.pins(), from.over());
         let mean =
             |of: fn(&Air) -> f64| heard.iter().map(|(air, _)| of(air)).sum::<f64>() / count as f64;
         let said: serde_json::Map<String, Value> = plan::KINDS

@@ -31,16 +31,25 @@ fn dew_detail_seen(metres: f32, footprint: f32) -> f32 {
     return 1.0 - smoothstep(metres * params.dew.y, metres * params.dew.z, footprint);
 }
 
-fn dew_hash(cell: vec2<i32>, salt: u32) -> vec3<f32> {
-    var value = bitcast<vec3<u32>>(vec3<i32>(cell.x, cell.y, i32(salt))) * 1664525u + 1013904223u;
+// The chance of a cell of the glints' lattice, 0 to 1, and what two more are worked out from (`dew_more_chances`), which
+// most cells are never asked: Jarzynski and Olano's pcg3d (2020).
+fn dew_hash(cell: vec2<i32>) -> vec3<u32> {
+    var value = vec3<u32>(bitcast<vec2<u32>>(cell) * 1664525u + 1013904223u, 1015568748u);
     value.x += value.y * value.z;
     value.y += value.z * value.x;
     value.z += value.x * value.y;
     value ^= value >> vec3<u32>(16u);
     value.x += value.y * value.z;
-    value.y += value.z * value.x;
-    value.z += value.x * value.y;
-    return vec3<f32>(value >> vec3<u32>(8u)) / 16777216.0;
+    return value;
+}
+
+fn dew_chance(value: u32) -> f32 {
+    return f32(value >> 8u) / 16777216.0;
+}
+
+fn dew_more_chances(hash: vec3<u32>) -> vec2<f32> {
+    let second = hash.y + hash.z * hash.x;
+    return vec2<f32>(dew_chance(second), dew_chance(hash.z + hash.x * second));
 }
 
 // Smooth noise, 0 to 1, in cells of one: the clouds' broad noise read again (64 cells to its map), as one read of a
@@ -135,19 +144,21 @@ fn dew_sheen(colour: vec3<f32>, dew: Dew) -> vec3<f32> {
 
 // How far the pixel at `at` stands out, in light, from the pixels two to the left and right of it.
 fn dew_stands_out(at: vec2<i32>) -> f32 {
-    let last = vec2<i32>(textureDimensions(colour_map)) - 1;
-    let weights = vec3<f32>(0.299, 0.587, 0.114);
-    let here = dot(textureLoad(colour_map, clamp(at, vec2<i32>(0), last), 0).rgb, weights);
-    let left = dot(textureLoad(colour_map, clamp(at - vec2<i32>(2, 0), vec2<i32>(0), last), 0).rgb, weights);
-    let right = dot(textureLoad(colour_map, clamp(at + vec2<i32>(2, 0), vec2<i32>(0), last), 0).rgb, weights);
-    return abs(here - 0.5 * (left + right));
+    let out = textureLoad(colour_map, at, 0).rgb
+        - 0.5 * (textureLoad(colour_map, at - vec2<i32>(2, 0), 0).rgb + textureLoad(colour_map, at + vec2<i32>(2, 0), 0).rgb);
+    return abs(dot(out, vec3<f32>(0.299, 0.587, 0.114)));
 }
 
-// Whether the pixel at `at` shows the tip of a blade or a tuft. The plants are drawn after the depth the passes read
-// is taken, so they are told from the ground by the picture: a thin thing that ends here.
-fn dew_tip(at: vec2<i32>) -> bool {
+// Whether the pixel at `at` shows the tip of a blade or a tuft, or, where it is `tall`, the pixel under one. The plants
+// are drawn after the depth the passes read is taken, so they are told from the ground by the picture: a thin thing that
+// ends here.
+fn dew_tip(at: vec2<i32>, tall: bool) -> bool {
     let here = dew_stands_out(at);
-    return here > DEW_TIP_CONTRAST && dew_stands_out(at - vec2<i32>(0, 1)) < 0.5 * here;
+    let over = dew_stands_out(at - vec2<i32>(0, 1));
+    if (here > DEW_TIP_CONTRAST && over < 0.5 * here) {
+        return true;
+    }
+    return tall && over > DEW_TIP_CONTRAST && dew_stands_out(at - vec2<i32>(0, 2)) < 0.5 * over;
 }
 
 // The light the drops send to the eye from the sun: glints, and, walking, the pale patch round the point opposite
@@ -182,14 +193,15 @@ fn dew_light(at: vec2<i32>, point: vec3<f32>, ray: vec3<f32>, footprint: f32, de
         return light;
     }
     // a drop of a cell of the world, on whatever tip shows there
-    let cell = vec2<i32>(floor(point.xy / DEW_GLINT_CELL)) + vec2<i32>(i32(floor(point.z / DEW_GLINT_CELL)) * 7919);
-    let chance = dew_hash(cell, 1u);
-    if (chance.x >= most) {
+    let cell = vec2<i32>(floor(point.xy / DEW_GLINT_CELL) + floor(point.z / DEW_GLINT_CELL) * 7919.0);
+    let hash = dew_hash(cell);
+    if (dew_chance(hash.x) >= most) {
         return light;
     }
     // most drops catch faintly, a few full; a few are two pixels tall
-    let bright = 0.12 + 0.88 * pow(chance.y, 4.0);
-    if (!(dew_tip(at) || (chance.z > 0.9 && dew_tip(at - vec2<i32>(0, 1))))) {
+    let chances = dew_more_chances(hash);
+    let bright = 0.12 + 0.88 * pow(chances.x, 4.0);
+    if (!dew_tip(at, chances.y > 0.9)) {
         return light;
     }
     let low_warm = mix(vec3<f32>(1.0), vec3<f32>(1.0, 0.84, 0.56), low);
