@@ -74,13 +74,15 @@ fn storm_sea(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     // drawing's light from the north west
     let lit = dot(east_north, vec2<f32>(-0.28, 0.28) - 0.7 * toward);
     // a higher sea is toned deeper, its troughs most (`storm::highness`)
-    let high = storm_highness(point);
-    let tone = look_storm_sea_tone() * (0.45 + 1.05 * high) * (0.9 * height - 1.1 * lit);
-    return tone * select(1.0, 1.0 + 0.45 * high, tone < 0.0);
+    let tone = look_storm_sea_tone() * (0.45 + 1.05 * storm_high) * (0.9 * height - 1.1 * lit);
+    return tone * select(1.0, 1.0 + 0.45 * storm_high, tone < 0.0);
 }
 
-fn storm_highness(point: vec2<f32>) -> f32 {
-    return saturate((world.sea.x * reached(point) - HIGH_FROM) / (HIGH_WHOLE - HIGH_FROM));
+// How high the sea is drawn at the pixel (`storm::highness`), worked out once for it: nothing until then.
+var<private> storm_high: f32 = 0.0;
+
+fn highness_of(height: f32) -> f32 {
+    return saturate((height - HIGH_FROM) / (HIGH_WHOLE - HIGH_FROM));
 }
 
 // How far a crest is pushed out of its line in a storm, in cycles, carried along with the waves.
@@ -131,7 +133,7 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
         var middle = reach + turn.yz * (1.0 - 2.0 * reach);
         // where a streak starts in this cell, the horse is thrown at its head
         if (layer == 0 && world.storm.z > 0.0) {
-            let streak = streak_of(i32(floor(f32(cell.x) / STREAK_CELLS_ALONG)), cell.y, streak_heads());
+            let streak = streak_of(i32(floor(f32(cell.x) / STREAK_CELLS_ALONG)), cell.y, row_seed(cell.y), streak_heads());
             if (streak.length > 0.0 && i32(floor(streak.head.x / CAP_CELL)) == cell.x) {
                 middle = clamp(streak.head / CAP_CELL - vec2<f32>(cell), vec2<f32>(reach), vec2<f32>(1.0 - reach));
             }
@@ -170,11 +172,27 @@ fn white_horses(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
 // A place in the frame that drifts with the foam: metres down the wind and across it, the rows bent by the wind's
 // gust field, frozen in that frame so that they do not wriggle. Every streak and the horses that head them lie in it.
 fn foam_frame(point: vec2<f32>) -> vec2<f32> {
+    // (the streaks and the horses of a pixel ask for the same place)
+    if (all(point == foam_frame_of)) {
+        return foam_frame_at;
+    }
+    foam_frame_of = point;
+    foam_frame_at = foam_frame_worked_out(point);
+    return foam_frame_at;
+}
+
+var<private> foam_frame_of: vec2<f32> = vec2<f32>(3.0e38);
+var<private> foam_frame_at: vec2<f32>;
+// the gust field there, for the veil's patches
+var<private> foam_frame_gust: f32;
+
+fn foam_frame_worked_out(point: vec2<f32>) -> vec2<f32> {
     let frame = down_wind(point) - vec2<f32>(CURRENT_SHARE * view.wind.w, 0.0);
     if (world.storm.z <= 0.0) {
         return frame;
     }
     let gust = gust_in(vec4<f32>(0.0, 1.0, 0.0, 0.0), vec2<f32>(0.0), frame * STREAK_GUST_SCALE);
+    foam_frame_gust = gust;
     return frame + vec2<f32>(0.0, STREAK_BEND * (gust - 0.5));
 }
 
@@ -187,18 +205,28 @@ struct Streak {
     phase: f32,
 }
 
-fn streak_of(column: i32, row: i32, heads: f32) -> Streak {
+// The hash is `hash4` of (column, row) taken apart, so that a stretch with no streak costs one step of it and the
+// row's part is worked out once (`row_seed`).
+fn row_seed(row: i32) -> u32 {
+    return pcg(bitcast<u32>(row) + pcg(STREAK_SALT));
+}
+
+fn streak_of(column: i32, row: i32, seed: u32, heads: f32) -> Streak {
     var streak: Streak;
-    let random = hash4(vec2<i32>(column, row), STREAK_SALT);
-    if (random.x >= heads) {
+    let first = pcg(bitcast<u32>(column) + seed);
+    let chance = f32(first >> 8u) / 16777216.0;
+    if (chance >= heads) {
         return streak;
     }
-    let own = random.x / heads;
+    let second = pcg(first);
+    let third = pcg(second);
+    let random = vec3<f32>(f32(second >> 8u), f32(third >> 8u), f32(pcg(third) >> 8u)) / 16777216.0;
+    let own = chance / heads;
     streak.head = vec2<f32>(
-        (f32(column) * STREAK_CELLS_ALONG + floor(random.y * STREAK_CELLS_ALONG) + 0.5) * CAP_CELL,
-        (f32(row) + 0.5 + (random.z - 0.5) * 2.0 * STREAK_ASIDE) * CAP_CELL,
+        (f32(column) * STREAK_CELLS_ALONG + floor(random.x * STREAK_CELLS_ALONG) + 0.5) * CAP_CELL,
+        (f32(row) + 0.5 + (random.y - 0.5) * 2.0 * STREAK_ASIDE) * CAP_CELL,
     );
-    streak.length = STREAK_SHORTEST + random.w * (STREAK_LONGEST - STREAK_SHORTEST) * world.storm.z;
+    streak.length = STREAK_SHORTEST + random.z * (STREAK_LONGEST - STREAK_SHORTEST) * world.storm.z;
     streak.half = mix(STREAK_HALF_LEAST, STREAK_HALF_MOST, own);
     streak.phase = own * 3.0 * TAU;
     return streak;
@@ -218,16 +246,18 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let heads = streak_heads();
     let mean = heads * (STREAK_SHORTEST + 0.5 * (STREAK_LONGEST - STREAK_SHORTEST) * amount)
         / (STREAK_CELLS_ALONG * CAP_CELL) * 1.5 * (STREAK_HALF_LEAST + STREAK_HALF_MOST) / CAP_CELL * STREAK_FILL;
-    let veil = amount * amount * smoothstep(0.55, 0.95, storm_noise(frame * vec2<f32>(0.4, 1.0), 22.0, footprint).x);
+    let veil = amount * amount * smoothstep(0.55, 0.95, 1.0 - foam_frame_gust);
     let seen = detail_seen(STREAK_HALF_LEAST + STREAK_HALF_MOST, footprint);
     var here = 0.0;
     if (seen > 0.0) {
         let stretch = STREAK_CELLS_ALONG * CAP_CELL;
         let column = i32(floor(frame.x / stretch));
         let row = i32(floor(frame.y / CAP_CELL));
-        // no streak is longer than three stretches
-        for (var back = 0; back < 4; back = back + 1) {
-            let streak = streak_of(column - back, row, heads);
+        let seed = row_seed(row);
+        // none is longer than the longest of these, so no farther back is asked
+        let longest = STREAK_SHORTEST + (STREAK_LONGEST - STREAK_SHORTEST) * amount;
+        for (var back = 0; back <= i32(ceil(longest / stretch)); back = back + 1) {
+            let streak = streak_of(column - back, row, seed, heads);
             let along = frame.x - streak.head.x;
             if (along < -2.0 || along >= streak.length) {
                 continue;
@@ -242,10 +272,9 @@ fn foam_streaks(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
             // broken along its length, and lace inside
             let ragged = storm_noise(frame * vec2<f32>(0.6, 1.0), 4.0, footprint);
             here = here * smoothstep(0.22, 0.6, ragged.y) * (0.6 + 0.4 * ragged.x);
-            here = foam_cover(frame, 0.9 * here, footprint);
         }
     }
-    let thin = max(mix(mean, here, seen), foam_cover(frame, 0.45 * veil, footprint));
+    let thin = foam_cover(frame, max(mix(mean, 0.9 * here, seen), 0.45 * veil), footprint);
     return thin * smoothstep(0.0, 0.35, amount);
 }
 
@@ -275,7 +304,7 @@ fn storm_surf(point: vec2<f32>, time: f32, depth: f32, slope: vec2<f32>, height_
     let there = smoothstep(0.62 - 0.22 * inshore, 0.95 - 0.2 * inshore, patches.x);
     // a higher sea leaves more of it (`storm::highness`)
     let amount = broken * there * (0.35 + 0.4 * patches.y + 0.45 * inshore * inshore)
-        * (0.45 + 0.9 * storm_highness(point));
+        * (0.45 + 0.9 * storm_high);
     if (amount <= 0.02) {
         return 0.0;
     }

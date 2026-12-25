@@ -1561,7 +1561,7 @@ fn crest_foam(point: vec2<f32>, phase: f32, wave_length: f32, footprint: f32) ->
     // a storm's bores are broad and their foam lasts to the next, the broader the higher the sea (`storm::highness`)
     var broader = 1.0;
     if (storm_strength() > 0.0) {
-        broader = 1.0 + storm_strength() * (0.6 + 1.6 * storm_highness(point));
+        broader = 1.0 + storm_strength() * (0.6 + 1.6 * storm_high);
     }
     let reach = min(look_foam_gone_by() * broader, 0.9) * wave_length;
     let crest_number = bitcast<u32>(i32(floor(frayed)));
@@ -2320,6 +2320,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
         shore_foam = swell_share * max(white.x, patches);
         var relief = 0.0;
         if (storm_strength() > 0.0) {
+            storm_high = highness_of(world.sea.x * reached(point));
             relief = bed_relief(uv_data);
         }
         let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y, relief);
@@ -2329,19 +2330,20 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             if (storm > 0.0) {
                 colour = colour * (1.0 + storm * storm_sea(point, time, footprint));
             }
-            // the air near the breakers of a high sea is full of spray
-            spray_haze = storm * storm_highness(point) * breaking_in(point, max(depth, look_depth_floor()), 1.0);
+            // the air over the breakers of a high sea is full of spray (all of the generator's shelf breaks in one)
+            spray_haze = storm * storm_high;
         }
         foam = swell_share * max(max(moving.y, carried_foam(point, uv_data, time, footprint)), max(white.x, patches));
         // white horses where the sea is open and deep enough to have crests of its own: none behind land, in a
         // creek or a harbour (a short fetch), or in the last shallows, which are the surf's
-        if (has(LOOK_STORM) && world.storm.z > 0.0) {
+        // (where the surf is already whiter than a streak can be, there is none to see)
+        if (has(LOOK_STORM) && world.storm.z > 0.0 && foam < swell_share * look_streak_strength()) {
             let open = reached(point) * smoothstep(30.0, 100.0, fetch) * smoothstep(0.5, 1.8, raw_depth);
             if (open > 0.0) {
                 streaked = swell_share * open * foam_streaks(point, time, footprint);
             }
         }
-        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM) {
+        if (has(LOOK_STORM) && world.storm.y > WHITECAPS_SEEN_FROM && foam < swell_share) {
             let shelter = reached(point);
             let open = shelter * shelter * smoothstep(20.0, 80.0, fetch) * smoothstep(0.4, 1.6, raw_depth);
             if (open > 0.0) {

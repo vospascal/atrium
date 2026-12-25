@@ -51,12 +51,11 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 ## A stormy sea (2026-12-24, built, in `look-all`)
 
 In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
-at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
+at the start, short broken streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
 README, "The storm"). Pascal approved the beach and headland storm scenes and the five changed sea pictures
 (2026-12-25). The thin dark arcs of `storm-estuary-tiles` (the crest of the bar had no surf) are fixed, and its
 picture approved (2026-12-25). **Cost at 2560x1720: nothing at
-4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: streaks hardly seen (thin straight lines
-over a whole map), surf rows weak on a flat beach, waves a tone and not a height.
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: surf rows weak on a flat beach, waves a tone and not a height.
 
 ## Queue
 
@@ -1017,8 +1016,11 @@ of it lies along a ditch; the sea fog's front is soft over about 100 m; falling 
 rise or tear; how fast ground fog deepens is by eye.
 
 Found reading a week's forecast, still open: each degree the wind turns makes the shelter of the map again (4.5 ms),
-which a veering front on a fast clock pays in most frames; before sunrise at the start of June the crowns are drawn
-orange-brown, dew or not.
+which a veering front on a fast clock pays in most frames.
+
+Old faults of the gale and the dawn, fixed (2026-12-25, on `claude/weather-old-faults`, pictures for the lead): the
+foam streaks were straight hair lines, the sea looked no higher at 24 m/s than at 14, and the crowns were orange
+before sunrise.
 
 ## Sound on the map (2026-12-25, the first half of step 1 built)
 
