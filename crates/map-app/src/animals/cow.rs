@@ -11,7 +11,7 @@ pub const SPECIES: Species = Species {
     shadow: [1.15, 0.5],
     bird: false,
     walk_speed: 1.0,
-    graze_speed: 0.15,
+    graze_speed: 0.09,
     swim_speed: 0.0,
     turn_rate: 45.0,
     spacing: 7.5,

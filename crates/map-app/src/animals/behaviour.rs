@@ -47,7 +47,7 @@ const HOMEWARD: f32 = 0.75;
 const SPEED_UP: f32 = 0.6;
 /// The share of rounds a grazing herd lies down in, and of its animals that graze on while it does: a flock
 /// spends 8.6 of 14 daylight hours grazing and 1.4 chewing the cud lying down, the rest idle (README).
-const RESTS_EVERY: i64 = 4;
+const RESTS_EVERY: i64 = 6;
 const STRAGGLERS: f64 = 0.2;
 /// The share of rounds a group of water birds sleeps through.
 const SLEEPS: f64 = 0.12;
@@ -632,7 +632,7 @@ fn graze(
     let bow = side * species.wander * (0.5 + 0.5 * random.unit() as f32);
     // how long the walking and turning take at the most, the rest is for standing
     let walking = walks as f32 * (SPEED_UP + 0.8)
-        + (length + 3.0 * bow.abs()) / species.graze_speed.max(0.01);
+        + (length + 2.0 * bow.abs()) / species.graze_speed.max(0.01);
     let spare = (free - walking).max(0.0);
     let mut weights = [0.0f32; MOST_WALKS];
     for weight in &mut weights[..walks] {

@@ -1293,14 +1293,15 @@ animals to be in the game, moving so that they look natural, with everything sti
   into rounds of 90 to 300 s, and each round is worked out from where the last one ended and where this one
   ends. So a herd can be asked about at any moment without stepping up to it, and a herd out of view costs
   nothing. A grazer grazes (short walks of a few centimetres a second with the head down, standing between, a look
-  up now and then) or lies down to ruminate, a quarter of the rounds, most of the flock together with stragglers.
+  up now and then) or lies down to ruminate, a sixth of the rounds, most of the flock together with stragglers.
   A water bird floats, dabbles, preens or sleeps, and between those its pair or group paddles off a few metres
   together, up to three legs a round, and back. A walking step is as long as the model's own (no planted foot
   slides more than 4 cm, `animals/pose.rs`), turns are limited.
-- **Sheep and cows drift over their field**: the herd has a chain of up to nine places, 2 to 4 m apart, and goes a
-  place a round along them and back, grazing on the way (not in the round in four it rests), so some are walking
-  at any moment and a flock has moved some 30 m in an hour. Grazing stock cover 4 to 14 km a day on open range (search summary of pedometer and GPS
-  studies, not the papers); on a map's field the drift is by eye.
+- **Sheep and cows drift over their field**: the herd has a chain of up to nine places, 3 to 5 m apart, and goes a
+  place a round along them and back, grazing on the way (not in the round in six it rests). Measured over ten
+  maps: in a herd of 7 two are walking on average, and the herd is some 25 m from where it was at some time in an
+  hour (median). Grazing stock cover 4 to 14 km a day on open range (a search summary of pedometer and GPS
+  studies, not the papers); on a map's field the drift and the grazing step rate are by eye.
 - **A paddling bird has its own course** round the group's: a bow of up to 0.6 m, the same side for all, and each
   strays a little to either side and along it in its own time, sets off up to 0.8 s after the first and goes a little
   faster or slower, so a pair is now abreast, now one behind.
@@ -1329,15 +1330,15 @@ Numbers, and where they are from:
 
 | | stocking | size | speed: walking, grazing, swimming (m/s) |
 |---|---|---|---|
-| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.12 |
-| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.15 |
+| sheep | 8 to 12 a hectare of pasture (lowland ewes 9.0 on permanent pasture, 10.6 temporary, up to 14: [CAS](https://ageconsearch.umn.edu/record/337661/files/cas-con-0095.pdf); [SRUC](https://ww1.sruc.ac.uk/media/4y3hc0fv/knowledge-exchange-handbook-forage-first-sheep-systems.pdf) 10) | 1.15 m long ([Texel](https://en.wikipedia.org/wiki/Texel_sheep), about 68 cm at the shoulder) | 0.9, 0.08 |
+| cow | 6 to 8 a hectare ([IPLO](https://iplo.nl/thema/toepassing-regels-praktijk/veehouderijen/beweiden/)) | 2.4 m long (Holstein, 145 to 165 cm at the shoulder, Wikipedia) | 1.0, 0.09 |
 | mallard | groups of 2 to 6, drake and duck in turn, a group to 1500 m² of water | 57 and 54 cm (50 to 65) | swims 0.45 |
 | mute swan | a pair on 7 in 10 waters from 1200 m², a further pair each 4 ha (a territory is 1.6 to 4 ha: Connecticut DEEP) | 1.2 m long (125 to 170 cm bill to tail) | swims 0.6 |
 | greylag goose | on 35 in 100 fields of 0.15 ha or more beside 1500 m² of water, 12 to 18 a hectare | 76 cm (74 to 91) | 0.55, 0.1, swims 0.45 |
 
 By eye: the walking and swimming speeds, the mallards' and geese's densities, how often a field has geese, how
 often a herd lies (a ewe grazes 8.6 of 14 daylight hours, ruminates 1.4 and idles 3.2:
-[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a quarter of the
+[Czech J. Anim. Sci. 2013](https://cjas.agriculturejournals.cz/pdfs/cjs/2013/05/03.pdf); here a sixth of the
 rounds are spent lying), spacing and how far each strays, turn rates, every angle of every loop, the sizes from
 which the near form (45 px) and the shadow (5 px) are drawn, and that sizes differ by a few percent.
 

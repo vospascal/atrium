@@ -569,8 +569,8 @@ pub(super) fn drifts(species: &Species) -> bool {
 
 /// The places of a drifting herd: how many at the most, how far apart, and how often one is tried.
 const DRIFT_PLACES: usize = 9;
-const DRIFT_LEAST: f64 = 2.0;
-const DRIFT_MOST: f64 = 4.0;
+const DRIFT_LEAST: f64 = 3.0;
+const DRIFT_MOST: f64 = 5.0;
 const DRIFT_TRIES: usize = 60;
 
 /// The species a field holds, if any.
