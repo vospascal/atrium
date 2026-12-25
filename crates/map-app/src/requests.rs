@@ -9,8 +9,7 @@ use atrium_tiles::{Place, Start, TileKind, Way};
 use crate::camera::{CameraView, TILTED_DEGREES, WALK_TILT_DEGREES};
 use crate::debug_view::DebugView;
 use crate::palette::Choice;
-use crate::weather::Weather;
-use crate::wind::Wind;
+use crate::weather::{Moment, Pins};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MapSource {
@@ -65,10 +64,10 @@ pub struct PictureRequest {
     pub seconds: f64,
     /// Whether the living water is painted over the drawing's water.
     pub living_water: bool,
-    /// The wind of the world.
-    pub wind: Wind,
-    /// Cloud cover and rain.
-    pub weather: Weather,
+    /// The time the weather is worked out for (`--weather-at`), or the plain day; and what is held of it, the wind
+    /// (`--wind`), the sky (`--weather`) and any value (`--pin`).
+    pub weather_at: Option<Moment>,
+    pub pins: Pins,
     /// What the water shows in place of the look (`debug_view.rs`).
     pub debug: DebugView,
     /// The passes over the finished frame (`passes.rs`).

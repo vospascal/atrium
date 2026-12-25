@@ -75,6 +75,7 @@ impl Headless {
         let mut screen = Screen::new(f64::from(size.0), f64::from(size.1), scale_factor);
         screen.open_with(Opening::for_source(source, None, None));
         screen.set_sky_birds(true);
+        screen.set_weather_day(source.seed, 0);
         Ok(Headless {
             session: Session::new(
                 source.blank.is_none().then_some(source.start),
@@ -304,7 +305,7 @@ impl World for Headless {
                 paused: self.clock.paused(),
                 rate: self.clock.rate(),
             },
-            weather: self.screen.weather().into(),
+            weather: self.screen.running_weather().clone(),
             living_water: self.screen.living(),
             debug: self.screen.debug(),
             dof: self.screen.passes().dof,
@@ -366,12 +367,7 @@ impl World for Headless {
             .transpose()?;
         self.clock
             .change(0.0, change.time, change.paused, change.rate)?;
-        if let Some(wind) = change.wind {
-            self.screen.set_wind(wind);
-        }
-        if let Some(weather) = change.weather {
-            self.screen.set_weather(weather);
-        }
+        change.change_weather(&mut self.screen, false);
         if let Some(living) = change.living_water {
             self.screen.set_living(living);
         }
@@ -493,6 +489,7 @@ impl World for Headless {
     ) -> Result<EditOutcome, String> {
         let before = self.session.revision();
         self.session.start_again(start, seed)?;
+        self.screen.set_weather_day(seed, 0);
         self.source = MapSource {
             start,
             start_size,

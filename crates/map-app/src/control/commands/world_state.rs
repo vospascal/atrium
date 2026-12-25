@@ -10,17 +10,18 @@ use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
-use crate::weather::Weather;
-use crate::wind::Wind;
+use crate::weather::{forecast, Pins, Quantity, LAST_DAY};
 
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Arguments {
-    wind_speed: Option<f64>,
-    wind_from: Option<f64>,
-    cloud_cover: Option<f64>,
-    rain: Option<f64>,
-    wetness: Option<f64>,
+    /// What to let go of the weather: a value's name, a list of them, or `all`. (The values to hold, each by its own
+    /// name, are read before the rest: `pins_of`.)
+    release: Option<Value>,
+    weather_seed: Option<u64>,
+    weather_day: Option<u32>,
+    /// How many hours of the weather to come to answer with.
+    forecast: Option<u32>,
     time: Option<f64>,
     paused: Option<bool>,
     rate: Option<f64>,
@@ -67,13 +68,42 @@ struct Sizes {
     detail_full: Option<f64>,
 }
 
-/// The change `arguments` ask for, on top of the wind the world has.
-pub(super) fn change_of(
-    arguments: &Arguments,
-    current: Wind,
-    sky: Weather,
-    steps: Steps,
-) -> Result<StateChange, String> {
+/// The most hours `forecast` answers with.
+pub(super) const MOST_FORECAST_HOURS: u32 = 240;
+
+/// Takes the values of the weather out of a call's arguments (`Quantity::name`), which are to be held.
+fn pins_of(arguments: &mut Value) -> Result<Pins, String> {
+    let Some(arguments) = arguments.as_object_mut() else {
+        return Ok(Pins::default());
+    };
+    let mut pins = Pins::default();
+    for quantity in Quantity::ALL {
+        if let Some(value) = arguments.remove(quantity.name()) {
+            let value = value
+                .as_f64()
+                .ok_or_else(|| format!("{} is a number, not {value}", quantity.name()))?;
+            pins = pins.with(quantity, value)?;
+        }
+    }
+    Ok(pins)
+}
+
+/// The values `release` names.
+fn released(release: &Value) -> Result<Vec<Quantity>, String> {
+    let named = |name: &Value| {
+        name.as_str()
+            .and_then(Quantity::from_name)
+            .ok_or_else(|| format!("`release` is all or of {}, not {name}", Quantity::names()))
+    };
+    match release {
+        Value::String(word) if word == "all" => Ok(Quantity::ALL.to_vec()),
+        Value::Array(names) => names.iter().map(named).collect(),
+        name => Ok(vec![named(name)?]),
+    }
+}
+
+/// The change `arguments` ask for besides `pins`, on top of the steps the world has.
+fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateChange, String> {
     let layer = arguments
         .layer
         .as_deref()
@@ -125,35 +155,6 @@ pub(super) fn change_of(
                 .ok_or_else(|| format!("`dof` is one of {}, not `{name}`", DepthOfField::names()))
         })
         .transpose()?;
-    let wind = if arguments.wind_speed.is_some() || arguments.wind_from.is_some() {
-        Some(Wind::new(
-            arguments.wind_speed.unwrap_or_else(|| current.speed()),
-            arguments
-                .wind_from
-                .unwrap_or_else(|| current.bearing_degrees()),
-        )?)
-    } else {
-        None
-    };
-    let weather = if arguments.cloud_cover.is_some()
-        || arguments.rain.is_some()
-        || arguments.wetness.is_some()
-    {
-        let weather = Weather::new(
-            arguments.cloud_cover.unwrap_or_else(|| sky.cover()),
-            arguments.rain.unwrap_or_else(|| sky.rain()),
-        )?;
-        // the land stays as it is when only the sky is changed; a rain that starts or stops leaves it to the
-        // world to say (`StateChange::keeps_ground`)
-        let weather = match arguments.wetness {
-            Some(wetness) => weather.with_wetness(wetness)?,
-            None if arguments.rain.is_none() => weather.with_wetness(sky.wetness())?,
-            None => weather,
-        };
-        Some(weather)
-    } else {
-        None
-    };
     let hour = match &arguments.hour {
         None => None,
         Some(Value::String(word)) if word == "drawn" => Some(None),
@@ -179,10 +180,25 @@ pub(super) fn change_of(
     {
         return Err(why);
     }
+    if let Some(day) = arguments.weather_day.filter(|day| *day > LAST_DAY) {
+        return Err(format!("weather_day is from 0 to {LAST_DAY}, not {day}"));
+    }
+    if let Some(hours) = arguments
+        .forecast
+        .filter(|hours| !(1..=MOST_FORECAST_HOURS).contains(hours))
+    {
+        return Err(format!(
+            "forecast is from 1 to {MOST_FORECAST_HOURS} hours, not {hours}"
+        ));
+    }
     Ok(StateChange {
-        wind,
-        keeps_ground: weather.is_some() && arguments.wetness.is_none(),
-        weather,
+        pins,
+        release: arguments
+            .release
+            .as_ref()
+            .map_or(Ok(Vec::new()), released)?,
+        weather_seed: arguments.weather_seed,
+        weather_day: arguments.weather_day,
         time: arguments.time,
         paused: arguments.paused,
         rate: arguments.rate,
@@ -207,14 +223,11 @@ pub(super) fn change_of(
 }
 
 pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, ToolError> {
+    let mut arguments = arguments;
+    let pins = pins_of(&mut arguments).map_err(ToolError::InvalidParams)?;
     let arguments: Arguments = read(arguments)?;
     let state = world.state();
-    let current = Wind::new(state.wind.speed, state.wind.from).map_err(ToolError::failed)?;
-    let sky = Weather::new(state.weather.cloud_cover, state.weather.rain)
-        .and_then(|sky| sky.with_wetness(state.weather.wetness))
-        .map_err(ToolError::failed)?;
-    let change =
-        change_of(&arguments, current, sky, state.sizes).map_err(ToolError::InvalidParams)?;
+    let change = change_of(&arguments, pins, state.sizes).map_err(ToolError::InvalidParams)?;
     if change != StateChange::default() {
         world.change_state(&change)?;
     }
@@ -230,6 +243,10 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     .name();
     let mut answer =
         json!({"world": world.kind(), "state": state, "quality": quality, "layer": layer});
+    if let Some(hours) = arguments.forecast {
+        let weather = &state.weather;
+        answer["forecast"] = json!(forecast(weather.moment(), hours, weather.pins()));
+    }
     if state.debug != DebugView::Off {
         answer["legend"] = json!(state.debug.legend());
     }
@@ -240,44 +257,51 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
 mod tests {
     use super::*;
 
+    /// What a call of `arguments` changes.
+    fn asked(mut arguments: Value, steps: Steps) -> Result<StateChange, String> {
+        let pins = pins_of(&mut arguments)?;
+        let arguments: Arguments = read(arguments).map_err(|why| format!("{why:?}"))?;
+        change_of(&arguments, pins, steps)
+    }
+
     #[test]
-    fn half_a_wind_keeps_the_other_half_and_a_wrong_wind_is_refused() {
-        let current = Wind::new(4.0, 225.0).unwrap();
-        let arguments: Arguments = read(json!({"wind_speed": 8})).unwrap();
-        let wind = change_of(&arguments, current, Weather::default(), Steps::USUAL)
-            .unwrap()
-            .wind
-            .unwrap();
-        assert_eq!((wind.speed(), wind.bearing_degrees()), (8.0, 225.0));
-        let arguments: Arguments = read(json!({"wind_speed": 99})).unwrap();
-        assert!(change_of(&arguments, current, Weather::default(), Steps::USUAL).is_err());
-        let arguments: Arguments = read(json!({})).unwrap();
+    fn the_weather_s_values_are_held_by_name_and_a_wrong_one_is_refused() {
+        let change = asked(json!({"wind_speed": 8, "fog_depth": 12}), Steps::USUAL).unwrap();
+        assert_eq!(change.pins.to_string(), "wind_speed=8,fog_depth=12");
+        for wrong in [
+            json!({"wind_speed": 99}),
+            json!({"rain": 1000}),
+            json!({"dew": "wet"}),
+            json!({"weather_day": 1000000}),
+            json!({"forecast": 0}),
+        ] {
+            assert!(asked(wrong.clone(), Steps::USUAL).is_err(), "{wrong}");
+        }
         assert_eq!(
-            change_of(&arguments, current, Weather::default(), Steps::USUAL).unwrap(),
+            asked(json!({}), Steps::USUAL).unwrap(),
             StateChange::default()
         );
     }
 
     #[test]
-    fn half_a_weather_keeps_the_other_half_and_a_wrong_weather_is_refused() {
-        let current = Wind::default();
-        let sky = Weather::new(0.5, 2.0).unwrap();
-        let arguments: Arguments = read(json!({"cloud_cover": 0.25})).unwrap();
-        let weather = change_of(&arguments, current, sky, Steps::USUAL)
-            .unwrap()
-            .weather
-            .unwrap();
-        assert_eq!((weather.cover(), weather.rain()), (0.25, 2.0));
-        let arguments: Arguments = read(json!({"rain": 1000})).unwrap();
-        assert!(change_of(&arguments, current, sky, Steps::USUAL).is_err());
+    fn what_is_held_is_let_go_by_name_or_all_at_once() {
+        let release = |value: Value| asked(json!({"release": value}), Steps::USUAL);
+        assert_eq!(release(json!("all")).unwrap().release, Quantity::ALL);
+        assert_eq!(release(json!("rain")).unwrap().release, [Quantity::Rain]);
+        assert_eq!(
+            release(json!(["rain", "dew"])).unwrap().release,
+            [Quantity::Rain, Quantity::Dew]
+        );
+        assert!(release(json!(["snow"]))
+            .unwrap_err()
+            .contains("wind_speed, "));
     }
 
     #[test]
     fn a_step_of_the_sizes_keeps_the_others_and_one_out_of_range_is_refused() {
-        let current = Wind::new(4.0, 225.0).unwrap();
         let arguments: Arguments = read(json!({"sizes": {"thing": 3}})).unwrap();
         assert_eq!(
-            change_of(&arguments, current, Weather::default(), Steps::USUAL)
+            change_of(&arguments, Pins::default(), Steps::USUAL)
                 .unwrap()
                 .sizes,
             Some(Steps {
@@ -286,15 +310,14 @@ mod tests {
             })
         );
         let arguments: Arguments = read(json!({"sizes": {"line": -1}})).unwrap();
-        assert!(change_of(&arguments, current, Weather::default(), Steps::USUAL).is_err());
+        assert!(change_of(&arguments, Pins::default(), Steps::USUAL).is_err());
         assert!(read::<Arguments>(json!({"sizes": {"size": 1}})).is_err());
     }
 
     #[test]
     fn a_layer_sets_its_switches_and_one_given_with_it_goes_on_top() {
-        let current = Wind::new(4.0, 225.0).unwrap();
         let arguments: Arguments = read(json!({"layer": "drawing", "plants": true})).unwrap();
-        let change = change_of(&arguments, current, Weather::default(), Steps::USUAL).unwrap();
+        let change = change_of(&arguments, Pins::default(), Steps::USUAL).unwrap();
         assert_eq!(
             (
                 change.living_water,
@@ -312,16 +335,15 @@ mod tests {
             )
         );
         let arguments: Arguments = read(json!({"layer": "satellite"})).unwrap();
-        let refused = change_of(&arguments, current, Weather::default(), Steps::USUAL).unwrap_err();
+        let refused = change_of(&arguments, Pins::default(), Steps::USUAL).unwrap_err();
         assert!(refused.contains("look, drawing, depth"), "{refused}");
     }
 
     #[test]
     fn a_quality_sets_its_steps_and_sizes_given_with_it_go_on_top() {
-        let current = Wind::new(4.0, 225.0).unwrap();
         let arguments: Arguments = read(json!({"quality": "high"})).unwrap();
         assert_eq!(
-            change_of(&arguments, current, Weather::default(), Steps::USUAL)
+            change_of(&arguments, Pins::default(), Steps::USUAL)
                 .unwrap()
                 .sizes,
             Some(Quality::High.steps())
@@ -329,7 +351,7 @@ mod tests {
         let arguments: Arguments =
             read(json!({"quality": "medium", "sizes": {"thing": 3}})).unwrap();
         assert_eq!(
-            change_of(&arguments, current, Weather::default(), Steps::ALL_IN_FULL)
+            change_of(&arguments, Pins::default(), Steps::ALL_IN_FULL)
                 .unwrap()
                 .sizes,
             Some(Steps {
@@ -338,7 +360,7 @@ mod tests {
             })
         );
         let arguments: Arguments = read(json!({"quality": "ultra"})).unwrap();
-        let refused = change_of(&arguments, current, Weather::default(), Steps::USUAL).unwrap_err();
+        let refused = change_of(&arguments, Pins::default(), Steps::USUAL).unwrap_err();
         assert!(refused.contains("low, medium, high"), "{refused}");
     }
 }

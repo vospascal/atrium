@@ -1,6 +1,6 @@
 //! Falling rain: how many streaks are drawn for how hard it rains. The streaks are `rain.wgsl`'s:
 //! instanced quads with no vertex data, drawn last in the world and hidden by what is nearer. What rain does
-//! to water and land is `wet.wgsl`'s, and the rules of the weather itself are `weather.rs`'s.
+//! to water and land is `wet.wgsl`'s, and the rules of the weather itself are `weather/`'s.
 
 /// Walking: the most streaks round the eye, in the near box and in the far one. By eye.
 const WALK_NEAR: u32 = 6000;

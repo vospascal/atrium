@@ -343,7 +343,6 @@ impl Camera {
     }
 
     /// The point of the ground the camera looks at.
-    #[cfg(test)]
     pub fn target(&self) -> (f64, f64) {
         self.target
     }

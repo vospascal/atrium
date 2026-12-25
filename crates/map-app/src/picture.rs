@@ -11,6 +11,7 @@ use crate::requests::{MapSource, PictureRequest};
 use crate::scene::Slot;
 use crate::screen::Opening;
 use crate::seams;
+use crate::weather::Running;
 
 pub fn run(
     source: &MapSource,
@@ -47,12 +48,12 @@ pub fn run(
     state.screen.set_hour(request.hour);
     state.screen.set_tide(request.tide);
     state.screen.set_world_scale(request.world_scale);
-    state.screen.set_wind(request.wind);
-    state.screen.set_weather(request.weather);
+    let running = Running::asked_for(source.seed, request.weather_at, &request.pins);
+    state.screen.set_running_weather(running);
     if timings {
         eprintln!("fonts read in {:?}", rasterise::load_fonts());
         // what this wind does to a beach that is open to the sea
-        let wind = request.wind;
+        let wind = state.screen.wind();
         let surf = crate::waves::surf(
             wind.speed(),
             wind.bearing_degrees(),

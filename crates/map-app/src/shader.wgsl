@@ -63,11 +63,15 @@ struct View {
     // second is always the larger
     detail: vec4<f32>,
     // for what the wind moves on land: its speed in m/s, the way it goes, east and north, and how far its air has
-    // gone in metres (`wind::Travel`); nothing while the world stands still (the clock is `water.x`)
+    // gone in metres; nothing while the world stands still (the clock is `water.x`)
     wind: vec4<f32>,
-    // the weather (`weather.rs`): in x the cloud cover, 0 to 1, in y the rain in mm an hour, in z 1 for a walk
+    // what else has gone by with the wind (`wind.wgsl`)
+    carried: Carried,
+    // the weather (`weather/`): in x the cloud cover, 0 to 1, in y the rain in mm an hour, in z 1 for a walk
     // and in w how wet the land is, 0 to 1
     weather: vec4<f32>,
+    // the air near the ground, for fog and dew (`air.wgsl`)
+    air: Air,
     // the clouds (`cloud.wgsl`)
     clouds: Clouds,
     // for the small plants (`plants::words`): the pixels to the metre at a depth of one metre, a
@@ -112,7 +116,7 @@ fn detail_seen(metres: f32, footprint: f32) -> f32 {
 // The gust field and a tree's sway are in `wind.wgsl`, which the pass that casts the trees' shadows reads too.
 
 fn gust_at(world: vec2<f32>) -> f32 {
-    return gust_in(view.wind, world);
+    return gust_in(view.wind, view.carried.shift, world);
 }
 
 // The wind at `world` now, in m/s: nothing in a calm.
@@ -135,8 +139,9 @@ fn wave_length(height: f32, frequency: f32) -> f32 {
 fn wave_at(world: vec2<f32>, height: f32, frequency: f32, own: f32) -> f32 {
     let way = view.wind.yz;
     let long = wave_length(height, frequency);
-    let along = dot(world, way) - long * frequency * view.water.x;
-    let across = dot(world, vec2<f32>(-way.y, way.x));
+    let place = in_the_wind(way, view.carried.shift, world);
+    let along = place.x - long * frequency * view.water.x;
+    let across = place.y;
     let bent = crop_noise(vec2<f32>(along / (2.3 * long), across / (2.6 * long)) + 13.0);
     // and they come in trains, strong here and hardly there
     let train = crop_noise(vec2<f32>(along / (4.5 * long), across / (3.0 * long)) + 47.0);

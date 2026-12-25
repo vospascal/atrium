@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use crate::debug_view::DebugView;
-use crate::weather::Weather;
+use crate::weather::{Moment, Pins};
 use crate::wind::Wind;
 
 pub const USAGE: &str = "\
@@ -14,11 +14,17 @@ bench commands (see the README, \"Shaders and the bench\"):
                                                    its label and its sketch, as one picture or a few
                                                    (out-1.png ...); prints what each took
   atrium-map --bench-picture <scenario> <out.png> [--time <s>] [--size <w>x<h>] [--wind <speed>,<from>] [--weather <cover>[,<rain>]]
+                                                   [--pin <name>=<value>[,...]] (any value of the weather)
                                                    [--debug depth|flow|kind|sea|wetness|filled|shelter|slope|phase|near|circle|occlusion]
                                                    [--dof off|mild|tilt] [--ao on|off] [--hour <0 to 24>]
                                                    [--camera \"view=<east>,<north>,<metres> tilt=<degrees> turn=<degrees>\"]
                                                    one scenario as a picture of any size, at another hour or
                                                    from another camera if asked
+  atrium-map --bench-day <scenario> <folder> [--day <seed>,<day>] [--frames <n>] [--size <w>x<h>]
+                                                   the whole day passing over a scenario, its weather and light worked
+                                                   out as the map's window does, as n pictures (300) to be shown 25 a
+                                                   second: frame-0000.png ...; the scenario's own `weather-at:` day
+                                                   unless one is given
   atrium-map --bench-profile [<scenario>...] [--size <w>x<h>] [--frames <n>] [--hour <0 to 24>]
                                                    what a frame of each costs, and each part of it (plants,
                                                    trees, their shadows, water, the passes over the frame):
@@ -42,14 +48,23 @@ pub enum Command {
         output: PathBuf,
         seconds: Option<f32>,
         size: (u32, u32),
-        wind: Option<Wind>,
-        weather: Option<Weather>,
+        /// What is held of the weather instead of what the scenario says of it (`--wind`, `--weather`, `--pin`).
+        pins: Box<Pins>,
         debug: DebugView,
         /// `None` keeps what the scenario says.
         passes: Option<crate::passes::Passes>,
         /// The hour and the camera to see it at instead of the scenario's (`Scenario::seen`).
         hour: Option<f64>,
         camera: Option<String>,
+    },
+    /// A whole day passing over a scenario, a numbered picture a step.
+    Day {
+        scenario: String,
+        folder: PathBuf,
+        /// The seed and the day; the scenario's own `weather-at:` without.
+        at: Option<Moment>,
+        frames: u32,
+        size: (u32, u32),
     },
     Profile {
         only: Vec<String>,
@@ -166,11 +181,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 .next()
                 .filter(|word| !word.starts_with("--"))
                 .ok_or_else(|| fail("--bench-picture needs a picture to write".into()))?;
-            let (mut seconds, mut size, mut wind, mut debug) =
-                (None, (1440, 900), None, DebugView::Off);
+            let (mut seconds, mut size, mut debug) = (None, (1440, 900), DebugView::Off);
             let mut passes: Option<crate::passes::Passes> = None;
             let (mut hour, mut camera) = (None, None);
-            let mut weather = None;
+            let mut pins = Pins::default();
             while let Some(word) = words.next() {
                 let mut value = |name: &str| {
                     words
@@ -179,7 +193,12 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 };
                 match word.as_str() {
                     "--weather" => {
-                        weather = Some(Weather::parse(&value("--weather")?).map_err(fail)?)
+                        let sky = Pins::parse_sky(&value("--weather")?).map_err(fail)?;
+                        pins = pins.under(&sky);
+                    }
+                    "--pin" => {
+                        let held = Pins::parse(&value("--pin")?).map_err(fail)?;
+                        pins = pins.under(&held);
                     }
                     "--time" => {
                         let text = value("--time")?;
@@ -198,7 +217,9 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                             fail(format!("--size wants <width>x<height>, not `{text}`"))
                         })?;
                     }
-                    "--wind" => wind = Some(Wind::parse(&value("--wind")?).map_err(fail)?),
+                    "--wind" => {
+                        pins = pins.with_wind(Wind::parse(&value("--wind")?).map_err(fail)?);
+                    }
                     "--hour" => {
                         let text = value("--hour")?;
                         hour = Some(text.parse::<f64>().map_err(|_| {
@@ -244,12 +265,59 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 output: PathBuf::from(output),
                 seconds,
                 size,
-                wind,
-                weather,
+                pins: Box::new(pins),
                 debug,
                 passes,
                 hour,
                 camera,
+            })
+        }
+        "--bench-day" => {
+            let mut words = rest.into_iter();
+            let mut name = |what: &str| {
+                words
+                    .next()
+                    .filter(|word| !word.starts_with("--"))
+                    .ok_or_else(|| fail(format!("--bench-day needs {what}")))
+            };
+            let scenario = name("a scenario")?;
+            let folder = PathBuf::from(name("a folder to write in")?);
+            let (mut at, mut frames, mut size) = (None, 300, (1280, 800));
+            while let Some(word) = words.next() {
+                let text = words
+                    .next()
+                    .ok_or_else(|| fail(format!("{word} needs a value")))?;
+                match word.as_str() {
+                    "--day" => {
+                        at = Some(Moment::parse(&format!("{text},0")).map_err(|_| {
+                            fail(format!("--day wants <seed>,<day from 0>, not `{text}`"))
+                        })?)
+                    }
+                    "--frames" => {
+                        frames = text
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|frames| (1..=9999).contains(frames))
+                            .ok_or_else(|| {
+                                fail(format!(
+                                    "--frames wants a count from 1 to 9999, not `{text}`"
+                                ))
+                            })?
+                    }
+                    "--size" => {
+                        size = size_of(&text).ok_or_else(|| {
+                            fail(format!("--size wants <width>x<height>, not `{text}`"))
+                        })?
+                    }
+                    other => return Err(fail(format!("unknown argument `{other}`"))),
+                }
+            }
+            Ok(Command::Day {
+                scenario,
+                folder,
+                at,
+                frames,
+                size,
             })
         }
         "--bench-approve" => {
@@ -346,8 +414,7 @@ mod tests {
                 output: "o.png".into(),
                 seconds: Some(1.5),
                 size: (800, 500),
-                wind: Some(Wind::new(8.0, 225.0).unwrap()),
-                weather: None,
+                pins: Box::new(Pins::default().with_wind(Wind::new(8.0, 225.0).unwrap())),
                 debug: DebugView::Off,
                 passes: None,
                 hour: None,

@@ -143,7 +143,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   middle of the next force up or down (0, 0.9, 2.45, 4.45, 6.65, 9.35, 12.25, 15.45, 18.95 m/s for force 0 to
   8), and `,` and `.` turn the direction it comes from by 22.5 degrees anticlockwise and clockwise. Shift is
   not asked. The title says the wind while the water lives. `K` steps the cloud cover, clear, few (2 oktas),
-  scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds").
+  scattered (4), broken (6) and overcast (8), and shift-`K` goes back ("Weather and clouds"). What a key sets of
+  the wind and the weather is held at that; `A` lets go of all of it ("The weather over time").
 - **The title says how fast the window draws** (2026-12-13, `frame_rate.rs`): frames a second, the mean time
   from one frame to the next and the worst of them, over each half second of frames, as `84 fps (11.9 ms a
   frame, worst 25.6)`. The window draws only when something changes, or every frame while living water is in
@@ -1895,7 +1896,8 @@ It is given:
 - **Frame uniforms**, `View` at `@group(1) @binding(0)`: the camera (`position`, the three rows of the
   projection, `light`), `water.x`, the clock in seconds, `detail`, the two numbers of `detail_seen`
   (below, and "Drawn by size on the screen"), `wind` (its speed in m/s and the way it goes, east and north,
-  for what it moves on land; nothing while the world stands still), `plants` (the three numbers of
+  for what it moves on land; nothing while the world stands still), `carried` (how far the wind has carried what
+  goes with it, `carried.rs`), `weather` and `air` (`air.wgsl`: what fog and dew need, read by nothing yet), `plants` (the three numbers of
   `plants::words`) and `sun` (the colour of the direct light, white for the drawing's own, and in `w` whether
   anything is lit: "Day and night"). The wind and what it makes of the water (the sea, the
   tables) are the water's own uniform at `@group(1) @binding(1)`, written by `water_shader::world`.
@@ -1989,7 +1991,10 @@ of that radius over the place at that height, drifts with the scenario's `wind`,
 `times` say where in its flight it is, and it first comes into sight at time 0.
 
 `times` are the clock's seconds; every one gets an approved picture. `weather` (optional) is the cloud cover and
-rain, as `weather: 0.45`; without it the sky is clear. `hour` (optional) lights the scene by
+rain, as `weather: 0.45`; without it the sky is clear. `pins` (optional)
+holds other values of the weather, as `pins: temperature=9,humidity=1`. `weather-at: seed,day,hour` (optional) works the
+weather and the wind out for that time instead, but for what the other lines hold, and lights the scene by its hour
+("The weather over time"). `hour` (optional) lights the scene by
 the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
@@ -3401,7 +3406,7 @@ both built with.
   are by eye; the
   speed follows Finnigan's convection velocity of about 1.8 times the wind at the canopy's top (1979; Dupont and
   others 2010 find 1.5), with the wind at the top of wheat taken as 0.45 of the 10 m wind. They are carried by the
-  distance the air has gone (`wind::Travel`, in `View::wind.w`), so a changed speed does not move them.
+  distance the air has gone (`carried.rs`), so a changed speed does not move them.
 - **Waves over a stand** (honami, `wave_at`): Py, de Langre and Moulia (J. Fluid Mech. 568, 2006) measured wheat
   0.68 m tall swinging at 2.0 to 3.0 Hz, the canopy waving at about that rate in any wind, waves 1 to 4 canopy
   heights long, longer in more wind (1.4 m and 3.1 m/s in one record). Here: 0.85 m wheat at 2.2 Hz, waves of
@@ -3442,7 +3447,7 @@ both built with.
 - The shadow drawn under a tree when there is no sun's pass, and the soft shade on the ground under a crown, stand
   still. A sun's shadow takes its crown's sway but not its limbs' own moving, and the trunk's shadow stands.
 - A gust that changes the wind's direction is not made: a new direction turns the pattern about the map's corner,
-  and a new speed changes the waves' length, so the small waves (not the gusts) jump.
+  and a new speed changes the waves' length, so the small waves (not the gusts) jump ("The weather over time").
 
 ## Day and night (2026-12-11)
 
@@ -3640,12 +3645,87 @@ the ground's profile along the sun's way, not its whole facing, so a slope acros
 its fall along the way alone; the ripples' own light in sand is not taken off in a dune's shadow; the texture is 8
 bytes a metre of the held chunks' box.
 
+## The weather over time (2026-12-25)
+
+The weather is one state worked out for a moment: `weather_at(Moment { seed, day, hour }, &pins)` (`weather/`), pure
+and without allocating. Wind (speed, direction, gustiness), cloud (cover, base, layered or heaped), rain (and how
+showery), the air's temperature and humidity come from the kind of day; how far one sees, the fog, the dew and the
+wet of the land follow from those, each in its own function. Everything drawn reads that one state. This is step 1 of
+`docs/realistic-weather-plan.md`: **it draws nothing new**. Fog, dew, gustiness, heaped cloud and showers are told
+and forecast, and what the first two need is in the uniform (`air.wgsl`: visibility, fog depth and extinction, dew,
+temperature), but nothing reads it yet.
+
+- **Four kinds of day**, a file each in `weather/kinds/`: a calm day under a high, a passing depression, a showery
+  westerly, sea fog. `sequence.rs` says which follows which, in spells. A map's first day is always a high, so the
+  window opens on fair weather. Days are joined over the three hours round midnight.
+- **In the window it goes on by itself** with the day's clock, from the map's seed, and stands when the clock stands
+  (then only the land dries). A map started again starts its weather again.
+- **A hand holds a value** (a pin) until it is let go, and the rest follows the day, what is worked out from the held
+  value included. `K` holds the cover, the wind's keys the wind, `A` lets go of all of it. The same from the `world` tool
+  (every value by its name, `release`, `weather_seed`, `weather_day`) and the command line (`--wind`, `--weather`,
+  `--pin temperature=9,humidity=1`, `--weather-at seed,day,hour`).
+- **A forecast** as text: `atrium-map --seed 2 --forecast 7`, or `world {"forecast": 24}`.
+- **A picture, a headless world and a bench scenario hold all of it** (`Pins::plain`), so what they drew before is what
+  they draw. A scenario asks for the model with `weather-at:`; `--bench-day <scenario> <folder>` draws a whole day
+  passing over one.
+- **The checks are over many days** (`weather/tests.rs`): forty seeds, thirty days, every hour. Every value is within its
+  range, there is no rain from an open sky, no fog in a wind or in dry air, no dew under cloud, in wind or in the
+  afternoon, and no jump from an hour to the next or over midnight.
+
+| what | figure | source |
+|---|---|---|
+| Warmth of the days | June at De Kooy (Den Helder), 1991 to 2020: 18.5 at most, 15.2 mean, 11.8 at least, humidity 79 % | [climate table](https://en.wikipedia.org/wiki/Den_Helder) |
+| Dew point | Magnus with 17.62 and 243.12 (Sonntag 1990) | [Dew point](https://en.wikipedia.org/wiki/Dew_point) |
+| Height of the cloud base | 125 m for each degree between the air and its dew point (Espy) | [Lifted condensation level](https://en.wikipedia.org/wiki/Lifted_condensation_level) |
+| How far one sees in clear air | 192.3 - 41.5 ln(RH) km (FRAM) | [FOGDEW 2010-112](https://meetingorganizer.copernicus.org/FOGDEW2010/FOGDEW2010-112-1.pdf), [AMS 113177](https://ams.confex.com/ams/pdfpapers/113177.pdf) |
+| Extinction from it | 3.912 / visibility (Koschmieder, a contrast of 2 %) | `docs/realistic-weather-research.md` |
+
+**By eye**: the course and hours of each kind of day, how often each comes and what follows it, the gustiness, how
+fog thickens towards the dew point (`fog.rs`) and how high it stands, how much colder than the air grass gets and
+how fast dew falls (set so that a good night gives the 0.1 to 0.3 mm measured on Dutch grass). The sun stays at the first of June, so
+the temperatures are June's whatever the day's number.
+
+### Decisions that look wrong and are right
+
+- **What moves with the wind is carried by a distance added up, not by wind times the clock** (`carried.rs`): the
+  clouds, the gusts, the sea's phase and a storm's foam. Times the clock, a wind that changes a little moves
+  everything by a lot, the more the longer the app has run. For a wind that never changed it is exactly the old
+  product, which is why no approved picture moved.
+- **The drawn wind follows in steps of 0.1 m/s and a degree** (`Screen::follow_the_wind`), because each new wind makes
+  the sea's tables and, when it turns, the shelter of the map again (4.5 ms of the frame's thread, on a loaded
+  machine). So a front that passes at an hour a second costs that in most frames while it veers. A wind set by hand
+  is drawn exactly.
+- **A pattern with a direction or a length turns and stretches about the middle of the view.** Something has to
+  stand still when the pattern itself changes; far from there it slides.
+- **No cloud stands before the map**: with a base under 900 m the clouds are seen from no higher an eye
+  (`KEPT_CLEAR_METRES`). A real base of 200 m would hide the map from most views.
+- **A dry overcast is drawn darker than a drizzle** (the approved pictures, "Rain"), so the light rises a little as
+  the first rain comes. It is spread over the first 0.2 mm/h, so nothing jumps.
+- **The clouds' shade fades in over the first ten degrees of the sun's height** (`SHADE_WHOLE_FROM`). It was nothing
+  by night and whole from the first ray, so in a day that passes a covered sky went a fifth darker in one frame at
+  sunrise and back at sunset.
+- **Dew and wetness are added up again from the evening before at every step**, not kept: a moment gives the same
+  weather whichever way the clock came to it. All of it is some 0.02 to 0.07 ms a step. In the window alone the land keeps what it has once a hand holds the rain.
+
+**Cost**: none that shows. Before and after, run in turn, best of nine, 2560x1720: `pasture-close-tiles` 2.8 and
+2.8 ms a frame, `clouds-over-mixed-land-tiles` 12.7 and 12.7, `sea-bay-tiles-8ms` 15.9 and 15.8 (the machine loaded by
+other work, 7 to 100).
+
+### Known gaps
+
+- One weather for the whole map: a shower is overhead or it is not.
+- The seasons do not change it. No snow, frost or thunder.
+- The clouds drift with the world's own time and the weather goes with the day's clock, so at an hour a second a
+  shower comes and goes while the clouds hardly move.
+- Driven by the tests, the tool and `--bench-day` only: nobody has watched it run in the window.
+- Wheat's small waves are laid anew at each step of the wind, and the surf's rows shift a little as the period changes.
+
 ## Weather and clouds (2026-12-24)
 
-The weather is a cloud cover from 0 to 1 and a rain in millimetres an hour (`weather.rs`), beside the wind: set
+The cloud cover goes from 0 to 1 and the rain is in millimetres an hour (`weather/state.rs`). They are held
 with `K` (`--weather 0.45,0` for the window and a picture, `cloud_cover` and `rain` for the `world` and `bench`
-tools, `weather:` in a scenario), with how wet the land is beside them ("Rain"). A clear sky is the default and
-draws what was drawn before there was weather.
+tools, `weather:` in a scenario), with how wet the land is beside them ("Rain"). Without that a picture has a clear
+sky, which draws what was drawn before there was weather, and the window the day's own ("The weather over time").
 
 **The clouds** are three octaves of value noise in world metres at the cloud base (`clouds.rs`, made once into a picture of 1024 by 1024 that
 repeats, the broad part every 54 km and the fine every 11 km, and read by `cloud.wgsl`), over a threshold taken from the noise's own spread so that the share of the sky
@@ -3669,7 +3749,7 @@ changes shape as it goes. A change of wind or cover writes a few numbers: the pi
 | Light in a cumulus' shadow | about 30 % less in one measured case, up to about 75 % with only the sky's light | [arXiv 2307.06980](https://arxiv.org/pdf/2307.06980) |
 | Drift of low cumulus | with the wind at cloud base or somewhat slower; the wind at 10 m is slowed by the ground | [measurement](https://scilit.com/publications/1b287b184b82fb133a910a2a3077785c), [ECMWF](https://confluence.ecmwf.int/x/VuVcEw) |
 
-**By eye**: the base at 900 m (within the usual 600 to 1500 m), the noise's sizes (clouds about half to one
+**By eye**: the base of 900 m of a weather set by hand (within the usual 600 to 1500 m), the noise's sizes (clouds about half to one
 kilometre), the drift at 1.5 times the wind at 10 m, the speed they change shape, the softness of a shadow's
 edge (about 40 m), the overcast's cool tint and how dark and how solid the clouds are seen.
 
@@ -3689,7 +3769,7 @@ cost 0.2 ms at 900 m, 0.06 ms close and 0.17 ms in a walk (2026-12-25, a cover o
 the trees, plants, ground and water have each their own vertices, and a crown's or a far chunk's are too far
 apart for a shadow's edge.
 
-**Known gaps.** The drift is the wind times the clock, so changing the wind moves the clouds in one jump. A
+**Known gaps.** A
 tile just painted is flat and unclouded until its chunk is redrawn. The walk's sky has no bench scenario
 (a scenario's camera cannot walk). The clouds seen are one flat layer: toward the horizon they are streaks, not
 heaps.
@@ -3724,7 +3804,7 @@ walk, the overcast light took 18 %, the wet ground a further 12 % and the haze n
 
 **Wet land** (`wet_colour`, `under_the_weather`): ground, sand, rock, roofs and what grows grow darker, pale
 surfaces more (sand up to a quarter, soil and leaves about an eighth, growing things two thirds of that) and a
-little richer. No gloss, no reflection. `Weather::after` is the rule of how wet: the land holds a film of 0.4 mm,
+little richer. No gloss, no reflection. `wetting::after` is the rule of how wet: the land holds a film of 0.4 mm,
 rain fills it (`1 - exp(-R t / 0.4)`) as far as that rain keeps it wet (0.3 of it in drizzle, all of it in a
 downpour), and after the rain it dries at 0.2 mm/h, in two hours. The window's land
 wets and dries with the day's clock while it runs, and with real time otherwise; a rain that is said sets no

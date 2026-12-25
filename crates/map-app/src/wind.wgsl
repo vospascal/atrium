@@ -30,6 +30,23 @@ fn part_unit(value: u32) -> f32 {
     return f32(value >> 8u) / 16777216.0;
 }
 
+// What has gone by with the wind since the world began (`carried.rs`): added up, so that a change of wind carries it
+// all on from where it is.
+struct Carried {
+    // what is taken off a place's metres down the wind and across it
+    shift: vec2<f32>,
+    // the seconds the wind has blown, along its way: east and north
+    way_seconds: vec2<f32>,
+    // the waves of the sea that have gone by, and what is added to them for the plane wave of open water
+    waves: f32,
+    @size(12) waves_shift: f32,
+}
+
+// A place as metres down a wind that goes `way` and across it, in the rows that go with the wind.
+fn in_the_wind(way: vec2<f32>, shift: vec2<f32>, place: vec2<f32>) -> vec2<f32> {
+    return vec2<f32>(dot(place, way), dot(place, vec2<f32>(-way.y, way.x))) - shift;
+}
+
 // One gust field for everything that stands in the wind (the figures and their sources are in the README,
 // "The wind over the land"). `wind.x` is the wind at 10 m (`View::wind`'s words); near the ground it comes in gusts, which travel
 // downwind at about `GUST_TRAVEL` of that speed and between which it falls to a lull. A gust is a front, longer
@@ -42,10 +59,10 @@ const GUST_LULL: f32 = 0.55;
 const GUST_PEAK: f32 = 1.5;
 
 // How hard it blows at `world` (metres east and north) now: 0 in a lull, 1 in the heart of a gust.
-fn gust_in(wind: vec4<f32>, world: vec2<f32>) -> f32 {
-    let way = wind.yz;
-    let along = dot(world, way) - GUST_TRAVEL * wind.w;
-    let across = dot(world, vec2<f32>(-way.y, way.x));
+fn gust_in(wind: vec4<f32>, shift: vec2<f32>, world: vec2<f32>) -> f32 {
+    let place = in_the_wind(wind.yz, shift, world);
+    let along = place.x - GUST_TRAVEL * wind.w;
+    let across = place.y;
     // (two waves bend the front: every lookup of noise is paid at each pixel of a field)
     let front = along + 0.5 * GUST_BEND * (sin(0.055 * across + 1.3) + sin(0.023 * across + 0.012 * along + 4.1));
     let large = crop_noise(vec2<f32>(front, across) / GUST_SIZE);
@@ -77,10 +94,10 @@ struct TreeSway {
 }
 
 // The sway now of a tree `height` metres tall on `foot` that gives `give` (1 a broadleaf, 0 nothing), `seconds` of
-// the world's time, in the wind of `wind` (`View::wind`'s words).
-fn tree_sway(wind: vec4<f32>, seconds: f32, foot: vec2<f32>, height: f32, give: f32) -> TreeSway {
+// the world's time, in the wind of `wind` (`View::wind`'s words) with its rows' `shift` (`Carried`).
+fn tree_sway(wind: vec4<f32>, shift: vec2<f32>, seconds: f32, foot: vec2<f32>, height: f32, give: f32) -> TreeSway {
     var found: TreeSway;
-    found.speed = blows(wind.x, gust_in(wind, foot));
+    found.speed = blows(wind.x, gust_in(wind, shift, foot));
     found.own = part_unit(part_hash(bitcast<u32>(foot.x * 11.0) ^ part_hash(bitcast<u32>(foot.y * 17.0))));
     let rate = clamp(select(TREE_SWING, CONIFER_SWING, give < 0.5) / height, 0.15, 1.6);
     let reach = height * TREE_REACH * give * clamp(sqrt(12.0 / height), 0.7, 1.4) * smoothstep(3.0, 18.0, found.speed);

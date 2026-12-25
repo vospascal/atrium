@@ -9,7 +9,7 @@ use atrium_tiles::Coast;
 use crate::by_size::{Quality, Steps};
 use crate::camera::CameraView;
 use crate::control::roots::Roots;
-use crate::control::world::{ShotRequest, WeatherState, World, WorldState};
+use crate::control::world::{ShotRequest, World, WorldState};
 use crate::debug_view::DebugView;
 use crate::requests::MapSource;
 
@@ -86,13 +86,18 @@ pub fn redraw_command(
     if scale_factor != 1.0 {
         command.push_str(&format!(" --scale {scale_factor}"));
     }
-    let WeatherState {
-        cloud_cover,
-        rain,
-        wetness,
-    } = state.weather;
-    if cloud_cover > 0.0 || rain > 0.0 || wetness > 0.0 {
-        command.push_str(&format!(" --weather {cloud_cover},{rain},{wetness}"));
+    let weather = state.weather.now();
+    if !weather.is_clear() {
+        command.push_str(&format!(
+            " --weather {},{},{}",
+            weather.cover(),
+            weather.rain(),
+            weather.wetness()
+        ));
+    }
+    let others = weather.others_held();
+    if !others.is_empty() {
+        command.push_str(&format!(" --pin {others}"));
     }
     if !state.living_water {
         command.push_str(" --no-water");
@@ -212,15 +217,15 @@ mod tests {
     use crate::command_line::{self, Command};
     use crate::control::world::{TimeState, WindState};
     use crate::passes::DepthOfField;
+    use crate::weather::{Moment, Pins, Quantity, Running};
 
     #[test]
     fn the_command_reads_back_as_the_same_picture_request() {
+        // a foggy dawn worked out for its day, with some of it held
+        let moment = Moment::parse("1,8,4.5").unwrap();
+        let pins = Pins::parse("wind_speed=2,cloud_cover=0.5,wetness=1,dew=0.1").unwrap();
         let state = WorldState {
-            weather: WeatherState {
-                cloud_cover: 0.5,
-                wetness: 1.0,
-                rain: 2.0,
-            },
+            weather: Running::asked_for(1, Some(moment), &pins),
             wind: WindState {
                 speed: 8.0,
                 from: 270.0,
@@ -306,9 +311,12 @@ mod tests {
         );
         assert_eq!(picture.steps, state.sizes, "and the steps of what is drawn");
         assert_eq!(
-            (picture.weather.cover(), picture.weather.rain()),
-            (0.5, 2.0),
-            "and the weather"
+            picture
+                .pins
+                .under(&Pins::default().with_wind(state.weather.now().wind()))
+                .still(),
+            *state.weather.now(),
+            "and the whole weather"
         );
         assert!(
             !picture.plants && !picture.trees && !picture.birds,
@@ -349,8 +357,11 @@ mod tests {
             (Some(55.0), Some(90.0), 12.5)
         );
         assert_eq!(
-            (picture.wind.speed(), picture.wind.bearing_degrees()),
-            (8.0, 270.0)
+            (
+                picture.pins.get(Quantity::WindSpeed),
+                picture.pins.get(Quantity::WindFrom)
+            ),
+            (Some(8.0), Some(270.0))
         );
         assert!(picture.living_water);
         assert_eq!(

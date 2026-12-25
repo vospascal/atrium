@@ -59,6 +59,12 @@ const WIND: File = File {
     compiled_in: include_str!("wind.wgsl"),
 };
 
+/// What the weather makes of the air near the ground, which the passes over the frame are given too.
+const AIR: File = File {
+    name: "air.wgsl",
+    compiled_in: include_str!("air.wgsl"),
+};
+
 /// The clouds every surface is shaded by.
 const CLOUDS: File = File {
     name: "cloud.wgsl",
@@ -174,6 +180,10 @@ impl Shader {
                 text: read(&WIND)?,
             },
             Part {
+                name: AIR.name.into(),
+                text: read(&AIR)?,
+            },
+            Part {
                 name: "the clouds' constants written from Rust".into(),
                 text: crate::clouds::constants(),
             },
@@ -201,7 +211,7 @@ impl Shader {
 
     /// The files the shader is made of, in the order of its parts.
     pub fn files(&self) -> impl Iterator<Item = &File> {
-        [&self.shared, &WIND, &self.clouds, &self.wet]
+        [&self.shared, &WIND, &AIR, &self.clouds, &self.wet]
             .into_iter()
             .chain(self.own)
     }
@@ -221,6 +231,42 @@ impl Shader {
         })
     }
 }
+
+/// The names of a WGSL struct's members, each with the bytes from its start, and last the whole: what a test holds
+/// against the Rust struct that is written into it.
+#[cfg(test)]
+pub fn laid_out(module: &wgpu::naga::Module, name: &str) -> Vec<(String, usize)> {
+    module
+        .types
+        .iter()
+        .find_map(|(_, held)| match &held.inner {
+            wgpu::naga::TypeInner::Struct { members, span }
+                if held.name.as_deref() == Some(name) =>
+            {
+                let members = members.iter().map(|member| {
+                    let name = member.name.clone().unwrap_or_default();
+                    (name, member.offset as usize)
+                });
+                let whole = std::iter::once((String::new(), *span as usize));
+                Some(members.chain(whole).collect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no struct {name}"))
+}
+
+/// The members of a Rust struct as `laid_out` gives a WGSL one's.
+#[cfg(test)]
+macro_rules! laid_out_in_rust {
+    ($name:ty: $($member:ident),+) => {
+        vec![
+            $((stringify!($member).to_string(), std::mem::offset_of!($name, $member)),)+
+            (String::new(), std::mem::size_of::<$name>()),
+        ]
+    };
+}
+#[cfg(test)]
+pub(crate) use laid_out_in_rust;
 
 /// The parts as the one text the GPU compiles.
 pub fn joined(parts: &[Part]) -> String {

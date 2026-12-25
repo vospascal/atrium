@@ -1644,12 +1644,17 @@ fn wobbled(phase: f32, point: vec2<f32>) -> f32 {
     return phase + look_surf_wobble() * (noise - 0.5) * 2.0;
 }
 
-// Where in its cycle a wave of the surf is at `time`: the time it takes to get from the depth here to the shore
-// over the generator's bed (`Beach::travel_time`, a table of the depth alone), added to the time. It is a function
+// Where in its cycle a wave of the surf is when `waves` of them have gone by: the time it takes to get from the depth here to the shore
+// over the generator's bed (`Beach::travel_time`, a table of the depth alone), in waves, added to those. It is a function
 // of the depth only, so it is as continuous as the depth is: the crests are the lines of equal depth, they follow
 // the shore's curve and go round a corner of the coast, and the rows are as close as the wave is slow.
-fn surf_phase(depth: f32, time: f32) -> f32 {
-    return (time + travel_time(min(depth, SEA_FLOOR))) / world.sea.y;
+fn surf_phase(depth: f32, waves: f32) -> f32 {
+    return waves + travel_time(min(depth, SEA_FLOOR)) / world.sea.y;
+}
+
+// Where in its cycle the plane wave of open water, `wavelength` metres long, is at a point now.
+fn open_phase(point: vec2<f32>, wavelength: f32) -> f32 {
+    return view.carried.waves + view.carried.waves_shift - dot(point, world.wind.yz) / wavelength;
 }
 
 // The swell: its tone and its foam at a point of the sea `depth` metres deep. Where the bed slopes, a
@@ -1697,7 +1702,7 @@ fn swell(
         // one wavelength for the plane wave whatever the depth under it (a phase made as x over a length that
         // changes with x would crowd the crests into swirls where the bed is uneven); the wave's height is the depth's
         let floor_length = wavelength_at(TABLE_DEPTH);
-        let far_phase = wobbled(time / period - dot(point, toward) / floor_length, point) + storm_bend(point, time, footprint);
+        let far_phase = wobbled(open_phase(point, floor_length), point) + storm_bend(point, footprint);
         let relative = heights_at(far_phase, point);
         let floor_raised = raised_by_current(depth, -dot(flow, toward));
         let floor_height = height_deep * shoaling_at(depth) * floor_raised * relative.y;
@@ -1707,7 +1712,7 @@ fn swell(
         // waves come square at a wall). Only as far as the shore is looked for, fading out before that
         if (shore.share > 0.0 && shore.across > 0.0 && thrown_back > 0.0) {
             let mirror = point + 2.0 * shore.across * shore.landward;
-            let mirror_phase = wobbled(time / period - dot(mirror, toward) / floor_length, mirror);
+            let mirror_phase = wobbled(open_phase(mirror, floor_length), mirror);
             let mirror_height = height_deep * shoaling_at(depth) * heights_at(mirror_phase, mirror).y * thrown_back;
             let fading = 1.0 - smoothstep(SHORE_FADE_FROM, SHORE_REACH, shore.across);
             tone = tone + far * fading * look_far_tone() * saturate(mirror_height / look_full_tone_height()) * cos(TAU * mirror_phase);
@@ -1718,7 +1723,7 @@ fn swell(
         }
     }
     if (near > 0.0) {
-        let phase = wobbled(surf_phase(depth, time), point) + storm_bend(point, time, footprint);
+        let phase = wobbled(surf_phase(depth, view.carried.waves), point) + storm_bend(point, footprint);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
         // (in a storm it turns over gently at a crest, not at once)
@@ -1745,7 +1750,7 @@ fn swell(
         // a storm: what the bores leave between them, and the run-up of the last
         if (storm_strength() > 0.0) {
             let surf = storm_surf(point, time, depth, slope, height_deep, footprint);
-            let run_up = storm_run_up(point, time, raw_depth, steepness, height_deep, footprint);
+            let run_up = storm_run_up(point, raw_depth, steepness, height_deep, footprint);
             foam = max(foam, near * storm_strength() * max(surf, run_up));
         }
     }
@@ -2095,7 +2100,7 @@ fn shore_white_water(point: vec2<f32>, found: ShoreFound, height_deep: f32, time
     let share = face_share(found);
     let floor_length = wavelength_at(TABLE_DEPTH);
     let line = point + found.line;
-    let phase = wobbled(time / world.sea.y - dot(line, toward) / floor_length, line);
+    let phase = wobbled(open_phase(line, floor_length), line);
     let crest_number = i32(floor(phase));
     let response = shore_response(height_deep * share * crest_height(crest_number, line), found.tangent, found.toe);
     let age = fract(phase) * world.sea.y;
@@ -2111,9 +2116,8 @@ fn shore_white_water(point: vec2<f32>, found: ShoreFound, height_deep: f32, time
     let stays = band_body(reach, from_line, footprint);
     // the lace, drawn out along the waves' way in the lee
     let lee = 1.0 - saturate(dot(toward, found.landward) * 2.0 + 0.5);
-    let along = dot(point, toward);
-    let across_way = dot(point, vec2<f32>(-toward.y, toward.x));
-    let place = vec2<f32>(along / (1.0 + 2.0 * lee), across_way) / SHORE_LACE;
+    let rows = down_wind(point);
+    let place = vec2<f32>(rows.x / (1.0 + 2.0 * lee), rows.y) / SHORE_LACE;
     let lace = laced(vec3<f32>(place, f32(crest_number % 97) * 0.37), 71u, LACE_HOLE * SHORE_LACE, footprint);
     // as the burst fades its lace thins and its holes grow, as the surf's foam behind a crest does (`crest_foam`)
     let amount = fresh * burst + stays * look_shore_residual() * (1.0 - burst);
@@ -2146,7 +2150,7 @@ fn rock_surf(point: vec2<f32>, found: ShoreFound, depth: f32, height_deep: f32, 
     let near = 1.0 - smoothstep(0.3 * ROCK_SURF_REACH, ROCK_SURF_REACH, found.across);
     let shallow = 1.0 - smoothstep(0.4 * ROCK_SURF_DEPTH, ROCK_SURF_DEPTH, depth);
     let sea = smoothstep(0.03, 0.3, height_deep * face_share(found));
-    let drifted = point - world.wind.yz * ROCK_SURF_DRIFT * time;
+    let drifted = point - view.carried.way_seconds * ROCK_SURF_DRIFT;
     let patched = smoothstep(0.42, 0.62, value_noise3(vec3<f32>(drifted / ROCK_SURF_PATCH, 0.1 * time), 2711u));
     let lace = foam_net(point, 2713u, footprint);
     let seen = detail_seen(ROCK_SURF_PATCH, footprint);
@@ -2182,14 +2186,15 @@ fn water_beside(uv_data: vec2<f32>) -> f32 {
 const CHOP_DRAWN_OUT: f32 = 4.0;
 const CHOP_SPEED: f32 = 1.2;
 
-fn sea_chop(point: vec2<f32>, toward: vec2<f32>, time: f32, footprint: f32) -> f32 {
+fn sea_chop(point: vec2<f32>, time: f32, footprint: f32) -> f32 {
     let size = look_sea_chop_size();
     let seen = detail_seen(size, footprint);
     if (seen <= 0.0) {
         return 0.0;
     }
-    let way = dot(point, toward) - CHOP_SPEED * time;
-    let along = dot(point, vec2<f32>(-toward.y, toward.x));
+    let rows = down_wind(point);
+    let way = rows.x - CHOP_SPEED * time;
+    let along = rows.y;
     // bent by two slow waves, so the streaks are not rulers
     let bend = size * (0.45 * sin(along / (3.1 * size)) + 0.25 * sin(along / (1.3 * size) + 2.0));
     let chop = pasture_noise(vec2<f32>(along / (CHOP_DRAWN_OUT * size), (way + bend) / size), 1789u);
@@ -2263,7 +2268,7 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     let salty = smoothstep(0.0, 0.2, max(tide_near, sea_share));
     let salt_water = (1.0 - fresh) * measured * salty;
     colour = mix(colour, look_sea_colour(), salt_water * look_sea_amount());
-    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * storm_strength()) * sea_chop(point, toward, time, footprint));
+    colour = colour * (1.0 + salt_water * (1.0 + 0.5 * storm_strength()) * sea_chop(point, time, footprint));
     // a storm's sea is duller and greyer: the bubbles and spindrift in it
     if (storm_strength() > 0.0) {
         let exposed = storm_strength() * salt_water * reached(point);
@@ -2274,7 +2279,8 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
     colour = mix(colour, look_fresh_colour(), fresh * look_fresh_amount());
     colour = mix(colour, look_still_colour(), (1.0 - fresh) * measured * (1.0 - salty));
     // and its skin is never quite still: long low swells of light across the wind
-    let on_the_skin = vec2<f32>(dot(point, vec2<f32>(-toward.y, toward.x)) / SKIN_LONG, dot(point, toward) / SKIN_ACROSS - SKIN_SPEED * time);
+    let rows = down_wind(point);
+    let on_the_skin = vec2<f32>(rows.y / SKIN_LONG, rows.x / SKIN_ACROSS - SKIN_SPEED * time);
     let skin = smoothstep(SKIN_FROM, SKIN_FULL, pasture_noise(on_the_skin, 1761u)) * pasture_noise(on_the_skin * 0.7, 1762u);
     // in patches, still water between: the same over a whole lake it was brushed metal
     let ruffled = smoothstep(0.35, 0.75, pasture_noise(point / SKIN_PATCH, 1763u));

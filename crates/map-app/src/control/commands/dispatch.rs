@@ -14,6 +14,7 @@ use crate::control::world::World;
 use crate::debug_view::DebugView;
 use crate::layers::Layer;
 use crate::passes::DepthOfField;
+use crate::weather::{Quantity, LAST_DAY};
 use atrium_tiles::WayKind;
 
 pub(super) fn call(
@@ -79,7 +80,7 @@ pub fn title(tool: Tool) -> &'static str {
         Tool::Screenshot => "Screenshot",
         Tool::Probe => "Probe a point",
         Tool::Pointer => "What the pointer is on",
-        Tool::World => "Wind, time and water",
+        Tool::World => "Weather, time and water",
         Tool::Map => "The map and its water",
         Tool::Paint => "Paint a tile",
         Tool::Undo => "Undo",
@@ -119,8 +120,8 @@ pub fn description(tool: Tool) -> &'static str {
             row each: one call for a profile of the bed or the ground.",
         Tool::Pointer => "What is under the person's mouse pointer now (the same answer as probe), and the last place \
             they clicked, so they can point and say \"here\". A headless world has no pointer.",
-        Tool::World => "Get, and set, the wind (wind_speed in m/s at 10 m, wind_from in compass degrees), the weather (cloud_cover 0 to 1, rain in mm an hour, wetness of the land 0 to 1), the time of \
-            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the birds that come into the view while the map is seen from afar, by what is under it: gulls at the coast, buzzards over wood and fields, crows over fields and pasture, a stork now and then over wet meadow (one out of the view is gone, and nearer than afar those in sight fly off and none come). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. `debug` replaces the water's look with what the shader is \
+        Tool::World => "Get, and set, the weather, the time of \
+            the living water (time in seconds, paused, rate) and whether the living water is on (living_water). `plants` switches the grass and its flowers on the ground, `trees` the trees and their shadows, `birds` the birds that come into the view while the map is seen from afar, by what is under it: gulls at the coast, buzzards over wood and fields, crows over fields and pasture, a stork now and then over wet meadow (one out of the view is gone, and nearer than afar those in sight fly off and none come). `hour` lights the map by the sun at that hour of the day (0 up to 24, local solar time: 12 is the sun due south; the map is at 53.1 north on the first of June), and the word drawn gives the drawing's own light back. The weather is worked out for a seed, a day and the hour (weather_seed, weather_day, hour): wind, cloud, rain, the air's warmth and damp, fog, dew and the wet of the land, which agree and go on with the day. A value given by its name (wind_speed in m/s at 10 m, wind_from in compass degrees, cloud_cover, rain, temperature and the others) is held at that until `release` (its name, a list or all) lets it go; a headless world begins with a clear dry day held whole, a window with nothing held. `forecast` answers with the weather of so many hours to come, an hour a line, as text. `debug` replaces the water's look with what the shader is \
             given, in false colour (depth, flow, kind, sea, wetness, filled, detail and more; off for the look), to tell a generator bug \
             from a shader bug; the answer says what the colours mean. `dof` (off, mild, tilt) and `ao` switch the passes over the frame (depth of field, ambient occlusion); the debug views circle and occlusion show them. `look` sets numbers of the water's look (water.look) or the frame's (frame.look) in the running world \
             without touching the file; the answer has every key and its value, which `{}` returns too. `layer` picks what the map shows as the window's layers' panel does: look, drawing or a debug view. `quality` (low, medium, high; \
@@ -321,14 +322,13 @@ pub fn schema(tool: Tool) -> Value {
             "required": ["pixels"],
             "additionalProperties": false,
         }),
-        Tool::World => json!({
+        Tool::World => with_the_weather(json!({
             "type": "object",
             "properties": {
-                "wind_speed": {"type": "number", "minimum": 0, "maximum": 30},
-                "wind_from": {"type": "number", "description": "compass degrees the wind comes from: 270 is a west wind"},
-                "cloud_cover": {"type": "number", "minimum": 0, "maximum": 1, "description": "share of the sky that is cloud: 0 clear (the default), 0.25 few, 0.5 scattered, 0.75 broken, 1 overcast"},
-                "rain": {"type": "number", "minimum": 0, "maximum": 100, "description": "rain in mm an hour (held, not drawn yet)"},
-                "wetness": {"type": "number", "minimum": 0, "maximum": 1, "description": "how wet the land is, 0 dry to 1; left out, rain wets it and it dries after the rain (at once in a headless world)"},
+                "release": {"description": "what to let go of the weather's held values, before any given with it are held: a name, a list of names, or all", "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string", "enum": Quantity::ALL.map(Quantity::name)}}]},
+                "weather_seed": {"type": "integer", "minimum": 0, "description": "the seed the weather is worked out from (the map's own as it starts)"},
+                "weather_day": {"type": "integer", "minimum": 0, "maximum": LAST_DAY, "description": "the day of that seed's weather, from 0, a calm and fair one"},
+                "forecast": {"type": "integer", "minimum": 1, "maximum": world_state::MOST_FORECAST_HOURS, "description": "answer with the weather of so many hours to come (24 is a day), an hour a line"},
                 "time": {"type": "number", "minimum": 0},
                 "paused": {"type": "boolean"},
                 "rate": {"type": "number", "minimum": 0, "maximum": 100},
@@ -361,7 +361,7 @@ pub fn schema(tool: Tool) -> Value {
                 }, "additionalProperties": false},
             },
             "additionalProperties": false,
-        }),
+        })),
         Tool::Map => json!({
             "type": "object",
             "properties": {
@@ -403,6 +403,21 @@ pub fn schema(tool: Tool) -> Value {
             "additionalProperties": false,
         }),
     }
+}
+
+/// The `world` tool's schema with a property for each value of the weather that can be held.
+fn with_the_weather(mut schema: Value) -> Value {
+    for quantity in Quantity::ALL {
+        let mut property = json!({"type": "number", "description": quantity.meaning()});
+        // a direction goes round: any number of degrees is one
+        if quantity != Quantity::WindFrom {
+            let [least, most] = quantity.range();
+            property["minimum"] = json!(least);
+            property["maximum"] = json!(most);
+        }
+        schema["properties"][quantity.name()] = property;
+    }
+    schema
 }
 
 /// An example call's arguments, which the tests read with the tool's own arguments type.

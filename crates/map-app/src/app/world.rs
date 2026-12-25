@@ -128,7 +128,7 @@ impl World for App {
                 paused: self.clock.paused(),
                 rate: self.clock.rate(),
             },
-            weather: self.screen.weather().into(),
+            weather: self.screen.running_weather().clone(),
             living_water: self.screen.living(),
             debug: self.screen.debug(),
             dof: self.screen.passes().dof,
@@ -186,18 +186,8 @@ impl World for App {
         let now = self.now();
         self.clock
             .change(now, change.time, change.paused, change.rate)?;
-        if let Some(wind) = change.wind {
-            self.screen.set_wind(wind);
-        }
-        if let Some(weather) = change.weather {
-            // the window's land gets wet and dries by itself: a new weather finds it as it is
-            let weather = if change.keeps_ground {
-                weather.with_wetness(self.screen.weather().wetness())?
-            } else {
-                weather
-            };
-            self.screen.set_weather(weather);
-        }
+        // the window's land gets wet and dries by itself: a new weather finds it as it is
+        change.change_weather(&mut self.screen, true);
         if let Some(living) = change.living_water {
             self.screen.set_living(living);
         }
@@ -363,6 +353,7 @@ impl World for App {
     ) -> Result<EditOutcome, String> {
         let before = self.session.revision();
         self.session.start_again(start, seed)?;
+        self.screen.set_weather_day(seed, 0);
         self.source = MapSource {
             start,
             start_size,
