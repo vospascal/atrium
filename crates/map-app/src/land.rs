@@ -40,10 +40,14 @@ const MARRAM_GROUND: f32 = 0.7;
 /// the drawing's sand plain is as much sand as meadow.
 const SLUFTER_SAND_FROM: f32 = 0.5;
 
-/// A sample of sand is under a face of rock where ground of a rock within this many samples stands this many metres
-/// over it.
+/// A sample of sand is under a face of chalk where chalk within this many samples stands this many metres over it, and
+/// under a face of slate where slate lies within `SLATE_FACE_REACH` samples and the ground within `FACE_OVER_SAND_REACH`
+/// rises `SLATE_FACE_RISE` metres over it: a slate face rises over samples that are sand too, and a triangle of them
+/// that stayed sand stood in its foot as a sliver.
 const FACE_OVER_SAND_REACH: usize = 2;
-const FACE_OVER_SAND: f32 = 1.0;
+const CHALK_FACE_RISE: f32 = 1.0;
+const SLATE_FACE_REACH: usize = 14;
+const SLATE_FACE_RISE: f32 = 0.3;
 
 /// How much of a sample must be a strand for no plant to grow on it (`atrium_tiles::Grounds::strand`): half, where the
 /// shader's strand covers as much as the wood's floor.
@@ -235,16 +239,38 @@ impl Land {
                 return None;
             }
             let here = pieces.heights(piece)?.at(column, row)?;
-            let reach = FACE_OVER_SAND_REACH as isize;
-            (-reach..=reach)
-                .flat_map(|up| (-reach..=reach).map(move |across| (across, up)))
-                .find_map(|(across, up)| {
-                    let (near, column, row) =
-                        sample_of_the_world(piece, column as isize + across, row as isize + up);
-                    let (number, _) = rock::rock_of(pieces.grounds(near)?.at(column, row)?)?;
-                    (pieces.heights(near)?.at(column, row)? > here + FACE_OVER_SAND)
-                        .then_some(number)
-                })
+            // the height and the number of the rock of every sample within `reach`
+            let around = |reach: usize| {
+                let reach = reach as isize;
+                (-reach..=reach)
+                    .flat_map(move |up| (-reach..=reach).map(move |across| (across, up)))
+                    .filter_map(move |(across, up)| {
+                        let (near, column, row) =
+                            sample_of_the_world(piece, column as isize + across, row as isize + up);
+                        let height = pieces.heights(near)?.at(column, row)?;
+                        let number = pieces
+                            .grounds(near)
+                            .and_then(|grounds| rock::rock_of(grounds.at(column, row)?))
+                            .map(|(number, _)| number);
+                        Some((height, number))
+                    })
+            };
+            let slate_number = rock::rock_of(TileKind::Slate).map(|(number, _)| number);
+            let slate = || {
+                around(FACE_OVER_SAND_REACH)
+                    .any(|(height, _)| height > here + SLATE_FACE_RISE)
+                    .then(|| {
+                        around(SLATE_FACE_REACH).find_map(|(_, number)| {
+                            number.filter(|&number| Some(number) == slate_number)
+                        })
+                    })
+                    .flatten()
+            };
+            let chalk = || {
+                around(FACE_OVER_SAND_REACH)
+                    .find_map(|(height, number)| number.filter(|_| height > here + CHALK_FACE_RISE))
+            };
+            slate().or_else(chalk)
         };
         let heights = Ground::of(pieces.heights(piece)?)
             // and a dike's grass greens the ground of a field that is not grass in the drawing
@@ -528,6 +554,13 @@ impl Land {
                                 })
                             })
                         })
+                },
+            )
+            // and the slate on sand has no tongues of sand in it
+            .with_closed_face(
+                rock::rock_of(TileKind::Slate).map_or(0, |(number, _)| number),
+                |column, row| {
+                    grounds.and_then(|grounds| grounds.at(column, row)) == Some(TileKind::Sand)
                 },
             )
             .with_bare_rock(|column, row| bare_at(column, row).is_some())

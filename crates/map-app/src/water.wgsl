@@ -3181,11 +3181,21 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     if (foot_rock) {
         bare = 1.0;
     }
-    // (a triangle from the sand up a face, the tiles' wall behind a beach, is rock as soon as it leaves the sand:
-    // by the brow's steepness its foot showed the ground under the rock in scallops)
+    // (a triangle from the sand up a face, the tiles' wall behind a beach, is rock to the mesh from the flat sand
+    // on: the line between the two is drawn here, not where the 1 m samples are)
     if (fragment.bare_sand.y > 0.0) {
-        let ragged = (value_noise3(vec3<f32>(fragment.world / 0.7, 0.0), 2503u) - 0.5) * 0.5 * detail_seen(0.7, footprint);
-        bare = max(bare, smoothstep(0.25, 0.4, slope + ragged * min(slope * 4.0, 1.0)));
+        if (rock == SLATE_ROCK) {
+            // over the bank of sand against the wall, where the face turns steep, waved over a few metres and
+            // frayed over less than one
+            let waved = (value_noise3(vec3<f32>(fragment.world / 2.3, 0.0), 2503u) - 0.5) * 0.4 * detail_seen(2.3, footprint)
+                + (value_noise3(vec3<f32>(fragment.world / 0.6, 0.0), 2504u) - 0.5) * 0.2 * detail_seen(0.6, footprint);
+            bare = smoothstep(0.6, 0.72, slope + waved);
+        } else {
+            // (chalk's from as soon as it leaves the sand: by the brow's steepness its foot showed the ground under
+            // the rock in scallops)
+            let ragged = (value_noise3(vec3<f32>(fragment.world / 0.7, 0.0), 2503u) - 0.5) * 0.5 * detail_seen(0.7, footprint);
+            bare = max(bare, smoothstep(0.25, 0.4, slope + ragged * min(slope * 4.0, 1.0)));
+        }
     }
     let turf_bare = bare;
     bare = max(bare, crag);
@@ -3248,8 +3258,9 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         let broken = select(1.0, CRAG_BROKEN, crag > turf_bare);
         let slabs = slate_slabs(world * broken, footprint * broken);
         lit = mix(lit * slabs.x, SLATE_LICHEN, slabs.y * (1.0 - soiled));
-        // grass in the pockets of the wall's upper part, the turf's own colour
-        if (!foot_rock && crag <= turf_bare && slabs.z > 0.0) {
+        // grass in the pockets of the wall's upper part, the turf's own colour (none where the ground under the face
+        // is sand: tufts of the sand's colour glowed yellow in a wall behind a beach)
+        if (!foot_rock && fragment.bare_sand.y <= 0.0 && crag <= turf_bare && slabs.z > 0.0) {
             lit = mix(lit, slate_tufts(ground, fragment.world, height, footprint), slabs.z * smoothstep(0.25, 0.7, height / max(face_height, 1.0)));
         }
         if (crag > turf_bare) {
@@ -3259,7 +3270,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         }
     }
     // the turf hanging over slate's brow, in the light
-    if (hangs && rock == SLATE_ROCK && slope > beds.brow.x && bare < 1.0) {
+    if (hangs && rock == SLATE_ROCK && fragment.bare_sand.y <= 0.0 && slope > beds.brow.x && bare < 1.0) {
         ground = slate_tufts(ground, fragment.world, height, footprint);
     }
     return mix(ground, lit, bare);

@@ -53,6 +53,9 @@ pub const FACE_HEIGHT_UNIT: f64 = 2.0;
 /// gully's floor, a boulder; `Grounds::foot_rock`), and no face with a height. No cliff is so high (`FACE_HEIGHT_UNIT`
 /// times 63 is over the generator's highest).
 pub const FOOT_ROCK_STEPS: u8 = 63;
+/// How steep, rise over run, a face that stands on sand is where the shader draws slate and not the bank of sand
+/// against it (`rock_ground` in `water.wgsl`, which frays its line about this).
+pub const FACE_FROM: f64 = 0.65;
 /// How many rocks the byte has room for: two bits, the rock's number from 1 (0 is no rock).
 const ROCK_NUMBERS: usize = 3;
 

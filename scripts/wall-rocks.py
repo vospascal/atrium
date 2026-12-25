@@ -20,6 +20,7 @@ from mathutils import Euler
 out = sys.argv[sys.argv.index("--") + 1]
 
 COLUMNS = 6  # a block's tone, a column of the picture each
+LICHEN = (0x99, 0x75, 0x2B)  # `SLATE_LICHEN` in `water.wgsl`
 
 
 def block(chance, body, size):
@@ -54,8 +55,9 @@ def block(chance, body, size):
     return list(verts), half
 
 
-def make(name, seed, places, top, side):
-    """The model `name`: a block at each of `places` (x, y, size, sunk share of its height)."""
+def make(name, seed, places, top, side, stained=False):
+    """The model `name`: a block at each of `places` (x, y, size, sunk share of its height); `stained`, its tops have
+    the wall's ochre lichen in patches and a crack or two."""
     bpy.ops.wm.read_factory_settings(use_empty=True)
     chance = random.Random(seed)
     body = bmesh.new()
@@ -74,9 +76,14 @@ def make(name, seed, places, top, side):
         column = chance.randrange(COLUMNS)
         for face in {face for vertex in verts for face in vertex.link_faces}:
             face.normal_update()
-            row = 0.75 if face.normal.z > 0.6 else 0.25
             for loop in face.loops:
-                loop[uv_layer].uv = ((column + 0.5) / COLUMNS, row)
+                if stained and face.normal.z > 0.6:
+                    # a top is seen from above, and lies so on its column of the picture's upper half
+                    across = max(-0.45, min(0.45, (loop.vert.co.x - x) / size))
+                    along = max(-0.45, min(0.45, (loop.vert.co.y - y) / size))
+                    loop[uv_layer].uv = ((column + 0.5 + across) / COLUMNS, 0.75 + 0.5 * along)
+                else:
+                    loop[uv_layer].uv = ((column + 0.5) / COLUMNS, 0.75 if face.normal.z > 0.6 else 0.25)
     bmesh.ops.recalc_face_normals(body, faces=body.faces[:])
     mesh = bpy.data.meshes.new(name)
     body.to_mesh(mesh)
@@ -84,13 +91,33 @@ def make(name, seed, places, top, side):
     for polygon in mesh.polygons:
         polygon.use_smooth = False
 
-    width, height = 96, 32
+    width, height = (32 * COLUMNS, 64) if stained else (16 * COLUMNS, 32)
     image = bpy.data.images.new(name, width=width, height=height, alpha=False)
     pixels = []
+    patches, cracks = [], []
+    if stained:
+        patches = [
+            (chance.uniform(0, width), chance.uniform(height / 2, height), chance.uniform(2.0, 5.5))
+            for _ in range(5 * COLUMNS)
+        ]
+        cracks = [(chance.uniform(0.0, math.tau), chance.uniform(-7.0, 7.0)) for _ in range(COLUMNS)]
     for row in range(height):
         for column in range(width):
-            tone = 0.92 + 0.16 * ((column * COLUMNS) // width) / (COLUMNS - 1)
-            colour = top if row >= height // 2 else side
+            cell = (column * COLUMNS) // width
+            tone = 0.92 + 0.16 * cell / (COLUMNS - 1)
+            upper = row >= height // 2
+            colour = top if upper else side
+            if stained and upper:
+                ragged = chance.uniform(0.6, 1.4)
+                if any(math.hypot(column - at, row - up) < reach * ragged for at, up, reach in patches):
+                    colour = tuple(0.45 * plain + 0.55 * ochre for plain, ochre in zip(colour, LICHEN))
+                way, off = cracks[cell]
+                from_middle = (column - (cell + 0.5) * width / COLUMNS, row - 0.75 * height)
+                along = from_middle[1] * math.cos(way) - from_middle[0] * math.sin(way)
+                wavers = 1.6 * math.sin(along * 0.45 + way) + chance.uniform(-0.4, 0.4)
+                # from one edge to about the middle, not across
+                if along > -1.0 and abs(from_middle[0] * math.cos(way) + from_middle[1] * math.sin(way) - off - wavers) < 0.5:
+                    colour = tuple(0.68 * channel for channel in colour)
             speckle = tone * (1.0 + chance.uniform(-0.05, 0.05))
             pixels.extend([min(1.0, channel / 255.0 * speckle) for channel in colour] + [1.0])
     image.pixels = pixels
@@ -131,8 +158,10 @@ make(
         (5.3, -2.0, 1.4, 0.2),
         (7.0, 2.8, 1.2, 0.2),
     ],
-    (0xA2, 0x9F, 0x94),
-    (0x63, 0x61, 0x5A),
+    # the wall's `slate_face` (`water.look`) on top, its `slate_lower` in the shade of its sides
+    (0x92, 0x88, 0x76),
+    (0x6E, 0x66, 0x58),
+    stained=True,
 )
 # lone blocks, far apart, one with a chip beside it
 make(
