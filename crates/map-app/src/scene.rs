@@ -1409,6 +1409,7 @@ mod tests {
             CloudWords::default(),
             None,
             (false, false),
+            &crate::weather::Weather::default(),
         );
         let draws = draw_list(&with);
         assert!(

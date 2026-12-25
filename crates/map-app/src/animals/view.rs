@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use super::behaviour::{self, Sky, State};
 use super::herds::Herd;
 use super::pose;
-use super::species::ALL;
+use super::species::{Clip, ALL};
 use crate::by_size::Steps;
 use crate::camera::Eye;
 
@@ -43,6 +43,8 @@ pub struct Shadow {
     /// Half its length and half its width.
     pub size: [f32; 2],
     pub strength: f32,
+    /// How high it stands now.
+    pub height: f32,
 }
 
 /// The animals of a frame: for each species its near and far instances, and the shadows of all.
@@ -144,12 +146,34 @@ pub fn frame<'a>(
                     heading: state.heading,
                     size: species.shadow.map(|half| half * member.size),
                     strength: alpha * (1.0 - state.wet),
+                    height: species.measures().height * member.size * posture(&state),
                 });
             }
         }
     }
     drawing
 }
+
+/// How high it is in what it does, as a share of its standing height: lying it is half as high.
+fn posture(state: &State) -> f32 {
+    let of = |clip: Clip, phase: f32| match clip {
+        Clip::Lie | Clip::Sleep => 0.5,
+        Clip::LieDown => 1.0 - 0.5 * phase,
+        _ => 1.0,
+    };
+    let (from, to) = (
+        of(state.from, state.from_phase),
+        of(state.clip, state.phase),
+    );
+    from + (to - from) * state.blend
+}
+
+/// An angle of bending as the shader reads it: 128 is straight, a step `BEND_STEP` radians (`animals.wgsl`).
+fn bend_byte(angle: f32) -> u8 {
+    (angle / BEND_STEP + 128.0).round().clamp(1.0, 255.0) as u8
+}
+
+const BEND_STEP: f32 = 1.6 / 127.0;
 
 fn instance(state: &State, position: [f32; 3], size: f32, tint: f32, alpha: f32) -> Instance {
     let (from_first, from_second, from_share) = pose::keys_at(state.from, state.from_phase);
@@ -164,6 +188,11 @@ fn instance(state: &State, position: [f32; 3], size: f32, tint: f32, alpha: f32)
             share_byte(state.blend),
             share_byte(alpha),
         ],
-        look: [size_byte(size), share_byte(tint * 0.5 + 0.5), 0, 0],
+        look: [
+            size_byte(size),
+            share_byte(tint * 0.5 + 0.5),
+            bend_byte(state.bend[0]),
+            bend_byte(state.bend[1]),
+        ],
     }
 }

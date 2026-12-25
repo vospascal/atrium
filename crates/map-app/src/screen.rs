@@ -16,11 +16,14 @@ use crate::carried::Carried;
 use crate::chunks;
 use crate::clouds::CloudWords;
 use crate::debug_view::DebugView;
+use crate::derived::{Derived, Worker};
 use crate::detail::{Detail, Next};
+use crate::fog_field::FogGrounds;
 use crate::geometry::{MetreRect, PixelRect};
 use crate::gesture;
 use crate::ground_shadow::GroundShadows;
 use crate::hover::{self, Hover};
+use crate::image::Image;
 use crate::land::Land;
 use crate::layers::{self, Layer};
 use crate::look::{self, Look};
@@ -144,6 +147,11 @@ impl MapSea {
     }
 }
 
+/// The day's panel's picture, or why it could not be drawn.
+type PanelPicture = Result<Arc<Image>, String>;
+/// The crowns' shade on the dew, by the chunks' revision and the quarter hour; none before sunrise.
+type DewShade = Derived<(u64, i64), Option<Arc<crate::dew_shade::ShadeMap>>>;
+
 pub struct Screen {
     window_width: f64,
     window_height: f64,
@@ -200,6 +208,8 @@ pub struct Screen {
     /// The scale's picture that is in the renderer: what it says, at which scale of the screen,
     /// and its size in physical pixels.
     scale_picture: Option<(scale_bar::Says, f64, (f64, f64))>,
+    /// The day's panel's picture as it was last drawn, of what it shows and the scale (its bits).
+    day_panel_made: Derived<(crate::day_panel_svg::Shown, u64), PanelPicture>,
     /// Whether the layers' panel is open.
     layers_open: bool,
     /// The layers control's picture that is in the renderer: open or not, the layer it shows, at which
@@ -216,10 +226,16 @@ pub struct Screen {
     waters: BTreeMap<Piece, Option<MetreRect>>,
     /// Where the sea's waves get to under the wind, from the chunks that have arrived (`shelter.rs`).
     sheltered: Sheltered,
-    /// The crowns' shade on the dew (`dew_shade.rs`) as it was last made, with the quarter hour of the day it is for.
-    dew_shade: std::sync::Mutex<Option<(i64, Option<Arc<crate::dew_shade::ShadeMap>>)>>,
+    /// The crowns' shade on the dew (`dew_shade.rs`), of the chunks' revision (`stands`) and the quarter hour of
+    /// the day.
+    dew_shade: std::cell::RefCell<DewShade>,
+    /// Counts the changes of what stands on the chunks.
+    stands: u64,
+    /// The thread the maps that follow the clock and the weather are made on, in a window (`derived.rs`).
+    worker: Option<Worker>,
     /// The ground's shadow by the sun, from the chunks that have arrived (`ground_shadow.rs`).
     ground_shadows: GroundShadows,
+    fog_grounds: FogGrounds,
     /// Whether the water is painted over the drawing and moves (the `W` key).
     living: bool,
     /// Whether the small plants are drawn.
@@ -298,10 +314,7 @@ impl Screen {
         self.landmarks = std::sync::OnceLock::new();
         self.lamps = std::sync::OnceLock::new();
         self.casters = std::sync::OnceLock::new();
-        *self
-            .dew_shade
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        self.stands += 1;
         self.walls.forget();
         self.surroundings.forget();
     }
@@ -342,12 +355,16 @@ impl Screen {
             layers_open: false,
             layers_picture: None,
             day_panel_picture: None,
+            day_panel_made: Derived::default(),
             stats_lines: None,
             stats_picture: None,
             waters: BTreeMap::new(),
             sheltered: Sheltered::default(),
-            dew_shade: std::sync::Mutex::new(None),
+            dew_shade: std::cell::RefCell::default(),
+            stands: 0,
+            worker: None,
             ground_shadows: GroundShadows::default(),
+            fog_grounds: FogGrounds::default(),
             living: true,
             plants: true,
             trees: true,
@@ -429,8 +446,9 @@ impl Screen {
         let drift = self.clouds_drift();
         let hour = self.weather.moment().hour;
         let now = Stretch::of(hours, self.weather.now(), hour, drift);
-        let weather = &self.weather;
-        self.wet_ground.step(&now, || weather.past(drift));
+        let weather = self.weather.clone();
+        self.wet_ground
+            .step(&now, self.worker.as_ref(), move || weather.past(drift));
     }
 
     /// The rain on a point of the ground now, which is `falls_on`.
@@ -631,9 +649,9 @@ impl Screen {
     /// The day's clock `hours` on: the sun's hour and the tide together (`daytime::advanced`), and the clouds with
     /// their rain, `clouds_seconds` of their drift (a clock that runs very fast leaves them behind).
     pub fn advance_day(&mut self, hours: f64, clouds_seconds: f64) {
-        self.weather.pass(hours);
+        crate::frame_spans::timed("weather", || self.weather.pass(hours));
         self.carried = self.carried.clouds_ahead(clouds_seconds);
-        self.follow_the_wind(false);
+        crate::frame_spans::timed("follow the wind", || self.follow_the_wind(false));
         let (hour, tide) = crate::daytime::advanced(self.hour, self.tide, hours);
         self.hour = Some(hour);
         self.tide = tide;
@@ -810,6 +828,7 @@ impl Screen {
     /// of it is in sight. A frame is drawn again and again for as long as this is so, and not otherwise.
     pub fn animating(&self) -> bool {
         self.walk_held.any()
+            || self.worker.is_some() && self.sheltered.changing()
             || !self.birds.is_empty()
             || self.sky.lock().is_ok_and(|sky| sky.any())
             || self.sky_birds && self.sky_view().is_some_and(|view| view.afar())
@@ -942,6 +961,30 @@ impl Screen {
             .as_ref()
             .is_some_and(|(held, scale, _)| *held == shown && *scale == self.scale_factor);
         (!held).then_some((shown, self.scale_factor))
+    }
+
+    /// A picture of the day's panel for the renderer to take in place of the one it has, with what it shows and at
+    /// which scale: drawn here, or, with a worker, there, and then handed out when it is ready.
+    pub fn day_panel_new(&mut self) -> Option<(crate::day_panel_svg::Shown, f64, PanelPicture)> {
+        let (shown, scale_factor) = self.day_panel_wanted()?;
+        let (key, image) = self.day_panel_made.current(
+            (shown, scale_factor.to_bits()),
+            self.worker.as_ref(),
+            |held, now| held != now,
+            |_| {
+                let shown = crate::day_panel_svg::Shown::of(self.hour, self.tide, self.day);
+                move || {
+                    crate::rasterise::draw_svg(&crate::day_panel_svg::write(&shown), scale_factor)
+                        .map(Arc::new)
+                }
+            },
+        )?;
+        let (shown, scale_factor) = (key.0.clone(), f64::from_bits(key.1));
+        let held = self
+            .day_panel_picture
+            .as_ref()
+            .is_some_and(|(held, scale, _)| *held == shown && *scale == scale_factor);
+        (!held).then(|| (shown, scale_factor, image.clone()))
     }
 
     /// The day's panel's picture of `shown` at `scale_factor`, of this many pixels, is in the renderer.
@@ -1257,6 +1300,7 @@ impl Screen {
             self.waters.remove(piece);
             self.sheltered.remove(*piece);
             self.ground_shadows.remove(*piece);
+            self.fog_grounds.remove(*piece);
         }
         let area = self.map_area();
         // Only the first page fits the camera. After it the camera is in metres
@@ -1307,6 +1351,7 @@ impl Screen {
             self.forget_what_stands_on_the_chunks();
             self.sheltered.insert(piece, land);
             self.ground_shadows.insert(piece, land);
+            self.fog_grounds.insert(piece, land);
             match &land.water {
                 Some(field) => {
                     self.waters.insert(piece, field.wet_bounds());
@@ -1846,39 +1891,38 @@ impl Screen {
     }
 
     /// The crowns' shade on the dew now, made again when the day is a quarter of an hour on or a chunk changes; `None`
-    /// without an hour, before sunrise, or while shade and sun have the same dew.
+    /// without an hour, before sunrise, while shade and sun have the same dew, or, with a worker, while the one made
+    /// last is of a quarter further off than the one before.
     fn dew_shaded(&self) -> Option<Arc<crate::dew_shade::ShadeMap>> {
         let hour = self.hour?;
         if self.weather().shade_dew() - self.weather().dew() < 0.001 {
             return None;
         }
         let slot = (hour * 4.0).floor() as i64;
-        let mut held = self
-            .dew_shade
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((of, map)) = held.as_ref() {
-            if *of == slot {
-                return map.clone();
-            }
-        }
-        let crowns: Vec<crate::dew_shade::Crown> = self
-            .terrain
-            .every_tree()
-            .map(|tree| {
-                let standing = crate::trees::Standing::of(tree, 0.0);
-                crate::dew_shade::Crown {
-                    east: tree.east(),
-                    north: tree.north(),
-                    middle: standing.crown_middle,
-                    radius: standing.crown_radius,
-                    half_height: standing.crown_half_height,
+        let mut held = self.dew_shade.borrow_mut();
+        let (&(_, of_slot), map) = held.current(
+            (self.stands, slot),
+            self.worker.as_ref(),
+            |held, now| held != now,
+            |_| {
+                let trees = self.terrain.tree_lists();
+                move || {
+                    let crowns: Vec<crate::dew_shade::Crown> = trees
+                        .iter()
+                        .flat_map(|trees| trees.iter())
+                        .map(crate::dew_shade::Crown::of)
+                        .collect();
+                    crate::dew_shade::shade_map(&crowns, slot as f64 / 4.0).map(Arc::new)
                 }
-            })
-            .collect();
-        let map = crate::dew_shade::shade_map(&crowns, slot as f64 / 4.0).map(Arc::new);
-        *held = Some((slot, map.clone()));
-        map
+            },
+        )?;
+        ((of_slot - slot).abs() <= 1).then(|| map.clone()).flatten()
+    }
+
+    /// Where the maps that follow the clock and the weather are made from now on: on `worker`'s thread, or, with
+    /// none, here and exactly. Returns where they were made.
+    pub fn set_worker(&mut self, worker: Option<Worker>) -> Option<Worker> {
+        std::mem::replace(&mut self.worker, worker)
     }
 
     /// What to draw. `single_piece` is the page in one piece, for `--seams`, drawn
@@ -1898,11 +1942,11 @@ impl Screen {
         // the places a tile could be painted are white hexagons past the rim: from eye height they are
         // wedges of white where the land goes on, and walking nobody paints
         let spots = if walking { &[] } else { spots };
-        let walls = self
-            .walls
-            .of(rim.to_vec(), || crate::walls::triangles(rim, &self.terrain));
+        let walls = self.walls.of(rim.to_vec(), || {
+            crate::frame_spans::timed("walls", || crate::walls::triangles(rim, &self.terrain))
+        });
         let hover_light = self.hover_light();
-        let birds = {
+        let birds = crate::frame_spans::timed("birds", || {
             let (seconds, wind) = (f64::from(self.seconds), self.wind_blows());
             let mut sky = self
                 .sky
@@ -1917,18 +1961,20 @@ impl Screen {
                 sky.keep(seconds, &view, comes, &self.underfoot, wind);
             }
             crate::birds::flying(&self.birds, &sky, seconds, wind)
-        };
+        });
         let animals = camera
             .as_ref()
             .filter(|_| self.animals_on)
             .map(|camera| {
-                self.animals.frame(
-                    f64::from(self.seconds),
-                    &camera.eye(),
-                    &self.steps,
-                    |east, north| self.terrain.height_or_paper(east, north),
-                    self.animal_sky(),
-                )
+                crate::frame_spans::timed("animals", || {
+                    self.animals.frame(
+                        f64::from(self.seconds),
+                        &camera.eye(),
+                        &self.steps,
+                        |east, north| self.terrain.height_or_paper(east, north),
+                        self.animal_sky(),
+                    )
+                })
             })
             .filter(|drawing| !drawing.is_empty())
             .map(Arc::new);
@@ -1951,7 +1997,15 @@ impl Screen {
             shower.ground = wet_ground.as_ref().map_or([0.0; 4], Seen::placed);
         }
         let covers = wet_ground.is_some() && light.is_some() && self.trees;
-        scene::draw_list(&scene::Frame {
+        let landmarks = self.landmarks.get_or_init(|| {
+            crate::frame_spans::timed("landmarks", || crate::landmarks::placed_on(&self.terrain))
+        });
+        let casters = self.casters.get_or_init(|| {
+            crate::frame_spans::timed("landmarks' shadows", || {
+                crate::landmarks::casters_on(&self.terrain).into()
+            })
+        });
+        let frame = scene::Frame {
             window_height: self.window_height,
             camera: camera.as_ref(),
             chunks: &self
@@ -1964,12 +2018,8 @@ impl Screen {
                 })
                 .collect::<Vec<_>>(),
             terrain: &self.terrain,
-            landmarks: self
-                .landmarks
-                .get_or_init(|| crate::landmarks::placed_on(&self.terrain)),
-            casters: self
-                .casters
-                .get_or_init(|| crate::landmarks::casters_on(&self.terrain).into()),
+            landmarks,
+            casters,
             props: &self.props,
             birds: &birds,
             animals: animals.as_ref(),
@@ -2010,7 +2060,9 @@ impl Screen {
                 );
                 self.surroundings
                     .of((rim.to_vec(), land, sea), || {
-                        crate::surroundings::triangles(rim, &self.terrain, land, sea)
+                        crate::frame_spans::timed("surroundings", || {
+                            crate::surroundings::triangles(rim, &self.terrain, land, sea)
+                        })
                     })
                     .to_vec()
             } else {
@@ -2029,7 +2081,10 @@ impl Screen {
                 carried: self.carried,
                 debug: self.debug.for_water(),
                 look: self.look.clone(),
-                shelter: self.sheltered.under(self.carried.wind().towards()),
+                shelter: crate::frame_spans::timed("shelter", || {
+                    self.sheltered
+                        .under(self.carried.wind().towards(), self.worker.as_ref())
+                }),
                 tides: self.map_sea.tides,
                 days_since_storm: self.map_sea.days_since_storm,
             }),
@@ -2057,12 +2112,13 @@ impl Screen {
                     (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
                         let [full, gone, ..] = self.steps.detail_words();
                         passes::DewOnGrass {
-                            shaded: self.dew_shaded(),
+                            shaded: crate::frame_spans::timed("dew shade", || self.dew_shaded()),
                             shade: self.weather().shade_dew() as f32,
                             detail: [full, gone],
                         }
                     }),
                     (showers.uneven(), covers),
+                    self.weather(),
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
@@ -2070,13 +2126,29 @@ impl Screen {
                         .in_wind(&self.carried, self.seconds)
                         .in_weather(self.weather())
                         .in_showers(shower);
+                    let plan = if plan.fog {
+                        let fall = crate::tide::fall(self.tide) as f32;
+                        let air = self.carried.air(f64::from(self.seconds));
+                        let ground = crate::frame_spans::timed("fog ground", || {
+                            self.fog_grounds.under(fall, self.worker.as_ref())
+                        });
+                        plan.with_fog_ground(ground, air)
+                    } else {
+                        plan
+                    };
                     plan.with_ground_shadow(towards.and_then(|towards| {
-                        self.ground_shadows
-                            .under(towards, crate::tide::fall(self.tide) as f32)
+                        crate::frame_spans::timed("ground shadow", || {
+                            self.ground_shadows.under(
+                                towards,
+                                crate::tide::fall(self.tide) as f32,
+                                self.worker.as_ref(),
+                            )
+                        })
                     }))
                 })
             }),
-        })
+        };
+        crate::frame_spans::timed("draw list", || scene::draw_list(&frame))
     }
 }
 

@@ -1,5 +1,5 @@
 //! Warm damp air drifts in over a sea that is still cold: fog comes with the light wind off the water and stands
-//! over the coast through the night and the morning. The sun thins it from the ground up to a low grey cloud with
+//! over the coast through the night and the morning, a bank with a front that comes in off the sea. The sun thins it from the ground up to a low grey cloud with
 //! some brightness in the afternoon, and with the evening it is back. Such days come from April to September; that
 //! the fog lifts by day and how much is by eye.
 
@@ -45,5 +45,20 @@ pub(super) fn air(day: &Day, hour: f64) -> Air {
         showery: 0.0,
         temperature,
         dew_point: temperature - spread,
+        sea_fog: 1.0,
+        // the bank is in over the night and the morning, goes back out to the coast as the day warms and comes
+        // in again in the evening. The hours and metres by eye; several miles inland is the Met Office's
+        fog_front: track(
+            [
+                (-3.0, 6000.0),
+                (8.0, 6000.0),
+                (13.0, 1500.0),
+                (17.0, 300.0),
+                (19.0, 300.0),
+                (23.0, 4000.0),
+                (27.0, 6000.0),
+            ],
+            hour,
+        ),
     }
 }

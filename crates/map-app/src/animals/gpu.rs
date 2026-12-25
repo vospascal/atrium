@@ -176,14 +176,29 @@ impl Painter {
             .write(device, queue, bytemuck::cast_slice(shadows), shadows.len());
     }
 
-    /// Draws what `prepare` took, the shadows first.
-    pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, view: &wgpu::BindGroup) {
+    /// The shadows `prepare` took, for the passes to draw by the sun (`passes_gpu.rs`): their buffer and how many.
+    pub(crate) fn shadows(&self) -> Option<(&wgpu::Buffer, u32)> {
+        let count = self.shadows.count;
+        self.shadows
+            .buffer
+            .as_ref()
+            .filter(|_| count > 0)
+            .map(|buffer| (buffer, count))
+    }
+
+    /// Draws what `prepare` took; `drawn` also their shadows, first, as the drawing's own light has them.
+    pub(crate) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        view: &wgpu::BindGroup,
+        drawn: bool,
+    ) {
         // any species' group will do for the shadows, which read none of it
         let Some(any) = self.meshes.iter().flatten().next() else {
             return;
         };
         pass.set_bind_group(1, view, &[]);
-        if self.shadows.count > 0 {
+        if drawn && self.shadows.count > 0 {
             if let Some(buffer) = &self.shadows.buffer {
                 pass.set_pipeline(&self.shadow_pipeline);
                 pass.set_bind_group(0, &any.bind_group, &[]);
@@ -218,6 +233,16 @@ impl Painter {
     }
 }
 
+/// What is there, times what the shader says: a shadow.
+const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::Src,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
+
 fn pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -247,7 +272,8 @@ fn pipelines(
             0 => Float32x3,
             1 => Float32,
             2 => Float32x2,
-            3 => Float32
+            3 => Float32,
+            4 => Float32
         ],
     };
     let build =
@@ -280,7 +306,7 @@ fn pipelines(
                     compilation_options: wgpu::PipelineCompilationOptions::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: target.format,
-                        blend: (!solid).then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        blend: (!solid).then_some(MULTIPLY),
                         write_mask: wgpu::ColorWrites::COLOR,
                     })],
                 }),

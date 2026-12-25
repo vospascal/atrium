@@ -319,6 +319,7 @@ impl World for Headless {
             timber: self.screen.timber(),
             birds: self.screen.sky_birds(),
             animals: self.screen.animals_on(),
+            sound: false,
             hour: self.screen.hour(),
             tide: self.screen.tide(),
             tide_fall: crate::tide::fall(self.screen.tide()),
@@ -351,6 +352,12 @@ impl World for Headless {
             .and_then(crate::scene::world_scale_refusal)
         {
             return Err(why);
+        }
+        if change.sound == Some(true) {
+            return Err(
+                "headless there is no sound device: the `sound` tool renders what would be heard to a file"
+                    .to_string(),
+            );
         }
         if change.vsync.is_some() {
             return Err(

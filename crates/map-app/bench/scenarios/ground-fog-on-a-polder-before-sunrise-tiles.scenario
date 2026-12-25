@@ -1,0 +1,18 @@
+shows:  Ground fog on a polder an hour before sunrise: a white sheet in the fields and thicker in the ditches, the dike's crown and the wood dry above it
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa wo pa pa dk la la
+   pa pa pa pa pa dk la la
+  di di di di di dk la la
+   pa pa pa pa pa dk la la
+  pa pa pa pa pa dk la la
+camera: view=80,-90,330 tilt=68 turn=20
+wind:   0.8,100
+pins:   visibility=40,fog_depth=1.8,humidity=0.96,temperature=8
+hour:   2.9
+times:  0

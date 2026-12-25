@@ -271,9 +271,20 @@ name = "atrium-core"
 version = "0.1.0"
 
 [[package]]
+name = "atrium-earshot"
+version = "0.1.0"
+dependencies = [
+ "atrium-tiles",
+]
+
+[[package]]
 name = "atrium-map"
 version = "0.1.0"
 dependencies = [
+ "atrium",
+ "atrium-analysis",
+ "atrium-earshot",
+ "atrium-session",
  "atrium-tiles",
  "bytemuck",
  "png",

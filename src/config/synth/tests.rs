@@ -779,7 +779,7 @@ fn a_recipe_with_a_wrong_note_is_refused_by_name() {
         ))
         .expect("an entity")
     };
-    let error = crate::config::source::resolve(&entity(&wrong))
+    let error = crate::config::source::resolve(&entity(&wrong), std::path::Path::new(""))
         .err()
         .expect("refused")
         .to_string();
@@ -787,9 +787,10 @@ fn a_recipe_with_a_wrong_note_is_refused_by_name() {
         error.contains("wrong.yaml") && error.contains("chords[0].notes[1]"),
         "{error}"
     );
-    assert!(crate::config::source::resolve(&entity(std::path::Path::new(
-        "sources/recipes/calm.yaml"
-    )))
+    assert!(crate::config::source::resolve(
+        &entity(std::path::Path::new("sources/recipes/calm.yaml")),
+        std::path::Path::new("")
+    )
     .is_ok());
 }
 

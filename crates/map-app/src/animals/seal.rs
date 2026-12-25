@@ -11,6 +11,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/grey-seal-far.glb"),
     length: 1.9,
     shadow: [0.8, 0.4],
+    bird: false,
     walk_speed: 0.25,
     graze_speed: 0.1,
     swim_speed: 0.0,

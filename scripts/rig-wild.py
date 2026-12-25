@@ -52,7 +52,8 @@ QUADRUPEDS = {
         "hind": {"hip": (-0.11, 0.16), "knee": (-0.015, 0.11), "ankle": (-0.11, 0.035), "toe": (0.0, 0.01),
                  "x": 0.06, "bend": 1.0, "under": 0.20},
         "stride_walk": 0.55, "stride_graze": 0.16, "duty": 0.3, "duty_graze": 0.5,
-        "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.45},
+        # a half-bound: the hind feet come down and push off together, the forefeet land one after the other
+        "order": {("hind", "L"): 0.0, ("hind", "R"): 0.0, ("front", "L"): 0.45, ("front", "R"): 0.57},
         "lift": 0.09, "bounce": 0.07, "graze_dip": 24.0, "neck_most": 70.0, "nose_down": 0.04,
         "neck_stretch": (0.01, -0.015), "stand": "sitting",
     },
@@ -101,7 +102,7 @@ WADERS = {
         "leg": {"hip": (-0.095, 0.46), "knee": (-0.125, 0.31), "ankle": (-0.14, 0.034), "toe": (-0.05, 0.008),
                 "x": 0.055, "bend": -1.0, "under": 0.45},
         "stride_walk": 0.52, "stride_graze": 0.34, "duty": 0.65, "duty_graze": 0.7,
-        "lift": 0.11, "nose_down": 0.07, "graze_dip": 28.0, "neck_most": 130.0, "hunch": (0.0, -0.1, 0.1),
+        "lift": 0.11, "nose_down": -0.02, "graze_dip": 38.0, "neck_most": 140.0, "hunch": (0.0, -0.1, 0.1),
     },
 }
 
@@ -194,6 +195,10 @@ def leg_parts(cut, how_many):
     return sorted(legs, key=len, reverse=True)[:how_many]
 
 
+# how much wider the neck blends with the body at its base than at its other joints, and how far off its line, as
+# a share of its thickness, the body's points still follow it a little
+BASE_BAND = 2.5
+NECK_FADES = 1.7
 LEGS = {}
 def squared():
     """Turns a quadruped so that its front legs stand straight before its hind ones, with x = 0 between them: the
@@ -413,6 +418,46 @@ def leg_weights(point, pair, side):
     return blend(upper, "Body", eased(leg["under"] - band * 2, leg["under"] + band, point.z))
 
 
+def smoothed_at_base(weighted, base, radius, first):
+    """Smooths the share of the neck's first bone `first` over the mesh round the neck's base, `radius` about `base`,
+    a few times over: the points of the breast and back there follow the neck down a little, the neck's lowest
+    follow the body, and no step opens where the two meet."""
+    places = {}
+    for vertex in body_mesh.data.vertices:
+        places.setdefault(tuple(round(c, 4) for c in vertex.co), []).append(vertex.index)
+    place_of = {index: key for key, indices in places.items() for index in indices}
+    beside = {key: set() for key in places}
+    for edge in body_mesh.data.edges:
+        one, other = (place_of[index] for index in edge.vertices)
+        if one != other:
+            beside[one].add(other)
+            beside[other].add(one)
+    only = {"Body", first}
+    share = {key: weighted[indices[0]].get(first, 0.0) if set(weighted[indices[0]]) <= only else None
+             for key, indices in places.items()}
+    near = [key for key in places if share[key] is not None and (Vector(key) - base).length < radius]
+    for _ in range(4):
+        new = {}
+        for key in near:
+            others = [share[other] for other in beside[key] if share[other] is not None]
+            new[key] = (share[key] + sum(others) / len(others)) / 2 if others else share[key]
+        share.update(new)
+    for key in near:
+        for index in places[key]:
+            weighted[index] = {"Body": 1.0 - share[key], first: share[key]}
+
+
+def fading(weights, near):
+    """`weights` of the neck's bones, faded towards the body's as `near` goes from 1 to 0: a neck whose points stop
+    all at once where it meets the body shows a notch there as it bends down. A point keeps to two bones."""
+    if near >= 1.0:
+        return weights
+    name, weight = max(((name, weight) for name, weight in weights.items() if name != "Body"),
+                       key=lambda item: item[1])
+    kept = (weight if "Body" in weights else 1.0) * near
+    return {"Body": 1.0 - kept, name: kept}
+
+
 def neck_weights(point, joints, band, neck_thick):
     """Along the neck's line from its base: `joints` [(bone, start (y, z))], the last one started has it, sharing
     the band with the one before. A point farther off the line than the neck is thick stays with the body."""
@@ -432,18 +477,22 @@ def neck_weights(point, joints, band, neck_thick):
     along, off = best
     # the crown and crest reach farther off the line than the neck is thick
     crown = point.z > shape["head"][1] - 0.02 and point.y > shape["neck"][0] - 0.14 and kind == "wader"
-    if (off > neck_thick and not crown) or point.z < shape["neck"][1] - band * 3:
+    base = band * BASE_BAND
+    near = 1.0 if crown else eased(neck_thick * NECK_FADES, neck_thick, off)
+    near *= eased(shape["neck"][1] - base * 1.5, shape["neck"][1] - base * 0.5, point.z)
+    if near <= 0.0:
         return None
     if crown and along < starts[-1]:
         along = starts[-1] + band
     weights, before = None, "Body"
-    for (name, _), start in zip(joints, starts):
-        share = eased(-band, band, along - start)
+    for index, ((name, _), start) in enumerate(zip(joints, starts)):
+        wide = base if index == 0 else band
+        share = eased(-wide, wide, along - start)
         if share <= 0.0:
             break
         weights = blend(before, name, share)
         before = name
-    return weights
+    return weights and fading(weights, near)
 
 
 def point_weights(point, index):
@@ -510,8 +559,11 @@ def point_weights(point, index):
     return {"Body": 1.0}
 
 
+weighted = {vertex.index: point_weights(vertex.co, vertex.index) for vertex in body_mesh.data.vertices}
+if kind == "wader":
+    smoothed_at_base(weighted, at(shape["neck"]), shape["neck_thick"] * 2.5, "Neck1")
 for vertex in body_mesh.data.vertices:
-    for name, weight in point_weights(vertex.co, vertex.index).items():
+    for name, weight in weighted[vertex.index].items():
         if weight > 1e-4:
             groups[name].add([vertex.index], weight, "REPLACE")
 body_mesh.parent = skeleton
@@ -609,8 +661,13 @@ def foot_in_stride(phase, stride, duty, lift):
     reach = stride * duty / 2
     if phase < duty:
         return reach - stride * phase, 0.0
+    # the swing leaves and meets the ground going back as fast as the ground does (a cubic with that slope at both
+    # ends), so the foot does not scuff forward as it comes down
     swung = (phase - duty) / (1.0 - duty)
-    return -reach + 2 * reach * smooth(swung), lift * math.sin(math.pi * swung)
+    slope = -stride * (1.0 - duty)
+    forward = (-reach * (2 * swung**3 - 3 * swung**2 + 1) + slope * (swung**3 - 2 * swung**2 + swung)
+               + reach * (-2 * swung**3 + 3 * swung**2) + slope * (swung**3 - swung**2))
+    return forward, lift * math.sin(math.pi * swung)
 
 
 def walk_legs(pose, phase, stride, duty, lift, order, body_down, body_pitch=0.0, rise=0.0):
@@ -700,7 +757,8 @@ def quadruped_clips():
         pitch = 0.0
         if hare:
             # a hop: off the hind feet and up, down onto the front ones
-            rise = shape["bounce"] * bump(phase, 0.22, 0.55)
+            # gathered low over the hind feet as they take hold, then thrown up and forward by both of them
+            rise = shape["bounce"] * (bump(phase, 0.22, 0.55) - 0.3 * bump(phase, 0.0, 0.22))
             pitch = degrees(11.0) * math.sin(TAU * (phase - 0.12))
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down_walk)))
@@ -744,7 +802,7 @@ def quadruped_clips():
         pose = Pose()
         pose.move("Body", Vector((0.0, 0.0, rise - down)))
         pose.turn("Body", pitch=-dip)
-        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.45, graze_order, down, -dip, rise)
+        walk_legs(pose, phase, stride_graze, duty_graze, lift * 0.8, graze_order, down, -dip, rise)
         head_down(pose, phase, 0.0)
         if hare:
             ears(pose, 0.0, back=degrees(20.0))
@@ -769,29 +827,45 @@ def quadruped_clips():
         front_under = LEGS[("front", "L")]["hip"][1] - shape["front"]["ankle"][1]
         wheelbase = shape["front"]["hip"][0] - shape["hind"]["hip"][0]
         if species == "fox":
-            front, hind = 0.0, smooth(share)
-            sunk_front, sunk_hind = 0.0, hind * hind_under * 0.62
+            # on its haunches, the forelegs straight under a raised chest
+            sunk_front, sunk_hind = 0.0, smooth(share) * hind_under * 0.86
         elif hare:
             sunk_front, sunk_hind = smooth(share) * front_under * 0.55, smooth(share) * hind_under * 0.3
         else:
             sunk_front = smooth(share / 0.65) * front_under * 0.62
             sunk_hind = smooth((share - 0.35) / 0.65) * hind_under * 0.62
-        pitch = math.atan((sunk_hind - sunk_front) / wheelbase)
-        down = (sunk_front + sunk_hind) / 2
+        if species == "fox":
+            pitch = math.asin(min(0.85, sunk_hind / wheelbase))
+            # as low as keeps the shoulders at their standing height, the forelegs straight under them
+            dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
+            dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
+            down = dy * math.sin(pitch) + dz * (math.cos(pitch) - 1.0)
+        else:
+            pitch = math.atan((sunk_hind - sunk_front) / wheelbase)
+            down = (sunk_front + sunk_hind) / 2
         pose.move("Body", Vector((0.0, 0.0, -down + 0.003 * math.sin(TAU * seconds / 3.0))))
         pose.turn("Body", pitch=pitch)
         for pair, side in LEGS:
             y, z = stands(pair, side)
             sunk = sunk_front if pair == "front" else sunk_hind
             under = front_under if pair == "front" else hind_under
-            tuck = ((0.0 if pair == "front" else 0.22) if species == "fox" else -0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
-            leg_ik(pose, pair, side, down, pitch, y + tuck, z)
+            if species == "fox":
+                # the forefeet come back under the shoulders as the chest rises; the hind feet go forward beside them
+                dy = LEGS[("front", "L")]["hip"][0] - heads["Body"].y
+                dz = LEGS[("front", "L")]["hip"][1] - heads["Body"].z
+                tuck = dy * (math.cos(pitch) - 1.0) - dz * math.sin(pitch) if pair == "front" else 0.3 * smooth(share) * wheelbase
+                leg_ik(pose, pair, side, down, pitch, y + tuck, z, -0.0 if pair == "front" else 0.0)
+            else:
+                tuck = (-0.18 if pair == "front" else 0.3) * sunk / under * wheelbase
+                leg_ik(pose, pair, side, down, pitch, y + tuck, z)
         side = held(phase, 0.2, 0.3, 0.45, 0.55) - held(phase, 0.62, 0.7, 0.86, 0.95)
-        pose.turn("Neck", pitch=-pitch * 0.7 + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
+        level = 0.85 if species == "fox" else 0.7
+        pose.turn("Neck", pitch=-pitch * level + degrees(4.0) * share, yaw=degrees(10.0) * side * rest_)
         pose.turn("Head", pitch=-pitch * 0.2, yaw=degrees(22.0) * side * rest_)
         if species == "fox":
             # the brush laid along the ground and round
-            pose.turn("Tail", pitch=-pitch - degrees(34.0) * smooth(share), yaw=degrees(55.0) * smooth(share))
+            # down to the ground behind it and round to the feet
+            pose.turn("Tail", pitch=-pitch + degrees(58.0) * smooth(share), yaw=degrees(130.0) * smooth(share))
         ears(pose, phase, back=degrees(38.0) * smooth(share) if hare else 0.0, when=(0.16, 0.66))
         return pose
 
@@ -863,7 +937,8 @@ def wader_clips():
 
     def graze(phase, seconds):
         pose = Pose()
-        down = down_graze * 0.6
+        # a stork bends its legs as well to get its bill into the grass
+        down = down_graze * 0.6 + (0.0 if heron else 0.09)
         pose.move("Body", Vector((0.0, 0.0, -down)))
         pose.turn("Body", pitch=-dip)
         stand_legs(pose, down, -dip)

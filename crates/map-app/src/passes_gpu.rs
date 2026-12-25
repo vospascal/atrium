@@ -19,6 +19,7 @@
 
 use std::sync::Arc;
 
+use crate::fog_field::FogField;
 use crate::ground_shadow::GroundShadow;
 use crate::pass_timer::PassTimer;
 use crate::passes::{self, PassPlan, PassUniform};
@@ -50,9 +51,12 @@ pub struct PassGpu {
     cloud_map: wgpu::TextureView,
     cloud_sampler: wgpu::Sampler,
     wet_map: wgpu::TextureView,
+    /// What the compose pass is given in the samples' depth's place when it does not read it.
+    no_depth: wgpu::TextureView,
     blur_layout: wgpu::BindGroupLayout,
     shadow_layout: wgpu::BindGroupLayout,
     shadow_pipeline: wgpu::RenderPipeline,
+    animal_shadow_pipeline: wgpu::RenderPipeline,
     ground_layout: wgpu::BindGroupLayout,
     ground_pipeline: wgpu::RenderPipeline,
     /// The field of the ground's shadow the GPU holds, and which revision of it.
@@ -60,6 +64,8 @@ pub struct PassGpu {
     /// The crowns' shade on the dew as it is held, by the map it was made from; and a texel of none.
     dew_shade: Option<(Arc<crate::dew_shade::ShadeMap>, wgpu::TextureView)>,
     no_dew_shade: wgpu::TextureView,
+    /// The ground the fog lies on, its revision and size; one texel of nothing until there is a fog.
+    fog: FogTexture,
     depth_pipeline: wgpu::RenderPipeline,
     occlusion_pipeline: wgpu::RenderPipeline,
     occlusion_across_pipeline: wgpu::RenderPipeline,
@@ -78,6 +84,43 @@ const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 /// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
 const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
+
+/// The fog's ground (`fog_field.rs`): four numbers a texel.
+const FOG_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+struct FogTexture {
+    revision: u64,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+impl FogTexture {
+    fn new(device: &wgpu::Device, size: (u32, u32)) -> FogTexture {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pass fog's ground"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FOG_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        FogTexture {
+            revision: 0,
+            size,
+            texture,
+            view,
+        }
+    }
+}
 
 /// The field of the ground's shadow on the GPU.
 struct GroundTexture {
@@ -188,12 +231,15 @@ impl PassGpu {
                 texture_entry(3, false),
                 texture_entry(4, false),
                 texture_entry(5, false),
+                // the ground the fog lies on
+                smooth_entry(10, wgpu::ShaderStages::FRAGMENT),
+                texture_entry(2, true),
                 // the clouds' noise (`cloud.wgsl`), read between its texels
                 smooth_entry(7, wgpu::ShaderStages::VERTEX_FRAGMENT),
                 // the crowns' shade on the dew, read between its places
                 smooth_entry(9, wgpu::ShaderStages::FRAGMENT),
                 // the water on the ground
-                smooth_entry(10, wgpu::ShaderStages::FRAGMENT),
+                smooth_entry(11, wgpu::ShaderStages::FRAGMENT),
                 sampler_entry(8),
             ],
         );
@@ -310,6 +356,60 @@ impl PassGpu {
                 cache: None,
             })
         };
+        let animal_shadow_pipeline = {
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("pass animal shadows"),
+                bind_group_layouts: &[Some(&shadow_layout)],
+                immediate_size: 0,
+            });
+            let greatest = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Max,
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("pass animal shadows"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_animal_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<crate::animals::Shadow>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32,
+                            2 => Float32x2,
+                            3 => Float32,
+                            4 => Float32
+                        ],
+                    })],
+                },
+                // the far sides of each box: a pixel once, and a box the camera is in is still drawn
+                primitive: wgpu::PrimitiveState {
+                    cull_mode: Some(wgpu::Face::Front),
+                    ..wgpu::PrimitiveState::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_animal_shadow"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: SHADOW_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: greatest,
+                            alpha: greatest,
+                        }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
         // the ground's over the whole frame, into the same mask by the greatest
         let ground_pipeline = {
             let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -397,6 +497,7 @@ impl PassGpu {
             ),
             blur_pipeline: pipeline("pass blur", &blur_layout, ["vs_full", "fs_blur"], format),
             shadow_pipeline,
+            animal_shadow_pipeline,
             shadow_layout,
             ground_pipeline,
             ground_layout,
@@ -404,10 +505,29 @@ impl PassGpu {
             dew_shade: None,
             no_dew_shade: Self::shade_texture(device, (1, 1))
                 .create_view(&wgpu::TextureViewDescriptor::default()),
+            fog: FogTexture::new(device, (1, 1)),
             depth_layout,
             occlusion_layout,
             occlusion_blur_layout,
             compose_layout,
+            no_depth: device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("pass no depth"),
+                    size: wgpu::Extent3d {
+                        width: 1,
+                        height: 1,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 4,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Depth32Float,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                    texture_binding_view_dimension: None,
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default()),
             cloud_map: clouds.view.clone(),
             cloud_sampler: clouds.sampler.clone(),
             wet_map: wet_ground.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -455,7 +575,8 @@ impl PassGpu {
             .dew_shade
             .as_ref()
             .map_or(0, |(map, _)| map.share.len() as u64);
-        frame + ground + shade
+        let fog = u64::from(self.fog.size.0) * u64::from(self.fog.size.1) * 16;
+        frame + ground + fog + shade
     }
 
     fn shade_texture(device: &wgpu::Device, size: (u32, u32)) -> wgpu::Texture {
@@ -494,7 +615,15 @@ impl PassGpu {
         {
             return;
         }
-        let texture = Self::shade_texture(device, (map.across, map.down));
+        // the next quarter hour's is written into the texture of the one before, when it is of its size
+        let held = self
+            .dew_shade
+            .take()
+            .filter(|(held, _)| (held.across, held.down) == (map.across, map.down));
+        let texture = held.map_or_else(
+            || Self::shade_texture(device, (map.across, map.down)),
+            |(_, view)| view.texture().clone(),
+        );
         queue.write_texture(
             texture.as_image_copy(),
             &map.share,
@@ -551,6 +680,29 @@ impl PassGpu {
             .ground
             .as_mut()
             .unwrap_or_else(|| unreachable!("made just above"));
+        // a whole field that the worker has staged is only copied, on the GPU
+        if let Some(buffer) = part.is_none().then(|| field.take_staged()).flatten() {
+            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ground's shadow"),
+            });
+            encoder.copy_buffer_to_texture(
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(
+                            (size.0 * 8).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
+                        ),
+                        rows_per_image: Some(size.1),
+                    },
+                },
+                held.texture.as_image_copy(),
+                held.texture.size(),
+            );
+            queue.submit([encoder.finish()]);
+            held.revision = field.revision();
+            return;
+        }
         let (columns, rows) = match &part {
             Some(texels) => (texels.columns.clone(), texels.rows.clone()),
             None => (0..size.0 as usize, 0..size.1 as usize),
@@ -582,6 +734,32 @@ impl PassGpu {
             );
         }
         held.revision = field.revision();
+    }
+
+    /// Makes the GPU hold `field`: nothing if it does.
+    pub fn hold_fog(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, field: &FogField) {
+        if self.fog.revision == field.revision() {
+            return;
+        }
+        let size = field.size();
+        if self.fog.size != size {
+            self.fog = FogTexture::new(device, size);
+        }
+        queue.write_texture(
+            self.fog.texture.as_image_copy(),
+            field.bytes(),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(size.0 * 8),
+                rows_per_image: Some(size.1),
+            },
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.fog.revision = field.revision();
     }
 
     /// The texture the frame's colour is resolved into for a pass to read, made (or made again) for `size`.
@@ -676,6 +854,7 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         trees: Option<(&wgpu::Buffer, Vec<std::ops::Range<u32>>)>,
+        animals: Option<(&wgpu::Buffer, u32)>,
         ground: bool,
         timer: Option<&mut PassTimer>,
     ) {
@@ -696,35 +875,42 @@ impl PassGpu {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
+        // the layout of the trees and the animals: a tree sways in a gust read from the clouds' noise
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pass shadows"),
+            layout: &self.shadow_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: self.uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&textures.view_depth),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 7,
+                    resource: wgpu::BindingResource::TextureView(&self.cloud_map),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 8,
+                    resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
+                },
+            ],
+        });
         if let Some((instances, casting)) = trees {
-            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pass shadows"),
-                layout: &self.shadow_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.uniform.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::TextureView(&textures.view_depth),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 7,
-                        resource: wgpu::BindingResource::TextureView(&self.cloud_map),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 8,
-                        resource: wgpu::BindingResource::Sampler(&self.cloud_sampler),
-                    },
-                ],
-            });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &bind, &[]);
             pass.set_vertex_buffer(0, instances.slice(..));
             for trees in casting.into_iter().filter(|trees| !trees.is_empty()) {
                 pass.draw(0..36, trees);
             }
+        }
+        if let Some((instances, count)) = animals {
+            pass.set_pipeline(&self.animal_shadow_pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.set_vertex_buffer(0, instances.slice(..));
+            pass.draw(0..36, 0..count);
         }
         if let Some(field) = self.ground.as_ref().filter(|_| ground) {
             let bind = self.group(
@@ -745,6 +931,7 @@ impl PassGpu {
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
         plan: &PassPlan,
         mut timer: Option<&mut PassTimer>,
     ) {
@@ -803,7 +990,16 @@ impl PassGpu {
                 timer.as_deref_mut(),
                 "pass compose",
                 pipeline,
-                &self.compose_group(device, textures),
+                &self.compose_group(
+                    device,
+                    textures,
+                    // the plants' depth is kept only where the air is measured to it
+                    if plan.air_to_plants {
+                        depth
+                    } else {
+                        &self.no_depth
+                    },
+                ),
                 into,
                 vertices,
             );
@@ -826,7 +1022,12 @@ impl PassGpu {
     }
 
     /// The compose pass's: the frame's textures and the clouds' noise.
-    fn compose_group(&self, device: &wgpu::Device, textures: &Textures) -> wgpu::BindGroup {
+    fn compose_group(
+        &self,
+        device: &wgpu::Device,
+        textures: &Textures,
+        samples: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         fn view(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
             wgpu::BindGroupEntry {
                 binding,
@@ -845,8 +1046,10 @@ impl PassGpu {
                 view(3, &textures.view_depth),
                 view(4, &textures.occlusion),
                 view(5, &textures.shadow_mask),
+                view(10, &self.fog.view),
+                view(2, samples),
                 view(7, &self.cloud_map),
-                view(10, &self.wet_map),
+                view(11, &self.wet_map),
                 view(
                     9,
                     self.dew_shade

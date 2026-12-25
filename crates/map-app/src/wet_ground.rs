@@ -6,11 +6,12 @@
 //! No graphics type is here: the renderer uploads `Seen`, and the shaders read it (`wet.wgsl`).
 
 use std::collections::BTreeMap;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 use atrium_tiles::{Grounds, Piece, TileKind};
 
+use crate::derived::Worker;
 use crate::weather::{self, GroundWater, Showers, Weather};
 
 /// A cell's side in metres: two to a tile (29 m), so that a pasture and the sand beside it dry apart, while the soft
@@ -142,7 +143,7 @@ pub struct WetGround {
     /// Whether any of the pieces has water on it.
     wet: bool,
     seen: Option<Seen>,
-    /// The past that a thread is working out, and the clock it is for.
+    /// The past that the worker is working out, and the clock it is for.
     settling: Option<(f64, Receiver<Settled>)>,
 }
 
@@ -213,8 +214,14 @@ impl WetGround {
     }
 
     /// `now` is how the weather is, and its hours have gone by since the last frame: the next slice of the map is
-    /// brought up to now. Pieces with no past yet have it worked out by a thread, from what `history` gives.
-    pub fn step(&mut self, now: &Stretch, history: impl FnOnce() -> History) {
+    /// brought up to now. Pieces with no past yet have it worked out by `worker` from what `history` gives, or here
+    /// where there is none.
+    pub fn step(
+        &mut self,
+        now: &Stretch,
+        worker: Option<&Worker>,
+        history: impl FnOnce() -> History + Send + 'static,
+    ) {
         self.clock += now.hours;
         match &self.settling {
             Some((clock, settling)) => match settling.try_recv() {
@@ -227,10 +234,14 @@ impl WetGround {
                 Err(TryRecvError::Empty) => {}
             },
             None if self.is_unsettled() => {
-                let (asked, history) = (self.unsettled(), history());
-                let (sender, settling) = channel();
-                std::thread::spawn(move || sender.send(settled(&asked, &history)));
-                self.settling = Some((self.clock, settling));
+                let asked = self.unsettled();
+                match worker {
+                    Some(worker) => {
+                        let settling = worker.run(move || settled(&asked, &history()));
+                        self.settling = Some((self.clock, settling));
+                    }
+                    None => self.take(self.clock, settled(&asked, &history())),
+                }
             }
             None => {}
         }
@@ -279,7 +290,7 @@ impl WetGround {
     /// The rest of the map is brought up to now too: for a picture, which is not drawn again.
     pub fn catch_up(&mut self, now: &Stretch) {
         while self.next.is_some() {
-            self.step(&Stretch { hours: 0.0, ..*now }, Vec::new);
+            self.step(&Stretch { hours: 0.0, ..*now }, None, Vec::new);
         }
     }
 
@@ -436,7 +447,7 @@ mod tests {
             let before: Vec<f64> = ground.pieces.values().map(|held| held.at).collect();
             let now = stretch(&weather, 1.0 / 60.0, f64::from(frame) / 60.0);
             let began = Instant::now();
-            ground.step(&now, Vec::new);
+            ground.step(&now, None, Vec::new);
             let took = began.elapsed().as_secs_f64() * 1000.0;
             sum += took;
             if frame > 0 {
@@ -489,7 +500,7 @@ mod tests {
             .map(|frame| stretch(&weather, 1.0 / 200.0, f64::from(frame) / 200.0))
             .collect();
         for now in &past {
-            lived.step(now, Vec::new);
+            lived.step(now, None, Vec::new);
         }
         at_once.settle(&past);
         for (piece, held) in &lived.pieces {
@@ -517,8 +528,10 @@ mod tests {
         waited.settle(&past(&running));
         assert!(waited.seen().is_some());
         let still = Stretch::of(0.0, running.now(), 13.0, [0.0; 4]);
+        let worker = Worker::spawn(|| {});
         while now.is_unsettled() {
-            now.step(&still, || past(&running));
+            let running = running.clone();
+            now.step(&still, Some(&worker), move || past(&running));
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         for (piece, held) in &now.pieces {

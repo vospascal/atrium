@@ -33,6 +33,8 @@ pub struct SoundBuilder {
     spawn: Vec3,
     /// The scene's features, which a sound that perches hops between.
     features: Features,
+    /// Where presets and recordings are found (`SceneConfig::assets`).
+    assets: std::path::PathBuf,
 }
 
 /// A sound ready to be handed to the audio thread, and how a UI shows it.
@@ -57,6 +59,7 @@ impl SoundBuilder {
         max_distance: f32,
         spawn: Vec3,
         features: Features,
+        assets: std::path::PathBuf,
     ) -> Self {
         Self {
             normalization,
@@ -64,6 +67,7 @@ impl SoundBuilder {
             max_distance,
             spawn,
             features,
+            assets,
         }
     }
 
@@ -211,7 +215,7 @@ impl SoundBuilder {
         adjust: impl FnOnce(&mut ResolvedSource) -> Result<(), Box<dyn std::error::Error>>,
     ) -> Result<(BuiltSource, SourceMeta), Box<dyn std::error::Error>> {
         // Merge the preset (if any) with what the entity changes.
-        let mut resolved = resolve(entity)?;
+        let mut resolved = resolve(entity, &self.assets)?;
         adjust(&mut resolved)?;
         // A bird that hops between perches starts on the spot nearest its
         // place, and its plan holds the spots. Refused before the costly part
@@ -313,6 +317,7 @@ impl SoundBuilder {
                     .into());
                 }
                 build_one_source(
+                    &self.assets,
                     takes,
                     *rests,
                     resolved.reference_spl,

@@ -40,6 +40,8 @@ pub(super) struct Arguments {
     timber: Option<bool>,
     birds: Option<bool>,
     animals: Option<bool>,
+    /// Whether the map is heard, in a window.
+    sound: Option<bool>,
     /// An hour from 0 up to 24, or `"drawn"` for the drawing's own light.
     hour: Option<Value>,
     /// Hours after high water, from 0 up to a tide's 12.42.
@@ -213,6 +215,7 @@ fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateCha
         trees: arguments.trees.or(layer.trees),
         timber: arguments.timber,
         birds: arguments.birds.or(layer.birds),
+        sound: arguments.sound,
         animals: arguments.animals.or(layer.animals),
         hour,
         tide: arguments.tide,

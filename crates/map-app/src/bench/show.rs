@@ -176,7 +176,7 @@ impl Show {
         self.screen.set_steps(scenario.quality.steps());
         let camera = scenario.camera;
         self.screen.open_with(Opening {
-            tilt_degrees: camera.tilt_degrees,
+            tilt_degrees: camera.tilt_degrees.min(crate::camera::MOST_TILT_DEGREES),
             turn_degrees: camera.turn_degrees,
             metres_across: Some(camera.metres_across),
         });
@@ -386,6 +386,16 @@ impl Show {
     /// The size of its pictures, in pixels.
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// The screen and the renderer apart, for a loop that drives both (`bench/hitch.rs`).
+    pub fn parts(&mut self) -> (&mut Screen, &mut Renderer) {
+        (&mut self.screen, &mut self.renderer)
+    }
+
+    /// The shown map's sides.
+    pub fn rim(&self) -> &[crate::rim::Side] {
+        &self.rim
     }
 
     /// What to draw now.

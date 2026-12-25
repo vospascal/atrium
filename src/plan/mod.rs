@@ -27,7 +27,7 @@ mod story;
 mod voice;
 
 pub use clock::Clock;
-pub use conditions::{Condition, Conditions, Follow, Target};
+pub use conditions::{conditions_of_weather, Condition, Conditions, Follow, Target};
 pub use due::{Due, Scheduled};
 pub use perching::{Perching, PlannedFlight, Spot, SPEED_LIMITS, STAY_LIMITS_SECONDS};
 pub use rhythm::{LevelSpread, Rests, Rhythm, TakeRhythm};

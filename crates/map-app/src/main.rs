@@ -24,6 +24,7 @@ mod day_panel;
 mod day_panel_svg;
 mod daytime;
 mod debug_view;
+mod derived;
 mod detail;
 mod dew_shade;
 mod dike;
@@ -31,7 +32,10 @@ mod dunes;
 mod extent;
 #[cfg(test)]
 mod fixtures;
+mod fog;
+mod fog_field;
 mod frame_rate;
+mod frame_spans;
 mod geometry;
 mod gesture;
 mod gpu;
@@ -94,6 +98,7 @@ mod shown_page;
 mod sight;
 mod skeleton;
 mod sky;
+mod sound;
 mod spots;
 mod stats;
 mod stats_svg;
@@ -139,6 +144,7 @@ fn main() -> ExitCode {
             weather_at,
             pins,
             control,
+            sound,
         }) => app::run(
             source,
             timings,
@@ -147,7 +153,14 @@ fn main() -> ExitCode {
             weather_at,
             pins,
             control,
+            sound,
         ),
+        Ok(Command::SoundRender {
+            source,
+            pins,
+            weather_at,
+            request,
+        }) => sound::render_command(&source, &pins, weather_at, &request),
         Ok(Command::Forecast { from, days, pins }) => {
             print!("{}", weather::forecast(from, 24 * days, &pins));
             Ok(())

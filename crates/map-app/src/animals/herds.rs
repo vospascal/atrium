@@ -12,7 +12,8 @@ use std::sync::Arc;
 use atrium_tiles::Piece;
 
 use super::behaviour::{Kept, PADDLE_REACH};
-use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, GRAZE, SWIM};
+use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, EDGE, GRAZE, SWIM};
+use super::route::Route;
 use super::species::{Clip, Home, Species, ALL};
 
 /// Square metres a field's part needs before anything lives on it.
@@ -230,6 +231,8 @@ pub struct Herd {
     pub reach: f32,
     /// How far the group may paddle off together from its places, clear of the other groups.
     pub room: f32,
+    /// The way along an edge it keeps to, if it is one that does (`route.rs`).
+    pub(super) route: Option<Route>,
     /// What it does instead of living: one loop, facing one way (an `animal:` line of a scenario).
     pub fixed: Option<(Clip, f32)>,
 }
@@ -256,6 +259,7 @@ impl Herd {
             seed,
             reach: 1.0,
             room: 0.0,
+            route: None,
             fixed: Some((clip, heading)),
         }
     }
@@ -439,19 +443,61 @@ fn herd_of(
     } else {
         (f64::from(main.spacing) * 1.5, f64::from(main.spacing) * 4.5)
     };
+    // how broad the way between two places has to be: a wild animal sets out from wherever it has strayed to
+    let wild = matches!(main.home, Home::Territory { .. });
     let fits = |shift: (f64, f64), mask_at_end: u8, travel: u8| {
         homes.iter().all(|home| {
             let to = (home.0 + shift.0, home.1 + shift.1);
             let radius = clear_radius(main, mask_at_end == SWIM);
+            // the way between: a wild animal sets out from wherever it has strayed to, so it has to be broader
+            let wide = if wild {
+                main.wander + 0.2
+            } else {
+                radius.min(main.wander * 0.5 + 0.2)
+            };
             habitat.clear(to.0, to.1, radius, mask_at_end)
-                && habitat.corridor(*home, to, radius.min(main.wander * 0.5 + 0.2), travel)
+                && habitat.corridor(*home, to, wide, travel)
                 && keeps_off(taken, *home, to, radius)
         })
     };
     let mask_travel = if amphibious { GRAZE | SWIM } else { own_mask };
+    // a flock or a herd of cows drifts over its field as it grazes: a chain of places, each a little further on
+    // than the last, that it goes along and back
+    if drifts(main) {
+        // its own throw, so that how a flock drifts moves no other animal of the map
+        let mut random = Random(mix(
+            homes[0].0.to_bits() ^ homes[0].1.to_bits().rotate_left(32)
+        ));
+        let mut way = random.between(0.0, std::f64::consts::TAU);
+        let mut last = (0.0, 0.0);
+        for _ in 0..DRIFT_TRIES {
+            if stations.len() >= DRIFT_PLACES {
+                break;
+            }
+            way += random.between(-0.7, 0.7);
+            let far = random.between(DRIFT_LEAST, DRIFT_MOST);
+            let shift: (f64, f64) = (last.0 + way.cos() * far, last.1 + way.sin() * far);
+            let free = homes.iter().all(|home| {
+                let from = (home.0 + last.0, home.1 + last.1);
+                let to = (home.0 + shift.0, home.1 + shift.1);
+                habitat.clear(to.0, to.1, radius, own_mask)
+                    && habitat.corridor(from, to, radius.min(main.wander * 0.5 + 0.2), own_mask)
+                    && keeps_off(taken, from, to, radius)
+            });
+            if free {
+                stations.push(Station {
+                    shift,
+                    water: false,
+                });
+                last = shift;
+            } else {
+                way += 2.1;
+            }
+        }
+    }
     let tries = if amphibious { 96 } else { 24 };
     for _ in 0..tries {
-        if stations.len() >= 3 {
+        if stations.len() >= 3 || drifts(main) {
             break;
         }
         let way = random.between(0.0, std::f64::consts::TAU);
@@ -478,10 +524,12 @@ fn herd_of(
     }
     let mut reach = 0.0f64;
     for home in homes {
+        let mut last = *home;
         for station in &stations {
             let at = (home.0 + station.shift.0, home.1 + station.shift.1);
             reach = reach.max((at.0 - origin.0).hypot(at.1 - origin.1));
-            taken.push((*home, at, radius));
+            taken.push((if drifts(main) { last } else { *home }, at, radius));
+            last = at;
         }
     }
     let members = homes
@@ -508,9 +556,22 @@ fn herd_of(
         seed: mix(random.0),
         reach: reach as f32 + main.length + main.wander,
         room: 0.0,
+        route: None,
         fixed: None,
     }
 }
+
+/// Whether a herd of this species drifts over its field: sheep and cows. Grazing stock move on as they eat, some
+/// kilometres a day on open range; a field's herd goes along its places a round each (README).
+pub(super) fn drifts(species: &Species) -> bool {
+    matches!(species.home, Home::Pasture { .. })
+}
+
+/// The places of a drifting herd: how many at the most, how far apart, and how often one is tried.
+const DRIFT_PLACES: usize = 9;
+const DRIFT_LEAST: f64 = 3.0;
+const DRIFT_MOST: f64 = 5.0;
+const DRIFT_TRIES: usize = 60;
 
 /// The species a field holds, if any.
 fn field_species(whole: Whole) -> Option<usize> {
@@ -806,7 +867,14 @@ fn territories(piece: Piece, habitat: &Arc<Habitat>, taken: &mut Taken, herds: &
         );
         if !homes.is_empty() {
             let kinds = vec![index; homes.len()];
-            herds.push(herd_of(habitat, &kinds, &homes, ground, taken, &mut random));
+            let mut herd = herd_of(habitat, &kinds, &homes, ground, taken, &mut random);
+            if ground == EDGE {
+                if let Some(route) = Route::along_edge(habitat, herd.origin, homes[0]) {
+                    herd.reach = herd.reach.max(route.reach() + species.length);
+                    herd.route = Some(route);
+                }
+            }
+            herds.push(herd);
         }
     }
 }

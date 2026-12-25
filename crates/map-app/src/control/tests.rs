@@ -133,7 +133,7 @@ mod protocol {
     }
 
     #[test]
-    fn the_tool_list_is_the_fifteen_tools_each_with_a_schema() {
+    fn the_tool_list_is_every_tool_each_with_a_schema() {
         let replies = talk(&[r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#]);
         let tools = replies[0]["result"]["tools"].as_array().unwrap();
         let names: Vec<&str> = tools
@@ -159,6 +159,7 @@ mod protocol {
                 "drag",
                 "stats",
                 "spawn",
+                "sound",
                 "bench"
             ]
         );
@@ -660,7 +661,7 @@ mod tools {
         assert_eq!(off["state"]["debug"], "off");
         assert!(off.get("legend").is_none());
         let why = context
-            .call(Tool::World, json!({"debug": "fog"}))
+            .call(Tool::World, json!({"debug": "smoke"}))
             .unwrap_err();
         assert!(
             why.message().contains("depth, flow, kind"),

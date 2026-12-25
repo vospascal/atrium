@@ -18,6 +18,7 @@ mod heron;
 mod mallard;
 mod pose;
 mod roe_deer;
+mod route;
 mod seal;
 mod sheep;
 mod species;
@@ -36,6 +37,7 @@ pub use behaviour::Sky;
 pub(crate) use gpu::{Painter, Target};
 pub use habitat::Habitat;
 pub use view::Drawing;
+pub(crate) use view::Shadow;
 
 use herds::Herd;
 use species::{Clip, Species, ALL};

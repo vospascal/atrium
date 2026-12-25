@@ -17,7 +17,10 @@ const USAGE: &str = "\
 usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|chalk|cornish] [--seed <n>]
                    [--file <path.map>]
                    [--timings] [--threads <n>] [--no-water]
-                   [--control <port|0>] [--read-root <dir>] [--write-root <dir>]
+                   [--control <port|0>] [--read-root <dir>] [--write-root <dir>] [--sound]
+       atrium-map --sound-render <out.wav> --at <east>,<north> [--facing <degrees>] [--seconds <n>]
+                  [--waves <metres>] [--start ...] [--coast ...] [--seed ...] [--file ...] [--wind ...]
+                  [--weather ...] [--pin ...] [--weather-at ...]
        atrium-map mcp [--connect [<port>]] [--start ... | --blank ...] [--coast ...] [--seed <n>] [--file <path>]
                    [--read-root <dir>] [--write-root <dir>]       the tools over MCP on standard input and output
        atrium-map call <tool> '<json>' [--connect [<port>]] [map and root options as mcp]
@@ -45,6 +48,12 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                frame rate every half second, a frame over 12 ms (its list and its recording; the rest is
                waiting for the display or the GPU) and an event that held the window's thread over 4 ms
   --threads    how many threads draw chunks side by side (default: the cores but one)
+  --sound      with the window: hear the map, the sea and the wind where the listener is, on headphones (the Y
+               key turns it off and on). Off unless asked for: without it no sound device is opened
+  --sound-render  no window and no sound device: play what is heard at --at, facing --facing (a compass bearing,
+               default 0, north), to a WAV file for headphones, --seconds long (default 20, at most 120), with its
+               sidecar; prints the beds and the levels of each ear. --waves sets the sea's significant wave height
+               at the shore in metres, in place of what the wind raises
   --wind       the wind of the world, <speed in m/s at 10 m>,<degrees it comes from>, as 8,225 (default
                4,225: a light breeze from the south west). The sea, the swell and the ripples of every
                water are made from it. In the window the + and - keys step its speed along the Beaufort
@@ -210,6 +219,15 @@ pub enum Command {
         weather_at: Option<Moment>,
         pins: Pins,
         control: ControlOptions,
+        /// `--sound`: the map is heard. Off unless asked for.
+        sound: bool,
+    },
+    /// `--sound-render`: what is heard at a point, to a file, with no window and no device.
+    SoundRender {
+        source: MapSource,
+        pins: Pins,
+        weather_at: Option<Moment>,
+        request: crate::sound::RenderRequest,
     },
     /// `mcp` and `call`: the tools of `control/`.
     Remote(crate::control::command::Remote),
@@ -276,6 +294,13 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut picture_option_seen = None;
     let mut control = ControlOptions::default();
     let mut window_option_seen = None;
+    let mut sound = false;
+    let mut sound_render = None;
+    let mut sound_option_seen = None;
+    let mut sound_seconds = 20.0;
+    let mut sound_at = None;
+    let mut sound_facing = 0.0;
+    let mut wave_height = None;
 
     while let Some(argument) = arguments.next() {
         let mut value = |name: &str| {
@@ -438,6 +463,52 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--write-root" => {
                 window_option_seen = Some("--write-root");
                 control.write_root = Some(PathBuf::from(value("--write-root")?));
+            }
+            "--sound" => {
+                window_option_seen = Some("--sound");
+                sound = true;
+            }
+            "--sound-render" => sound_render = Some(PathBuf::from(value("--sound-render")?)),
+            "--seconds" => {
+                sound_option_seen = Some("--seconds");
+                let text = value("--seconds")?;
+                sound_seconds = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|seconds| {
+                        *seconds > 0.0 && *seconds <= crate::sound::MOST_RENDER_SECONDS
+                    })
+                    .ok_or_else(|| {
+                        format!(
+                            "--seconds wants more than 0 and at most {}, not `{text}`",
+                            crate::sound::MOST_RENDER_SECONDS
+                        )
+                    })?;
+            }
+            "--at" => {
+                sound_option_seen = Some("--at");
+                sound_at = Some(pair(&value("--at")?, ',', "--at", "<east>,<north>")?);
+            }
+            "--facing" => {
+                sound_option_seen = Some("--facing");
+                let text = value("--facing")?;
+                sound_facing = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|degrees| degrees.is_finite())
+                    .ok_or_else(|| format!("--facing wants degrees, not `{text}`"))?;
+            }
+            "--waves" => {
+                sound_option_seen = Some("--waves");
+                let text = value("--waves")?;
+                wave_height = Some(
+                    text.parse::<f64>()
+                        .ok()
+                        .filter(|metres| (0.0..=10.0).contains(metres))
+                        .ok_or_else(|| {
+                            format!("--waves wants metres from 0 to 10, not `{text}`")
+                        })?,
+                );
             }
             "--no-water" => living_water = false,
             "--wind" => pins = pins.with_wind(Wind::parse(&value("--wind")?)?),
@@ -680,6 +751,33 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
             "--weather-at says the hour, --hour says it again\n\n{USAGE}"
         ));
     }
+    if let Some(wav) = sound_render {
+        if let Some(option) = picture_option_seen
+            .or(window_option_seen)
+            .or(output.is_some().then_some("--picture"))
+        {
+            return Err(format!(
+                "{option} does not go with --sound-render\n\n{USAGE}"
+            ));
+        }
+        let at =
+            sound_at.ok_or("--sound-render wants --at <east>,<north>, where the listener is")?;
+        return Ok(Command::SoundRender {
+            source,
+            pins,
+            weather_at,
+            request: crate::sound::RenderRequest {
+                wav,
+                seconds: sound_seconds,
+                at,
+                facing_degrees: sound_facing,
+                wave_height,
+            },
+        });
+    }
+    if let Some(option) = sound_option_seen {
+        return Err(format!("{option} goes with --sound-render\n\n{USAGE}"));
+    }
     if let Some(days) = forecast_days {
         let from = weather_at.unwrap_or(Moment {
             hour: 0.0,
@@ -740,6 +838,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 weather_at,
                 pins,
                 control,
+                sound,
             }),
         },
     }
@@ -863,7 +962,7 @@ mod tests {
             parse_words(&["--debug", "depth"]).is_err(),
             "it goes with --picture"
         );
-        let why = parse_words(&["--picture", "a.png", "--debug", "fog"]).unwrap_err();
+        let why = parse_words(&["--picture", "a.png", "--debug", "smoke"]).unwrap_err();
         assert!(why.contains("depth, flow, kind"), "{why}");
     }
 
@@ -1047,6 +1146,7 @@ mod tests {
             weather_at,
             pins,
             control,
+            sound: _,
         }) = parse_words(&[])
         else {
             panic!("a window");
@@ -1322,5 +1422,43 @@ mod tests {
             parse_words(&["--no-generated-path"]).is_err(),
             "for pictures"
         );
+    }
+
+    #[test]
+    fn sound_is_off_unless_asked_for_and_a_render_wants_a_place() {
+        let Ok(Command::Window { sound, .. }) = parse_words(&[]) else {
+            panic!("a window");
+        };
+        assert!(!sound);
+        let Ok(Command::Window { sound, .. }) = parse_words(&["--sound"]) else {
+            panic!("a window");
+        };
+        assert!(sound);
+        let Ok(Command::SoundRender { request, .. }) = parse_words(&[
+            "--sound-render",
+            "out.wav",
+            "--at",
+            "10,-20",
+            "--facing",
+            "270",
+            "--seconds",
+            "5",
+            "--waves",
+            "1",
+        ]) else {
+            panic!("a render");
+        };
+        assert_eq!(
+            (
+                request.at,
+                request.facing_degrees,
+                request.seconds,
+                request.wave_height
+            ),
+            ((10.0, -20.0), 270.0, 5.0, Some(1.0))
+        );
+        assert!(parse_words(&["--sound-render", "out.wav"]).is_err());
+        assert!(parse_words(&["--at", "1,2"]).is_err());
+        assert!(parse_words(&["--sound", "--picture", "a.png"]).is_err());
     }
 }

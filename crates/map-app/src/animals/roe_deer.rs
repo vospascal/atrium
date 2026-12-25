@@ -11,6 +11,7 @@ pub const SPECIES: Species = Species {
     far: include_bytes!("../../../../art/map/animals/roe-deer-far.glb"),
     length: 0.94,
     shadow: [0.42, 0.14],
+    bird: false,
     walk_speed: 1.1,
     graze_speed: 0.12,
     swim_speed: 0.0,

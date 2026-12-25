@@ -15,7 +15,8 @@ pub fn soft_wind_of(
     entity: &Entity,
     seed: u64,
 ) -> Result<SoftWindSource, Box<dyn std::error::Error>> {
-    let resolved = resolve(entity)?;
+    // The lab is an authoring tool run from the repository.
+    let resolved = resolve(entity, std::path::Path::new(""))?;
     let ResolvedSound::Synth {
         spec: SynthSpec::SoftWind(params),
     } = resolved.sound

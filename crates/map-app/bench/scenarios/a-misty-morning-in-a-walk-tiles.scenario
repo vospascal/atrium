@@ -1,0 +1,16 @@
+shows:  A misty morning two kilometres of sight, seen by a person on a meadow: the far trees are pale
+scene:  tiles
+seed:   3
+map:
+  wo wo pa pa pa pa pa pa wo wo
+   wo pa pa pa pa pa pa pa wo wo
+  pa pa pa pa pa pa pa pa pa wo
+   pa pa pa pa pa pa pa pa wo wo
+  pa pa pa pa pa pa wo pa pa wo
+   pa pa pa pa pa pa pa pa wo wo
+  wo pa pa pa pa pa pa pa wo wo
+camera: walk=80,-90 tilt=87 turn=75
+wind:   0.8,100
+pins:   visibility=2000,fog_depth=60,humidity=0.95,temperature=11
+hour:   6.5
+times:  0

@@ -2965,9 +2965,18 @@ impl Renderer {
             passes.scene(&self.gpu.device, (width, height));
             passes.write(&self.gpu.queue, plan);
             if let Some(field) = &plan.ground_shadow {
-                passes.hold_ground(&self.gpu.device, &self.gpu.queue, field);
+                crate::frame_spans::timed("upload ground shadow", || {
+                    passes.hold_ground(&self.gpu.device, &self.gpu.queue, field)
+                });
             }
-            passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref());
+            crate::frame_spans::timed("upload dew shade", || {
+                passes.hold_dew_shade(&self.gpu.device, &self.gpu.queue, plan.dew_shade.as_ref())
+            });
+            if let Some(field) = &plan.fog_ground {
+                crate::frame_spans::timed("upload fog ground", || {
+                    passes.hold_fog(&self.gpu.device, &self.gpu.queue, field)
+                });
+            }
         }
         let samples = self
             .samples
@@ -3039,6 +3048,8 @@ impl Renderer {
                 .position(|run| matches!(run, Run::Plants { .. }))
         });
         let world_end = plants_from.unwrap_or(frame_end);
+        // no hour is set: the drawing's own light, whose shadows are drawn over the ground with the things
+        let drawn_light = !draws.iter().any(|draw| matches!(draw, Draw::Light(_)));
         let parts = [0..world_end, world_end..frame_end];
         let parts = &parts[..if plants_from.is_some() { 2 } else { 1 }];
         let [red, green, blue] = BACKGROUND.map(|channel| f64::from(channel) / 255.0);
@@ -3080,8 +3091,11 @@ impl Renderer {
                         } else {
                             wgpu::LoadOp::Load
                         },
-                        // kept only for a pass over the frame to read, which it does after the first part
-                        store: if plan.is_some() && first {
+                        // kept only for a pass over the frame to read, which it does after the first part, and, for
+                        // a fog, once more when all is drawn
+                        store: if plan.is_some() && first
+                            || plan.is_some_and(|plan| plan.air_to_plants)
+                        {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -3312,7 +3326,7 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
-                    Run::Animals => self.animals.draw(&mut pass, &self.view_group),
+                    Run::Animals => self.animals.draw(&mut pass, &self.view_group, drawn_light),
                     Run::Rain(layers) => {
                         pass.set_pipeline(&self.rain_pipeline);
                         pass.set_bind_group(1, &self.view_group, &[]);
@@ -3363,6 +3377,10 @@ impl Renderer {
                         self.frame_trees
                             .as_ref()
                             .map(|(buffer, _)| (buffer, casting)),
+                        runs.iter()
+                            .any(|run| matches!(run, Run::Animals))
+                            .then(|| self.animals.shadows())
+                            .flatten(),
                         plan.ground_shadow.is_some(),
                         self.timer.as_mut(),
                     );
@@ -3374,6 +3392,7 @@ impl Renderer {
                 &self.gpu.device,
                 &mut encoder,
                 target,
+                &samples.depth,
                 plan,
                 self.timer.as_mut(),
             );

@@ -1,0 +1,16 @@
+shows:  Dew and ground fog on a pasture with a ditch at sunrise, from low: the dew's sheen and glints where the fog is thin, veiled where it lies thick
+scene:  tiles
+seed:   3
+map:
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+   di di di di di di
+  pa pa pa pa pa pa
+   pa pa pa pa pa pa
+  pa pa pa pa pa pa
+camera: view=70,-75,40 tilt=68 turn=40
+wind:   0.6,100
+pins:   visibility=80,fog_depth=1.2,humidity=0.97,temperature=9,dew=0.2,shade_dew=0.2
+hour:   4.8
+times:  0

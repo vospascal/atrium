@@ -27,16 +27,69 @@ A step that needs a decision only he can make is noted below, skipped, and the w
 **Also his, same day:** "also important clean up after every task". Each step ends with a clean
 up (see `AGENTS.md`, "Clean up after every task") before it is committed.
 
+## Left over from 2026-12-25, to pick up later
+
+Pascal, 2026-12-25: "we should not start new things, try finish off what we have made now, record any left over
+task so we can pick it up later". Everything of that day is on the branch `look-all` (pushed; `main` untouched).
+This list is the hand-over: each line names the section or the document that holds the rest.
+
+**First, for Pascal (nobody has done these):**
+
+- Watch the weather, the animals, the dew and the fog in the live window. All of it was judged from bench pictures
+  and clips only.
+- Run `atrium-map --sound` once, on headphones: the window's sound thread has never played on a sound device.
+- Decide: the voices that are missing (buzzard, crow, stork and every animal; only gull, four songbirds, frog and
+  crickets have recordings), how thunder and rain sound (parked), and whether a dike or a wood should shadow sound.
+
+**Merged after this was written:** the hitches (`claude/smooth-frames`): nothing slower than half a millisecond
+runs on the frame's thread because the clock or the weather moved; what it left is under "Left over on smooth frames".
+
+**In flight when this was written (each on its own pushed branch; the sections below say what came of them):**
+
+- Showers and wet ground, weather step 4: `claude/weather-showers`.
+- The stormy sea's old faults and the tree colour before sunrise: `claude/weather-old-faults`.
+
+**Not started:**
+
+1. The thunderstorm, weather step 5 (`docs/realistic-weather-plan.md`, row 5): a dark cell, the gust front,
+   lightning with its strokes and its light on the land, thunder as an event with its delay. Builds on the showers.
+2. Sound steps 2 to 6 (`docs/map-sound-plan.md`): rain and the weather over time; woods, reeds and water as their
+   own beds; birds and animals with the choosing of the sixteen sources; thunder; speakers.
+3. A round of GPU savings, from the frame table of `claude/smooth-frames`. A mixed-land frame is 13 ms at
+   2560x1720 against 5.4 for a pasture.
+4. The rest of weather step 6: the drizzle sky's bright patches; the shadows drawn under a tree that stand still.
+
+**Open on what is built (each section has the whole list):**
+
+- Animals ("Animals on the map"): the hare's and fox's legs bend stiffly close up; the heron's neck keeps a slit;
+  no water bird but the goose walks ashore; nothing flees or reacts to a person or the weather; no seal swims; the
+  walking stork is not the flying one; the grazing drift and several speeds are by eye; the cost with shadows
+  (0.2 ms a frame for 590 animals) was taken on a loaded machine.
+- Timber props ("Timber props"): no shadows; a fence reads as bare posts from afar; nobody walks on a bridge's
+  deck; the reed screen.
+- Birds ("Birds over the map"): no shadows, no landing, the gull's roll-out.
+- The weather over time, dew and fog ("A more realistic weather"): dew costs 0.2 to 0.3 ms against a budget of 0.1;
+  ground fog is patchy and lies along no ditch; the sea fog's front is soft; falling rain is not fogged.
+- Sound ("Sound on the map"): the surf's absolute level is unconfirmed (3 dB either way); a table of measured
+  offsets stands between a bed's level and a preset's; front against back is untested; the sounds are found from
+  the build's repository path; masking is not worked out; whether the map app wants a Cargo feature `sound`.
+- The slate coast ("The rocky foot of the Cornish coast"): see-through gaps and black slivers between slate blocks
+  at a walker's height.
+- The engine's test `head_tracking::opentrack::tests::a_moved_listener_turns_from_where_it_was_moved` failed once
+  with "Address already in use" and passes alone: its "free port" is not safe when test runs overlap.
+
 ## Animals on the map (2026-12-25, built)
 
 Pascal asked for all his animals to be in the game, moving naturally, with everything still smooth. Built: sheep,
-cows, mallards, mute swans and geese, and the rest of his sketches: heron, standing
-stork, hare, fox, roe deer and grey seal (map-app README, "Animals"; `crates/map-app/src/animals/`, models in
-`art/map/animals/`), bench scenarios `animals-*`, all approved, in `look-all`. Not done: no water bird walks ashore but the goose, no herd leaves its chunk, no animal walks through a
-gate, nothing flees or reacts to the person or to the weather, no seal swims, the walking stork is not the flying
-one. Still off to the eye: the cows' black patches read grey-mauve, the animals' soft shadows are faint, a grazing
-flock hardly moves seen from map height, a pair of ducks paddles in lockstep, a swan's neck has a notch when it
-dabbles, the fox walks straight across rather than along its edge, the hare's and fox's legs are stiff close up.
+cows, mallards, mute swans, geese, heron, standing stork, hare, fox, roe deer and grey seal (map-app README,
+"Animals"; `crates/map-app/src/animals/`, models in `art/map/animals/`), bench scenarios `animals-*`, in
+`look-all`. A second round (2026-12-25, in `look-all`, its seven changed pictures approved; its cost with shadows,
+0.2 ms a frame for 590 animals, was taken on a loaded machine and wants measuring again):
+black cow patches, shadows by the trees' rule, heads lead a turn, the fox trots its edge and sits, water birds
+paddle each its own course, flocks drift, neck joins, planted feet. Not done: no water bird walks ashore but the
+goose, no herd leaves its chunk, no animal walks through a gate, nothing flees or reacts to the person or to the
+weather, no seal swims, the walking stork is not the flying one, the hare's and fox's legs still bend stiffly close
+up, the heron keeps a slit at the back of its neck, and no slow-motion film was watched for the gaits.
 
 ## The rocky foot of the Cornish coast (2026-12-24, built)
 
@@ -994,7 +1047,7 @@ In `look-all`; Pascal approved the three rain scenarios and, for now, the four c
 "Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
 drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
 
-## A more realistic weather (2026-12-25, steps 1, 3 and 4 of 6 built)
+## A more realistic weather (2026-12-25, steps 1 to 4 of 6 built)
 
 One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
 puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
@@ -1002,15 +1055,11 @@ the figures and their sources in `docs/realistic-weather-research.md`.
 
 Step 1 is built (map-app README, "The weather over time"): the weather goes on by itself with the day's clock, a
 hand can hold any value, and a forecast is printed. Step 3, morning dew, is built (map-app README, "Morning dew"),
-its four scenarios approved. Dew goes by how long the trees' shade has kept the sun off a place. Open on the dew: it
-costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays nothing); the shade since
-sunrise is worked out on the frame's thread, 10 ms at 2,000 trees to 40 ms at 20,000, once a quarter of an hour of
-the day in the morning, which a fast clock shows as a hitch; the shade of a cliff or a dike is not counted; some
-glints run together into short dashes; the walker's glow has no shadow of the head in its middle. Next: fog
-(step 2). For Pascal to judge: whether the days feel right and whether the dew's look is right; both are partly by
-eye.
+its four scenarios approved. Step 2, fog and mist, is built (map-app README, "Fog and mist"), its seven scenarios
+approved (one with fog and dew together); it costs 0.2 ms a frame where there is fog. For Pascal to judge: whether the
+days feel right and how the dew, the fog and the showers look, all partly by eye.
 
-Step 4, showers and wet ground, is built on `claude/weather-showers` (map-app README, "Showers and wet ground"): rain
+Step 4, showers and wet ground, is built (map-app README, "Showers and wet ground"): rain
 from the clouds that are seen, veils from afar, water remembered per 16 m, puddles, splashes, dry ground under crowns.
 Its seven scenarios wait for the lead's eye.
 
@@ -1028,16 +1077,56 @@ Left over on showers and wet ground:
 - A map of more than 512 cells of 16 m (8 km) along has no water on the ground past them.
 - Seen in the bench's pictures and clips only; nobody has watched a shower in the window.
 
-Found reading a week's forecast: fog is gone within the hour after sunrise (it is thickest just after sunrise and
-lifts through the morning); each degree the wind turns makes the shelter of the map again (4.5 ms), which a veering
-front on a fast clock pays in most frames. Before sunrise at the start of June the crowns are drawn orange-brown,
-dew or not.
+Open on the dew: it costs 0.2 to 0.3 ms a frame where there is dew at 2560x1720 (budget 0.1; a dry day pays
+nothing); the shade of a cliff or a dike is not counted; some glints run together into short dashes; the walker's glow
+has no shadow of the head in its middle.
 
-## Sound on the map (2026-12-25, planned)
+Open on the fog: ground fog lies in patches more than as one sheet and hardly shows from straight above; no ribbon
+of it lies along a ditch; the sea fog's front is soft over about 100 m; falling rain is not fogged; banks do not
+rise or tear; how fast ground fog deepens is by eye.
+
+Found reading a week's forecast, still open: before sunrise at the start of June the crowns are drawn
+orange-brown, dew or not.
+
+## Left over on smooth frames (2026-12-25)
+
+Done: the maps that follow the clock and the weather are made on a worker (map-app README, "What never runs on the
+frame's thread"; measure with `--bench-hitch`). On a 100x100 map the clock at an hour a second went from a median
+frame of 300 ms to 8 ms. Still on the frame's thread:
+
+- The draw list, every frame: 3 ms, up to 9 ms. Recording and submitting it: 5 ms, up to 15 ms. Together they are
+  the 0 to 11 frames over 16.7 ms left in a day of 1440.
+- Animals posed, every frame they are seen: 0.2 ms, up to 0.6 ms (2 ms once).
+- After an edit, each chunk that arrives is given to the GPU: about 2 ms a chunk (meshes 1.3 ms); landmarks, walls
+  and surroundings are placed again. Not measured by `--bench-hitch`, which paints nothing.
+- Timber props are built for the whole map on every layout (`layout/props`, tiles): 40 ms on the layout's thread,
+  not the frame's. Per piece it needs fence runs that do not cross pieces.
+- A window's `screenshot` makes the derived maps on the window's thread, to be exact: a few hundred ms, once.
+- Once, the first time: the day panel's texture 1 ms.
+- The ground's shadow steps 2 to 3 degrees of sun at an hour a second; the dew's shade swaps without a blend.
+- The dew's GPU cost (0.2 to 0.3 ms, budget 0.1) was not worked on.
+
+What would buy most on the GPU, guessed from leaving parts out at 2560x1720 (noisy, the GPU was shared; measure
+again on an idle machine):
+
+- The living water's pixel shader: 6 to 11 ms where water fills much of the view; a cheaper far branch.
+- The grass tufts seen near: 0.5 to 1.1 million, 4 to 13 ms; thin them or draw triangles sooner.
+- The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
+
+## Sound on the map (2026-12-25, step 1 of 6 built)
 
 The map app plays through Atrium's engine in-process: the listener is the walker, what is on the map is the source,
 the weather drawn is the weather heard. `docs/map-sound-plan.md` (six steps; the first is the sea and the wind from
-where one stands, on headphones, proved by a measured render). Nothing of it is built.
+where one stands, on headphones, proved by a measured render).
+
+Built: step 1. `crates/earshot` says what is heard (surf and wind, with bearing, width, distance and level); the map
+app plays it on headphones (`--sound`, `Y`, the `sound` tool, `--sound-render`; crate README "Sound"). Next: the
+plan's later steps. Not yet judged by ear, and the window's sound thread has never run on a sound device: the
+first time is Pascal's. Open: the surf's absolute level (the published curve's measuring distance is a guess, 3 dB
+either way); a table of measured offsets stands between a bed's dB(A) and a preset's level and must be measured
+again when a preset's sound changes; front against back is not tested; the sounds are found from the build's
+repository path; a bed far under the loudest one is still played (masking is not worked out); the map app's
+binary and clean build grew (156 to 167 MB, about 70 % more build time).
 
 ## Parked
 
@@ -1045,7 +1134,6 @@ where one stands, on headphones, proved by a measured render). Nothing of it is 
 - A share code for a map started from one tile.
 - The remaining 0.45 s wait after placing a tile (whole-map `Layout::new` and `pieces()`).
 - Modelled assets for trees, reeds, bridges and fences.
-- Sounds on the map: stand somewhere and listen.
 
 ## Done (2026-12-10)
 
@@ -1112,7 +1200,8 @@ chose weeping ones for the lanes).
 Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
 map-app README, "Timber"). Open: shadows for the timber; a fence reads as
 bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
-walking on a bridge's deck; the woven reed screen; props recomputed for the whole map on a paint.
+walking on a bridge's deck; the woven reed screen; props built for the whole map on each layout (see "Left over on
+smooth frames").
 
 ## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 

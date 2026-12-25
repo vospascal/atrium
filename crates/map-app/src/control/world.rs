@@ -94,6 +94,8 @@ pub struct WorldState {
     pub birds: bool,
     /// Whether the map's animals are drawn (`animals`).
     pub animals: bool,
+    /// Whether the map is heard (`sound`), which only a window can be.
+    pub sound: bool,
     /// The hour of the day the light is the sun's of (`sun.rs`), local solar time; `null` is the
     /// drawing's own light.
     pub hour: Option<f64>,
@@ -148,6 +150,8 @@ pub struct StateChange {
     pub timber: Option<bool>,
     pub birds: Option<bool>,
     pub animals: Option<bool>,
+    /// The sound on or off; a headless world has no device and refuses to turn it on.
+    pub sound: Option<bool>,
     /// An hour to light the map by, or `Some(None)` for the drawing's own light again.
     pub hour: Option<Option<f64>>,
     /// The tide in hours after high water.
