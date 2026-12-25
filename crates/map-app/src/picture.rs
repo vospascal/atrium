@@ -250,7 +250,14 @@ pub fn run(
         }
         // what each part of the frame costs, waited for and not read back (`bench/profile.rs`)
         let draws = state.screen.draws(&flat_hexes, &spot_hexes, &rim, None);
-        let counts = crate::bench::profile::counts(&draws);
+        let counts = crate::bench::profile::counts(
+            state
+                .renderer
+                .as_mut()
+                .ok_or("the renderer is made first")?,
+            (request.width, request.height),
+            &draws,
+        )?;
         let lines = crate::bench::profile::parts(
             state
                 .renderer
@@ -261,9 +268,10 @@ pub fn run(
             15,
         )?;
         eprintln!(
-            "the frame, not read back ({} chunks, {} tufts of which {} as triangles, {} trees in full of which {} with fewer leaves, {} as balls), the median of 15: {}",
+            "the frame, not read back ({} chunks, {} tufts of which {} seen and {} asked as triangles, {} trees in full of which {} with fewer leaves, {} as balls), the median of 15: {}",
             counts.chunks,
             counts.tufts,
+            counts.tufts_seen,
             counts.tufts_as_triangles,
             counts.trees_in_full,
             counts.trees_with_few_leaves,

@@ -84,6 +84,8 @@ impl Part {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counts {
     pub tufts: u64,
+    /// Of the tufts, those that are seen and so are drawn: the GPU's own count.
+    pub tufts_seen: u64,
     /// Of the tufts, those drawn as one triangle each.
     pub tufts_as_triangles: u64,
     pub trees_in_full: u64,
@@ -93,8 +95,13 @@ pub struct Counts {
     pub chunks: u64,
 }
 
-pub fn counts(draws: &[Draw]) -> Counts {
-    let mut counts = Counts::default();
+/// What `draws` at `size` draw, which are drawn once for it.
+pub fn counts(renderer: &mut Renderer, size: (u32, u32), draws: &[Draw]) -> Result<Counts, String> {
+    renderer.draw(&target(renderer, size), size.0, size.1, draws);
+    let mut counts = Counts {
+        tufts_seen: renderer.tufts_seen()?,
+        ..Counts::default()
+    };
     for draw in draws {
         match draw {
             Draw::Plants { blocks, .. } => {
@@ -114,7 +121,7 @@ pub fn counts(draws: &[Draw]) -> Counts {
             _ => {}
         }
     }
-    counts
+    Ok(counts)
 }
 
 /// The middle of `times`, which is not empty.
@@ -149,7 +156,7 @@ pub fn profile(
     Ok((
         parts(&mut show.renderer, size, &draws, frames)?,
         listed,
-        counts(&draws),
+        counts(&mut show.renderer, size, &draws)?,
     ))
 }
 

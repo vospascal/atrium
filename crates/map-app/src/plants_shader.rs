@@ -74,6 +74,10 @@ pub fn constants() -> String {
         ),
         // and the tufts one workgroup makes
         ("TUFTS_IN_A_JOB", crate::tufts_gpu::TUFTS_IN_A_JOB),
+        ("JOBS_IN_A_ROW", crate::tufts_gpu::JOBS_IN_A_ROW),
+        // the points a tuft is drawn with, in full and far
+        ("TUFT_VERTICES", crate::tufts_gpu::TUFT_VERTICES),
+        ("TRIANGLE_VERTICES", crate::tufts_gpu::TRIANGLE_VERTICES),
         // the two numbers a tuft's place is made from (`plants::spot`)
         ("SPOT_EAST", east),
         ("SPOT_SOUTH", south),

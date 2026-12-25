@@ -1018,13 +1018,6 @@ impl TreePipelines {
     }
 }
 
-/// The vertices of a tuft: a strip of seven triangles (`plants.wgsl`), two points a level for four
-/// levels and the tip. As a list of triangles it was 21, each point worked out two or three times.
-const TUFT_VERTICES: u32 = 9;
-
-/// The vertices of a far tuft: one triangle (`vertex_far_tuft` in `plants.wgsl`).
-const TRIANGLE_VERTICES: u32 = 3;
-
 /// A layout entry of one of the view's tiling pictures, which the water's shader reads in a storm.
 fn storm_picture(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
@@ -1318,7 +1311,7 @@ impl Renderer {
                 shaders::joined(&shaders::ShaderId::Plants.shader().compiled_in()).into(),
             ),
         });
-        let tufts = TuftsGpu::new(device, &view_layout, &plants_layout);
+        let tufts = TuftsGpu::new(device, &plants_shader, &view_layout, &plants_layout);
         let plants_pipeline_layout = layout(
             "plants",
             &[
@@ -1834,7 +1827,7 @@ impl Renderer {
         // built first and kept only if the device says nothing against them
         enum Rebuilt {
             Water(LookPipelines<GroundPipelines>),
-            Plants(LookPipelines<PlantPipelines>),
+            Plants(LookPipelines<PlantPipelines>, tufts_gpu::Listing),
             Trees(TreePipelines),
             Rain(wgpu::RenderPipeline),
             Animals((wgpu::RenderPipeline, wgpu::RenderPipeline)),
@@ -1847,13 +1840,16 @@ impl Renderer {
                 &self.ground_layouts,
                 self.target_format,
             )),
-            shaders::ShaderId::Plants => Rebuilt::Plants(PlantPipelines::by_looks(
-                device,
-                &module,
-                &self.plants_pipeline_layout,
-                &self.tufts.make_pipeline_layout,
-                self.target_format,
-            )),
+            shaders::ShaderId::Plants => Rebuilt::Plants(
+                PlantPipelines::by_looks(
+                    device,
+                    &module,
+                    &self.plants_pipeline_layout,
+                    &self.tufts.make_pipeline_layout,
+                    self.target_format,
+                ),
+                self.tufts.listing_of(device, &module),
+            ),
             shaders::ShaderId::Trees => Rebuilt::Trees(TreePipelines::build(
                 device,
                 &module,
@@ -1879,7 +1875,10 @@ impl Renderer {
         }
         match rebuilt {
             Rebuilt::Water(pipelines) => self.ground_pipelines.replace(pipelines),
-            Rebuilt::Plants(pipelines) => self.plants_pipelines.replace(pipelines),
+            Rebuilt::Plants(pipelines, listing) => {
+                self.plants_pipelines.replace(pipelines);
+                self.tufts.listing = listing;
+            }
             Rebuilt::Trees(pipelines) => self.tree_pipelines = pipelines,
             Rebuilt::Rain(pipeline) => self.rain_pipeline = pipeline,
             Rebuilt::Animals(pipelines) => self.animals.keep(pipelines),
@@ -2588,6 +2587,11 @@ impl Renderer {
         upload_picture(&self.gpu, &self.picture_layout, &self.sampler, levels)
     }
 
+    /// How many tufts of plants the last frame drew (`TuftsGpu::seen`).
+    pub fn tufts_seen(&self) -> Result<u64, String> {
+        self.tufts.seen(&self.gpu)
+    }
+
     /// What the renderer holds of the GPU's memory, by holder, in bytes: what it made itself and
     /// knows the size of. Not in it: the copies the uploads pass through, the pipelines, and what
     /// the driver keeps for itself.
@@ -3264,43 +3268,18 @@ impl Renderer {
                             Surface::Detail(key) => self.details.get(key),
                         };
                         let (Surface::Chunk(key) | Surface::Detail(key)) = surface;
-                        if let (Some(image), Some(plants), Some(tufts), Some(blocks)) = (
-                            image,
-                            self.plants.get(key),
-                            self.tufts.draw_group(),
-                            made.get(draw),
-                        ) {
+                        if let (Some(image), Some(plants), Some(tufts)) =
+                            (image, self.plants.get(key), made.get(draw))
+                        {
                             let pipelines = self.plants_pipelines.best(wanted(plants.looks));
                             pass.set_bind_group(0, &image.bind_group, &[]);
                             pass.set_bind_group(1, &self.view_group, &[]);
-                            pass.set_bind_group(2, tufts, &[]);
-                            // the strips, then the triangles: one change of pipeline a chunk
-                            for as_triangles in [false, true] {
-                                let mut chosen = false;
-                                for block in blocks
-                                    .iter()
-                                    .filter(|block| block.as_triangles == as_triangles)
-                                {
-                                    let first = block.first;
-                                    let last = first + block.count;
-                                    if !chosen {
-                                        pass.set_pipeline(if as_triangles {
-                                            &pipelines.triangles
-                                        } else {
-                                            &pipelines.strips
-                                        });
-                                        chosen = true;
-                                    }
-                                    if as_triangles {
-                                        pass.draw(
-                                            first * TRIANGLE_VERTICES..last * TRIANGLE_VERTICES,
-                                            0..1,
-                                        );
-                                    } else {
-                                        pass.draw(0..TUFT_VERTICES, first..last);
-                                    }
-                                }
-                            }
+                            self.tufts.draw(
+                                &mut pass,
+                                tufts.clone(),
+                                &pipelines.strips,
+                                &pipelines.triangles,
+                            );
                         }
                     }
                     Run::Props {

@@ -1126,7 +1126,8 @@ again on an idle machine):
 
 - The living water's pixel shader: done, 5 to 11 ms a frame less where water fills the view (map-app README, "What a pixel
   of water costs"). It is still 4.5 to 6 ms there; no single part left in it is worth more than 0.6 ms.
-- The grass tufts seen near: 0.5 to 1.1 million, 4 to 13 ms; thin them or draw triangles sooner.
+- The grass tufts seen near: done, only those that are seen are drawn (30 to 70 % of those asked; map-app README, "Grass and
+  flowers"), 0.6 to 0.8 ms less. A wide heath's plants are still 5.3 ms at high quality: 633,000 tufts that are seen.
 - The ground from map height on 100x100: 12.6 ms for 524 chunks and 356 MB of meshes; a coarser mesh far off.
 
 ## Sound on the map (2026-12-25, step 1 of 6 built)

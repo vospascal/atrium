@@ -176,7 +176,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `bench/` | the shader bench: scenarios, faked scenes, the window with live reload, the approved pictures, the sheet and the profile of a frame (see "Shaders and the bench" and "What a frame costs") |
 | `looks.rs` | which looks a chunk's ground and tufts have, and the few versions of the two shaders (pure) |
 | `look_pipelines.rs` | those versions' pipelines, built on a thread of their own as chunks in view need them |
-| `tufts_gpu.rs` | the frame's tufts, made in a compute pass before they are drawn: the jobs (pure) and the buffers |
+| `tufts_gpu.rs` | the frame's tufts, made and listed in a compute pass before they are drawn: the jobs and runs (pure) and the buffers |
 | `pass_timer.rs` | the GPU's own time for each render pass of a frame, while profiling only (see "What a frame costs") |
 | `rim.rs` | which sides of which tiles are the map's rim: the one rule the walls are made from |
 | `walls.rs` | the soil walls along the rim: triangles from the rim and the terrain |
@@ -2393,6 +2393,9 @@ changes, both with every approved picture the same to the pixel and the GPU pict
   3.7 and 3.3, the frame 7.2, 8.4 and 6.9 ms where it was 9.8, 11.1 and 8.7. The pictures are 55 to 64 dB from
   the 7x7's, the same to the eye; one approved picture changed, 0.25 % of its pixels at the crowns' leaves.
 
+The line of a scenario also says how many of the tufts asked for were seen, and so drawn: the GPU's own count, read back
+once after the timing.
+
 **Where a frame's GPU time goes, pass by pass.** The profiles also list the GPU's own time for each render pass
 (`pass_timer.rs`: a timestamp at the start and the end of each, while profiling only; the device asks for
 `TIMESTAMP_QUERY` where the adapter has it). It is how the compose pass's blur was not found: on this Mac (M3
@@ -3235,7 +3238,25 @@ heath, a marsh and a bog can follow as rows.
   are the same but for some 0.03 % of the pixels. At 2560x1720, before and after with the sketch's look in it: pond scene
   10.2 to 4.7 ms, wide wheat 12.4 to 6.1, lake in pasture 7.9 to 4.6, meadow 3.5 to 2.3, reed marsh 3.6 to 2.8, heath 2.8
   to 2.1. The pass itself is 0.3 ms for half a million tufts, 33 MB. A block the device's largest buffer has no room for is left
-  out (`jobs_of`). Not done: a tuft that is not seen still has its nine points run.
+  out (`Asked`).
+- **Only the tufts that are seen are drawn** (2026-12-25, `add_up` and `list_tufts` in `plants.wgsl`). What a block is asked for
+  goes by its nearest corner and its tallest plant, so many of its tufts are nothing: 30 to 75 % of them, where nothing grows, too
+  many for the scale farther back, a gap in the form (a dune's bare sand), or past the screen's side. Each still ran its
+  nine points. The compute pass marks those that are seen (`on_the_screen` is the test of the sides), lists them in the
+  order they were asked for, and each chunk draws its list indirectly. Same order, so the same picture, byte for byte.
+
+  | 2560x1720 | asked | seen | plants, ms | frame, ms |
+  |---|---|---|---|---|
+  | `dof-close-and-tilted-tiles` | 820,000 | 359,000 | 3.2 to 2.6 | 9.1 to 8.4 |
+  | `storm-estuary-tiles` | 632,000 | 196,000 | 2.7 to 1.9 | |
+  | `heath-wide-tiles` | 895,000 | 633,000 | 5.9 to 5.3 | 7.8 to 7.2 |
+  | `pasture-close-tiles` | 98,000 | 41,000 | 0.4 to 0.3 | 2.9 to 2.9 |
+  | `meadow-close-tiles` | 98,000 | 28,000 | 0.3 to 0.3 | 1.6 to 1.6 |
+
+  **A form with a point farther from its foot than `on_the_screen` reckons** (1.15 of its height, 2.6 of its widths to a side)
+  must raise that reach, or it pops at the screen's side. Tried and not kept: nearest blocks first (0 to 0.1 ms), the test
+  of the sides before a tuft's size is known (under 0.1), wgpu's check of indirect draws off (0 to 0.1). Tufts wholly hidden
+  behind others are still drawn; how many there are was not counted.
 - **A pasture is grazed: short grass, tufts, drifts of flowers and worn ground** (2026-12-24, `plants::Form::Pasture`;
   Pascal: "tufts, flowers and worn patches", after the ground of `docs/sketches/eendenkooi-swans-tile.png`). At its true
   10 cm the grass was specks on flat green from any height the map is looked at from. Making it taller would be wrong;

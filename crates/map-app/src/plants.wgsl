@@ -770,16 +770,107 @@ struct Job {
     into: u32,
     count: u32,
     far: u32,
+    // which of its tufts are seen, a bit each (`make_tufts`), and where in the list the first of them is (`add_up`)
+    seen: vec2<u32>,
+    listed: u32,
 }
 
-@group(3) @binding(0) var<storage, read> jobs: array<Job>;
+@group(3) @binding(0) var<storage, read_write> jobs: array<Job>;
 @group(3) @binding(1) var<storage, read_write> made_tufts: array<Tuft>;
+
+var<workgroup> seen_here: array<atomic<u32>, 2>;
 
 @compute @workgroup_size(TUFTS_IN_A_JOB)
 fn make_tufts(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) index: u32) {
     let job = jobs[group.x];
     if (index < job.count) {
-        made_tufts[job.into + index] = made_tuft(job.first + index, job.far != 0u);
+        let made = made_tuft(job.first + index, job.far != 0u);
+        if ((made.flags & SEEN) != 0u && on_the_screen(made)) {
+            made_tufts[job.into + index] = made;
+            atomicOr(&seen_here[index / 32u], 1u << (index % 32u));
+        }
+    }
+    workgroupBarrier();
+    if (index == 0u) {
+        jobs[group.x].seen = vec2<u32>(atomicLoad(&seen_here[0]), atomicLoad(&seen_here[1]));
+    }
+}
+
+// Whether any of a tuft can be on the screen: a ball round its foot, as far as any of its points goes (`tuft_point`: up
+// to 1.15 of its height, bent by its lean, and an umbel's head 2.6 widths to a side), is not wholly past one side.
+fn on_the_screen(tuft: Tuft) -> bool {
+    let bent = length(tuft.lean);
+    let reach = tuft.size.x * (1.2 + 1.4 * bent) + bent + 3.0 * tuft.size.y + length(unpack2x16float(tuft.leaf));
+    let clip = project(tuft.foot);
+    let depth = view.row_depth.xyz;
+    let wide = reach * vec2<f32>(length(view.row_x.xyz + depth), length(view.row_x.xyz - depth));
+    let tall = reach * vec2<f32>(length(view.row_y.xyz + depth), length(view.row_y.xyz - depth));
+    return clip.w + clip.x > -wide.x && clip.w - clip.x > -wide.y
+        && clip.w + clip.y > -tall.x && clip.w - clip.y > -tall.y;
+}
+
+// The tufts that are seen are listed, in the order they were asked for, and only those are drawn: an unseen one drawn
+// as nothing still ran its nine points, and they were half to three quarters of those asked.
+
+// `Run` in `tufts_gpu.rs`: the jobs one draw is of, and where its part of the list begins
+struct Run {
+    first_job: u32,
+    jobs: u32,
+    listed: u32,
+    far: u32,
+}
+
+@group(3) @binding(2) var<storage, read> runs: array<Run>;
+@group(3) @binding(3) var<storage, read_write> list: array<u32>;
+// a run's points, instances, first point and first instance
+@group(3) @binding(4) var<storage, read_write> run_draws: array<vec4<u32>>;
+
+const ADDERS: u32 = 64u;
+var<workgroup> sums: array<u32, ADDERS>;
+
+fn seen_of(job: u32) -> u32 {
+    let seen = countOneBits(jobs[job].seen);
+    return seen.x + seen.y;
+}
+
+// Where each job's tufts are in the list, and how many a run draws: each of the group adds up its share of the run's
+// jobs, and then knows from the shares before its own where they begin.
+@compute @workgroup_size(ADDERS)
+fn add_up(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) index: u32) {
+    let run = runs[group.x];
+    let share = (run.jobs + ADDERS - 1u) / ADDERS;
+    let first = run.first_job + min(index * share, run.jobs);
+    let end = run.first_job + min((index + 1u) * share, run.jobs);
+    var sum = 0u;
+    for (var job = first; job < end; job++) {
+        sum += seen_of(job);
+    }
+    sums[index] = sum;
+    workgroupBarrier();
+    var before = 0u;
+    for (var earlier = 0u; earlier < index; earlier++) {
+        before += sums[earlier];
+    }
+    for (var job = first; job < end; job++) {
+        jobs[job].listed = run.listed + before;
+        before += seen_of(job);
+    }
+    if (index == ADDERS - 1u) {
+        run_draws[group.x] = select(
+            vec4<u32>(TUFT_VERTICES, before, 0u, 0u),
+            vec4<u32>(TRIANGLE_VERTICES * before, 1u, 0u, 0u),
+            run.far != 0u,
+        );
+    }
+}
+
+@compute @workgroup_size(TUFTS_IN_A_JOB)
+fn list_tufts(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) index: u32) {
+    let job = jobs[group.y * JOBS_IN_A_ROW + group.x];
+    let bit = 1u << (index % 32u);
+    if (index < job.count && (job.seen[index / 32u] & bit) != 0u) {
+        let earlier = countOneBits(job.seen & select(vec2<u32>(bit - 1u, 0u), vec2<u32>(0xffffffffu, bit - 1u), index >= 32u));
+        list[job.listed + earlier.x + earlier.y] = job.into + index;
     }
 }
 
@@ -1663,13 +1754,14 @@ fn made_tuft(tuft: u32, far: bool) -> Tuft {
     return made;
 }
 
-// The frame's tufts, as `make_tufts` made them.
+// The frame's tufts, as `make_tufts` made them, and the numbers of those a draw draws (`list_tufts`).
 @group(2) @binding(2) var<storage, read> tufts: array<Tuft>;
+@group(2) @binding(3) var<storage, read> seen_tufts: array<u32>;
 
 // a tuft in full: an instance a tuft, the strip of `TUFT_VERTICES`
 @vertex
 fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft: u32) -> TuftFragment {
-    return tuft_point(tuft, vertex);
+    return tuft_point(seen_tufts[tuft], vertex);
 }
 
 // a far tuft, one triangle (`plants::as_triangles`): its two feet and its tip, three points a tuft
@@ -1677,7 +1769,7 @@ fn vertex_tuft(@builtin(vertex_index) vertex: u32, @builtin(instance_index) tuft
 @vertex
 fn vertex_far_tuft(@builtin(vertex_index) listed: u32) -> TuftFragment {
     let corner = listed % 3u;
-    return tuft_point(listed / 3u, select(corner, 8u, corner == 2u));
+    return tuft_point(seen_tufts[listed / 3u], select(corner, 8u, corner == 2u));
 }
 
 // the area of a strip of a tuft one metre wide and tall, from its widths at its five levels
@@ -1691,13 +1783,8 @@ fn strip_area(places: array<f32, 5>, widths: array<f32, 5>) -> f32 {
 // point `point` of the strip of the frame's tuft `number`, or of its one triangle if it is a far one
 fn tuft_point(number: u32, point: u32) -> TuftFragment {
     var fragment: TuftFragment;
-    let flags = tufts[number].flags;
-    if ((flags & SEEN) == 0u) {
-        // no size
-        fragment.clip = vec4<f32>(2.0, 2.0, 0.0, 1.0);
-        return fragment;
-    }
     let tuft = tufts[number];
+    let flags = tuft.flags;
     let foot = tuft.foot;
     let height = tuft.size.x;
     let width = tuft.size.y;

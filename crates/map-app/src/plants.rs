@@ -790,7 +790,7 @@ pub struct Counted {
     /// The chunks that draw any, and the blocks of them that do.
     pub chunks: u32,
     pub blocks: u32,
-    /// The tufts asked of the GPU: a tuft where nothing grows is given no size there.
+    /// The tufts asked of the GPU: only those that are seen are drawn.
     pub tufts: u64,
     /// Of them, those drawn as one triangle each (`as_triangles`).
     pub as_triangles: u64,

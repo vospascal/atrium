@@ -201,7 +201,7 @@ pub(super) fn run(roots: &Roots, arguments: Value) -> Result<Value, ToolError> {
                     "scenario": scenario.name,
                     "frame_ms": milliseconds(whole),
                     "draw_list_ms": milliseconds(listed),
-                    "chunks": counts.chunks, "tufts": counts.tufts, "tufts_as_triangles": counts.tufts_as_triangles,
+                    "chunks": counts.chunks, "tufts": counts.tufts, "tufts_seen": counts.tufts_seen, "tufts_as_triangles": counts.tufts_as_triangles,
                     "trees_in_full": counts.trees_in_full, "trees_with_few_leaves": counts.trees_with_few_leaves, "trees_as_balls": counts.trees_as_balls,
                     "parts": lines[1..].iter().map(|line| json!({
                         "part": line.left_out.map(profile::Part::name),
