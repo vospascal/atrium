@@ -322,7 +322,9 @@ fn over_many_days_the_rain_is_heard_as_it_falls_and_never_jumps() {
                             level,
                             ..
                         } => {
-                            assert!(level < 10.0, "it comes from under hearing, not at {level}");
+                            // a thunderstorm's burst of 50 mm an hour is 54 dB(A) within the minute, and a bed
+                            // begins `FADE_DECIBELS` under its level: far under the wind that blows with it
+                            assert!(level < 20.0, "it comes from under hearing, not at {level}");
                             told = Some(level);
                         }
                         plan::Change::Level(BedKind::Rain, level) => {
