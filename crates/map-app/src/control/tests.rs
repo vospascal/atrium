@@ -1162,6 +1162,12 @@ mod tools {
             (Some(320.0), Some(-330.0))
         );
         assert_eq!(came["size"], 3.0);
+        for what in ["buzzard", "carrion-crow", "white-stork"] {
+            let came = ask(&mut context, Tool::Spawn, json!({"what": what}));
+            assert_eq!(came["what"], what);
+            assert!(came["note"].is_null(), "{came}");
+            assert!(came["seconds"].as_f64().unwrap() >= 15.0, "{came}");
+        }
         // from too near for its circle it comes and the answer says it flies on
         ask(&mut context, Tool::View, json!({"metres": 30}));
         let came = ask(&mut context, Tool::Spawn, json!({"what": "herring-gull"}));

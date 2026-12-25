@@ -28,7 +28,7 @@ use atrium_tiles::{Growth, Species, StandingTree};
 
 use crate::animals::Placed;
 use crate::bench::shape::Shape;
-use crate::birds::Bird;
+use crate::birds::{Bird, Species as BirdSpecies};
 use crate::by_size::Quality;
 use crate::passes::{DepthOfField, Passes};
 use crate::weather::Weather;
@@ -92,6 +92,8 @@ pub struct Scenario {
     pub animals: bool,
     /// The animals put down by hand (`animal:` lines).
     pub placed_animals: Vec<Placed>,
+    /// The one species that comes by the clock (`birds: buzzard`); each as the ground says for `birds: on`.
+    pub only_bird: Option<BirdSpecies>,
     pub sketch: Option<Sketch>,
     /// The passes over the frame the scenario is judged with (`passes:`), off unless it says.
     pub passes: Passes,
@@ -116,6 +118,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut sky_birds = false;
     let mut animals = false;
     let mut placed_animals = Vec::new();
+    let mut only_bird = None;
     let mut shapes = Vec::new();
     let mut trees = Vec::new();
     let mut camera = None;
@@ -190,11 +193,15 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 trees.push(parse_tree(value).map_err(|why| fail(line_number, why))?);
             }
             "birds" => {
-                sky_birds = match value {
-                    "on" => true,
-                    "off" => false,
-                    other => {
-                        return Err(fail(line_number, format!("birds is on or off, not `{other}`")))
+                (sky_birds, only_bird) = match (value, BirdSpecies::named(value)) {
+                    ("on", _) => (true, None),
+                    ("off", _) => (false, None),
+                    (_, Some(species)) => (true, Some(species)),
+                    (other, None) => {
+                        return Err(fail(
+                            line_number,
+                            format!("birds is on, off or a species ({}), not `{other}`", BirdSpecies::names()),
+                        ))
                     }
                 };
             }
@@ -339,6 +346,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         sky_birds,
         animals,
         placed_animals,
+        only_bird,
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),

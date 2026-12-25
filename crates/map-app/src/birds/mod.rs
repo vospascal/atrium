@@ -1,53 +1,72 @@
 //! The birds that fly over the map: each species a model of Pascal's made light in Blender and given a skeleton
-//! and two clips, a glide and a wingbeat (`scripts/rig-bird.py`), drawn with its own picture as a landmark is.
-//! A bird flies a visit in the map's wind (`flight.rs`): the birds of the sky come into the window while the
-//! map is seen from afar (`sky.rs`), and a scenario of the bench may put one over a place by hand. Every frame
-//! a bird's model is posed for that moment and its points worked out on the processor (`crate::skeleton`): a gull
-//! is 600 triangles, and a flock of them is little work. Each species' model and numbers are in a file of its
+//! and clips (`scripts/rig-bird.py`), drawn with its own picture as a landmark is. A herring gull, a buzzard, a
+//! carrion crow and a white stork, each flying its own way (`habit.rs`): a gull's visit (`flight.rs`), a
+//! soarer's thermal and glide and a crow's way across (`course.rs`). The birds of the sky come into the window
+//! while the map is seen from afar (`sky.rs`), the species by what is under it (`choice.rs`), and a scenario of
+//! the bench may put one over a place by hand. Every frame a bird's model is posed for that moment and its
+//! points worked out on the processor (`crate::skeleton`). Each species' model and numbers are in a file of its
 //! own; this one places them. Pure: the triangles are a function of the birds, the wind and the time.
 
+mod buzzard;
+mod carrion_crow;
+mod choice;
+mod course;
 mod flight;
+mod habit;
 mod herring_gull;
 mod sky;
+mod white_stork;
 
 use crate::skeleton::Rigged;
+pub use choice::Underfoot;
 use sky::InSight;
-pub use sky::{Called, Sky, View};
+pub use sky::{Called, Comes, Sky, View};
 
 use std::sync::{Arc, OnceLock};
 
 use crate::model::ModelledVertex;
-use flight::{Manner, Returning};
+use flight::Returning;
+use habit::Habit;
 
 /// A species of bird that flies over the map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Species {
     HerringGull,
+    Buzzard,
+    CarrionCrow,
+    WhiteStork,
 }
 
-/// How a species is made and flies: its name in a scenario, its model with its skeleton and clips (`Glide`
-/// and `Flap`, each a loop: `scripts/rig-bird.py`), how it flies a visit, and the radius of its circles in the
-/// sky over the map, in metres.
+/// How many times life size a bird of the sky is drawn, at least and at most, unless a call for one says
+/// otherwise: each bird has a size of its own between the two, as birds seen from above are larger and smaller
+/// by how high each flies. In the game Pascal found life size "to small" and three times "better", then
+/// "between live size and 3x is good", and then: "1.5x and 3.5x or something is fine as well just change sizes
+/// up bit once a while they dont all are at same height right" (2026-12-17). One range for all, so a stork is
+/// as much larger than a crow as it is.
+const DRAWN_AT: [f64; 2] = [1.5, 3.5];
+
+/// The size a bird is drawn at whose own number, from 0 up to 1, is `share`.
+fn drawn(share: f64) -> f64 {
+    DRAWN_AT[0] + (DRAWN_AT[1] - DRAWN_AT[0]) * share
+}
+
+/// How a species is made and flies: its name in a scenario, its model with its skeleton and clips (`Glide`,
+/// `Flap` and, for one that soars with a wing of its own for it, `Soar`, each a loop: `scripts/rig-bird.py`),
+/// its wingspan in metres and how it flies.
 struct Form {
     name: &'static str,
     model: &'static [u8],
-    manner: Manner,
-    circles_round: f64,
-    /// How many times life size it is drawn, at least and at most, unless a call for one says otherwise:
-    /// each bird has a size of its own between the two, as birds seen from above are larger and smaller by
-    /// how high each flies.
-    drawn_at: [f64; 2],
-}
-
-impl Form {
-    /// The size a bird is drawn at whose own number, from 0 up to 1, is `share`.
-    fn drawn(&self, share: f64) -> f64 {
-        self.drawn_at[0] + (self.drawn_at[1] - self.drawn_at[0]) * share
-    }
+    span: f64,
+    habit: Habit,
 }
 
 impl Species {
-    pub const ALL: [Species; 1] = [Species::HerringGull];
+    pub const ALL: [Species; 4] = [
+        Species::HerringGull,
+        Species::Buzzard,
+        Species::CarrionCrow,
+        Species::WhiteStork,
+    ];
 
     /// The name a scenario and a tool call it by.
     pub fn name(self) -> &'static str {
@@ -60,9 +79,17 @@ impl Species {
             .find(|species| species.name() == name)
     }
 
+    /// The species' names, as a list for a message.
+    pub fn names() -> String {
+        Species::ALL.map(Species::name).join(", ")
+    }
+
     fn form(self) -> &'static Form {
         match self {
             Species::HerringGull => &herring_gull::FORM,
+            Species::Buzzard => &buzzard::FORM,
+            Species::CarrionCrow => &carrion_crow::FORM,
+            Species::WhiteStork => &white_stork::FORM,
         }
     }
 }
@@ -82,30 +109,33 @@ pub fn rigged(species: Species) -> &'static Rigged {
     })
 }
 
-/// A bird put over a place of the map by hand: it comes to soar in circles there, flies on, and comes again
+/// A bird put over a place of the map by hand: it comes to fly there, goes, and comes again
 /// (`flight::Returning`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bird {
     species: Species,
-    /// The place it soars over, in metres east and north.
+    /// The place it flies over, in metres east and north.
     place: [f64; 2],
     /// How high it flies, in the map's metres up.
     up: f64,
-    /// The radius of its circles, in metres.
+    /// The radius of its circles, in metres; nothing to a bird that does not circle.
     radius: f64,
+    /// The heading a bird that passes comes on, as an angle from east, counter-clockwise; each visit's own
+    /// when not said.
+    heading: Option<f64>,
 }
 
 impl Bird {
     /// `herring-gull at=30,-20 up=25 radius=40`: a bird of a species that comes to soar in circles of a radius
-    /// in metres over a place, at a height in the map's metres.
+    /// in metres over a place, at a height in the map's metres. A carrion crow does not circle: it passes over
+    /// the place, on a compass heading in degrees if said (`carrion-crow at=30,-20 up=12 heading=90`).
     pub fn parse(text: &str) -> Result<Bird, String> {
         let mut words = text.split_whitespace();
         let name = words.next().ok_or("a bird has a species")?;
-        let species = Species::named(name).ok_or_else(|| {
-            let names = Species::ALL.map(Species::name);
-            format!("a bird is one of {}, not `{name}`", names.join(", "))
-        })?;
-        let (mut at, mut up, mut radius) = (None, None, None);
+        let species = Species::named(name)
+            .ok_or_else(|| format!("a bird is one of {}, not `{name}`", Species::names()))?;
+        let circles = species.form().habit.circles_round().is_some();
+        let (mut at, mut up, mut radius, mut heading) = (None, None, None, None);
         for word in words {
             let (key, value) = word
                 .split_once('=')
@@ -130,7 +160,7 @@ impl Bird {
                     at = Some([metres(east)?, metres(north)?]);
                 }
                 "up" => up = Some(number("metres")?),
-                "radius" => {
+                "radius" if circles => {
                     radius = Some(
                         number("metres over 0")
                             .ok()
@@ -138,25 +168,40 @@ impl Bird {
                             .ok_or_else(|| format!("radius is metres over 0, not `{value}`"))?,
                     );
                 }
-                other => return Err(format!("`{other}` is not at, up or radius")),
+                "radius" => return Err(format!("a {name} does not circle: it has no radius")),
+                "heading" if !circles => {
+                    // a compass heading, clockwise from north, as an angle from east, counter-clockwise
+                    heading = Some((90.0 - number("degrees from north")?).to_radians());
+                }
+                other => return Err(format!("`{other}` is not at, up, radius or heading")),
             }
         }
         Ok(Bird {
             species,
             place: at.ok_or("a bird has an `at=east,north`")?,
             up: up.ok_or("a bird has an `up=` in metres")?,
-            radius: radius.ok_or("a bird has a `radius=` in metres")?,
+            radius: match radius {
+                Some(radius) => radius,
+                None if circles => return Err("a bird has a `radius=` in metres".to_owned()),
+                None => 0.0,
+            },
+            heading,
         })
     }
 
-    /// Its flight: over the place it was given, flown as its species flies.
-    fn returning(&self) -> Returning {
-        Returning {
+    /// Where it is `seconds` into its flight, which begins as it first comes into sight, and how long it has
+    /// been in sight; nothing while it is out of sight.
+    fn at(&self, seconds: f64, wind: [f64; 2]) -> Option<(flight::Flying, f64)> {
+        let habit = &self.species.form().habit;
+        let returning = Returning {
             place: self.place,
-            up: self.up,
-            radius: self.radius,
-            manner: self.species.form().manner,
-        }
+            period: habit.period(self.radius),
+        };
+        let (number, into) = returning.now(seconds);
+        let flight = habit.by_hand(self.place, self.up, self.radius, self.heading, |salt| {
+            flight::chance(self.place, number, salt)
+        });
+        Some((flight.at(into, wind)?, into))
     }
 }
 
@@ -172,13 +217,13 @@ pub fn flying(
     let in_sight: Vec<InSight> = birds
         .iter()
         .filter_map(|bird| {
-            let (flying, into) = bird.returning().at(seconds, wind)?;
+            let (flying, into) = bird.at(seconds, wind)?;
             Some(InSight {
                 species: bird.species,
                 flying,
                 into,
                 // its height is said, so it is not one of the higher or the lower: the middle size
-                size: bird.species.form().drawn(0.5),
+                size: drawn(0.5),
             })
         })
         .chain(sky.flying(seconds))
@@ -196,8 +241,8 @@ pub fn flying(
 }
 
 /// The triangles of a bird in sight: its model, as many times life size as it is drawn, in the pose of
-/// that moment (its glide with as much of its wingbeat mixed in as it is flapping, each bird's wings keeping
-/// their own time from when it came), rolled by its bank about the way it flies, turned to its heading and put
+/// that moment (its glide, as much of it its soaring wing as it spreads, with as much of its wingbeat mixed in
+/// as it is flapping, each bird's wings keeping their own time from when it came), rolled by its bank about the way it flies, turned to its heading and put
 /// where it is. The model's axes are glTF's with its bill to -z: x is its right wing, y its back. It is lit as
 /// a landmark is (`landmarks::lit`), and how much of it is seen is its colour's alpha (`modelled_main` in
 /// `shader.wgsl`).
@@ -210,9 +255,14 @@ fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>) {
             .unwrap_or_else(|| panic!("a bird's model has a clip `{name}`"))
     };
     let seen = (flying.seen * 255.0).round() as u8;
-    let pose = rigged
-        .pose(clip("Glide"), into)
-        .mixed(&rigged.pose(clip("Flap"), into), flying.flapping as f32);
+    let mut held = rigged.pose(clip("Glide"), into);
+    if flying.spread > 0.0 {
+        held = held.mixed(&rigged.pose(clip("Soar"), into), flying.spread as f32);
+    }
+    let pose = held.mixed(
+        &rigged.pose(clip("Flap"), flying.beat),
+        flying.flapping as f32,
+    );
     let (bank_sin, bank_cos) = flying.bank.sin_cos();
     let (heading_sin, heading_cos) = flying.heading.sin_cos();
     // a way in the model's axes, as east, north and up
@@ -250,185 +300,4 @@ fn placed(bird: &InSight, triangles: &mut Vec<ModelledVertex>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const STILL: [f64; 2] = [0.0, 0.0];
-
-    fn gull(text: &str) -> Bird {
-        Bird::parse(text).unwrap()
-    }
-
-    #[test]
-    fn a_bird_is_read_from_its_line_and_a_line_that_is_not_one_is_refused_with_why() {
-        let bird = gull("herring-gull at=30,-20 up=25 radius=40");
-        assert_eq!(bird.species, Species::HerringGull);
-        assert_eq!(bird.place, [30.0, -20.0]);
-        assert_eq!((bird.up, bird.radius), (25.0, 40.0));
-        for (line, why) in [
-            ("", "species"),
-            ("albatross at=0,0 up=5 radius=9", "herring-gull"),
-            ("herring-gull up=5 radius=9", "at="),
-            ("herring-gull at=0,0 radius=9", "up="),
-            ("herring-gull at=0,0 up=5", "radius="),
-            ("herring-gull at=0,0 up=5 radius=0", "over 0"),
-            ("herring-gull at=0 up=5 radius=9", "east,north"),
-            ("herring-gull at=0,0 up=5 radius=9 speed=3", "speed"),
-        ] {
-            let refused = Bird::parse(line).unwrap_err();
-            assert!(refused.contains(why), "`{line}`: {refused}");
-        }
-    }
-
-    /// The moments a bird's visits are checked at: as it comes, circling, rolling out, flying on, half gone.
-    fn moments(bird: &Bird, wind: [f64; 2]) -> Vec<(f64, flight::Flying)> {
-        (0..20_000)
-            .map(|tenth| f64::from(tenth) * 0.1 + 0.05)
-            .filter_map(|seconds| Some((seconds, bird.returning().at(seconds, wind)?.0)))
-            .collect()
-    }
-
-    /// The triangles of birds put there by hand, under an empty sky.
-    fn by_hand(
-        birds: &[Bird],
-        seconds: f64,
-        wind: [f64; 2],
-    ) -> Vec<(Species, Arc<[ModelledVertex]>)> {
-        flying(birds, &Sky::default(), seconds, wind)
-    }
-
-    /// How many times life size a gull put there by hand is drawn: the middle of its species' sizes.
-    const DRAWN: f64 = 2.5;
-
-    #[test]
-    fn a_bird_in_sight_is_its_whole_model_where_its_flight_puts_it_at_the_size_it_is_drawn() {
-        let bird = gull("herring-gull at=100,-50 up=30 radius=40");
-        let rigged = rigged(Species::HerringGull);
-        for wind in [STILL, [3.0, -2.0]] {
-            let moments = moments(&bird, wind);
-            assert!(moments.len() > 1500, "{}", moments.len());
-            for (seconds, now) in moments.into_iter().step_by(37) {
-                let flown = by_hand(&[bird], seconds, wind);
-                assert_eq!(flown.len(), 1);
-                let triangles = &flown[0].1;
-                assert_eq!(triangles.len(), rigged.model.triangles.len() * 3);
-                // every point within a wing's length of where the bird is: a gull's wingspan is 1.36 m, and
-                // one put there by hand is drawn two and a half times life size
-                let farthest = triangles
-                    .iter()
-                    .map(|vertex| {
-                        (0..3)
-                            .map(|axis| (f64::from(vertex.position[axis]) - now.at[axis]).powi(2))
-                            .sum::<f64>()
-                            .sqrt()
-                    })
-                    .fold(0.0, f64::max);
-                assert!(
-                    (0.55..0.8).contains(&(farthest / DRAWN)),
-                    "{seconds}: {farthest}"
-                );
-                // and as much of it is seen as its flight says, every point alike
-                let seen = (now.seen * 255.0).round() as u8;
-                assert!(triangles.iter().all(|vertex| vertex.colour[3] == seen));
-            }
-        }
-    }
-
-    #[test]
-    fn a_gull_is_in_sight_for_twenty_to_forty_five_seconds_and_flies_no_slower_than_a_gull_does() {
-        // Pascal: "leave them like 20~45 sec"; round the circle a gull flies in the sky over the map
-        let form = Species::HerringGull.form();
-        let once = std::f64::consts::TAU * form.circles_round / form.manner.soars_at;
-        let longest = form.manner.longest(form.circles_round);
-        assert!((44.0..45.5).contains(&longest), "{longest}");
-        let shortest = longest - (form.manner.turns[1] - form.manner.turns[0]) * once;
-        assert!((19.5..21.0).contains(&shortest), "{shortest}");
-        // and each visit is one of those lengths
-        for number in 0..200 {
-            let own = |salt: u64| flight::chance([0.0, 0.0], number, salt);
-            let visit = flight::Visit::new(
-                [0.0, 0.0],
-                30.0,
-                form.circles_round,
-                &form.manner,
-                [own(1), own(2), own(3)],
-            );
-            assert!(
-                (shortest..=longest).contains(&visit.lasts()),
-                "{}",
-                visit.lasts()
-            );
-        }
-        // a herring gull soars at 8 m/s or more and flaps along at 10 or more
-        assert!(form.manner.soars_at >= 8.0 && form.manner.travels_at >= 10.0);
-        assert!(form.manner.soars_at <= form.manner.travels_at);
-    }
-
-    #[test]
-    fn out_of_sight_a_bird_draws_nothing() {
-        let bird = gull("herring-gull at=100,-50 up=30 radius=40");
-        let away = (0..4000)
-            .map(|tenth| f64::from(tenth) * 0.1)
-            .find(|seconds| bird.returning().at(*seconds, STILL).is_none())
-            .expect("a bird is out of sight between two visits");
-        assert!(by_hand(&[bird], away, STILL).is_empty());
-        assert!(by_hand(&[], 3.0, STILL).is_empty());
-    }
-
-    #[test]
-    fn its_bill_points_the_way_it_flies_and_its_inner_wing_is_the_lower() {
-        let bird = gull("herring-gull at=0,0 up=30 radius=40");
-        let (mut to_the_left, mut to_the_right) = (0, 0);
-        for (seconds, now) in moments(&bird, STILL).into_iter().step_by(53) {
-            let flown = by_hand(&[bird], seconds, STILL);
-            let triangles = &flown[0].1;
-            // along the way its bill points, and to its left, each point of it measured from its middle
-            let (sin, cos) = now.heading.sin_cos();
-            let measured: Vec<[f64; 3]> = triangles
-                .iter()
-                .map(|vertex| {
-                    let from: [f64; 3] = std::array::from_fn(|axis| {
-                        (f64::from(vertex.position[axis]) - now.at[axis]) / DRAWN
-                    });
-                    [
-                        from[0] * cos + from[1] * sin,
-                        from[1] * cos - from[0] * sin,
-                        from[2],
-                    ]
-                })
-                .collect();
-            let most = |axis: usize, sign: f64| {
-                measured
-                    .iter()
-                    .copied()
-                    .reduce(|one, other| {
-                        if sign * other[axis] > sign * one[axis] {
-                            other
-                        } else {
-                            one
-                        }
-                    })
-                    .unwrap()
-            };
-            // the model is 0.75 m long from bill to tail, and its bill is on its middle line
-            let (bill, tail) = (most(0, 1.0), most(0, -1.0));
-            assert!((bill[0] - tail[0] - 0.75).abs() < 0.05, "{seconds}");
-            assert!(bill[1].abs() < 0.05, "{seconds}: {bill:?}");
-            let (left_tip, right_tip) = (most(1, 1.0), most(1, -1.0));
-            if now.flapping == 0.0 {
-                // soaring: the wing on the side it turns to is the lower by a good part of its span
-                if now.bank > 0.0 {
-                    to_the_left += 1;
-                    assert!(left_tip[2] < right_tip[2] - 0.2, "{seconds}");
-                } else {
-                    to_the_right += 1;
-                    assert!(right_tip[2] < left_tip[2] - 0.2, "{seconds}");
-                }
-            }
-        }
-        assert!(
-            to_the_left > 3 && to_the_right > 3,
-            "{to_the_left} {to_the_right}"
-        );
-    }
-}
+mod tests;

@@ -1,0 +1,18 @@
+shows:  A buzzard soaring over a wood, two carrion crows passing over pasture and a white stork circling over wet meadow, seen from afar straight down from 150 m: the buzzard brown and broad-winged, the crows small and black, the stork larger with black hands to white wings, each drawn two and a half times life size
+scene:  tiles
+seed:   3
+map:
+  wo wo wo pa pa me me da
+   wo wo wo pa pa me da da
+  wo wo pa pa pa me da da
+   wo wo pa pa pa pa me da
+  wo pa pa pa pa pa me me
+   pa pa pa pa pa me me me
+bird:   buzzard at=70,-55 up=30 radius=15
+bird:   carrion-crow at=100,-95 up=24 heading=75
+bird:   carrion-crow at=105,-101 up=24 heading=75
+bird:   white-stork at=140,-85 up=30 radius=21.7
+camera: view=105,-75,150 tilt=0 turn=0
+wind:   0,225
+hour:   15
+times:  6

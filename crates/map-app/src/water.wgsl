@@ -1423,6 +1423,20 @@ fn depth_slope(uv_data: vec2<f32>) -> vec2<f32> {
     return vec2<f32>(east, north) / (2.0 * SLOPE_BASE);
 }
 
+// How much the depth changes from a point to SLOPE_BASE metres off it, per metre: the most of the four ways. On a
+// slope it is the slope; on the crest of a bar or the floor of a gully, where the slope passes through nothing, it
+// still says the bed is not flat.
+fn bed_relief(uv_data: vec2<f32>) -> f32 {
+    let step_uv = SLOPE_BASE / f32(DATA_ACROSS);
+    let here = field_at(uv_data).x;
+    var most = 0.0;
+    for (var way = 0; way < 4; way = way + 1) {
+        let offset = array<vec2<f32>, 4>(vec2<f32>(1.0, 0.0), vec2<f32>(-1.0, 0.0), vec2<f32>(0.0, 1.0), vec2<f32>(0.0, -1.0))[way];
+        most = max(most, abs(field_at(uv_data + offset * step_uv).x - here));
+    }
+    return most / SLOPE_BASE;
+}
+
 // The depth with the creases rounded: the mean over a ring a few metres round the point (`look_surf_smooth`, no
 // more than the field's margin). Where two coasts meet the depth has a crease (the nearest shore changes), which
 // in the depth of a wave's phase would be a sharp chevron in every row of the surf; over a few metres it is a
@@ -1662,6 +1676,7 @@ fn swell(
     footprint: f32,
     shore: ShoreFound,
     thrown_back: f32,
+    relief: f32,
 ) -> vec2<f32> {
     let steepness = length(slope);
     var tone = 0.0;
@@ -1673,7 +1688,9 @@ fn swell(
         return vec2<f32>(0.0);
     }
     let toward = world.wind.yz;
-    let near = near_share(steepness, depth);
+    // in a storm the whole of a shallow bed is white, and the sliver at a bar's crest where the slope is nothing
+    // would be a line of the floor's sea drawn through it: what is not flat (`bed_relief`) stays a beach there
+    let near = max(near_share(steepness, depth), storm_strength() * near_share(relief, depth));
     let far = 1.0 - near;
     // the floor: a plane wave, as long and as high as it is over the depth the bed has
     if (far > 0.0) {
@@ -1704,7 +1721,9 @@ fn swell(
         let phase = wobbled(surf_phase(depth, time), point) + storm_bend(point, time, footprint);
         let relative = heights_at(phase, point);
         // the waves go up the slope, to the shore: water running down it runs against them
-        let raised = raised_by_current(depth, dot(flow, slope / max(steepness, 1e-5)));
+        // (in a storm it turns over gently at a crest, not at once)
+        let up_slope = slope / max(steepness, mix(1e-5, 2.0 * BEACH_FROM, storm_strength()));
+        let raised = raised_by_current(depth, dot(flow, up_slope));
         let grown = height_deep * shoaling_at(depth) * raised;
         let height = grown * relative.y;
         // the bore: a wave that has broken is held at the breaker index of the depth
@@ -2289,7 +2308,11 @@ fn living_water(point: vec2<f32>, uv: vec2<f32>, water: vec3<f32>, footprint: f3
             patches = max(patches, storm_strength() * storm_foot(point, shore, time, footprint));
         }
         shore_foam = swell_share * max(white.x, patches);
-        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y);
+        var relief = 0.0;
+        if (storm_strength() > 0.0) {
+            relief = bed_relief(uv_data);
+        }
+        let moving = swell(point, max(smoothed_depth(uv_data) - fall, look_depth_floor()), raw_depth, slope, flow, time, footprint, shore, white.y, relief);
         colour = colour * (1.0 + swell_share * moving.x);
         if (storm_strength() > 0.0) {
             let storm = swell_share * storm_strength() * reached(point) * smoothstep(0.15, 1.2, raw_depth);
@@ -3158,11 +3181,21 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
     if (foot_rock) {
         bare = 1.0;
     }
-    // (a triangle from the sand up a face, the tiles' wall behind a beach, is rock as soon as it leaves the sand:
-    // by the brow's steepness its foot showed the ground under the rock in scallops)
+    // (a triangle from the sand up a face, the tiles' wall behind a beach, is rock to the mesh from the flat sand
+    // on: the line between the two is drawn here, not where the 1 m samples are)
     if (fragment.bare_sand.y > 0.0) {
-        let ragged = (value_noise3(vec3<f32>(fragment.world / 0.7, 0.0), 2503u) - 0.5) * 0.5 * detail_seen(0.7, footprint);
-        bare = max(bare, smoothstep(0.25, 0.4, slope + ragged * min(slope * 4.0, 1.0)));
+        if (rock == SLATE_ROCK) {
+            // over the bank of sand against the wall, where the face turns steep, waved over a few metres and
+            // frayed over less than one
+            let waved = (value_noise3(vec3<f32>(fragment.world / 2.3, 0.0), 2503u) - 0.5) * 0.4 * detail_seen(2.3, footprint)
+                + (value_noise3(vec3<f32>(fragment.world / 0.6, 0.0), 2504u) - 0.5) * 0.2 * detail_seen(0.6, footprint);
+            bare = smoothstep(0.6, 0.72, slope + waved);
+        } else {
+            // (chalk's from as soon as it leaves the sand: by the brow's steepness its foot showed the ground under
+            // the rock in scallops)
+            let ragged = (value_noise3(vec3<f32>(fragment.world / 0.7, 0.0), 2503u) - 0.5) * 0.5 * detail_seen(0.7, footprint);
+            bare = max(bare, smoothstep(0.25, 0.4, slope + ragged * min(slope * 4.0, 1.0)));
+        }
     }
     let turf_bare = bare;
     bare = max(bare, crag);
@@ -3225,8 +3258,9 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         let broken = select(1.0, CRAG_BROKEN, crag > turf_bare);
         let slabs = slate_slabs(world * broken, footprint * broken);
         lit = mix(lit * slabs.x, SLATE_LICHEN, slabs.y * (1.0 - soiled));
-        // grass in the pockets of the wall's upper part, the turf's own colour
-        if (!foot_rock && crag <= turf_bare && slabs.z > 0.0) {
+        // grass in the pockets of the wall's upper part, the turf's own colour (none where the ground under the face
+        // is sand: tufts of the sand's colour glowed yellow in a wall behind a beach)
+        if (!foot_rock && fragment.bare_sand.y <= 0.0 && crag <= turf_bare && slabs.z > 0.0) {
             lit = mix(lit, slate_tufts(ground, fragment.world, height, footprint), slabs.z * smoothstep(0.25, 0.7, height / max(face_height, 1.0)));
         }
         if (crag > turf_bare) {
@@ -3236,7 +3270,7 @@ fn rock_ground(colour: vec3<f32>, fragment: GroundFragment, across: vec3<f32>, d
         }
     }
     // the turf hanging over slate's brow, in the light
-    if (hangs && rock == SLATE_ROCK && slope > beds.brow.x && bare < 1.0) {
+    if (hangs && rock == SLATE_ROCK && fragment.bare_sand.y <= 0.0 && slope > beds.brow.x && bare < 1.0) {
         ground = slate_tufts(ground, fragment.world, height, footprint);
     }
     return mix(ground, lit, bare);

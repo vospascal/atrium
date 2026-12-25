@@ -395,6 +395,50 @@ impl Ground {
         }
     }
 
+    /// The ground with the holes in a face of rock closed: a sample of sand (`sand(column, row)`) that is not steep
+    /// enough for the face (under `FACE_FROM`) with face on two opposite sides of it takes the rock and the slope of
+    /// the steeper one, or it stood in the face as a tongue of sand; after `with_rock`. Samples on the chunk's sides,
+    /// which have no neighbour on one side here, are left as they are.
+    pub fn with_closed_face(mut self, number: u8, sand: impl Fn(usize, usize) -> bool) -> Ground {
+        let level = |rock: [u8; 4]| crate::rock::slope_of_bytes(rock[2], rock[3]);
+        let face = |rock: [u8; 4]| rock[0] & 3 == number && level(rock) >= crate::rock::FACE_FROM;
+        // (again until nothing changes, as a wider tongue is narrower after each pass; a pass only adds face, so it ends)
+        let mut closing = true;
+        while closing {
+            closing = false;
+            let before = self.rock.clone();
+            let at = |column: usize, row: usize| before[row * Heights::ACROSS + column];
+            for row in 1..Heights::ACROSS - 1 {
+                for column in 1..Heights::ACROSS - 1 {
+                    if face(at(column, row)) || !sand(column, row) {
+                        continue;
+                    }
+                    let steeper = [
+                        ((column - 1, row), (column + 1, row)),
+                        ((column, row - 1), (column, row + 1)),
+                        ((column - 1, row - 1), (column + 1, row + 1)),
+                        ((column - 1, row + 1), (column + 1, row - 1)),
+                    ]
+                    .into_iter()
+                    .map(|(one, other)| (at(one.0, one.1), at(other.0, other.1)))
+                    .find(|&(one, other)| face(one) && face(other))
+                    .map(|(one, other)| {
+                        if level(one) >= level(other) {
+                            one
+                        } else {
+                            other
+                        }
+                    });
+                    if let Some(rock) = steeper {
+                        self.rock[row * Heights::ACROSS + column] = rock;
+                        closing = true;
+                    }
+                }
+            }
+        }
+        self
+    }
+
     /// The ground with the samples near a dike (`dike::near`) marked as such (`DIKE_MARK`), their share of the
     /// dike's look where a cliff's foot is told and their smoothed slope in place of their own, for the shader's
     /// grass tones; after `with_rock`, and a sample of a rock keeps its rock.

@@ -600,10 +600,14 @@ second time is the same text. The example is `art/map/tiles/hills.map`.
     shingle told to the shader as strand (`beach_shingle` in `water.wgsl`). Boulders as humps of the 1 m height field
     came out as spiky stars: a height field cannot hold a rounded 2 m block. No foredune, and no cove boulders of
     `reefs.rs`, at a wall.
-  - **The face's foot is the map app's** (`land.rs`, `under_a_face`): the sand samples under a face are that rock to
-    the mesh, which colours a triangle by its first sample, and the shader paints it only where it is steep. Without
-    it the face stood in teeth of sand; marking the samples as bare rock in the tiles drew a stair of 1 m squares.
-  - Known gaps: at a walker's height the face still meets the sand in straight 1 m facets.
+  - **The face's foot is the map app's** (`land.rs`, `under_a_face`; `water.wgsl`, `rock_ground`). The tiles' kinds
+    are not the face: its border swings up to 12 m, so it rises over samples of sand. The mesh calls every such sample
+    slate (slate within 14 m, rising 0.3 m) and closes the flat ones with face on both sides
+    (`Ground::with_closed_face`); the shader alone draws the line, where the slope passes 0.65, waved. Cost to learn:
+    a triangle is its first corner's ground, so a corner left sand stood as a yellow sliver; marking them as bare rock
+    in the tiles drew a stair of 1 m squares; and the "yellow" was the slate's pocket grass painted in the sand's
+    colour. `map-app`'s `toe_tests.rs` counts both faults over the Cornish start maps.
+  - Chalk's face keeps the narrower rule (chalk 1 m higher within 2 m), which its approved pictures show.
 - **A bog's pools are lobed before the warp, and peat brown** (`PoolRules::lobes`, `ponds::lobed`, 2026-12-15, Pascal:
   "the ponds a bit more of an organic shape as well"). A pool of 2 to 5 m is about the warp's own size (3.8 m), so the
   warp alone left it a round hole; its radius towards an angle is now waves of 2, 3 and 5 to a turn at the cell's own

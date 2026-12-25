@@ -579,6 +579,8 @@ impl App {
                 {
                     self.screen
                         .set_map_sea(crate::screen::MapSea::of(&laid.pieces));
+                    self.screen
+                        .set_underfoot(crate::birds::Underfoot::of(self.session.map()));
                     if let Some(window) = &mut self.window {
                         for piece in change.dropped {
                             window.renderer.remove_chunk(piece);

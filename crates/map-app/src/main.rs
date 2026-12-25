@@ -101,6 +101,8 @@ mod sun;
 mod surroundings;
 mod terrain;
 mod tide;
+#[cfg(test)]
+mod toe_tests;
 mod tool;
 mod tree_forms;
 mod tree_species;

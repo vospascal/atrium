@@ -46,15 +46,15 @@ the smooth wall (aim 0.5). The stone is chosen (Pascal
 `rock::slate_bands`). Missing against the sketches: slabs running diagonally down to the sea (needs the wall's shape), wider white water, high stacks, a weed band, boulders under
 2 m, a rock platform at low water (the bay dries to sand), the engine house.
 
-## A stormy sea (2026-12-24, built, in `look-all`; one picture waits)
+## A stormy sea (2026-12-24, built, in `look-all`)
 
 In a strong wind: short crossing waves, white horses by the measured share, foam of many sizes read from pictures baked
 at the start, faint streaks, a wide surf with run-up, seething water and spray at steep shores, a gale's haze (map-app
 README, "The storm"). Pascal approved the beach and headland storm scenes and the five changed sea pictures
-(2026-12-25); `storm-estuary-tiles` has no approved picture until the thin dark arcs in the water round its spit are
-gone. **Cost at 2560x1720: nothing at
-4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5).** Open: streaks hardly seen, surf rows weak on a flat beach, waves a tone
-and not a height.
+(2026-12-25). The thin dark arcs of `storm-estuary-tiles` (the crest of the bar had no surf) are fixed, and its
+picture approved (2026-12-25). **Cost at 2560x1720: nothing at
+4 m/s, 1.5 to 1.7 ms at 20 m/s (aim 1.5); the fix adds 0.1 ms at most.** Open: streaks hardly seen (thin straight lines
+over a whole map), surf rows weak on a flat beach, waves a tone and not a height.
 
 ## Queue
 
@@ -65,8 +65,10 @@ raised rock behind a sand beach at the sea ends in a cliff wall, with no foredun
 rock behind a sand beach"). Bench `chalk-` and `slate-behind-a-beach-tiles`, approved 2026-12-25. Still to do for the
 coast: the coast itself, arch and stack models, basalt. Second round done: one ragged wall round the beach's end,
 a foot of rock models (chalk falls and lone blocks, slate boulder heaps) and a shingle band, the chalk blocks toned to
-the wall (changes the sea cliffs' falls too; approved 2026-12-25). Still off: the slate
-boulders are a flat grey beside the wall's stone, and slivers of sand show in the slate's foot.
+the wall (changes the sea cliffs' falls too; approved 2026-12-25). Third round (2026-12-25, in `look-all`,
+its picture approved): the slate's foot has no slivers of sand and the boulders the wall's tones (README, "Raised
+rock behind a sand beach"). Still off at walker's height: small see-through gaps and long black slivers between the
+slate's blocks, and the timings want measuring again on a quiet machine.
 The other coasts are not built; their shared new pieces would be arches and stacks, and a tide per coast.
 
 **The sixteen looks together (2026-12-24, branch `look-all`, not on `main`).** Every kind of land has a look of its own
@@ -978,7 +980,7 @@ For Pascal to decide, nothing approved or blessed:
 
 A weather state (cloud cover, rain), clouds that drift with the wind and cast shadows, seen in a walk's sky and
 thinly from above (`crates/map-app/README.md`, "Weather and clouds"). The five cloud pictures are approved
-(2026-12-24). Open: clouds cost 0.6 to 0.9 ms against 0.5 aimed at.
+(2026-12-24). Read from a baked picture since, they cost 0.06 to 0.2 ms over a clear sky (0.5 aimed at).
 
 ## Rain (2026-12-24, on top of the clouds)
 
@@ -986,9 +988,15 @@ Rain from drizzle to a downpour: streaks in the walk and a veil from above, ring
 that dries afterwards, and the distance fading in a walk (README, "Rain"). The clouds' noise is now read from a
 picture, which made the clouds cheaper and changed how they are arranged. Light and wetness follow the rain.
 In `look-all`; Pascal approved the three rain scenarios and, for now, the four cloud pictures redrawn since
-(2026-12-25). Open: the cloud shadows are fainter in those four than before the baked noise (another place in
-the field, or less contrast: not yet looked at); a drizzle sky in a walk has bright patches; puddles, drips and
-snow are not drawn.
+(2026-12-25). Measured 2026-12-25: the baked noise casts the computed one's shadows (share, darkness and edge; README,
+"Weather and clouds"), so the fainter look of those four pictures is where the clouds happen to be. Open: a
+drizzle sky in a walk has bright patches; puddles, drips and snow are not drawn.
+
+## A more realistic weather (2026-12-25, planned)
+
+One weather worked out over time from a seed, with wind, cloud and rain agreeing, and fog, dew, showers with
+puddles and a thunderstorm as its consequences: `docs/realistic-weather-plan.md` (six steps, one session each),
+the figures and their sources in `docs/realistic-weather-research.md`. Nothing of it is built.
 
 ## Parked
 
@@ -1058,14 +1066,14 @@ Pascal approved the look and its bench pictures on 2026-12-24. Still in the sket
 the map: fences and gates, reed screens and the bird hide, pollard willows (ask first: he
 chose weeping ones for the lanes).
 
-## Birds over the map (2026-12-17, the herring gull built)
+## Birds over the map (the herring gull 2026-12-17; buzzard, carrion crow, white stork 2026-12-25)
 
 Pascal: rig the birds (`zeemeeuw`, `crow`, `stork-fly`, `buizerd` in `docs/sketches/`), "starting with zeemeeuw",
 seen only from above, "First you need top optimize the poly count more"; then "Seagull first". Done for the
 gull: `art/map/birds/zeemeeuw-overhead.glb` is 600 triangles (was 8,243, the scan 466,404) with five bones and
 two loops, `Glide` and `Flap`, made by `scripts/optimize-model.py` and the new `scripts/rig-bird.py`; the map app
 reads its skeleton and clips, poses it every frame and flies it as a gull flies (`crates/map-app/src/birds/`,
-README "Birds: the herring gull"). The gulls belong to the view (Pascal: "Like fly for 15 sec or so only
+README "Birds"). The gulls belong to the view (Pascal: "Like fly for 15 sec or so only
 from a far if moving out of screen it's gone and if zooming it flys out of screen"; before that "It can go
 either way", "the bird it self can fade in and out and pop up"): seen from afar one comes into the window
 every twenty-four seconds or so, fading in as it circles to the left or the right on still wings, holding
@@ -1082,8 +1090,15 @@ is fine as well just change sizes up bit once a while"): 30 to 75 pixels wide fr
 looked at. From an eye over 183 m up they fly at half its height ("i think they should fly halve the
 height") and are flown and drawn as many times larger as keeps them the same in the window. The `spawn` tool and the `N` key bring one
 on demand, by name, at a place and a size (made for any thing that lives in the world later, not only a
-bird). Not done: a shadow on the ground, where on the map
-a gull comes and where it flies to, the other three birds, the wingbeat's rate from Pennycuick's tables.
+bird).
+
+The buzzard, the carrion crow and the white stork (2026-12-25) fly each its own way (soaring circles and a
+glide; straight beating passes in ones to threes; a wider, slower circle and a glide with deep beats), and which
+of the four comes is by what is under the window; figures and sources in the README. Scenarios
+`buzzard-soaring-close-tiles`, `crow-passing-close-tiles`, `stork-soaring-close-tiles` and `birds-from-afar-tiles`
+are approved (2026-12-25), and `gulls-from-afar-tiles` now says `birds: herring-gull`. Not done: a shadow on
+the ground, where the birds fly to, sitting and walking, the gull's last second of its circle (bank eases
+before the turn stops), Pennycuick's tables.
 
 The palette (2026-12-17): a click on the chosen row chooses none, and then the map is looked at and not
 changed (`choose {"choice": "none"}` from a tool). The scale's panel also says how far over the ground the

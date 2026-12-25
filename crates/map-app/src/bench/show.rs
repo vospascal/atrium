@@ -145,6 +145,7 @@ impl Show {
         for placed in &scenario.placed_animals {
             self.screen.place_animal(placed);
         }
+        self.screen.set_only_bird(scenario.only_bird);
         self.screen.set_debug(debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);

@@ -10,6 +10,7 @@
 //! 600 triangles is by eye, from above: at 1,500 it looks the same, at 300 the bake tears by the body.
 
 use super::flight::Manner;
+use super::habit::Habit;
 use super::Form;
 
 /// The speeds are the slow end of what a herring gull flies, from memory and not looked up: going somewhere it
@@ -23,15 +24,14 @@ use super::Form;
 pub const FORM: Form = Form {
     name: "herring-gull",
     model: include_bytes!("../../../../art/map/birds/zeemeeuw-overhead.glb"),
-    manner: Manner {
-        soars_at: 8.0,
-        travels_at: 10.0,
-        turns: [1.0, 2.75],
-        leaves_for: 6.0,
+    span: 1.36,
+    habit: Habit::Visits {
+        manner: Manner {
+            soars_at: 8.0,
+            travels_at: 10.0,
+            turns: [1.0, 2.75],
+            leaves_for: 6.0,
+        },
+        radius: 18.0,
     },
-    circles_round: 18.0,
-    // in the game Pascal found life size "to small" and three times "better", then "between live size and 3x
-    // is good", and then: "1.5x and 3.5x or something is fine as well just change sizes up bit once a while
-    // they dont all are at same height right" (2026-12-17)
-    drawn_at: [1.5, 3.5],
 };

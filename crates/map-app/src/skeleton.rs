@@ -87,7 +87,7 @@ const SCALE_ERROR: f32 = 1e-4;
 const NO_TRANSFORM_ERROR: f32 = 1e-6;
 
 impl Clip {
-    /// How long it is.
+    /// How long once through it is, in seconds.
     pub fn seconds(&self) -> f64 {
         self.seconds
     }
