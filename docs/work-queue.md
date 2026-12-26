@@ -109,10 +109,13 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
      render whole map form above"): above a height the whole map is shown as the clean drawing, a click on a part
      of it goes straight to that part close up, and the whole map is never drawn in the full look from above.
      Not paper, as that game's is: our own SVG.
-   - Open: whether the parts one clicks are regions with drawn borders (he: "Just don't know how to divide it
-     nicely like that with the lines"; my proposal, not decided: grow regions from villages and landmarks over the
-     tiles with rivers, roads, dikes and wood edges dear to cross, and smooth the borders as the footpaths are) or
-     simply the place clicked.
+   - **The parts one clicks are regions, and only from above** (Pascal, same day: "I would like to see if we can do
+     regions this just for top down if where first person we can still travel openly"): the zoomed-out drawing is
+     divided into regions with drawn borders and a click goes to one; a walk knows no regions and crosses the
+     whole map freely, so what is held follows the walker and not a region. How to divide is not decided (he:
+     "Just don't know how to divide it nicely like that with the lines"). To try first, as a drawing over a few
+     maps: grow regions from villages and landmarks over the tiles with rivers, roads, dikes and wood edges dear
+     to cross, and smooth the borders as the footpaths are.
 
 **Open on what is built (each section has the whole list):**
 
