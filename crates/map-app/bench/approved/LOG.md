@@ -852,3 +852,14 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `animals-flee-hare-tiles@8.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
 - 2026-12-26 `animals-flee-hare-tiles@9.7.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
 - 2026-12-26 `animals-hare-on-open-land-tiles@20.png`: the fences moved and the hare with them: the camera is on it again, from nearer
+- 2026-12-26 `a-misty-morning-in-a-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `dew-glow-round-a-walker-s-shadow-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `drizzle-sky-in-a-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `far-view-along-the-dunes-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `far-view-of-cornish-headlands-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `far-view-over-a-polder-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `far-view-over-chalk-downs-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `fog-on-a-polder-in-a-walk-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `sea-fog-front-from-the-land-tiles@0.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `shower-coming-over-the-fields-walk-tiles@23160.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
+- 2026-12-26 `thunderstorm-at-dusk-walk-tiles@1672.69.png`: the land that goes on past the map's edge to the horizon, hazed by the weather's visibility: Pascal saw the pictures and the bench window and said to merge it
