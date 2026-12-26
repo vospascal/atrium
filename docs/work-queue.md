@@ -79,6 +79,14 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    edge (what a walk lacks most), haze by distance on the land itself, long soft shadows under a low sun, water that
    mirrors sky and trees, mown and worn ground. Not costed.
    Not wanted (Pascal, same day, who had tried it): changing to the drawn map when zoomed out far.
+6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the
+   forst of the Postbank"): 2 by 2 km of the heath and a large part of the wood of the Posbank (Veluwezoom, by
+   Rheden), after the rest of this list. The sources are those of Texel and the Wadden islands
+   (`docs/texel-real-heights-plan.md`, `docs/wadden-islands-plan.md`): AHN4 at 5 m for the heights, TOP10NL for
+   heath, wood, paths and roads, LGN for the kind of land. To decide when it starts, not before: the tile's size
+   (Texel's is 150 m, which gives 13 tiles a side; the generator's own spacing of 29.44 m gives 68), and the
+   datum, since a tile's height is metres above the water with nothing below 0 and this ground lies some 30 to
+   110 m above NAP with no open water. Not planned further.
 
 **Open on what is built (each section has the whole list):**
 
