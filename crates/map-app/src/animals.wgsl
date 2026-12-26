@@ -95,6 +95,39 @@ fn animal_main(fragment: AnimalFragment) -> @location(0) vec4<f32> {
     return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
 }
 
+// ---- none of an animal takes the shadows of the animals ----
+// The passes shade by the sun whatever is near the height of an animal's feet, which is the ground and the lower half
+// of one that lies down (`passes.wgsl`, `fs_animal_shadow`): this takes the pixels of the animals, and of those in the
+// air, which are drawn as birds are, out of the mask again, before the trees' and the ground's shadows go in, which do
+// fall on them.
+
+// the frame's depth, near / distance, before the plants
+@group(2) @binding(0) var frame_depth: texture_depth_multisampled_2d;
+// how far a sample may be off the animal's surface and still be of it, in metres, and as far again as that surface falls
+// away within the pixel. No more, or the ground over a foot that is a little way into it loses its shadow
+const OF_THE_SURFACE: f32 = 0.005;
+
+@vertex
+fn vertex_bird(@location(0) position: vec3<f32>) -> @builtin(position) vec4<f32> {
+    return project(position);
+}
+
+// Any of the pixel's samples, and not the nearest: where a leg is before the flank the nearest is the leg's.
+@fragment
+fn animal_unshaded(@builtin(position) at: vec4<f32>) -> @location(0) vec4<f32> {
+    let away = view.position.w / at.z;
+    let within = OF_THE_SURFACE + fwidth(away);
+    var shown = false;
+    for (var number = 0; number < i32(textureNumSamples(frame_depth)); number = number + 1) {
+        let sample_away = view.position.w / max(textureLoad(frame_depth, vec2<i32>(at.xy), number), 1.0e-9);
+        shown = shown || abs(sample_away - away) <= within;
+    }
+    if (!shown) {
+        discard;
+    }
+    return vec4<f32>(0.0);
+}
+
 // ---- the shadow of each, in the drawing's own light ----
 // With a sun the shadows are the passes' (`passes.wgsl`, `vs_animal_shadow`), as the trees' are. In the drawing's
 // own light they are its drawn shadows: the trees' colour and opacity (`trees.rs`, `SHADOW_COLOUR` and

@@ -1832,7 +1832,7 @@ impl Renderer {
             Plants(LookPipelines<PlantPipelines>, tufts_gpu::Listing),
             Trees(TreePipelines),
             Rain(wgpu::RenderPipeline),
-            Animals((wgpu::RenderPipeline, wgpu::RenderPipeline)),
+            Animals(crate::animals::Pipelines),
             Props(wgpu::RenderPipeline),
         }
         let rebuilt = match id {
@@ -3256,10 +3256,19 @@ impl Renderer {
                     passes.draw_shadows(
                         &self.gpu.device,
                         &mut encoder,
-                        runs.iter()
-                            .any(|run| matches!(run, Run::Animals))
-                            .then(|| self.animals.shadows())
-                            .flatten(),
+                        runs.iter().any(|run| matches!(run, Run::Animals)).then(|| {
+                            crate::animals::Bodies {
+                                painter: &self.animals,
+                                view: &self.view_group,
+                                depth: &samples.depth,
+                                birds: self
+                                    .modelled
+                                    .iter()
+                                    .filter(|(kind, ..)| matches!(kind, Pictured::Bird(_)))
+                                    .map(|(.., buffer, count)| (buffer, *count))
+                                    .collect(),
+                            }
+                        }),
                         plan.ground_shadow.is_some(),
                         self.timer.as_mut(),
                     );

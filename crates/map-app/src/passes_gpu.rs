@@ -6,7 +6,8 @@
 //!
 //! 1. the MSAA depth to a distance in metres (R32Float, the nearest of the samples), before the plants are drawn;
 //! 2. if there is a sun: the trees' shadows into a mask (Rg8Unorm), each pixel asking the casters its way to the sun
-//!    passes near (`sun_grid.rs`), and the ground's into the same mask, from the field `ground_shadow.rs` makes;
+//!    passes near (`sun_grid.rs`), and into the same mask the animals', their own bodies left out, and the ground's, from
+//!    the field `ground_shadow.rs` makes;
 //! 3. if occlusion is on: the horizon-based occlusion at half resolution, with the depth of the pixel of its block it
 //!    stands for (Rg32Float), so the blur reads one texel where it worked out the block again;
 //! 4. if occlusion is on: its depth-aware blur at half resolution, across into a second texture and down back again;
@@ -96,7 +97,7 @@ pub struct PassGpu {
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const OCCLUSION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
-const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
+pub(crate) const SHADOW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
 /// The ground's shadow's field: two words a texel (`GroundShadow::bytes`).
 const GROUND_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Uint;
 
@@ -919,13 +920,13 @@ impl PassGpu {
         self.sun_grid.hold(device, queue, listing.as_ref());
     }
 
-    /// Records the shadows into the mask, from the depth `read_depth` took: those of what `hold_casters` was given, the
-    /// animals', and the ground's when `ground` (the field `hold_ground` was given).
+    /// Records the shadows into the mask, from the depth `read_depth` took: the animals', kept off their bodies, those of
+    /// what `hold_casters` was given, and the ground's when `ground` (the field `hold_ground` was given).
     pub fn draw_shadows(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        animals: Option<(&wgpu::Buffer, u32)>,
+        animals: Option<crate::animals::Bodies>,
         ground: bool,
         mut timer: Option<&mut PassTimer>,
     ) {
@@ -983,16 +984,20 @@ impl PassGpu {
             })],
             ..wgpu::RenderPassDescriptor::default()
         });
+        // first, for the animals' bodies are taken out of their own shadows and not of the others
+        if let Some(bodies) = animals {
+            if let Some((instances, count)) = bodies.painter.shadows() {
+                pass.set_pipeline(&self.animal_shadow_pipeline);
+                pass.set_bind_group(0, &group(&self.shadow_layout, &[uniform, depth]), &[]);
+                pass.set_vertex_buffer(0, instances.slice(..));
+                pass.draw(0..36, 0..count);
+                bodies.painter.draw_unshaded(device, &mut pass, &bodies);
+            }
+        }
         if let Some(trees) = &trees {
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, trees, &[]);
             pass.draw(0..3, 0..1);
-        }
-        if let Some((instances, count)) = animals {
-            pass.set_pipeline(&self.animal_shadow_pipeline);
-            pass.set_bind_group(0, &group(&self.shadow_layout, &[uniform, depth]), &[]);
-            pass.set_vertex_buffer(0, instances.slice(..));
-            pass.draw(0..36, 0..count);
         }
         if let Some(field) = self.ground.as_ref().filter(|_| ground) {
             let bind = self.group(

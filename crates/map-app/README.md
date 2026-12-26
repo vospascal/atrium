@@ -1375,9 +1375,14 @@ animals to be in the game, moving so that they look natural, with everything sti
   (`pose.rs`, `behaviour::bends`).
 - **Shadows are the trees' rule.** With a sun an animal is drawn into the trees' shadow mask (`passes.wgsl`,
   `vs_animal_shadow`): a body over its feet, the ground from under it to where the sun puts its middle, so it is
-  as dark as a tree's shadow, a cloud takes it away and a point in two shadows is in one. Only ground near the
-  height of its feet, or it would shade itself. In the drawing's own light the trees' drawn shadow is multiplied
-  over the ground instead.
+  as dark as a tree's shadow, a cloud takes it away and a point in two shadows is in one. Only what is near the
+  height of its feet, and of that nothing of an animal: their pixels are taken out of the mask again
+  (`animals.wgsl`, `animal_unshaded`), before the trees' and the ground's shadows go in. What it cost to learn: a body
+  near the ground is not ground. By height alone every animal was partly in its own shadow, a lying seal up to a hard
+  line half way up, which was taken for a step in its picture (`animals/shadow_tests.rs`: 46 % of the seals' pixels, 8 %
+  of a stork's; the pass is 0.19 ms with 590 animals, 0.18 before). Birds in the air are taken out too, for a stork that
+  runs or lands has this shadow. Timber's and the birds' own are asked by the way to the sun and have no such line.
+  In the drawing's own light the trees' drawn shadow is multiplied over the ground instead.
 - **The sun's white is mixed into a coat only as far as the coat is light**: mixed into a black patch it read
   grey-mauve. The cows' patches were also charcoal-brown in the sketch; `scripts/black-coat.py` paints them black.
 - **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
