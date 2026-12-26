@@ -9,8 +9,11 @@
 //!    with data beside a land tile is the picture's coast one tile off, not a wrong fit.
 //! 2. `tally`: every pixel with data goes to the hexagon it lies in (`Place::at`, the layout's own
 //!    hexagons), and a tile's height is the mean of its pixels, none when under half of its area has data.
-//! 3. The numbers are written as `height <row> <column> <metres>` lines after the rows of the map file,
-//!    the rest of the file untouched.
+//! 3. `Datum`: the metres above NAP become metres above the map's water, which is NAP 0 where the map has a sea
+//!    and the lowest tile where it has none, and are drawn as small as the lengths are when `--in-proportion`
+//!    says so.
+//! 4. The numbers are written as `height <row> <column> <metres>` lines after the rows of the map file,
+//!    the rest of the file untouched but for the comment that says a base or a proportion.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -18,9 +21,11 @@ use std::path::PathBuf;
 use atrium_tiles::{Place, TileKind, TileMap};
 
 use super::ahn::{self, Sheet};
+use super::landuse::neighbours;
 
 pub(super) const USAGE: &str = "\
-usage: atrium-cli tiles heights --ahn <folder> --map <file> [--tile-metres <metres>] [--at <east,north>] [--out <file>]
+usage: atrium-cli tiles heights --ahn <folder> --map <file> [--tile-metres <metres>] [--at <east,north>] [--base <metres>]
+                                [--in-proportion] [--out <file>]
 
   --ahn <folder>           the folder of the AHN ground model sheets, M5_<SHEET>.TIF (5 m, uncompressed
                            float32 GeoTIFF, RD New; the page to fetch them from is in
@@ -32,6 +37,10 @@ usage: atrium-cli tiles heights --ahn <folder> --map <file> [--tile-metres <metr
                            in its second line and needs no --at. Without either the shift is searched, which
                            finds the shift of a map read off a picture but can settle in a wrong place on a
                            long thin island (Schiermonnikoog, 1.3 km off)
+  --base <metres>          what is taken off every height, in metres above NAP (default 0 where the map has a
+                           sea, and else the lowest tile's height down to a whole metre)
+  --in-proportion          divide the heights by what the lengths are divided by (a tile is drawn 29.44 m long),
+                           so that a slope is as steep as it is in the world; without it they are the real metres
   --out <file>             where to write the map with its `height` lines (default: --map itself, its
                            rows and comments as they are; the lines of the tiles it measures are replaced
                            and the lines of any other tile kept)
@@ -64,11 +73,14 @@ struct Arguments {
     map: PathBuf,
     tile_metres: f64,
     at: Option<(f64, f64)>,
+    base: Option<f64>,
+    in_proportion: bool,
     out: Option<PathBuf>,
 }
 
 fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
     let (mut ahn, mut map, mut out, mut tile_metres, mut at) = (None, None, None, 150.0, None);
+    let (mut base, mut in_proportion) = (None, false);
     let mut words = arguments.iter();
     while let Some(word) = words.next() {
         let mut value = |name: &str| {
@@ -93,6 +105,16 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
                     _ => return Err("--at takes east,north in RD metres".into()),
                 };
             }
+            "--in-proportion" => in_proportion = true,
+            "--base" => {
+                base = Some(
+                    value("--base")?
+                        .parse()
+                        .ok()
+                        .filter(|metres: &f64| metres.is_finite())
+                        .ok_or("--base takes a number of metres above NAP")?,
+                );
+            }
             "--tile-metres" => {
                 tile_metres = value("--tile-metres")?
                     .parse()
@@ -108,6 +130,8 @@ fn parse(arguments: &[String]) -> Result<Option<Arguments>, String> {
         map: map.ok_or("--map <file> is required")?,
         tile_metres,
         at,
+        base,
+        in_proportion,
         out,
     }))
 }
@@ -144,6 +168,12 @@ fn run(arguments: &Arguments) -> Result<(), String> {
         .map(|(place, kind)| (place, Class::of(kind)))
         .collect();
     let given = arguments.at.or_else(|| frame_of_header(&text));
+    let has_sea = tiles.iter().any(|(_, class)| *class == Class::Sea);
+    if given.is_none() && !has_sea {
+        return Err(
+            "the map has no sea to find its place by: say it with --at <east,north>".to_owned(),
+        );
+    }
     let sheets = ahn::read_folder(&arguments.ahn)?;
     println!(
         "# {} sheets, {} tiles of {} m",
@@ -167,13 +197,27 @@ fn run(arguments: &Arguments) -> Result<(), String> {
         ));
     }
     let kinds: HashMap<Place, TileKind> = map.places().collect();
-    let heights = heights_of(&tallies, &kinds, &frame, sheets[0].pixel);
+    let means = means_of(&tallies, &kinds, &frame, sheets[0].pixel);
+    let datum = Datum {
+        base: arguments
+            .base
+            .unwrap_or_else(|| if has_sea { 0.0 } else { lowest_whole(&means) }),
+        shrink: if arguments.in_proportion {
+            frame.scale
+        } else {
+            1.0
+        },
+    };
+    let heights = heights_of(&means, datum);
+    println!("{}", datum.report());
     println!("{}", table(&heights, &kinds, &frame));
+    println!("{}", slopes(&heights, &frame));
     let lines: Vec<(Place, f64)> = heights
         .iter()
         .map(|(place, height)| (*place, height.metres))
         .collect();
-    let written = TileMap::set_height_lines(&text, &lines).map_err(|error| error.to_string())?;
+    let written = TileMap::set_height_lines(&datum.noted_in(&text), &lines)
+        .map_err(|error| error.to_string())?;
     let out = arguments.out.as_ref().unwrap_or(&arguments.map);
     std::fs::write(out, written)
         .map_err(|error| format!("cannot write {}: {error}", out.display()))?;
@@ -623,43 +667,163 @@ pub(super) fn tally(sheets: &[Sheet], frame: &Frame) -> HashMap<Place, Tally> {
     tallies
 }
 
-/// What a tile is given: the mean of the data in it, and the same before the water's level cut it at 0.
+/// What the first words of the comment say that gives a map's base and proportion, when it has either.
+const DATUM_COMMENT: &str = "# Heights by `atrium-cli tiles heights";
+
+/// How metres above NAP become the metres above the water a map is drawn with.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct TileHeight {
-    /// Metres above the water, from 0: NAP 0 is the water and nothing stands below it.
-    pub(super) metres: f64,
-    /// The mean as the data has it, which is below 0 on land under the sea.
-    pub(super) mean: f64,
+pub(super) struct Datum {
+    /// The height above NAP the map's water stands at, in metres.
+    pub(super) base: f64,
+    /// What a height is divided by: 1 for the real metres, `Frame::scale` for heights as small as the lengths.
+    pub(super) shrink: f64,
 }
 
-/// The height of each land tile that has data over at least half of its area: the mean of its pixels,
-/// at least 0.
-pub(super) fn heights_of(
+impl Datum {
+    /// NAP 0 as the water, and the real metres.
+    pub(super) const NAP: Datum = Datum {
+        base: 0.0,
+        shrink: 1.0,
+    };
+
+    /// The metres above the map's water of `mean` metres above NAP; below 0 for ground under the water.
+    fn over_water(self, mean: f64) -> f64 {
+        (mean - self.base) / self.shrink
+    }
+
+    fn report(self) -> String {
+        format!(
+            "# datum: a height is (metres above NAP - {}) / {:.2}",
+            self.base, self.shrink
+        )
+    }
+
+    /// `text` with the comment line that says this datum after its other comments, in place of one it has.
+    /// The metres above NAP as they are need no line.
+    fn noted_in(self, text: &str) -> String {
+        let mut lines: Vec<String> = text
+            .lines()
+            .filter(|line| !line.starts_with(DATUM_COMMENT))
+            .map(str::to_owned)
+            .collect();
+        if self != Datum::NAP {
+            let (proportion, divided) = if self.shrink == 1.0 {
+                ("", String::new())
+            } else {
+                (
+                    " --in-proportion",
+                    format!(", divided by {:.2} as the lengths are", self.shrink),
+                )
+            };
+            let comments = lines.iter().take_while(|line| line.starts_with('#'));
+            lines.insert(
+                comments.count(),
+                format!(
+                    "{DATUM_COMMENT} --base {}{proportion}` from AHN4 (CC0): metres above NAP less {}{divided}.",
+                    self.base, self.base
+                ),
+            );
+        }
+        lines.iter().map(|line| format!("{line}\n")).collect()
+    }
+}
+
+/// The lowest of `means`, down to a whole metre: the base of a map with no sea, whose every tile then has a
+/// height and none is cut.
+fn lowest_whole(means: &[(Place, f64)]) -> f64 {
+    means
+        .iter()
+        .map(|(_, mean)| *mean)
+        .reduce(f64::min)
+        .map_or(0.0, f64::floor)
+}
+
+/// What a tile is given, and the mean of the data in it that it comes from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct TileHeight {
+    /// Metres above the map's water, from 0: nothing stands below it.
+    pub(super) metres: f64,
+    /// The mean as the data has it, in metres above NAP.
+    pub(super) mean: f64,
+    /// Whether the ground lies under the map's water, and was cut at it.
+    pub(super) cut: bool,
+}
+
+/// The mean of the data, in metres above NAP, of each land tile that has data over at least half of its area.
+pub(super) fn means_of(
     tallies: &HashMap<Place, Tally>,
     kinds: &HashMap<Place, TileKind>,
     frame: &Frame,
     pixel: f64,
-) -> Vec<(Place, TileHeight)> {
+) -> Vec<(Place, f64)> {
     let whole = frame.area() / (pixel * pixel);
-    let mut heights: Vec<(Place, TileHeight)> = tallies
+    let mut means: Vec<(Place, f64)> = tallies
         .iter()
         .filter(|(place, tally)| {
             kinds.get(place).is_some_and(|kind| !kind.is_water())
                 && f64::from(tally.count) * 2.0 >= whole
         })
-        .map(|(place, tally)| {
-            let mean = tally.sum / f64::from(tally.count);
-            (
-                *place,
-                TileHeight {
-                    metres: mean.max(0.0),
-                    mean,
-                },
-            )
-        })
+        .map(|(place, tally)| (*place, tally.sum / f64::from(tally.count)))
         .collect();
-    heights.sort_by_key(|(place, _)| (place.row(), place.column()));
-    heights
+    means.sort_by_key(|(place, _)| (place.row(), place.column()));
+    means
+}
+
+/// The height each of `means` is drawn with by `datum`, at least 0.
+pub(super) fn heights_of(means: &[(Place, f64)], datum: Datum) -> Vec<(Place, TileHeight)> {
+    means
+        .iter()
+        .map(|(place, mean)| {
+            let over_water = datum.over_water(*mean);
+            let height = TileHeight {
+                metres: over_water.max(0.0),
+                mean: *mean,
+                cut: over_water < 0.0,
+            };
+            (*place, height)
+        })
+        .collect()
+}
+
+/// How steep the ground is between the middles of neighbouring tiles, in degrees: as the map draws it, and in
+/// the world.
+fn slopes(heights: &[(Place, TileHeight)], frame: &Frame) -> String {
+    let numbered: HashMap<Place, TileHeight> = heights.iter().copied().collect();
+    let (mut drawn, mut world) = (Vec::new(), Vec::new());
+    for (place, height) in heights {
+        for next in neighbours(*place) {
+            let Some(beside) = numbered.get(&next).filter(|_| *place < next) else {
+                continue;
+            };
+            let angle = |rise: f64, length: f64| (rise.abs() / length).atan().to_degrees();
+            drawn.push(angle(
+                height.metres - beside.metres,
+                frame.tile_metres / frame.scale,
+            ));
+            world.push(angle(height.mean - beside.mean, frame.tile_metres));
+        }
+    }
+    let of = |mut angles: Vec<f64>| {
+        angles.sort_by(f64::total_cmp);
+        let at = |share: f64| {
+            let last = angles.len().saturating_sub(1);
+            angles
+                .get((last as f64 * share).round() as usize)
+                .copied()
+                .unwrap_or(0.0)
+        };
+        format!(
+            "steepest {:.1}, one in a hundred over {:.1}, half over {:.1}",
+            at(1.0),
+            at(0.99),
+            at(0.5)
+        )
+    };
+    format!(
+        "# slopes between neighbouring tiles, degrees: as drawn {}; in the world {}",
+        of(drawn),
+        of(world)
+    )
 }
 
 /// The text of what was found, for a person to read before any picture: the highest tiles, and for each
@@ -672,15 +836,16 @@ pub(super) fn table(
     let mut text = String::new();
     let mut highest: Vec<&(Place, TileHeight)> = heights.iter().collect();
     highest.sort_by(|first, second| second.1.metres.total_cmp(&first.1.metres));
-    text.push_str("# the 20 highest tiles: row column kind metres RD-east RD-north\n");
+    text.push_str("# the 20 highest tiles: row column kind metres NAP RD-east RD-north\n");
     for (place, height) in highest.iter().take(20) {
         let (east, north) = frame.centre_of(*place);
         text.push_str(&format!(
-            "#   {:4} {:3} {:3} {:6.2}  {:.0} {:.0}\n",
+            "#   {:4} {:3} {:3} {:6.2} {:6.2}  {:.0} {:.0}\n",
             place.row(),
             place.column(),
             kinds[place].name(),
             height.metres,
+            height.mean,
             east,
             north
         ));
@@ -694,7 +859,7 @@ pub(super) fn table(
         100.0 * numbered.len() as f64 / land.max(1) as f64
     ));
     text.push_str(
-        "# by kind: land tiles, with a number, cut at 0 (mean under 0), under 0.5 m, mean m, highest m\n",
+        "# by kind: land tiles, with a number, cut at 0 (ground under the water), under 0.5 m, mean m, highest m\n",
     );
     for kind in TileKind::ALL.into_iter().filter(|kind| !kind.is_water()) {
         let places: Vec<&Place> = kinds
@@ -709,7 +874,7 @@ pub(super) fn table(
             .iter()
             .filter_map(|place| numbered.get(place))
             .collect();
-        let cut = with.iter().filter(|height| height.mean < 0.0).count();
+        let cut = with.iter().filter(|height| height.cut).count();
         let low = with.iter().filter(|height| height.metres < 0.5).count();
         let mean = with.iter().map(|height| height.metres).sum::<f64>() / with.len().max(1) as f64;
         let highest = with.iter().map(|height| height.metres).fold(0.0, f64::max);
@@ -776,7 +941,7 @@ mod tests {
         // a tile with under half of its ground in the data has none
         let kinds: HashMap<Place, TileKind> =
             HashMap::from([(Place::new(3, 4), TileKind::Pasture)]);
-        assert!(heights_of(&tallies, &kinds, &frame, 5.0).is_empty());
+        assert!(means_of(&tallies, &kinds, &frame, 5.0).is_empty());
     }
 
     #[test]
@@ -796,7 +961,7 @@ mod tests {
             (Place::new(0, 0), TileKind::Crop),
             (Place::new(0, 1), TileKind::Sea),
         ]);
-        let heights = heights_of(&tallies, &kinds, &frame, 5.0);
+        let heights = heights_of(&means_of(&tallies, &kinds, &frame, 5.0), Datum::NAP);
         assert_eq!(
             heights.len(),
             1,
@@ -804,7 +969,10 @@ mod tests {
         );
         let (place, height) = heights[0];
         assert_eq!(place, Place::new(0, 0));
-        assert!(height.mean < 0.0 && height.metres == 0.0, "{height:?}");
+        assert!(
+            height.mean < 0.0 && height.metres == 0.0 && height.cut,
+            "{height:?}"
+        );
         // the same with the data above the water: the mean is the number
         let above = sheet(centre_x - 75.0, centre_y + 75.0, 30, 30, |_, column| {
             if column < 15 {
@@ -813,12 +981,8 @@ mod tests {
                 5.0
             }
         });
-        let heights = heights_of(
-            &tally(std::slice::from_ref(&above), &frame),
-            &kinds,
-            &frame,
-            5.0,
-        );
+        let tallies = tally(std::slice::from_ref(&above), &frame);
+        let heights = heights_of(&means_of(&tallies, &kinds, &frame, 5.0), Datum::NAP);
         assert!((heights[0].1.metres - 4.0).abs() < 0.2, "{heights:?}");
     }
 
@@ -879,6 +1043,57 @@ mod tests {
     }
 
     #[test]
+    fn heights_in_proportion_over_the_lowest_ground_have_the_slopes_of_the_world() {
+        let frame = Frame::new(0.0, 0.0, 150.0);
+        let means = [
+            (Place::new(0, 0), 17.4),
+            (Place::new(0, 1), 47.4),
+            (Place::new(0, 2), 107.4),
+        ];
+        let base = lowest_whole(&means);
+        assert_eq!(base, 17.0);
+        let real = heights_of(&means, Datum { base, shrink: 1.0 });
+        assert!((real[2].1.metres - 90.4).abs() < 1e-9, "{real:?}");
+        assert!(real.iter().all(|(_, height)| !height.cut));
+        let shrink = frame.scale;
+        let small = heights_of(&means, Datum { base, shrink });
+        // 60 m over 150 m is 21.8 degrees, whatever the length a tile is drawn with
+        let drawn = frame.tile_metres / frame.scale;
+        let rise = small[2].1.metres - small[1].1.metres;
+        assert!((rise / drawn - 60.0 / 150.0).abs() < 1e-9, "{small:?}");
+        let said = slopes(&small, &frame);
+        assert_eq!(said.matches("steepest 21.8").count(), 2, "{said}");
+        let said = slopes(&real, &frame);
+        assert!(said.contains("as drawn steepest 63.9"), "{said}");
+    }
+
+    #[test]
+    fn the_map_says_its_datum_once_after_its_comments_and_nap_needs_no_line() {
+        let text = "# a map\n# Row 0 column 0 is at RD 1,2.\nhe he\n";
+        assert_eq!(Datum::NAP.noted_in(text), text);
+        let first = Datum {
+            base: 17.0,
+            shrink: 1.0,
+        };
+        let noted = first.noted_in(text);
+        assert_eq!(
+            noted.lines().nth(2),
+            Some("# Heights by `atrium-cli tiles heights --base 17` from AHN4 (CC0): metres above NAP less 17.")
+        );
+        let second = Datum {
+            base: 17.0,
+            shrink: 5.095,
+        };
+        let again = second.noted_in(&noted);
+        assert_eq!(again.lines().count(), 4, "{again}");
+        assert!(
+            again.contains("--base 17 --in-proportion` from AHN4"),
+            "{again}"
+        );
+        assert_eq!(Datum::NAP.noted_in(&again), text);
+    }
+
+    #[test]
     fn the_arguments_need_a_folder_and_a_map_and_take_a_tile_length() {
         let words = |text: &str| {
             text.split_whitespace()
@@ -887,6 +1102,12 @@ mod tests {
         };
         let parsed = parse(&words("--ahn sheets --map a.map")).unwrap().unwrap();
         assert_eq!((parsed.tile_metres, parsed.out), (150.0, None));
+        assert_eq!((parsed.base, parsed.in_proportion), (None, false));
+        let parsed = parse(&words("--ahn sheets --map a.map --base 17 --in-proportion"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((parsed.base, parsed.in_proportion), (Some(17.0), true));
+        assert!(parse(&words("--ahn sheets --map a.map --base low")).is_err());
         let parsed = parse(&words(
             "--ahn sheets --map a.map --tile-metres 75 --out b.map",
         ))
@@ -1046,7 +1267,10 @@ mod tests {
             verdict.report()
         );
         let kinds: HashMap<Place, TileKind> = map.places().collect();
-        let heights = heights_of(&tallies, &kinds, &frame, sheets[0].pixel);
+        let heights = heights_of(
+            &means_of(&tallies, &kinds, &frame, sheets[0].pixel),
+            Datum::NAP,
+        );
         assert!(heights.iter().all(|(place, _)| !kinds[place].is_water()));
         // the Hoge Berg is at RD (117182, 561782)
         let hoge_berg = frame.place_at(117_182.0, 561_782.0);

@@ -79,19 +79,19 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    edge (what a walk lacks most), haze by distance on the land itself, long soft shadows under a low sun, water that
    mirrors sky and trees, mown and worn ground. Not costed.
    Not wanted (Pascal, same day, who had tried it): changing to the drawn map when zoomed out far.
-6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the
-   forst of the Postbank"): 2 by 2 km of the heath and a large part of the wood of the Posbank (Veluwezoom, by
-   Rheden), after the rest of this list. The sources are those of Texel and the Wadden islands
-   (`docs/texel-real-heights-plan.md`, `docs/wadden-islands-plan.md`): AHN4 at 5 m for the heights, TOP10NL for
-   heath, wood, paths and roads, LGN for the kind of land. To decide when it starts, not before: the tile's size
-   (Texel's is 150 m, which gives 13 tiles a side; the generator's own spacing of 29.44 m gives 68), and the
-   datum, since a tile's height is metres above the water with nothing below 0 and this ground lies some 30 to
-   110 m above NAP with no open water. Not planned further.
-   Perhaps 5 by 5 km (Pascal, minutes later: "Might be oke to do 5x5 km"): at real size (a tile is 29.4 m) that is
-   170 tiles a side, 28,900 tiles, between the two Texels that were measured whole on 2026-12-20 (the table under
-   "could you try rebuilding texel to scale": 21,256 tiles loaded in 11.8 s and drew in 19 ms with 7.7 GB; 38,365
-   in 22 s, 33 ms, 14 to 16 GB). Those are from before the savings of 2026-12-25, so measure again before choosing.
-   Texel is in proportion, not at real size (a tile stands for 150 or 75 m); 2 by 2 km at real size is 4,600 tiles.
+6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the forst of the
+   Postbank", then "Might be oke to do 5x5 km", then "We could do 150 now might be just fine to at least start with"). Built:
+   `art/map/tiles/posbank.map`, 5 by 5 km at 150 m a tile, 1 359 tiles (wood 904, heath 383, pasture 59, sand 11, crop 2), made by
+   `tiles landuse` and `tiles heights --in-proportion` (tiles README, "An inland box from the same two commands"); it loads in
+   under a second. Not looked at by Pascal yet. For him to choose:
+   - The heights: in proportion (committed: true slopes, but the relief is as high as one tree) or the real metres (the same command
+     without `--in-proportion`: the hills show, five times too steep, up to 40 degrees).
+   - 150 m a tile or real size, where hills and trees are both right. 2 by 2 km of the heath at real size (box
+     `197300,448000,199300,450000`, `--tile-metres 29.44`) is 5 412 tiles, loads in 2.6 s and takes 2.9 GB; not committed. 5 by 5 km at
+     real size is about 34,000 tiles, by that some 16 s and 15 to 18 GB (not tried).
+   Its look lacks: pine and beech woods (one wood kind, though the generator knows the species), the sandy paths and roads (TOP10NL
+   has them as `wegdeel`, not read), drift sand that is not dune, heather that blooms only in August, ponds above the
+   one water level, and the red deer, the sheep flock and the Highland cattle.
 7. A big map held by what is seen, and the clean drawing for what is far (Pascal, 2026-12-26: "I wonder why we
    always need to keep all of it in memory when far away we could just show the manor lords idea of maps more like
    svg"; then: "queue first then yes memory part good idea but our should not be paper but svg"). After the rest of
