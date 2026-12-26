@@ -1573,6 +1573,23 @@ here" (cost, clearance, and the doc of the gate rule), now asked of the family.
      no sheet of them (403 for AHN3 to 6), and a map without heights is moved
      to its corner and takes the generator's. The Rottums are two islands because one map keeps one land: a piece of under 100 tiles besides
      the island (the Zuiderduintjes, 86 at 75 m) is sea, and one of 100 or more is not written.
+- **An inland box from the same two commands: the Posbank, with its heights in proportion** (`art/map/tiles/posbank.map`, 5 by 5 km,
+  150 m a tile, box `195800,447900,200800,452900`; 2026-12-26; the map's comment lines have the box and the options). What an
+  inland box needed, and what was decided:
+  1. **Where the data has no sea, ground no polygon covers is not counted.** TOP10NL cuts roads and houses out of `terrein_vlak`, and
+     for an island what is not covered is the sea: the first inland run made the streets of Velp sea. The sign is the data's own
+     (`zee` or `droogvallend` in `waterdeel_vlak`; every island's box has them), not an option. A map with no sea is kept whole, since
+     land across a river is not another island.
+  2. **The base is the lowest tile, down to a whole metre** (18 m above NAP here; `tiles heights --base` says another), because the
+     water stands at 0 and the ground is 18 to 105 m above NAP. A map with a sea keeps NAP 0. The base is written in the map's third line.
+  3. **The heights are divided by what the lengths are divided by** (`--in-proportion`, 5.10 at 150 m a tile), so a slope is the
+     world's: the steepest between two tiles is 9.5 degrees, and 40.4 with the real metres. What it costs: trees keep their
+     real size, so the whole relief, 17 m, is as high as one tree and the hills hardly show. Only a map at real size (29.44 m a
+     tile) has both right. Without the option the metres are the real ones, as the islands have them; in proportion Texel's steepest
+     slope would be 4.8 degrees and not 23.1, and its highest tile 3.3 m and not 17.0.
+  4. **Known gaps.** All wood is one kind (TOP10NL tells needle, leaf and mixed wood apart: 171, 75 and 1 330 ha here), drift sand is
+     drawn as dune sand, roads, paths and car parks are not drawn, and a lake on high ground would lie in a pit, because all water
+     stands at 0 (none here at 150 m; two ponds at real size, 5 to 12 m under their banks).
   The check over the real sheets is `the_wadden_island_maps_agree_with_the_real_sheets`, which runs when `ATRIUM_AHN_WADDEN` names a
   folder with a folder of sheets for each island and is skipped otherwise. The tiles are 3 739 (Vlieland), 6 616 (Terschelling),
   4 685 (Ameland) and 3 792 (Schiermonnikoog), all under Texel's 9 557.
@@ -3999,7 +4016,7 @@ pools); they do not yet.
 - Surveyed heights (the entry of that name under "Decisions that look wrong and are right"). The north-west corner of Texel
   (64 land tiles, x 110 000 to 115 000 north of y = 575 000) is in no AHN sheet and has the generator's heights; land below the
   sea is not drawn (cut at 0); a tile's mean loses the peaks (24.7 m is 21.5 m at 75 m a tile); a map drawn in proportion
-  has its hills about five times too steep; a map with heights has no share code; and a coast a tile off the true one
+  has its hills about five times too steep unless its heights are in proportion too (`--in-proportion`, only `posbank.map`); a map with heights has no share code; and a coast a tile off the true one
   (the picture's) is kept as drawn: the heights there are those of the tile's own hexagon.
 - The Wadden islands (the entry "The Wadden islands: the kind map is made from TOP10NL's land use and LGN's classes" under "Decisions that
   look wrong and are right"): no dikes, ditches, roads or villages (LGN has buildings and roads, there is no kind for a village); the

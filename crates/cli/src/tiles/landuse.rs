@@ -4,10 +4,10 @@
 //!
 //! 1. `fetch`: the two layers of the box from PDOK, one file a page (the data stays out of the repository).
 //! 2. `cover`: the polygons painted on a raster of 10 m cells, water over ground; a cell no polygon
-//!    covers is the sea.
+//!    covers is the sea, or in a box whose data has no sea a road or a house, which is not counted.
 //! 3. `kinds`: every cell goes to the layout's own hexagon (`Place::at`), and a tile is the kind with the
 //!    largest share of its cells; the sea is cleaned (one connected water) and so is the land (the largest
-//!    piece), and the sea far from land is not written.
+//!    piece), and the sea far from land is not written. A box with no sea is kept whole.
 //! 4. `text`: the map as rows of two-letter codes, with the frame in a comment, ready for `tiles heights`.
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -18,14 +18,14 @@ use atrium_tiles::{Place, TileKind};
 
 use super::heights::Frame;
 use super::lgn::Lgn;
-use super::vector::{self, Raster};
+use super::vector::{self, Feature, Raster};
 
 pub(super) const USAGE: &str = "\
 usage: atrium-cli tiles landuse --box <west,south,east,north> --data <folder> --out <file.map>
                                 [--tile-metres <metres>] [--margin <tiles>] [--fetch] [--name <text>] [--lgn <file.tif>]
 
-  --box <w,s,e,n>          the stretch to map, in RD metres (the Dutch grid): it must hold the whole island
-                           and its sea
+  --box <w,s,e,n>          the stretch to map, in RD metres (the Dutch grid): the whole island and its sea,
+                           or any box inland
   --data <folder>          where the TOP10NL pages are: terrein_vlak-<n>.json and waterdeel_vlak-<n>.json
   --fetch                  first download the pages of the box from PDOK into --data (needs curl)
   --out <file.map>         where to write the map (its rows only: `tiles heights` gives the heights)
@@ -37,7 +37,9 @@ usage: atrium-cli tiles landuse --box <west,south,east,north> --data <folder> --
 
 A tile is the kind that most of its ground is, by TOP10NL's land use (docs/wadden-islands-plan.md, the class
 table); a tile no data covers, and the sea and the drying flats, are sea. Only the largest piece of land of the
-box is kept, and only the sea connected to the box's edge stays sea (any other water is a lake).
+box is kept, and only the sea connected to the box's edge stays sea (any other water is a lake). A box whose data
+has no sea is inland: what no polygon covers there is roads and houses, which are not counted, and every tile is
+kept.
 ";
 
 /// What the second line of a map made here says before the RD point of row 0, column 0 (`tiles heights` reads it).
@@ -221,6 +223,8 @@ fn fetch(area: (f64, f64, f64, f64), folder: &Path) -> Result<(), String> {
                     "--silent",
                     "--show-error",
                     "--fail",
+                    "--retry",
+                    "3",
                     "--max-time",
                     "180",
                     "--globoff",
@@ -364,19 +368,32 @@ fn refine(cover: &mut Raster<Class>, lgn: &mut Lgn) -> Result<usize, String> {
     Ok(changed)
 }
 
-/// The raster of the box: the ground first and the water over it; what no polygon covers is the sea.
+/// The raster of the box, from its pages in `data`.
 fn cover(area: (f64, f64, f64, f64), data: &Path) -> Result<Raster<Class>, String> {
-    let mut raster = Raster::new(area, CELL, Class::Sea);
-    for feature in vector::read_layer(data, "terrein_vlak", "typelandgebruik")? {
+    Ok(painted(
+        area,
+        &vector::read_layer(data, "terrein_vlak", "typelandgebruik")?,
+        &vector::read_layer(data, "waterdeel_vlak", "typewater")?,
+    ))
+}
+
+/// The ground first and the water over it. What no polygon covers is the sea where the data has any sea, and
+/// otherwise the roads and houses, which TOP10NL keeps in layers of their own and cuts out of the ground.
+fn painted(area: (f64, f64, f64, f64), ground: &[Feature], water: &[Feature]) -> Raster<Class> {
+    let class_of = |feature: &Feature| Class::of_water(&feature.property, &feature.appearance);
+    let has_sea = water.iter().any(|feature| class_of(feature) == Class::Sea);
+    let uncovered = if has_sea { Class::Sea } else { Class::Ignored };
+    let mut raster = Raster::new(area, CELL, uncovered);
+    for feature in ground {
         raster.paint(&feature.rings, Class::of_ground(&feature.property));
     }
-    for feature in vector::read_layer(data, "waterdeel_vlak", "typewater")? {
-        let class = Class::of_water(&feature.property, &feature.appearance);
+    for feature in water {
+        let class = class_of(feature);
         if class != Class::Ignored {
             raster.paint(&feature.rings, class);
         }
     }
-    Ok(raster)
+    raster
 }
 
 /// The kind of each tile the raster reaches: the class with the most cells in the tile's hexagon, a tile
@@ -414,7 +431,7 @@ fn tile_kind(counts: Option<&[u32; 9]>) -> TileKind {
 }
 
 /// The six places that share an edge with `place` (odd rows sit half a tile to the east).
-fn neighbours(place: Place) -> [Place; 6] {
+pub(super) fn neighbours(place: Place) -> [Place; 6] {
     let (row, column) = (place.row(), place.column());
     let (north_west, north_east, south_west, south_east) = if row & 1 == 0 {
         (column - 1, column, column - 1, column)
@@ -444,6 +461,28 @@ struct Made {
 }
 
 impl Made {
+    /// The tiles as they are, with nothing left out.
+    fn of(tiles: &HashMap<Place, TileKind>) -> Made {
+        let mut counted: HashMap<TileKind, usize> = HashMap::new();
+        for kind in tiles.values() {
+            *counted.entry(*kind).or_default() += 1;
+        }
+        let mut counts: Vec<(TileKind, usize)> = counted.into_iter().collect();
+        counts.sort_by_key(|(kind, count)| (std::cmp::Reverse(*count), kind.code()));
+        Made {
+            land: tiles.values().filter(|kind| !kind.is_water()).count(),
+            sea: tiles.values().filter(|kind| kind.is_sea()).count(),
+            lakes: tiles
+                .values()
+                .filter(|kind| kind.is_water() && !kind.is_sea())
+                .count(),
+            left_out_land: Vec::new(),
+            inland_sea: 0,
+            far_sea: 0,
+            counts,
+        }
+    }
+
     fn report(&self) -> String {
         let kinds: Vec<String> = self
             .counts
@@ -493,8 +532,12 @@ fn pieces(places: &HashSet<Place>) -> Vec<Vec<Place>> {
 }
 
 /// Keeps the largest piece of land (the rest is left out or sea, by `OTHER_LAND_FROM`), the one water of the box's edge as sea (the rest
-/// of the sea is lake), and the sea within `margin` tiles of land (the rest is no tile).
+/// of the sea is lake), and the sea within `margin` tiles of land (the rest is no tile). A map with no sea has no
+/// island to cut out and is kept whole: land across a river is not another island.
 fn clean(tiles: &mut HashMap<Place, TileKind>, margin: u32, frame: &Frame) -> Made {
+    if !tiles.values().any(|kind| kind.is_sea()) {
+        return Made::of(tiles);
+    }
     let land: HashSet<Place> = tiles
         .iter()
         .filter(|(_, kind)| !kind.is_water())
@@ -563,23 +606,11 @@ fn clean(tiles: &mut HashMap<Place, TileKind>, margin: u32, frame: &Frame) -> Ma
             .is_some_and(|reached| *reached <= margin)
     });
     let far_sea = before - tiles.len();
-    let mut counted: HashMap<TileKind, usize> = HashMap::new();
-    for kind in tiles.values() {
-        *counted.entry(*kind).or_default() += 1;
-    }
-    let mut counts: Vec<(TileKind, usize)> = counted.into_iter().collect();
-    counts.sort_by_key(|(kind, count)| (std::cmp::Reverse(*count), kind.code()));
     Made {
-        land: tiles.values().filter(|kind| !kind.is_water()).count(),
-        sea: tiles.values().filter(|kind| kind.is_sea()).count(),
-        lakes: tiles
-            .values()
-            .filter(|kind| kind.is_water() && !kind.is_sea())
-            .count(),
         left_out_land,
         inland_sea,
         far_sea,
-        counts,
+        ..Made::of(tiles)
     }
 }
 
@@ -781,6 +812,55 @@ mod tests {
         }
     }
 
+    /// A square of ground or water, `side` metres from its south-west corner.
+    fn square(property: &str, west: f64, south: f64, side: f64) -> Feature {
+        let (east, north) = (west + side, south + side);
+        Feature {
+            rings: vec![vec![
+                (west, south),
+                (east, south),
+                (east, north),
+                (west, north),
+                (west, south),
+            ]],
+            property: property.into(),
+            appearance: String::new(),
+        }
+    }
+
+    #[test]
+    fn what_no_polygon_covers_is_the_sea_only_where_the_data_has_a_sea() {
+        let area = (0.0, 0.0, 100.0, 100.0);
+        let ground = [square("heide", 0.0, 0.0, 50.0)];
+        let lake = square("meer, plas", 0.0, 50.0, 20.0);
+        let sea = square("zee", 80.0, 80.0, 20.0);
+        // the cell at 75 east, 25 north, which no polygon covers
+        let inland = painted(area, &ground, std::slice::from_ref(&lake));
+        assert_eq!(inland.get(7, 7), Class::Ignored);
+        assert_eq!(inland.get(2, 7), Class::Heath);
+        assert_eq!(inland.get(0, 3), Class::Lake);
+        let coast = painted(area, &ground, &[lake, sea]);
+        assert_eq!(coast.get(7, 7), Class::Sea);
+        assert_eq!(coast.get(2, 7), Class::Heath);
+    }
+
+    #[test]
+    fn a_map_with_no_sea_is_kept_whole_though_a_river_cuts_its_land() {
+        let mut tiles = sea_with(&[], 24);
+        for (place, kind) in &mut tiles {
+            *kind = match place.column() {
+                0..=1 => TileKind::Pasture,
+                2..=11 => TileKind::Lake,
+                _ => TileKind::Wood,
+            };
+        }
+        let before = tiles.clone();
+        let made = clean(&mut tiles, 2, &Frame::new(0.0, 0.0, 150.0));
+        assert_eq!(tiles, before);
+        assert_eq!((made.land, made.lakes, made.sea), (24 * 14, 24 * 10, 0));
+        assert!(made.left_out_land.is_empty());
+    }
+
     #[test]
     fn the_text_is_a_map_the_layout_reads_back_with_the_same_tiles() {
         let frame = Frame::new(1000.0, 5000.0, 150.0);
@@ -868,6 +948,25 @@ mod tests {
                 land.len()
             );
         }
+    }
+
+    #[test]
+    fn the_posbank_is_heath_and_wood_with_no_sea_and_no_lake_and_every_tile_has_a_height() {
+        let (text, tiles) = island("posbank");
+        assert_eq!(tiles.len(), 1359);
+        // Water stands at 0, so a lake here would be a pit in a hill.
+        assert!(tiles.values().all(|kind| !kind.is_water()));
+        let count = |kind: TileKind| tiles.values().filter(|found| **found == kind).count();
+        assert!(count(TileKind::Heath) * 100 > tiles.len() * 25);
+        assert!(count(TileKind::Wood) * 100 > tiles.len() * 60);
+        let heights: Vec<f64> = text
+            .lines()
+            .filter(|line| line.starts_with("height "))
+            .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(heights.len(), tiles.len());
+        // The base is the lowest tile's height down to a whole metre.
+        assert!(heights.iter().copied().fold(f64::MAX, f64::min) < 1.0);
     }
 
     #[test]
