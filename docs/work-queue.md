@@ -92,6 +92,27 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    "could you try rebuilding texel to scale": 21,256 tiles loaded in 11.8 s and drew in 19 ms with 7.7 GB; 38,365
    in 22 s, 33 ms, 14 to 16 GB). Those are from before the savings of 2026-12-25, so measure again before choosing.
    Texel is in proportion, not at real size (a tile stands for 150 or 75 m); 2 by 2 km at real size is 4,600 tiles.
+7. A big map held by what is seen, and the clean drawing for what is far (Pascal, 2026-12-26: "I wonder why we
+   always need to keep all of it in memory when far away we could just show the manor lords idea of maps more like
+   svg"; then: "queue first then yes memory part good idea but our should not be paper but svg"). After the rest of
+   this list, in this order:
+   - **The clean drawing as a layer again** (started the same day, out of order, because it is a fault: the
+     `drawing` layer had become the look's ground with its textures, without contour lines, and woods were black):
+     the generator's SVG on the relief with its contour lines and heights, nothing painted over it, beside a layer
+     of the textured ground.
+   - **Far chunks hold only that drawing.** Step 2 of "What the numbers favoured first" below: by the figures of
+     2026-12-20 a chunk holds 3.1 to 3.7 MB and its picture is 0.1 MB of it; the meshes, the water's fields, the
+     trees and the plants' fields (2.7 of 75 m Texel's 6.2 GB) need not be held for a chunk that is far. The
+     generator's own pieces (3.1 GB there) are step 3, streaming, and not this.
+   - **Zoomed out is the drawing, and a click jumps in** (his words: "you zoom out and you see the map and then
+     you click in a region you want to view and jump to that part zoomed in skipping the part that forces you to
+     render whole map form above"): above a height the whole map is shown as the clean drawing, a click on a part
+     of it goes straight to that part close up, and the whole map is never drawn in the full look from above.
+     Not paper, as that game's is: our own SVG.
+   - Open: whether the parts one clicks are regions with drawn borders (he: "Just don't know how to divide it
+     nicely like that with the lines"; my proposal, not decided: grow regions from villages and landmarks over the
+     tiles with rivers, roads, dikes and wood edges dear to cross, and smooth the borders as the footpaths are) or
+     simply the place clicked.
 
 **Open on what is built (each section has the whole list):**
 
