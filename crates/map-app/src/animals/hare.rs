@@ -6,7 +6,7 @@ use super::habitat::{LAND, OPEN, ROUGH};
 use super::species::{Clip, Deed, Home, Species};
 use super::wary::{Foul, Wary};
 
-pub const SPECIES: Species = Species {
+pub static SPECIES: Species = Species {
     name: "hare",
     near: include_bytes!("../../../../art/map/animals/hare.glb"),
     far: include_bytes!("../../../../art/map/animals/hare-far.glb"),

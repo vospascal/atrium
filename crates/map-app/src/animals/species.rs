@@ -12,6 +12,7 @@ use super::wary::Wary;
 use crate::model::File;
 
 /// Every species, in the order instances are drawn in and counts are given.
+/// Each is a `static`: as a `const` its models were in the program once for every place that names this list.
 pub const ALL: [&Species; 12] = [
     &super::sheep::SPECIES,
     &super::cow::SPECIES,

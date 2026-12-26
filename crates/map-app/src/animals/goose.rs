@@ -5,7 +5,7 @@ use super::habitat::{GRAZE, SHORE, SWIM};
 use super::species::{Clip, Home, Species};
 use super::wary::{Foul, Wary};
 
-pub const SPECIES: Species = Species {
+pub static SPECIES: Species = Species {
     name: "goose",
     near: include_bytes!("../../../../art/map/animals/goose.glb"),
     far: include_bytes!("../../../../art/map/animals/goose-far.glb"),

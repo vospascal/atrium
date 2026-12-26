@@ -4,6 +4,11 @@ Run with Blender, headless, from the repository's root:
 
     /Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/compare-to-scan.py -- \
         <folder of the scans> <folder to write to> [<kind> ...] [--app <atrium-map>] [--trial <model.glb>]
+    /Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/compare-to-scan.py -- <folder of the scans> \
+        --check [<kind> ...]
+
+With `--check` it draws nothing: it says how much of the skin of each kind's near and far model is `foreign` (below)
+and fails if that is over `BOUND` (`FAR_BOUND`) for any. Run it on an animal that was made or painted anew.
 
 For each kind (all of `SCANS` if none is named) it writes `<kind>.png`, a sheet, and prints what it measured; then
 `all.png`, the scan over ours of every sheet in the folder, so the kinds can be drawn by a few runs side by side. A
@@ -19,7 +24,7 @@ triangles lost.
 
 What it prints, scan against ours: triangles; how fine the picture is; the mean colour (0 to 255) of the back, the
 flank, the belly and the head and how much the lightness varies over each (`varies`); how much of our skin has a
-colour the scan has nowhere near that place (`foreign`) and whether two pieces of skin on one spot of the picture are
+colour the scan has nowhere near that place, however light a facet was painted (`foreign`), and whether two pieces of skin on one spot of the picture are
 why; how sharp the skin is (`edges`, the mean step between two pixels of the sheet); how much of the outline differs.
 """
 
@@ -39,6 +44,7 @@ from mathutils.kdtree import KDTree
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from animal_align import align  # noqa: E402
+from animal_paint import FACETS, MOST_TURNED, blackened  # noqa: E402
 
 # each kind's scan, how far east it stands in the scenario and how high the sand is under it there, metres (found by
 # laying the app's picture over ours at every height)
@@ -66,9 +72,16 @@ PIXELS = 480
 GREY = 0.5
 BAND = 26
 # how far from every colour the scan has around a place ours counts as foreign, of 1, and how far around that is, as
-# a share of the animal's length
+# a share of the animal's length: 500 triangles put the edge of a white belly up to so far off. A far model's few
+# triangles slide the picture over the skin by more; it is drawn under 45 pixels long (`animals/view.rs`), of which
+# its share is two
 FOREIGN = 0.12
-AROUND = 0.015
+AROUND = 0.03
+FAR_AROUND = 0.05
+# the most of a near and of a far model's skin that may be foreign (`--check`). Baked right the worst, the hare, has
+# 0.7 % and 3.4 %; baked from 0.2 % over the skin seven of the twelve near ones had 1.1 % to 5.2 %
+BOUND = 0.01
+FAR_BOUND = 0.04
 # how much of the animal's length that is judged over, from its tail: the head is turned from where the scan has it
 UP_TO = 0.7
 # the most pixels a metre the map's camera comes to (`camera.rs`)
@@ -86,12 +99,17 @@ def option(name):
     return value
 
 
+checking = "--check" in arguments
+if checking:
+    # it writes to no folder
+    arguments[arguments.index("--check")] = None
 app, trial = option("--app"), option("--trial")
 scans, folder = arguments[0], arguments[1]
 kinds = arguments[2:] or list(SCANS)
 if trial and len(kinds) != 1:
     raise SystemExit("--trial takes one kind")
-os.makedirs(folder, exist_ok=True)
+if not checking:
+    os.makedirs(folder, exist_ok=True)
 
 
 class Animal:
@@ -392,24 +410,29 @@ def shared_texels(model):
     return count > 1
 
 
-def foreign(scan, model):
-    """How much of the model's skin behind the neck has a colour the scan has nowhere near that place; how much of
-    that lies on texels two pieces of skin share; and how much of all the skin does, and how much is black, never
-    painted."""
+def foreign(scan, model, kind, reach=AROUND):
+    """How much of the model's skin behind the neck has a colour the scan has nowhere near that place, lighter or
+    darker by as much as a facet is painted being the same colour; how much of that lies on texels two pieces of skin
+    share; and how much of all the skin does, and how much is black, never painted."""
     points, _, colours = scan.sampled(60000)
+    if kind == "cow":
+        colours = blackened(colours)
     tree = KDTree(len(points))
     for index, point in enumerate(points):
         tree.insert(point, index)
     tree.balance()
     places, _, ours, texel = model.sampled(6000, 2, True)
     low, high = scan.rest[:, 1].min(), scan.rest[:, 1].max()
-    around = AROUND * (high - low)
+    around = reach * (high - low)
     kept = places[:, 1] < low + UP_TO * (high - low)
     places, ours, texel = places[kept], ours[kept], (texel[0][kept], texel[1][kept])
     wrong = numpy.zeros(len(places), bool)
     for index, (place, colour) in enumerate(zip(places, ours)):
-        near = [found for _, found, _ in tree.find_range(place, around)] or [tree.find(place)[1]]
-        wrong[index] = numpy.linalg.norm(colours[near] - colour, axis=1).min() > FOREIGN
+        # round the scan's nearest place, for the skins lie apart
+        near = colours[[found for _, found, _ in tree.find_range(tree.find(place)[0], around)]]
+        tone = (near @ colour) / numpy.maximum((near * near).sum(axis=1), 1e-6)
+        tone = numpy.clip(tone, 1.0 - FACETS * MOST_TURNED, 1.0 + FACETS * MOST_TURNED)
+        wrong[index] = numpy.linalg.norm(near * tone[:, None] - colour, axis=1).min() > FOREIGN
     shared = shared_texels(model)[texel]
     return wrong.mean(), shared[wrong].mean() if wrong.any() else 0.0, shared.mean(), (ours.max(axis=1) < 0.02).mean()
 
@@ -462,6 +485,22 @@ def set_up():
     scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = 0.55
 
 
+if checking:
+    over = []
+    for kind in kinds:
+        set_up()
+        scan = Animal(os.path.join(scans, SCANS[kind][0] + ".glb"), kind)
+        near, far = (Animal(f"art/map/animals/{name}.glb", kind) for name in (kind, kind + "-far"))
+        laid_onto(scan, near)
+        for name, model, reach, bound in ((kind, near, AROUND, BOUND), (kind + "-far", far, FAR_AROUND, FAR_BOUND)):
+            wrong, _, _, black = foreign(scan, model, kind, reach)
+            said = f"{wrong * 100.0:.1f} % of the skin foreign of at most {bound * 100.0:g}"
+            print(f"{name}: {said}, {black * 100.0:.1f} % black")
+            if wrong > bound:
+                over.append(name)
+    print(f"too much foreign skin: {', '.join(over)}" if over else "no model has too much foreign skin")
+    sys.exit(1 if over else 0)
+
 for kind in kinds:
     set_up()
     scan = Animal(os.path.join(scans, SCANS[kind][0] + ".glb"), kind)
@@ -476,7 +515,7 @@ for kind in kinds:
     measure("scan", scan, ends)
     for name, model in models:
         measure(name, model, ends)
-        wrong, of_it, shared, black = (share * 100.0 for share in foreign(scan, model))
+        wrong, of_it, shared, black = (share * 100.0 for share in foreign(scan, model, kind))
         print(f"  {name}: {wrong:.1f} % of the skin foreign, {of_it:.0f} % of that on shared texels; ", end="")
         print(f"{shared:.1f} % of all the skin is, {black:.1f} % is black")
     rows = []

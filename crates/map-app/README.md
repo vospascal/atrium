@@ -1335,15 +1335,23 @@ animals to be in the game, moving so that they look natural, with everything sti
   shape to bake onto), `scripts/rig-animal.py` turns each to face forward at its real size
   (`scripts/animal_align.py`), gives it bones and its loops (Stand, Walk, Graze, GrazeWalk, Look, LieDown, Lie;
   birds also Swim, Float, Dabble, Preen, Sleep) and writes `art/map/animals/<species>.glb` (500 triangles) and
-  `<species>-far.glb` (120), each with a picture of 512 pixels. The model says how far its own steps carry it and
+  `<species>-far.glb` (120), each with a picture of 512 pixels (1024 for cow, sheep and seal). The model says how far its own steps carry it and
   how deep it floats.
 - **To see what the making of a model lost**, `scripts/compare-to-scan.py` lays each animal beside its scan from the
   map's own camera, from the side and from above: both in one light, the pictures' colour alone, the two outlines and
   what the app draws, one sheet a kind and one of all, and prints what it measures (its docstring says what). The
   scans are not in git; `<scans>` is the folder that has `fox.glb` and the rest:
   `/Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/compare-to-scan.py -- <scans> <folder> [<kind> ...]
-  [--app target/release/atrium-map] [--trial <model.glb>]`. A colour of ours that the scan has nowhere near that place
-  (`foreign`) is a fault of the bake, not of the triangles or the size of the picture.
+  [--app target/release/atrium-map] [--trial <model.glb>]`. **After making or painting an animal** run it with
+  `-- <scans> --check [<kind> ...]`: it fails if too much of a near or far model has a colour the scan has nowhere near
+  that place (`foreign`). The hare has the most left, 0.7 %, low on its thin legs; the far models' (hare 3.4 %, stork
+  2.0 %) is the picture sliding over 120 triangles, two pixels at the size they are drawn.
+- **An animal's rays start 2 % of its size over the light skin and reach 4 %** (`optimize-model.py ... bake [onto
+  <shape>] animal`). They started at 0.2 %, as a landmark's do, but a skin of 500 triangles lies up to 2 % inside or
+  outside the scan's: they began inside the scan and brought back the far side of an ear, a leg or the belly, the brown,
+  white and black spots on nearly every animal. More triangles or pixels would not have helped. The scan's facets, which
+  500 triangles have not, are painted in as light and dark at a strength of 0.2. `into <near.glb> <far.glb>`
+  puts a new picture in models already rigged (then `black-coat.py` for the cow).
 - **The animals belong to the map**, not to the view (the birds do): which live where follows from the ground and
   the seed, and what each does from that and the clock, so a bench picture of them can be approved. A field or a
   water that runs over several chunks is one (`herds::join`); painting a tile remakes the herds only of the
@@ -1378,8 +1386,12 @@ animals to be in the game, moving so that they look natural, with everything sti
   as dark as a tree's shadow, a cloud takes it away and a point in two shadows is in one. Only ground near the
   height of its feet, or it would shade itself. In the drawing's own light the trees' drawn shadow is multiplied
   over the ground instead.
-- **The sun's white is mixed into a coat only as far as the coat is light**: mixed into a black patch it read
-  grey-mauve. The cows' patches were also charcoal-brown in the sketch; `scripts/black-coat.py` paints them black.
+- **The light shades a coat by a gain**, 0.6 where it faces away to 1.1 where it faces the light, and mixes no white in as
+  the landmarks and the birds of the air still do (`landmarks::lit`): the white took a tenth of the fox's red, and with a
+  light nearly overhead all skin that faces up at all was equally light, so no back was round. The cows' patches were
+  charcoal-brown in the sketch; `scripts/black-coat.py` paints them black.
+- **A species is a `static`, not a `const`**: as a `const` its two models were in the program fourteen times (204 MB,
+  now 85).
 - **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
   place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
   far between them, size and coat, and the vertex shader blends. Nothing is skinned on the processor, unlike the
@@ -1660,7 +1672,8 @@ flies its legs). Only a species with `flies` set does this, and today that is th
   that bends and wings that fold, and the clips `Fold`, `Reach` and `Run`. The change is made in the run, while the wings
   are still shut: the flying one comes in over the standing one in 0.2 s, both are there for 0.1 s, then the standing one
   goes in 0.2 s, so there is never less than a whole bird. Both are at the same place, heading, size and head height, with
-  the same shade of coat, and the flying one's white is brought down to 0.96, which is what the standing model's measures.
+  the same shade of coat, and the flying one's white is brought down to 0.96, which is what the standing model's measured
+  before animals were lit by a gain (now the white goes 2 % lighter over the change, where it went 1 % darker).
   Without the last two the eye saw a flash. On landing the same, backwards.
 - **The whole flight is planned before it runs**, and it goes only if there is one: every leg is held against the height of
   the land and of what stands on it (`Habitat::tops`), and against the others in the air. If there is none it walks off
