@@ -844,3 +844,7 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `animals-cows-of-two-coats-tiles@20.png`: New: a herd of twelve with both coats, three brown-and-white as Pascal's scan and nine black-and-white, chosen for good by each cow's own seed
 - 2026-12-26 `drawing-dunes-and-a-polder-tiles@0.png`: the drawing layer as the generator draws it: flat colours, contour lines and heights over the dunes, no field pattern, plant or tree, and no evening or shower over it
 - 2026-12-26 `drawing-slate-headland-tiles@0.png`: the drawing layer on slate: the flat fill with its contour lines and heights, no painted rock, turf tint or surf
+- 2026-12-26 `animals-grey-seals-on-the-sand-tiles@20.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
+- 2026-12-26 `animals-wild-ones-together-tiles@20.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
+- 2026-12-26 `every-animal-in-a-line-on-sand-tiles@0.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
+- 2026-12-26 `animals-lying-down-on-sand-tiles@0.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
