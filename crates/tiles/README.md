@@ -821,8 +821,20 @@ and seed give the same props. A prop is in the piece its middle is on and in tha
   of a path, wire further off, set back where the ground falls more than 2.5 m within 8 m. No post or bay stands
   in water, within 0.6 m of a trunk, on a path, or where one end would be 1.6 m over the other. The drawing shows
   only a field border's line; the props are the fence.
+- **Where fences meet** (`ends.rs`, `built.rs`): a fence that comes within 1.5 m of one that stands already ends
+  there, on a post the two share (the post the other ends at, or its nearest, or a new one that parts the bay); no
+  fence passes through another, and a border two rules would fence has the fence of the first (field borders, then
+  path sides, then dike feet). Ends within 4 m of each other are joined where the ground takes a bay. A corner is no
+  sharper than 60 degrees along a fence and 45 at a shared post: a field that ends in a point has the point cut off
+  where it is 1.5 m wide. Less than 6 m of fence that comes to nothing is not built. The foot of a dike is fenced only
+  where no other dike, and no other bend of the same one, covers it, and no fence of any rule stands on a dike's slope
+  or crest: a field's border ends at the fence at its foot. A path that slants through a fence (under some 37 degrees)
+  has its gate or stile square to itself and the fence turns to that. The fence of a field's border is smoothed as a
+  path's line is, by the same function (`smoothing.rs`).
 - **Openings:** a stile where a footpath crosses a fence, a gate where a track does, a gate on the dam where a path
-  comes off a bridge into a polder's field (a rail from each post to the water), and a post where two paths meet.
+  comes off a bridge into a polder's field (from each post at most three bays of rail to the water, the shortest way
+  between straight out and 45 degrees back along the bridge; no gate where the rails cannot reach it on both sides, or
+  where the path bends away from the bridge at once), and a post where two paths meet.
 - **Sizes:** rail bays at most 2.4 m and posts 1.1 m with rails at 0.45 and 0.9 m (Pascal's
   `docs/sketches/timber-module-sheet.md`; a stock post-and-rail fence to BS 1722-7 has the same 1.1 m and three or
   four rails, [Bracknell Forest drawing SD/300/01B](https://www.bracknell-forest.gov.uk/sites/default/files/2021-08/timber-fencing.pdf));
@@ -832,12 +844,37 @@ and seed give the same props. A prop is in the piece its middle is on and in tha
   a stile 1 m; a footbridge at least 1.2 m (Hampshire County Council, footbridge guidance).
 
 Decisions that look wrong and are right: the line is set back from a cliff *before* its crossings with paths are
-found, or a stile is left standing alone where the fence no longer is; a fence's gate or stile is kept only with a
-bay at each end; a path through a hedge gets no gate, because nothing draws the hedge it would hang in; a bridge
-over wide water may lie some metres off the crossing where the path bends, and only its ends are on the path.
+found, or a stile is left standing alone where the fence no longer is; a fence's gate or stile is kept only with a bay
+at each end; a path through a hedge gets no gate, because nothing draws the hedge it would hang in; a bridge over wide
+water may lie some metres off the crossing where the path bends, and only its ends are on the path; a line set off to
+one side (`line.rs`, `beside`) is trimmed by its distance from the line it came from, not by looking for where it
+crosses itself: on the inside of a bend tighter than the offset it swings back over itself, and at a fork of dikes it
+runs over the other dike, and all of that is nearer than the offset; a line moved back from a cliff is unfolded before
+it is smoothed and again after, because each of its points finds its own way back in metre steps and eight directions,
+and a fold cut off after the smoothing leaves a corner; only a field's border is smoothed: the line beside a path or a
+dike comes from a smooth one, and smoothed itself it is drawn into the slope of a dike it goes round, where no fence
+may stand (the dike's own line smoothed first lost half the fence at the feet); a gate at a bridge is square to the
+bridge, not to the path: square to a path that slants, one of its rails lies across the bridge's end; every new bay
+asks what stands already (`Built::crossed`), whichever rule it came from.
 
-Known gaps: the props are recomputed for the whole layout on every change (30x26: 2 to 6 ms, 100x100: 31 to 89 ms
-of a layout of 0.2 to 0.6 s); a wall or hedge is not a prop; Pascal's woven reed screen is not placed.
+What it cost to learn: until 2026-12-26 each line was fenced as if it were alone, and no check asked how two bays
+meet. Over the 480 maps of `the_timber_of_every_start_map_stands_right` 6,281 pairs of bays crossed, 9,073 bays ran
+within a metre of another and 13,605 posts had a corner under 30 degrees, on 336 maps, most of them at the feet of
+dikes; 30,020 bays stood on a dike, along its crest beside the path or up its slope at the end of a field's border, on
+160 maps; and the rails from 141 posts of gates at bridges, on 85 maps, stopped short of the water, so that the gate
+could be walked round. Now none (`tests/meetings.rs`, which also finds zigzags, needless gaps, bays in a path and bays
+across the way onto a bridge). **Count the gates and stiles after a change of these rules:** a rule a little too
+strict takes a bay from beside a stile, the stile goes with it, and the map has fewer faults for having no stiles
+(once 0 of 1,843, once 436). **Smoothing alone was not the fix:** put on the first placing it took the doubled bays
+from 9,073 to 777, the sharp corners from 13,605 to 2,514 and the crossings from 6,281 to 1,200, but left the zigzags
+(9,112 to 8,962) and 20,709 bays on dikes. **A check finds only what it was told of:** the fences on dikes and the
+open gates were seen on the bench, after the first checks had passed on every map.
+
+Known gaps: a gate's open leaf is not checked against the fence beside it; two trunks close together on a line leave a
+gap of a step; the props are recomputed for the whole layout on every change (30x26: 5 to 12 ms, 100x100: 65 to 190
+ms, on a busy machine, about twice what it was before fences minded one another; most of it is asking the ground, half
+metre by half metre, for water, slopes, paths and dikes); a wall or hedge is not a prop; Pascal's woven reed screen is
+not placed.
 
 **The drawing's frame is a promise** (`Layout::svg`): the `viewBox` is in metres and in the top view a point east and
 north is at `(east, -north)`. A test holds it, because a consumer that shows the drawing finds the tile under a point

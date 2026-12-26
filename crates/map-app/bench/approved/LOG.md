@@ -811,3 +811,18 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-wild-ones-together-tiles@20.png`: an animal's own ground shadow no longer falls on its body: the hard line half way up a lying one is gone, the shadows on the ground are as they were
 - 2026-12-25 `every-animal-in-a-line-on-sand-tiles@0.png`: an animal's own ground shadow no longer falls on its body: the hard line half way up a lying one is gone, the shadows on the ground are as they were
 - 2026-12-25 `animals-lying-down-on-sand-tiles@0.png`: new: every kind that lies down or sits, legs on the ground and no shadow of its own across a body
+- 2026-12-25 `timber-dike-fork-tiles@0.png`: Where a dike forks the fences at its feet meet on one post in each corner; before, they ran on over the dike and crossed
+- 2026-12-25 `wheat-by-a-dike-tiles@0.png`: The same fence at the dike's foot with its posts spaced anew: the foot line no longer folds in the dike's bends
+- 2026-12-26 `timber-dike-with-a-path-tiles@0.png`: Both faults a dike had: no fence along its crest any more, and the one at its foot goes round the bends without a fold
+- 2026-12-26 `timber-gate-on-a-dam-tiles@0.png`: The rails beside the gate now end at the water, slanting to it; before, they ran along the bank and stopped in the grass
+- 2026-12-26 `timber-handrail-bridge-tiles@0.png`: The rails beside the gate now end at the water, slanting to it; before, they ran along the bank and stopped in the grass
+- 2026-12-26 `timber-plank-over-a-ditch-tiles@0.png`: The rails beside the gate now end at the water, slanting to it; before, they ran along the bank and stopped in the grass
+- 2026-12-26 `timber-bridge-and-rails-by-a-low-sun-tiles@0.png`: The rails beside the gate now end at the water, slanting to it; before, they ran along the bank and stopped in the grass
+- 2026-12-26 `timber-field-gate-tiles@0.png`: The field's fence rounds its corner, smoothed as a path is; its gate moved with it a little and by its new place stands open
+- 2026-12-26 `puddles-on-a-track-and-a-gateway-tiles@25320.png`: The field's fence rounds its corner, smoothed as a path is; its gate moved with it a little and by its new place stands open
+- 2026-12-26 `timber-stile-on-a-coast-path-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `tulip-field-edge-by-pasture-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `rain-on-a-beach-close-tiles@2.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `orchard-rows-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `birches-on-a-bog-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `pines-on-a-heath-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres

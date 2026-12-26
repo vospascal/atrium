@@ -7,6 +7,7 @@ use crate::kinds::{LineFamily, TileKind};
 use crate::landmark::LandmarkKind;
 use crate::layout::index::{Segment, SegmentIndex};
 use crate::layout::{Layout, Line, Origin, PoolIndex, Samples};
+use crate::meet::Border;
 use crate::point::Point;
 
 /// Ground lower than this over the water, in metres, is wet: nothing stands on it.
@@ -24,6 +25,49 @@ pub(super) fn grazed(kind: Option<TileKind>) -> bool {
     matches!(kind, Some(TileKind::Pasture | TileKind::Damp))
 }
 
+/// The line, closed on itself when it is a ring.
+pub(super) fn whole(line: &[Point], closed: bool) -> Vec<Point> {
+    let mut whole = line.to_vec();
+    if closed && line.len() > 2 {
+        whole.push(line[0]);
+    }
+    whole
+}
+
+/// A dike the tiles laid or one a border makes against the sea.
+pub(super) struct Dike {
+    pub(super) line: Vec<Point>,
+    /// How far from its middle the foot of its slope is, in metres.
+    pub(super) foot: f64,
+    /// For one against the sea the side its land is on: 1 for the left of its line, -1 for the right.
+    pub(super) land_side: Option<f64>,
+}
+
+fn dikes(layout: &Layout) -> Vec<Dike> {
+    let laid = layout.lines.iter().filter_map(|line| match line.family {
+        LineFamily::Raised(ridge) if line.kind == TileKind::Dike => Some(Dike {
+            line: whole(&line.points, line.closed),
+            foot: line.width / 2.0 + ridge.slope_width(),
+            land_side: None,
+        }),
+        _ => None,
+    });
+    let against_the_sea = layout.chains.iter().filter_map(|chain| {
+        let bank = chain.border.and_then(Border::embankment)?;
+        Some(Dike {
+            line: whole(&chain.line, chain.closed),
+            foot: bank.flat + bank.rise * bank.slope_run,
+            // `grounds` is the left side of the line and the right one
+            land_side: Some(if grazed(Some(chain.grounds.0)) {
+                1.0
+            } else {
+                -1.0
+            }),
+        })
+    });
+    laid.chain(against_the_sea).collect()
+}
+
 pub(super) struct Site<'a> {
     pub(super) layout: &'a Layout,
     pub(super) samples: &'a Samples,
@@ -31,6 +75,9 @@ pub(super) struct Site<'a> {
     pub(super) water: SegmentIndex,
     /// The segments of every path; `owner` is the path's place.
     pub(super) paths: SegmentIndex,
+    pub(super) dikes: Vec<Dike>,
+    /// The segments of `dikes`; `owner` is the dike's place.
+    dike_lines: SegmentIndex,
     /// The trees, each a segment of no length; `owner` is the tree's place.
     trees: SegmentIndex,
     ponds: PoolIndex,
@@ -88,7 +135,15 @@ impl<'a> Site<'a> {
                 owner,
             })
             .collect();
+        let dikes = dikes(layout);
+        let dike_lines = dikes
+            .iter()
+            .enumerate()
+            .flat_map(|(owner, dike)| segments(&dike.line, false, owner))
+            .collect();
         Site {
+            dikes,
+            dike_lines: SegmentIndex::new(layout.bounds, dike_lines),
             layout,
             samples: &layout.relief().samples,
             water: SegmentIndex::new(layout.bounds, water),
@@ -194,6 +249,25 @@ impl<'a> Site<'a> {
             nearest = nearest.min(edge);
         });
         nearest
+    }
+
+    /// Whether `point` is no nearer than `reach` to the line of the path `owner`.
+    pub(super) fn off_path(&self, owner: usize, point: Point, reach: f64) -> bool {
+        let mut off = true;
+        self.paths.within(point, reach, |segment| {
+            off &= segment.owner != owner || segment.distance(point) >= reach;
+        });
+        off
+    }
+
+    /// Whether `point` is past the foot of every dike by `past` metres.
+    pub(super) fn off_dikes(&self, point: Point, past: f64) -> bool {
+        let widest = self.dikes.iter().map(|dike| dike.foot).fold(0.0, f64::max);
+        let mut off = true;
+        self.dike_lines.within(point, widest + past, |segment| {
+            off &= segment.distance(point) >= self.dikes[segment.owner].foot + past;
+        });
+        off
     }
 
     /// The nearest tree's foot within `reach` of `point`.

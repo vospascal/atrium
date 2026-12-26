@@ -1,5 +1,7 @@
 //! What must hold of the timber on every map: the start maps of the three coasts at four sizes, forty seeds.
 
+mod meetings;
+
 use std::collections::BTreeMap;
 
 use super::site::{grazed, Site, DRY_METRES};
@@ -26,7 +28,7 @@ fn crosses(first: (Point, Point), second: (Point, Point)) -> bool {
     let one = first.1 - first.0;
     let other = second.1 - second.0;
     let denominator = one.x * other.y - one.y * other.x;
-    if denominator == 0.0 {
+    if denominator.abs() < 1e-9 {
         return false;
     }
     let between = second.0 - first.0;
@@ -58,11 +60,23 @@ fn along_line(line: &[Point], to: Point) -> (f64, f64) {
     nearest
 }
 
-/// The faults of one map, each a line.
-fn faults(layout: &Layout) -> Vec<String> {
+/// What is wrong with a map's timber, and which piece of it where.
+struct Fault {
+    what: &'static str,
+    place: String,
+}
+
+/// The faults of one map.
+fn faults(layout: &Layout) -> Vec<Fault> {
     let site = Site::new(layout);
     let props = layout.props();
-    let mut faults = Vec::new();
+    let mut faults: Vec<Fault> = meetings::faults(&site, props)
+        .into_iter()
+        .map(|(what, at)| Fault {
+            what,
+            place: format!("({:.1}, {:.1})", at.x, at.y),
+        })
+        .collect();
     let held: BTreeMap<(i64, i64), PropKind> = props
         .iter()
         .flat_map(|prop| match prop.kind() {
@@ -86,13 +100,11 @@ fn faults(layout: &Layout) -> Vec<String> {
         .collect();
     for prop in props {
         let (from, to) = ends(prop);
-        let mut fault = |what: &str| {
-            faults.push(format!(
-                "{} at ({:.1}, {:.1}): {what}",
-                prop.kind().name(),
-                from.x,
-                from.y
-            ));
+        let mut fault = |what: &'static str| {
+            faults.push(Fault {
+                what,
+                place: format!("{} at ({:.1}, {:.1})", prop.kind().name(), from.x, from.y),
+            });
         };
         match prop.kind() {
             PropKind::Post => {
@@ -193,10 +205,10 @@ fn faults(layout: &Layout) -> Vec<String> {
                             && other.1 < 0.3
                             && (one.0.min(other.0)..=one.0.max(other.0)).contains(&crossed)))
             }) {
-                faults.push(format!(
-                    "no bridge at ({:.1}, {:.1})",
-                    crossing.point.x, crossing.point.y
-                ));
+                faults.push(Fault {
+                    what: "a path crosses water without a bridge",
+                    place: format!("({:.1}, {:.1})", crossing.point.x, crossing.point.y),
+                });
             }
         }
     }
@@ -228,12 +240,13 @@ fn closed(layout: &Layout) -> (usize, usize) {
         }
         for pair in chain.line.windows(2) {
             for at in along(pair[0], pair[1], 1.0) {
-                // where no fence can stand: water, a trunk, a path's edge, a cliff
+                // where no fence can stand: water, a trunk, a path's edge, a cliff, a dike
                 if site.ditched(at)
                     || site.wet(at)
                     || site.trunk(at, 1.0).is_some()
                     || site.path_edge(at, 2.0) < 1.5
                     || site.drop_near(at).is_some()
+                    || !site.off_dikes(at, 0.0)
                 {
                     continue;
                 }
@@ -277,18 +290,33 @@ fn stands_right(sizes: &[(usize, usize)], seeds: u64) -> BTreeMap<PropKind, usiz
     });
     let mut all: BTreeMap<PropKind, usize> = BTreeMap::new();
     let (mut looked, mut kept, mut faulty) = (0, 0, Vec::new());
+    // how many of each fault, on how many maps, and the first of them
+    let mut kinds: BTreeMap<&str, (usize, usize, String)> = BTreeMap::new();
     for (name, faults, closed, counts) in found {
         (looked, kept) = (looked + closed.0, kept + closed.1);
         for (kind, count) in counts {
             *all.entry(kind).or_default() += count;
         }
-        if !faults.is_empty() {
+        let mut here: BTreeMap<&str, usize> = BTreeMap::new();
+        for fault in &faults {
+            *here.entry(fault.what).or_default() += 1;
+            kinds
+                .entry(fault.what)
+                .or_insert_with(|| (0, 0, format!("{name} {}", fault.place)));
+        }
+        for (what, count) in &here {
+            let kind = kinds.get_mut(what).expect("counted above");
+            (kind.0, kind.1) = (kind.0 + count, kind.1 + 1);
+        }
+        if let Some(first) = faults.first() {
             faulty.push(format!(
-                "{name}: {} faults, first: {}",
-                faults.len(),
-                faults[0]
+                "{name}: {here:?}, first: {} {}",
+                first.what, first.place
             ));
         }
+    }
+    for (what, (count, maps, first)) in &kinds {
+        eprintln!("{count} on {maps} maps: {what}, first: {first}");
     }
     eprintln!("props over all maps: {all:?}; borders closed {kept} of {looked} m");
     assert!(

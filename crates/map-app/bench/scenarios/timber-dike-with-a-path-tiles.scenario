@@ -1,0 +1,13 @@
+shows:  A path along the crest of a dike between a pasture and wheat: the fence stands at the dike's foot, and none runs along its crest or up its slopes
+scene:  tiles
+seed:   3
+map:
+  pa pa pa dk cr cr
+   pa pa pa dk cr cr
+  di di di dk cr cr
+   pa pa pa dk cr cr
+  pa pa pa dk cr cr
+camera: view=100,-62,60 tilt=48 turn=10
+wind:   4,225
+hour:   14
+times:  0
