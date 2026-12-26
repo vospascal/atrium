@@ -78,11 +78,7 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    our own renderer. To try, smallest first in the bench and beside a still: land and haze that go on past the map's
    edge (what a walk lacks most), haze by distance on the land itself, long soft shadows under a low sun, water that
    mirrors sky and trees, mown and worn ground. Not costed.
-6. Zoomed out far, the drawn map (Pascal, 2026-12-26: Manor Lords "zoom out after x amount you see an map that looks
-   more like how we have it untextured.. aka like our svg;s i think"): beyond some height the view becomes the
-   blueprint's drawing (flat colours, lines, the paper), which the generator still makes (`crates/tiles/src/svg/`)
-   and the map app keeps as a layer. An idea, not decided: where the change is, how it fades, and what it saves on
-   large maps, where far trees and tufts are what a frame costs.
+   Not wanted (Pascal, same day, who had tried it): changing to the drawn map when zoomed out far.
 
 **Open on what is built (each section has the whole list):**
 
