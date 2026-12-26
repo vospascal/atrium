@@ -1,6 +1,12 @@
 // The animals: each instance's points are blended from the baked poses of its species (`animals/pose.rs`), turned
-// to its heading and put where it stands, and lit as the landmarks are. An animal too small to see fades out
-// through the frame's samples (alpha to coverage) with grain, as a model does.
+// to its heading and put where it stands, and lit by a gain (`UNDERSIDE_GAIN`, `TOP_GAIN`). An animal too small to
+// see fades out through the frame's samples (alpha to coverage) with grain, as a model does.
+
+// How light a coat is where its skin faces away from the light and where it faces it. A gain keeps the coat's colour;
+// mixing the sun's white in, as the landmarks do, took a tenth of the fox's red, and with a light nearly overhead
+// every point that faces up at all had the most of it, so an animal had no round back.
+const UNDERSIDE_GAIN: f32 = 0.6;
+const TOP_GAIN: f32 = 1.1;
 
 // A row of texels a pose: for each point of the model its place and then its normal, in the animal's own right,
 // forward and up.
@@ -25,8 +31,8 @@ struct AnimalInput {
 struct AnimalFragment {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    // how much of its colour is kept, how much white it has, its coat's lightness and how much is drawn
-    @location(1) tone: vec4<f32>,
+    // how light the light makes it, its coat's lightness and how much is drawn
+    @location(1) tone: vec3<f32>,
 }
 
 fn posed(point: u32, key: u32, part: u32) -> vec3<f32> {
@@ -67,16 +73,11 @@ fn vertex_animal(input: AnimalInput) -> AnimalFragment {
     let place = bent(blended(input, 0u), angle, pivot) * (0.8 + 0.4 * input.look.x);
     let normal = normalize(turned(bent(blended(input, 1u), angle, 0.0), input.heading));
     let facing = dot(normal, view.light.xyz);
-    let lean = max(length(view.light.xy), 1.0e-4);
-    var share = clamp(facing / lean + 0.5, 0.0, 1.0);
-    share = share * share * (3.0 - 2.0 * share);
-
     var fragment: AnimalFragment;
     fragment.clip = project(input.position + turned(place, input.heading));
     fragment.uv = input.uv;
-    fragment.tone = vec4<f32>(
-        view.tones.y + (1.0 - view.tones.y) * share,
-        view.tones.x * share,
+    fragment.tone = vec3<f32>(
+        mix(UNDERSIDE_GAIN, TOP_GAIN, 0.5 + 0.5 * facing),
         input.look.y,
         input.mixing.w,
     );
@@ -87,12 +88,10 @@ fn vertex_animal(input: AnimalInput) -> AnimalFragment {
 fn animal_main(fragment: AnimalFragment) -> @location(0) vec4<f32> {
     let painted = textureSample(picture, picture_sampler, fragment.uv).rgb;
     let grain = fract(52.9829189 * fract(dot(floor(fragment.clip.xy), vec2<f32>(0.06711056, 0.00583715))));
-    let seen = select(fragment.tone.w + (grain - 0.5) * 0.25, 1.0, fragment.tone.w >= 1.0);
+    let seen = select(fragment.tone.z + (grain - 0.5) * 0.25, 1.0, fragment.tone.z >= 1.0);
     // coats differ by a few parts in a hundred, lighter or darker
-    let coat = painted * (1.0 + (fragment.tone.z - 0.5) * 0.14);
-    // the sun's white is mixed in as far as the coat is light: mixed into a black patch it turns it grey-mauve
-    let lit = mix(coat * fragment.tone.x, vec3<f32>(1.0), fragment.tone.y * dot(coat, vec3<f32>(0.333)));
-    return vec4<f32>(under_the_weather(lit, fragment.clip), seen);
+    let coat = painted * (1.0 + (fragment.tone.y - 0.5) * 0.14);
+    return vec4<f32>(under_the_weather(coat * fragment.tone.x, fragment.clip), seen);
 }
 
 // ---- none of an animal takes the shadows of the animals ----

@@ -5,10 +5,11 @@ use super::habitat::SWIM;
 use super::species::{Clip, Home, Species};
 use super::wary::{Foul, Wary};
 
-pub const DRAKE: Species = Species {
+pub static DRAKE: Species = Species {
     name: "mallard-male",
     near: include_bytes!("../../../../art/map/animals/mallard-male.glb"),
     far: include_bytes!("../../../../art/map/animals/mallard-male-far.glb"),
+    other_coat: None,
     length: 0.57,
     shadow: [0.24, 0.13],
     bird: true,
@@ -40,10 +41,11 @@ pub const DRAKE: Species = Species {
     },
 };
 
-pub const DUCK: Species = Species {
+pub static DUCK: Species = Species {
     name: "mallard-female",
     near: include_bytes!("../../../../art/map/animals/mallard-female.glb"),
     far: include_bytes!("../../../../art/map/animals/mallard-female-far.glb"),
+    other_coat: None,
     length: 0.54,
     shadow: [0.23, 0.12],
     bird: true,

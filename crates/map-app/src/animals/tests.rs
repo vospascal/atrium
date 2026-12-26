@@ -657,6 +657,35 @@ fn the_same_map_and_time_give_the_same_animals() {
 }
 
 #[test]
+#[ignore = "lays 160 maps out with the generator, minutes: cargo test --release -p atrium-map -- --ignored"]
+fn one_cow_in_six_is_brown_and_herds_are_mixed() {
+    // cows, brown ones, herds of at least eight, those of them with both coats
+    let counts = [const { AtomicUsize::new(0) }; 4];
+    over_every_map(|map| {
+        for herd in &map.herds {
+            let cows = |brown: bool| {
+                let of = |member: &&herds::Member| {
+                    ALL[member.species].other_coat.is_some() && member.other_coat == brown
+                };
+                herd.members.iter().filter(of).count()
+            };
+            let (brown, black) = (cows(true), cows(false));
+            let large = usize::from(brown + black >= 8);
+            let both = large * usize::from(brown > 0 && black > 0);
+            for (count, more) in counts.iter().zip([brown + black, brown, large, both]) {
+                count.fetch_add(more, Ordering::Relaxed);
+            }
+        }
+        Vec::new()
+    });
+    let [cows, brown, herds, mixed] = counts.map(AtomicUsize::into_inner);
+    println!("{cows} cows, {brown} brown; {herds} herds of eight and more, {mixed} mixed");
+    let share = brown as f64 / cows as f64;
+    assert!((0.13..0.19).contains(&share), "{brown} of {cows} are brown");
+    assert!(mixed * 2 > herds, "{mixed} of {herds} herds are mixed");
+}
+
+#[test]
 fn an_animal_line_says_a_species_a_place_and_if_it_wants_what_it_does() {
     let placed = super::Placed::parse("sheep at=10,-4").unwrap();
     assert_eq!(placed.at, (10.0, -4.0));

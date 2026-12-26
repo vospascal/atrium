@@ -6,10 +6,11 @@ use super::habitat::{EDGE, LAND, WOOD};
 use super::species::{Clip, Deed, Home, Species};
 use super::wary::{Foul, Wary};
 
-pub const SPECIES: Species = Species {
+pub static SPECIES: Species = Species {
     name: "fox",
     near: include_bytes!("../../../../art/map/animals/fox.glb"),
     far: include_bytes!("../../../../art/map/animals/fox-far.glb"),
+    other_coat: None,
     length: 1.14,
     shadow: [0.45, 0.14],
     bird: false,

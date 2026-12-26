@@ -3,7 +3,8 @@
 Run with Blender, headless:
 
     /Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/optimize-model.py -- \
-        <input.glb> <output.glb> <triangles> <texture pixels> [bake [stones <metres tall>] [paint <metres tall>] [onto <light.glb>]]
+        <input.glb> <output.glb> <triangles> <texture pixels> [bake [stones <metres tall>] [paint <metres tall>] [onto <light.glb>]
+        [animal [into <finished.glb> ...]]]
 
 What it does to the model, and why:
 - the mesh is decimated (collapse) to about <triangles>;
@@ -32,6 +33,14 @@ What it does to the model, and why:
   gives). Only its shape is read (its pictures, in KTX2, which Blender does not read, are dropped), it must
   stand where the full model stands, and its own normals are kept, so its edges stay crisp; <triangles> is
   then not used;
+- with `animal`, the bake is an animal's (`ANIMAL`): its rays start well over the light skin, its facets are painted
+  into the picture, and every texel of the picture is filled. A skin of 500 triangles lies up to 2 % of the animal's
+  size under the scan's: rays that started closer than that began inside the scan and took the colour of the far side
+  of an ear, of a leg or of the belly, which stood as brown, white and black spots on nearly every animal of the map
+  (Pascal, on the sheep and the fox);
+- with `into`, last on the line, the picture is also put into finished models, near and far, that were rigged from
+  this light model before, in place of the one they have, and nothing else in them changes. It stops, with
+  none of them changed, if one was made from another light model;
 - the metal-roughness and normal textures are dropped, and the metal made 0: the map app draws flat
   colours lit by a few tones, with no physically based shading and no normal maps, so they are never read.
 """
@@ -42,6 +51,7 @@ import sys
 import bpy
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from animal_paint import FACETS, MOST_TURNED, coordinates_of, put_picture  # noqa: E402
 from model_paint import DARK, GLASS, GREY, PAINT_STEPS, RED, WHITE, painted_flat  # noqa: E402
 
 arguments = sys.argv[sys.argv.index("--") + 1 :]
@@ -50,6 +60,13 @@ baking = arguments[4:5] == ["bake"]
 stones_tall = float(arguments[arguments.index("stones") + 1]) if "stones" in arguments else None
 painting_tall = float(arguments[arguments.index("paint") + 1]) if "paint" in arguments else None
 given_light = arguments[arguments.index("onto") + 1] if "onto" in arguments else None
+animal = "animal" in arguments
+finished = arguments[arguments.index("into") + 1 :] if "into" in arguments else []
+if finished and not (animal and baking):
+    raise SystemExit("into goes with bake and animal")
+# an animal's bake: how far over the light skin its rays start and how far in they reach, as shares of the animal's
+# size (starting at 0.002, 7.7 % of the fox's skin had a colour the scan has nowhere near, at 0.02 none)
+ANIMAL = {"from": 0.02, "reach": 0.04}
 # how many times a baked model's normals are averaged with their neighbours' (by eye: 5 left streaks on the
 # Eierland lighthouse's tower, 20 shaded it as evenly as the full model; the offshore one's wider tower still
 # had creases down its shaded side at 20, Pascal)
@@ -343,9 +360,9 @@ if heap is not None:
     bpy.context.view_layer.objects.active = light
     bpy.ops.object.join()
 
-def filled(picture, pixels):
+def filled(picture, pixels, rings=FILL_RINGS):
     """The picture's pixels with every one the bake left empty (black) given the mean colour of the baked
-    ones beside it, ring by ring out from them, `FILL_RINGS` rings: the misses inside a piece and a margin
+    ones beside it, ring by ring out from them, `rings` rings: the misses inside a piece and a margin
     round each piece, so the empty black does not run into a piece as the picture is made smaller."""
     import numpy
 
@@ -354,7 +371,9 @@ def filled(picture, pixels):
     colour = colour.reshape(pixels, pixels, 4)
     # Cycles writes a point it found nothing for as black, not as empty, so black is empty too
     known = (colour[:, :, 3] > 0.0) & (colour[:, :, :3].sum(axis=2) > 0.0)
-    for _ in range(FILL_RINGS):
+    for _ in range(rings):
+        if known.all():
+            break
         total = numpy.zeros((pixels, pixels, 3), dtype=numpy.float32)
         count = numpy.zeros((pixels, pixels), dtype=numpy.float32)
         for down, across in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -367,6 +386,63 @@ def filled(picture, pixels):
         known = known | grow
     colour[:, :, 3] = 1.0
     return colour.reshape(-1)
+
+
+def smoothed(light):
+    """The light mesh's normals smoothed over their neighbours: the full mesh's own are bumpy at a fine scale its
+    density hides, and the light mesh, whether it takes over those or works out its own from its lumpy walls, showed
+    them as streaks of light and shade down the lighthouse's tower."""
+    bpy.ops.object.select_all(action="DESELECT")
+    light.select_set(True)
+    bpy.context.view_layer.objects.active = light
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.mesh.merge_normals()
+    for _ in range(NORMAL_SMOOTHING):
+        bpy.ops.mesh.smooth_normals(factor=1.0)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def normals(full, light, material, pixels, size):
+    """The way the scan's facets face at each texel of the light model's picture, less the way the light skin does."""
+    import numpy
+
+    node = material.node_tree.nodes.active
+    found = []
+    for scanned in (True, False):
+        picture = bpy.data.images.new("normals", pixels, pixels, alpha=True, float_buffer=True)
+        picture.colorspace_settings.name = "Non-Color"
+        node.image = picture
+        bpy.ops.object.select_all(action="DESELECT")
+        full.select_set(scanned)
+        full.hide_render = not scanned
+        light.select_set(True)
+        bpy.context.view_layer.objects.active = light
+        bpy.ops.object.bake(
+            type="NORMAL",
+            normal_space="OBJECT",
+            use_selected_to_active=scanned,
+            cage_extrusion=size * ANIMAL["from"] if scanned else 0.0,
+            max_ray_distance=size * ANIMAL["reach"] if scanned else 0.0,
+            margin=0,
+        )
+        texels = numpy.empty(pixels * pixels * 4, numpy.float32)
+        picture.pixels.foreach_get(texels)
+        found.append(texels.reshape(pixels, pixels, 4)[:, :, :3])
+        bpy.data.images.remove(picture)
+    # a texel no ray met has no facet
+    met = (found[0].sum(axis=2) > 0.0) & (found[1].sum(axis=2) > 0.0)
+    return (found[0] - found[1]) * 2.0 * met[:, :, None]
+
+
+def with_facets(colour, turned):
+    """An animal's colours with its scan's facets painted in: lighter where one faces up and ahead (the scans face
+    -Y) more than the light skin does there, darker where less. The two sides of the animal are treated the same."""
+    import numpy
+
+    ahead = turned @ numpy.array([0.0, -0.5, 0.866], numpy.float32)
+    tone = 1.0 + FACETS * numpy.clip(ahead, -MOST_TURNED, MOST_TURNED)
+    return numpy.clip(colour * tone[:, :, None], 0.0, 1.0)
 
 
 def unwrap():
@@ -430,6 +506,15 @@ if baking:
     if paint_shaft is not None:
         for loop in light.data.uv_layers.active.data:
             loop.uv.x *= 1.0 - BAND_STRIP
+    if animal:
+        # both in one space, for their normals are compared
+        for item in (full, light):
+            bpy.ops.object.select_all(action="DESELECT")
+            item.select_set(True)
+            bpy.context.view_layer.objects.active = item
+            bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+        if given_light is None:
+            smoothed(light)
     size = max(full.dimensions)
     full.select_set(True)
     if heap is not None:
@@ -441,19 +526,22 @@ if baking:
     # white over it). Where the light mesh strayed further from the full one than that, the bake finds
     # nothing: those points, and the space between the pieces, are filled from their neighbours in the
     # picture (`filled`).
-    def bake(reach):
+    def bake(reach, start=0.002):
         picture.pixels.foreach_set([0.0] * (pixels * pixels * 4))
         bpy.ops.object.bake(
             type="DIFFUSE",
             pass_filter={"COLOR"},
             use_selected_to_active=True,
-            cage_extrusion=size * 0.002,
+            cage_extrusion=size * start,
             max_ray_distance=size * reach,
             margin=0,
         )
 
-    bake(0.006)
-    if paint_shaft is not None or given_light is not None:
+    if animal:
+        bake(ANIMAL["reach"], ANIMAL["from"])
+    else:
+        bake(0.006)
+    if not animal and (paint_shaft is not None or given_light is not None):
         # a painted model has no flecks to pick up, so what the short reach missed (whole triangles of the
         # light mesh's gallery came out black) is baked again with a long one; so is a light model given, which
         # may lie further from the full one's surface than the short reach (the round bale, a clean cylinder
@@ -470,7 +558,15 @@ if baking:
             missed = numpy.repeat(near.reshape(-1, 4)[:, :3].sum(axis=1) == 0.0, 4)
             near = numpy.where(missed, far, near)
         picture.pixels.foreach_set(near)
-    baked = filled(picture, pixels)
+    if animal:
+        import numpy
+
+        colour = numpy.empty(pixels * pixels * 4, numpy.float32)
+        picture.pixels.foreach_get(colour)
+        colour = colour.reshape(pixels, pixels, 4)
+        colour[:, :, :3] = with_facets(colour[:, :, :3], normals(full, light, material, pixels, size))
+        picture.pixels.foreach_set(colour.reshape(-1))
+    baked = filled(picture, pixels, pixels if animal else FILL_RINGS)
     if paint_shaft is not None:
         banded(light, stone_faces, baked, pixels, full, *paint_shaft)
     picture.pixels.foreach_set(baked)
@@ -480,20 +576,9 @@ if baking:
     picture.save()
     texture.image = bpy.data.images.load(written)
     written_pictures.append(written)
-    # the light mesh's normals are smoothed over their neighbours: the full mesh's own are bumpy at a
-    # fine scale its density hides, and the light mesh, whether it takes over those or works out its
-    # own from its lumpy walls, showed them as streaks of light and shade down the lighthouse's tower.
-    # A light model given (`onto`) is clean and keeps its own
-    if given_light is None:
-        bpy.ops.object.select_all(action="DESELECT")
-        light.select_set(True)
-        bpy.context.view_layer.objects.active = light
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.mesh.merge_normals()
-        for _ in range(NORMAL_SMOOTHING):
-            bpy.ops.mesh.smooth_normals(factor=1.0)
-        bpy.ops.object.mode_set(mode="OBJECT")
+    # a light model given (`onto`) is clean and keeps its own
+    if given_light is None and not animal:
+        smoothed(light)
     bpy.data.objects.remove(full)
     if heap is not None:
         bpy.data.objects.remove(heap)
@@ -514,5 +599,20 @@ bpy.ops.export_scene.gltf(
     export_materials="EXPORT",
 )
 
+if finished:
+    import numpy
+
+    # every point of a near model is where one of the light model's is; a far one's were moved as it was thinned, and
+    # of them two in five still are, against one in twenty-five on another animal's picture
+    given = coordinates_of(target)
+    for path in finished:
+        off = numpy.array([numpy.abs(given - point).max(axis=1).min() for point in coordinates_of(path)])
+        share = (off < 0.002).mean()
+        if share < 0.25:
+            raise SystemExit(f"{path} was not made from this light model: {share:.0%} of its points are on its picture")
+    picture_bytes = open(written_pictures[0], "rb").read()
+    for path in finished:
+        put_picture(path, picture_bytes)
+        print(f"into {path}: {len(picture_bytes)} bytes of picture")
 for written in written_pictures:
     os.remove(written)

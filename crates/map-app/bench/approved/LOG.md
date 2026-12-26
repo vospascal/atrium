@@ -826,3 +826,19 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `orchard-rows-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
 - 2026-12-26 `birches-on-a-bog-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
 - 2026-12-26 `pines-on-a-heath-close-tiles@0.png`: The same field fence, smoothed as a path is: its posts moved by some decimetres
+- 2026-12-26 `animals-cows-in-a-pasture-tiles@20.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-grey-seals-on-the-sand-tiles@20.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-sheep-in-a-pasture-tiles@20.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storks-take-wing-tiles@31.2.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storks-take-wing-tiles@33.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storks-take-wing-tiles@128.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storm-sheep-tiles@0.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storm-sheep-tiles@25.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-storm-sheep-tiles@60.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-swans-walk-ashore-tiles@123.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-swans-walk-ashore-tiles@130.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-swans-walk-ashore-tiles@142.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-swans-walk-ashore-tiles@279.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-wild-ones-together-tiles@20.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `every-animal-in-a-line-on-sand-tiles@0.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-cows-of-two-coats-tiles@20.png`: New: a herd of twelve with both coats, three brown-and-white as Pascal's scan and nine black-and-white, chosen for good by each cow's own seed

@@ -6,10 +6,11 @@ use super::habitat::{HAUL, SEA};
 use super::species::{Clip, Deed, Home, Species};
 use super::wary::{Foul, Wary};
 
-pub const SPECIES: Species = Species {
+pub static SPECIES: Species = Species {
     name: "grey-seal",
     near: include_bytes!("../../../../art/map/animals/grey-seal.glb"),
     far: include_bytes!("../../../../art/map/animals/grey-seal-far.glb"),
+    other_coat: None,
     length: 1.9,
     shadow: [0.8, 0.4],
     bird: false,

@@ -207,6 +207,8 @@ pub struct Member {
     pub size: f32,
     /// How light its coat is, -1 to 1.
     pub tint: f32,
+    /// Whether it has its species' other coat (`Species::other_coat`).
+    pub other_coat: bool,
 }
 
 /// Somewhere the whole group goes: how far from its home, and whether that is on the water.
@@ -250,6 +252,7 @@ impl Herd {
                 seed,
                 size: 1.0,
                 tint: 0.0,
+                other_coat: false,
             }],
             stations: vec![Station {
                 shift: (0.0, 0.0),
@@ -555,6 +558,10 @@ fn herd_of(
                 seed,
                 size: 1.0 + spread * (unit(seed, 11) as f32 * 2.0 - 1.0),
                 tint: unit(seed, 12) as f32 * 2.0 - 1.0,
+                other_coat: ALL[species]
+                    .other_coat
+                    .as_ref()
+                    .is_some_and(|coat| (unit(seed, 13) as f32) < coat.share),
             }
         })
         .collect();

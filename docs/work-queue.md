@@ -125,6 +125,13 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
 
 **Open on what is built (each section has the whole list):**
 
+- The animals' colours are their scans' again (2026-12-26; map-app README, "Animals": the bake's reach, the light's gain,
+  `compare-to-scan.py --check`). Open: the birds of the air and the landmarks still have white mixed in
+  (`landmarks::lit`): a crow is twice as light as its picture, the buzzard loses a third of its colour, a pale lighthouse
+  hardly changes. To do: the animals' gain for the birds first, then the stork's `white` (0.96) measured again; the
+  landmarks after that, by eye. The far models carry a picture the app never reads (it uses the near one's): leaving it out
+  saves half the animals' 26 MB. Cows have two coats, black and his scan's brown; that brown is dark and greyish, and a
+  redder one, as red Holsteins are, is a new `cow-brown.png` if he wants it.
 - Animals ("Animals on the map"): only the stork takes wing: heron, goose, mallard (drake and duck) and swan need a flying model from Pascal
   (what each needs: README, "A stork takes wing"); no animal flees out of its chunk on the ground; several
   flight distances and every fleeing speed are by eye; no seal swims; a grazing cow's muzzle and the trailing foot of a walking water bird go into the ground; the grazing drift and several speeds are by eye; the cost with shadows

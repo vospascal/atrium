@@ -1,0 +1,16 @@
+shows:  A herd of cows with both coats, black-and-white and brown-and-white
+scene:  tiles
+seed:   18
+animals: on
+map:
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+   pa pa pa pa pa pa pa pa
+  pa pa pa pa pa pa pa pa
+camera: view=31,-17,48 tilt=40 turn=0
+wind:   4,225
+hour:   15
+times:  20
