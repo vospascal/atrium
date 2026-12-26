@@ -46,6 +46,7 @@ mod ground;
 mod ground_shadow;
 mod grounds_gpu;
 mod gusts;
+mod haze;
 mod headless;
 mod held;
 mod hidden;

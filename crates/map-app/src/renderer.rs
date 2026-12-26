@@ -32,6 +32,7 @@ use crate::shaders;
 use crate::shadow_bar::Bar;
 use crate::shelter::{self, Shelter};
 use crate::steep_shore::SpraySite;
+use crate::surroundings::FarVertex;
 use crate::terrain::WorldVertex;
 use crate::tree_forms::{self, Drawn};
 use crate::trees::{self, ShadowVertex, Stand, TreeInstance};
@@ -254,6 +255,8 @@ enum Run {
     Solid {
         vertices: Range<u32>,
     },
+    /// The land past the map, from the buffer kept of it.
+    Surroundings,
     Overlay {
         vertices: Range<u32>,
     },
@@ -320,6 +323,9 @@ pub struct Renderer {
     /// The chunks' meshes with their pictures and nothing painted over them.
     drawing_pipeline: wgpu::RenderPipeline,
     solid_pipeline: wgpu::RenderPipeline,
+    surroundings_pipeline: wgpu::RenderPipeline,
+    /// The land past the map as the draw list has it, and the buffer it is in: written when the list's is another.
+    surroundings: Option<(Arc<[FarVertex]>, wgpu::Buffer)>,
     rain_pipeline: wgpu::RenderPipeline,
     cloud_map: CloudMap,
     /// The water on the ground as the shaders read it, and which picture of it that is (`wet_ground::Seen`).
@@ -1494,6 +1500,18 @@ impl Renderer {
             false,
             None,
         );
+        let surroundings_pipeline = pipeline(
+            "land past the map",
+            &world_flat_layout,
+            "vertex_surroundings",
+            &[Some(world_vertices.clone())],
+            "surroundings_main",
+            None,
+            wgpu::ColorWrites::COLOR,
+            Depth::Solid,
+            false,
+            None,
+        );
         let overlay_pipeline = pipeline(
             "world overlay",
             &world_flat_layout,
@@ -1771,6 +1789,8 @@ impl Renderer {
             ground_layouts,
             drawing_pipeline,
             solid_pipeline,
+            surroundings_pipeline,
+            surroundings: None,
             rain_pipeline,
             cloud_map,
             wet_texture,
@@ -2655,6 +2675,41 @@ impl Renderer {
             .collect();
     }
 
+    /// Keeps the buffer of the land past the map while it is the same land; none from above, where it is not drawn.
+    fn keep_surroundings(&mut self, draws: &[Draw]) {
+        let wanted = draws.iter().find_map(|draw| match draw {
+            Draw::Surroundings(land) if !land.is_empty() => Some(land),
+            _ => None,
+        });
+        let held = self.surroundings.take();
+        self.surroundings = wanted.map(|land| match held {
+            Some((of, buffer)) if Arc::ptr_eq(&of, land) => (of, buffer),
+            _ => {
+                let vertices: Vec<WorldGpuVertex> = land
+                    .iter()
+                    .map(|vertex| WorldGpuVertex {
+                        position: vertex.position,
+                        uv: vertex.facing,
+                        colour: vertex.colour,
+                        kind: [0; 4],
+                        rock: [0; 4],
+                        shore: [0; 4],
+                        field: [0; 4],
+                    })
+                    .collect();
+                let buffer = wgpu::util::DeviceExt::create_buffer_init(
+                    &self.gpu.device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("land past the map"),
+                        contents: bytemuck::cast_slice(&vertices),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    },
+                );
+                (land.clone(), buffer)
+            }
+        });
+    }
+
     /// A texture of a picture and its smaller levels.
     fn upload_levels(&self, levels: &[Image], label: &str) -> wgpu::Texture {
         upload_levels(&self.gpu, levels, label)
@@ -2663,6 +2718,7 @@ impl Renderer {
     /// Draws the list into `target`, which is `width` by `height` pixels.
     pub fn draw(&mut self, target: &wgpu::TextureView, width: u32, height: u32, draws: &[Draw]) {
         self.keep_modelled(draws);
+        self.keep_surroundings(draws);
         self.animals.prepare(
             &self.gpu.device,
             &self.gpu.queue,
@@ -3243,6 +3299,14 @@ impl Renderer {
                             pass.draw(0..*count, 0..1);
                         }
                     }
+                    Run::Surroundings => {
+                        if let Some((land, buffer)) = &self.surroundings {
+                            pass.set_pipeline(&self.surroundings_pipeline);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            pass.set_vertex_buffer(0, buffer.slice(..));
+                            pass.draw(0..land.len() as u32, 0..1);
+                        }
+                    }
                     Run::Animals => self.animals.draw(&mut pass, &self.view_group, drawn_light),
                     Run::Rain(_) if plan.is_some_and(|plan| plan.draws_the_rain()) => {}
                     Run::Rain(layers) => {
@@ -3578,6 +3642,7 @@ impl Renderer {
                     vertices: trees * (tree_forms::shadow_triangle_count() * 3) as u32,
                 }),
                 Draw::Animals(_) => runs.push(Run::Animals),
+                Draw::Surroundings(_) => runs.push(Run::Surroundings),
                 Draw::Casters(casters) => {
                     casting.extend(casters.iter().copied());
                 }

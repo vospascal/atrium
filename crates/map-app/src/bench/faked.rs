@@ -262,6 +262,7 @@ pub fn staged(area: [f64; 4], shapes: &[Shape], trees: &[StandingTree]) -> Stage
         rim: Vec::new(),
         map_sea: crate::screen::MapSea::default(),
         underfoot: crate::birds::Underfoot::default(),
+        seed: 0,
     }
 }
 

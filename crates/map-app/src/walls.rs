@@ -110,6 +110,7 @@ mod tests {
 
     fn side_at(east: f64, north: f64, length: f64) -> Side {
         Side {
+            kind: atrium_tiles::TileKind::Pasture,
             from: (east, north),
             to: (east + length, north),
         }
@@ -218,7 +219,11 @@ mod tests {
             ((5.0, 5.0), (5.0, -6.2)),
             ((9.9, 1.1), (1.2, 1.1)),
         ] {
-            let side = Side { from, to };
+            let side = Side {
+                kind: atrium_tiles::TileKind::Pasture,
+                from,
+                to,
+            };
             let length = (to.0 - from.0).hypot(to.1 - from.1);
             let along = bends(&side);
             assert!(along
@@ -257,6 +262,7 @@ mod tests {
         // a side that runs off the loaded chunks: the part off them has no wall
         let far = 100_000.0;
         let long = Side {
+            kind: atrium_tiles::TileKind::Pasture,
             from: (east - 3.0, north),
             to: (far, north),
         };

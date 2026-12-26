@@ -78,7 +78,12 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    our own renderer. To try, smallest first in the bench and beside a still: land and haze that go on past the map's
    edge (what a walk lacks most), haze by distance on the land itself, long soft shadows under a low sun, water that
    mirrors sky and trees, mown and worn ground. Not costed.
-   Not wanted (Pascal, same day, who had tried it): changing to the drawn map when zoomed out far.
+   Changing to the drawn map when zoomed out far: first not wanted, then wanted for big maps (same day); it is item 7.
+   Its first round is merged (2026-12-26, on Pascal's word after the pictures and the bench window): land that goes on
+   past the map's edge to the horizon (`surroundings/`), and a walk's haze by the weather's own visibility, bluer before it
+   is paler (`haze.rs`). 0.1 ms a frame at 2560x1720; views from above are unchanged. Left: the README's line on
+   `surroundings.rs` is of what was replaced, the nearest land past the edge is flat patches with straight edges, the
+   ground just past the edge is bare of plants, far things throw no shadow, and the far sea is one flat tone.
 6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the forst of the
    Postbank", then "Might be oke to do 5x5 km", then "We could do 150 now might be just fine to at least start with"). Built:
    `art/map/tiles/posbank.map`, 5 by 5 km at 150 m a tile, 1 359 tiles (wood 904, heath 383, pasture 59, sand 11, crop 2), made by

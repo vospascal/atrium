@@ -48,6 +48,8 @@ struct Params {
     ground: vec4<f32>,
     // walking, the haze far land fades into: its colour, and how far one can see in metres (0 is no haze)
     haze: vec4<f32>,
+    // what the haze takes out of red, green and blue against that (`haze::by_colour`)
+    haze_ways: vec4<f32>,
     // walking, the light's tint the sky is freed of, and 1
     sky: vec4<f32>,
     // the wind the trees' shadows sway in (`View::wind`'s words), and in x the world's time in seconds, in y 1 where
@@ -597,13 +599,15 @@ fn composed(frag: vec4<f32>, showers: bool, dews: bool) -> vec4<f32> {
         colour = veiled(colour, veil, veil_behind);
     }
     if (seen_z < FAR_FROM) {
-        var walk = 0.0;
+        // (the haze is of fine drops and dust, which take out more of the blue than of the red, and shine so
+        // themselves: a ridge goes blue before it goes pale. Rain and fog are of large drops, and grey)
+        var walk = vec3<f32>(0.0);
         if (params.haze.w > 0.0) {
-            walk = 3.912 * length(shown - eye) / params.haze.w;
+            walk = params.haze_ways.rgb * 3.912 * length(shown - eye) / params.haze.w;
         }
         let fog_part = fog_depths.x + fog_depths.y;
         let total = walk + fog_part;
-        if (total > 0.0) {
+        if (total.g > 0.0) {
             var air_colour = params.haze.rgb;
             if (fog_part > 0.0) {
                 air_colour = (params.haze.rgb * walk + fog_colour(way) * fog_part) / total;

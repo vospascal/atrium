@@ -203,6 +203,8 @@ pub enum Draw {
     Triangles(Vec<Vertex>),
     /// Opaque triangles standing in the world, three vertices each.
     Solid(Vec<WorldVertex>),
+    /// The land and the sea past the map, three vertices each.
+    Surroundings(Arc<[crate::surroundings::FarVertex]>),
     /// See-through triangles standing in the world, over what is solid.
     Overlay(Vec<WorldVertex>),
     /// See-through triangles standing in the world, drawn only where something stands before them: with the
@@ -392,8 +394,8 @@ pub struct Frame<'a> {
     pub path_preview: Vec<WorldVertex>,
     /// The sky behind the world, from eye height (`sky.rs`); none from above.
     pub sky: Vec<Vertex>,
-    /// The sea and the land past the map's edge, from eye height (`surroundings.rs`); none from above.
-    pub surroundings: Vec<WorldVertex>,
+    /// The sea and the land past the map's edge, from eye height (`surroundings/`); none from above.
+    pub surroundings: Option<Arc<[crate::surroundings::FarVertex]>>,
     /// The share of the window's pixels each way the world is drawn at (`Draw::WorldScale`); 1 is all of them.
     pub world_scale: f64,
 }
@@ -562,9 +564,7 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
                     .animals
                     .map(|animals| Draw::Animals(Arc::clone(animals))),
             );
-            if !frame.surroundings.is_empty() {
-                draws.push(Draw::Solid(frame.surroundings.clone()));
-            }
+            draws.extend(frame.surroundings.clone().map(Draw::Surroundings));
             draws.extend(shadows);
             // the landmarks' shadows by the sun: few, so all of them, each one's box clipped to the screen
             let sun_casts = frame
@@ -1335,7 +1335,7 @@ mod tests {
             hover_through: Vec::new(),
             path_preview: Vec::new(),
             sky: Vec::new(),
-            surroundings: Vec::new(),
+            surroundings: None,
             world_scale: 1.0,
         }
     }
@@ -1374,9 +1374,11 @@ mod tests {
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
                 Draw::Triangles(_) => Thing::Flat,
-                Draw::Solid(_) | Draw::Modelled(..) | Draw::Animals(_) | Draw::Props { .. } => {
-                    Thing::Wall
-                }
+                Draw::Solid(_)
+                | Draw::Surroundings(_)
+                | Draw::Modelled(..)
+                | Draw::Animals(_)
+                | Draw::Props { .. } => Thing::Wall,
                 Draw::Overlay(_) | Draw::Through(_) => Thing::Overlay,
                 Draw::Shadows { .. } | Draw::Casters(_) | Draw::Bars(_) => Thing::Shadows,
                 Draw::Trees { .. } => Thing::Trees,
@@ -1882,6 +1884,7 @@ mod tests {
         let (_, (east, north, _)) = highest_piece();
         let camera = Camera::centred(page(), area(), (east, north), 100.0, 50.0, 0.0);
         let side = Side {
+            kind: atrium_tiles::TileKind::Pasture,
             from: (east - 5.0, north),
             to: (east + 5.0, north),
         };

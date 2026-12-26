@@ -333,6 +333,55 @@ fn solid_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return vec4<f32>(under_the_weather(fragment.colour.rgb, fragment.clip), fragment.colour.a);
 }
 
+// How much of the sun's modelling the land past the map takes: less than all, as the map's own ground is drawn in flat
+// tones and only its shadows and hollows are dark. By eye, a down past the map beside one on it.
+const FAR_MODELLED: f32 = 0.6;
+
+// How bright a surface is that faces `facing` (east and north, the rest of it up) against level ground, by the sun's
+// light and the sky's share of it: the ground's own light is the tint's.
+fn far_light(facing: vec2<f32>) -> f32 {
+    let normal = vec3<f32>(facing, sqrt(max(1.0 - dot(facing, facing), 0.0)));
+    let level = max(view.light.z, 0.12);
+    let sunlit = max(dot(normal, view.light.xyz), 0.0) / level;
+    let shown = pow(clamp(mix(sunlit, 1.0, view.ground.x), 0.0, 1.5), 1.0 / 2.2);
+    return mix(1.0, shown, FAR_MODELLED);
+}
+
+struct FarFragment {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) facing: vec2<f32>,
+    @location(1) colour: vec4<f32>,
+    @location(2) world: vec2<f32>,
+}
+
+@vertex
+fn vertex_surroundings(vertex: WorldVertex) -> FarFragment {
+    var fragment: FarFragment;
+    fragment.clip = project(vertex.position);
+    fragment.facing = vertex.uv;
+    fragment.colour = vertex.colour;
+    fragment.world = vertex.position.xy;
+    return fragment;
+}
+
+// Grown ground is lighter and darker in patches this many metres across, by up to this share: by eye, the map's own
+// pasture and downland at 200 m.
+const FAR_PATCH: f32 = 24.0;
+const FAR_BROAD: f32 = 130.0;
+const FAR_PATCH_TONE: f32 = 0.16;
+
+// The land and the sea past the map (`surroundings/`).
+@fragment
+fn surroundings_main(fragment: FarFragment) -> @location(0) vec4<f32> {
+    let across = max(length(dpdx(fragment.world)), length(dpdy(fragment.world)));
+    let patches = (pasture_patches(fragment.world, FAR_PATCH, 1871u) - 0.5) * detail_seen(FAR_PATCH, across)
+        + (pasture_patches(fragment.world, FAR_BROAD, 1873u) - 0.5) * detail_seen(FAR_BROAD, across);
+    // the paler the drier: straw has more red in it
+    let mottle = 1.0 + 2.0 * FAR_PATCH_TONE * patches * fragment.colour.a * vec3<f32>(1.0, 0.75, 0.6);
+    let lit = fragment.colour.rgb * mottle * far_light(fragment.facing);
+    return vec4<f32>(under_the_weather(lit, fragment.clip), 1.0);
+}
+
 // A shadow the drawing's own light draws under a tree, over the ground: there is none where a cloud
 // stops the sun (the colour holds its own opacity, so all four fade).
 @fragment

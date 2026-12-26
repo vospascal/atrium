@@ -149,6 +149,10 @@ impl MapSea {
 
 /// The day's panel's picture, or why it could not be drawn.
 type PanelPicture = Result<Arc<Image>, String>;
+/// The land past the map (`surroundings/`), by the revision of what stands on the chunks, the rim, the map's seed and
+/// the colour of the sea.
+type Surroundings = Derived<(u64, Vec<Side>, u64, [f32; 3]), Arc<[crate::surroundings::FarVertex]>>;
+
 /// The crowns' shade on the dew, by the chunks' revision and the quarter hour; none before sunrise.
 type DewShade = Derived<(u64, i64), Option<Arc<crate::dew_shade::ShadeMap>>>;
 
@@ -197,10 +201,12 @@ pub struct Screen {
     only_bird: Option<crate::birds::Species>,
     /// What the shown map's tiles are, which says which birds come over them.
     underfoot: crate::birds::Underfoot,
-    /// The walls along the rim and, walking, the land and sea past it, with what each was made from: made again
-    /// only when that changes or a chunk comes or goes, where they were made for every frame.
+    /// The walls along the rim with what they were made from: made again only when that changes or a chunk comes or
+    /// goes, where they were made for every frame. The land and sea past it, walking, are the worker's.
     walls: Kept<Vec<Side>>,
-    surroundings: Kept<(Vec<Side>, [f32; 3], [f32; 3])>,
+    surroundings: std::sync::Mutex<Surroundings>,
+    /// The map's seed, which the land past it is made from.
+    seed: u64,
     opening: Opening,
     shown: ShownPage,
     detail: Detail,
@@ -318,7 +324,6 @@ impl Screen {
         self.casters = std::sync::OnceLock::new();
         self.stands += 1;
         self.walls.forget();
-        self.surroundings.forget();
     }
 
     pub fn new(window_width: f64, window_height: f64, scale_factor: f64) -> Screen {
@@ -348,7 +353,8 @@ impl Screen {
             underfoot: crate::birds::Underfoot::default(),
             sky: std::sync::Mutex::default(),
             walls: Kept::default(),
-            surroundings: Kept::default(),
+            surroundings: std::sync::Mutex::default(),
+            seed: 0,
             opening: Opening::default(),
             shown: ShownPage::default(),
             detail: Detail::default(),
@@ -785,6 +791,11 @@ impl Screen {
     /// What the map's tiles are: which birds come over them.
     pub fn set_underfoot(&mut self, underfoot: crate::birds::Underfoot) {
         self.underfoot = underfoot;
+    }
+
+    /// The map is laid out with this seed, from which the land past it is made too.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed;
     }
 
     /// Only birds of this species come by the clock, or each as the ground under the window says.
@@ -2166,21 +2177,32 @@ impl Screen {
             sky: camera.as_ref().map_or_else(Vec::new, |camera| {
                 crate::sky::triangles(camera, camera.area(), sky_colours)
             }),
-            surroundings: if walking {
-                let (land, sea) = (
-                    self.frame_look.colour("surroundings_land"),
-                    self.frame_look.colour("surroundings_sea"),
+            surroundings: walking.then(|| {
+                let sea = self.frame_look.colour("surroundings_sea");
+                let mut surroundings = self
+                    .surroundings
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let made = surroundings.current(
+                    (self.stands, rim.to_vec(), self.seed, sea),
+                    self.worker.as_ref(),
+                    |held, now| held != now,
+                    |_| {
+                        let (terrain, sides, seed) =
+                            (self.terrain.clone(), rim.to_vec(), self.seed);
+                        move || {
+                            let tones = crate::surroundings::Tones {
+                                sea: sea.map(f64::from),
+                            };
+                            let surface = |east, north| terrain.height(east, north);
+                            Arc::from(crate::surroundings::triangles(
+                                &sides, &surface, seed, tones,
+                            ))
+                        }
+                    },
                 );
-                self.surroundings
-                    .of((rim.to_vec(), land, sea), || {
-                        crate::frame_spans::timed("surroundings", || {
-                            crate::surroundings::triangles(rim, &self.terrain, land, sea)
-                        })
-                    })
-                    .to_vec()
-            } else {
-                Vec::new()
-            },
+                made.map_or_else(|| Arc::from([]), |(_, made)| Arc::clone(made))
+            }),
             light,
             weather,
             clouds,
