@@ -848,3 +848,7 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `animals-wild-ones-together-tiles@20.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
 - 2026-12-26 `every-animal-in-a-line-on-sand-tiles@0.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
 - 2026-12-26 `animals-lying-down-on-sand-tiles@0.png`: the animals' pictures made again after their scans, together with the ground shadow that falls on no animal: each was approved alone on its own branch
+- 2026-12-26 `animals-fox-along-an-edge-tiles@186.png`: the fences moved and the fox with them: seen at 186 s where it trots along the fence
+- 2026-12-26 `animals-flee-hare-tiles@8.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
+- 2026-12-26 `animals-flee-hare-tiles@9.7.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
+- 2026-12-26 `animals-hare-on-open-land-tiles@20.png`: the fences moved and the hare with them: the camera is on it again, from nearer

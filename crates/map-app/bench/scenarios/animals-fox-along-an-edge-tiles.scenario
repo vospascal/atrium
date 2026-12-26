@@ -28,7 +28,7 @@ map:
     se  se  se  sa  sa  he+ he+ sa  wo  wo  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he+ he  he  he  he  he+ he+ he+ he+ he+
   se  se  se  se  sa  sa  he+ sa  sa  wo  pa  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he  he  he  he  he+ he+ he+ he+ he+
     se  se  se  sa  sa  sa+ sa  sa  wo  wo  di  di  di  di  di  di  di  di  di  di  he  he  he  he+ he+ he+ he+ he+ he+ he+
-camera: view=416,-413,18 tilt=45 turn=0
+camera: view=493,-402,18 tilt=45 turn=0
 wind:   4,225
 hour:   19.5
-times:  20
+times:  186
