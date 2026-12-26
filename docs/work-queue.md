@@ -87,6 +87,9 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    (Texel's is 150 m, which gives 13 tiles a side; the generator's own spacing of 29.44 m gives 68), and the
    datum, since a tile's height is metres above the water with nothing below 0 and this ground lies some 30 to
    110 m above NAP with no open water. Not planned further.
+   Perhaps 5 by 5 km (Pascal, minutes later: "Might be oke to do 5x5 km"): at the generator's own spacing that is
+   170 tiles a side, nearly three times the tiles of the largest map measured (100x100); at tiles of 50 m it is
+   100 a side. Measure a layout and a frame at that size before choosing.
 
 **Open on what is built (each section has the whole list):**
 
