@@ -167,8 +167,11 @@ pub struct PassUniform {
     /// texel, and 1 when it is drawn (`PassPlan::with_ground_shadow`).
     pub ground: [f32; 4],
     /// The haze far land fades into while walking: its colour (the sky's at the horizon) and how far one can
-    /// see in metres (`haze_visibility`); 0 as the distance is no haze.
+    /// see in metres: the weather's, or `haze_visibility` where the damp takes more and the rest is the fog's
+    /// (`fog::haze_excess`); 0 as the distance is no haze.
     pub haze: [f32; 4],
+    /// What the haze takes out of red, green and blue against that distance (`haze::by_colour`).
+    pub haze_ways: [f32; 4],
     /// Walking, the light's tint the sky is freed of (1 in the last place): the sky's colours are its own at
     /// each hour, and a sunset's sky is far brighter than the land under it, which the tint darkens.
     pub sky: [f32; 4],
@@ -388,6 +391,11 @@ impl PassPlan {
             let [light @ .., _] = self.uniform.dew_tint;
             let (colour, visibility) =
                 rain::haze([red, green, blue], f64::from(visibility), rain, light);
+            // (rain is of large drops, and takes all colours alike)
+            let of_the_haze = visibility as f32 / self.uniform.haze[3];
+            for way in &mut self.uniform.haze_ways[..3] {
+                *way = 1.0 + (*way - 1.0) * of_the_haze;
+            }
             self.uniform.haze = [colour[0], colour[1], colour[2], visibility as f32];
         }
         self
@@ -484,6 +492,10 @@ pub fn plan(
     let sun = light.and_then(|light| Some((light.towards?, light.shade?)));
     // the haze is of a walk: from above the map is a model on a table, with no air between
     let haze = haze.filter(|_| view.view.walking);
+    let haze_visibility = crate::haze::visibility(
+        weather,
+        f64::from(frame_look.scalar("haze_visibility")) * 1000.0,
+    );
     let tint = light.map_or([1.0; 3], |light| light.tint);
     let words = crate::landmarks::LAMP_WORDS;
     let lamps_show = (0..lamps.len() / words).any(|index| lamps[words * index][3] > 0.0);
@@ -579,13 +591,12 @@ pub fn plan(
         shade: sun.map_or([1.0; 4], |(_, [red, green, blue])| [red, green, blue, 1.0]),
         ground: [0.0; 4],
         haze: haze.map_or([0.0; 4], |[red, green, blue]| {
-            [
-                red,
-                green,
-                blue,
-                frame_look.scalar("haze_visibility") * 1000.0,
-            ]
+            [red, green, blue, haze_visibility as f32]
         }),
+        haze_ways: {
+            let [red, green, blue] = crate::haze::by_colour(haze_visibility);
+            [red as f32, green as f32, blue as f32, 0.0]
+        },
         sky: if haze.is_some() {
             [tint[0], tint[1], tint[2], 1.0]
         } else {
@@ -810,7 +821,7 @@ mod tests {
         assert_eq!((name.as_str(), whole), ("look", look + 16 * look_vecs()));
         read.push((String::new(), look));
         let written = laid_out_in_rust!(PassUniform: size, area, position, forward, right, up, centre, dof, ao, sun,
-            shade, ground, haze, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps,
+            shade, ground, haze, haze_ways, sky, wind, carried, seconds, air, dew, dew_sun, dew_tint, dew_map, fog, clouds, lamps,
             shower, veil, storm_shade, flash, flash_tint, bolt);
         assert_eq!(read, written);
     }
@@ -1190,7 +1201,11 @@ mod tests {
         assert!(planned.any() && planned.haze);
         let uniform = planned.uniform;
         assert_eq!(uniform.haze[..3], haze);
-        assert_eq!(uniform.haze[3], look.scalar("haze_visibility") * 1000.0);
+        let clear = crate::weather::Weather::default();
+        assert_eq!(
+            uniform.haze[3],
+            crate::haze::visibility(&clear, 10_000.0) as f32
+        );
         assert_eq!(uniform.sky, [dusk.tint[0], dusk.tint[1], dusk.tint[2], 1.0]);
         // from above there is no air between the eye and the model
         let above = view(50.0, 200.0);

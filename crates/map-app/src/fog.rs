@@ -45,6 +45,11 @@ pub fn extinction(visibility: f64) -> f64 {
     LOST_AT / visibility
 }
 
+/// How far one sees in metres through air that takes out `extinction` a metre.
+pub fn visibility_of(extinction: f64) -> f64 {
+    LOST_AT / extinction
+}
+
 /// The share of its own colour that is kept through air of `optical_depth`.
 #[cfg(test)]
 pub fn kept(optical_depth: f64) -> f64 {

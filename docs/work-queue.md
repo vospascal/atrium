@@ -79,6 +79,12 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    edge (what a walk lacks most), haze by distance on the land itself, long soft shadows under a low sun, water that
    mirrors sky and trees, mown and worn ground. Not costed.
    Not wanted (Pascal, same day, who had tried it): changing to the drawn map when zoomed out far.
+   Its first round is a trial that waits for his eye (2026-12-26, branch `claude/far-land-haze-e17501`): land that goes on
+   past the map's edge to the horizon (`surroundings/`), and a walk's haze by the weather's own visibility, bluer before it
+   is paler (`haze.rs`). 0.1 ms a frame at 2560x1720; views from above are unchanged. Seven approved walks change and four new
+   scenarios (`far-view-*`) have no approved picture yet: none is approved until he has said the look is right. Then:
+   approve them, and rewrite the README (its line on `surroundings.rs` is of what was replaced). Left: the ground just past
+   the edge is bare of plants, far things throw no shadow, and the far sea is one flat tone.
 
 **Open on what is built (each section has the whole list):**
 

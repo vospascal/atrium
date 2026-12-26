@@ -2,15 +2,16 @@
 //! is a slab, and a wall stands along each of these sides (`walls.rs`). A pure
 //! function of the map, so it is computed once for each revision, like the spots.
 
-use atrium_tiles::TileMap;
+use atrium_tiles::{TileKind, TileMap};
 
 use crate::extent::tiles;
 use crate::spots::neighbours;
 
 /// One side of a tile that has no tile across it: its two ends, in metres east
-/// and north.
+/// and north, and the tile's kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Side {
+    pub kind: TileKind,
     pub from: (f64, f64),
     pub to: (f64, f64),
 }
@@ -20,10 +21,14 @@ pub struct Side {
 pub fn of(map: &TileMap) -> Vec<Side> {
     let mut sides = Vec::new();
     for place in tiles(map) {
+        let Some(kind) = map.kind(place) else {
+            continue;
+        };
         let corners = place.corners();
         for (at, neighbour) in neighbours(place).into_iter().enumerate() {
             if map.kind(neighbour).is_none() {
                 sides.push(Side {
+                    kind,
                     from: corners[at],
                     to: corners[(at + 1) % 6],
                 });
