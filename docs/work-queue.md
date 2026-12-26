@@ -109,6 +109,12 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
      render whole map form above"): above a height the whole map is shown as the clean drawing, a click on a part
      of it goes straight to that part close up, and the whole map is never drawn in the full look from above.
      Not paper, as that game's is: our own SVG.
+   - **The full look has a most height, and under it one goes anywhere** (Pascal, same day: "If your zomed in to x
+     mount where you see the map in detail you can still go all places but this is less hex so we can optimize for
+     it more easily"): from above the full look is shown only up to a set height; under it one pans over the whole
+     map without borders, and over it the view is the drawing. So the most chunks ever in the full look is a fixed
+     number, whatever the map's size, and the budget of memory and of the frame is set for that number. The height
+     is not chosen yet: measure what it holds at a few heights first.
    - **The parts one clicks are regions, and only from above** (Pascal, same day: "I would like to see if we can do
      regions this just for top down if where first person we can still travel openly"): the zoomed-out drawing is
      divided into regions with drawn borders and a click goes to one; a walk knows no regions and crosses the
