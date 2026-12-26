@@ -1351,7 +1351,8 @@ animals to be in the game, moving so that they look natural, with everything sti
   outside the scan's: they began inside the scan and brought back the far side of an ear, a leg or the belly, the brown,
   white and black spots on nearly every animal. More triangles or pixels would not have helped. The scan's facets, which
   500 triangles have not, are painted in as light and dark at a strength of 0.2. `into <near.glb> <far.glb>`
-  puts a new picture in models already rigged (then `black-coat.py` for the cow).
+  puts a new picture in models already rigged (then, for the cow, `black-coat.py` on both, the near one with
+  `cow-brown.png` after it).
 - **The animals belong to the map**, not to the view (the birds do): which live where follows from the ground and
   the seed, and what each does from that and the clock, so a bench picture of them can be approved. A field or a
   water that runs over several chunks is one (`herds::join`); painting a tile remakes the herds only of the
@@ -1388,10 +1389,13 @@ animals to be in the game, moving so that they look natural, with everything sti
   over the ground instead.
 - **The light shades a coat by a gain**, 0.6 where it faces away to 1.1 where it faces the light, and mixes no white in as
   the landmarks and the birds of the air still do (`landmarks::lit`): the white took a tenth of the fox's red, and with a
-  light nearly overhead all skin that faces up at all was equally light, so no back was round. The cows' patches were
-  charcoal-brown in the sketch; `scripts/black-coat.py` paints them black.
+  light nearly overhead all skin that faces up at all was equally light, so no back was round.
+- **Cows are black-and-white or, 16 in 100, brown-and-white** (`Species::other_coat`): the share of red among the Holstein
+  cows kept for breeding in the Netherlands (161,058 of 990,090, Wageningen's list of breeds, 2026). Each cow is one of the
+  two for good, by its own seed. The brown is the scan's (`cow-brown.png`); `scripts/black-coat.py` keeps it and paints the
+  model's picture black from it. One model, two pictures: 1.2 MB in the program, 5.6 MB on the GPU, no time in a frame.
 - **A species is a `static`, not a `const`**: as a `const` its two models were in the program fourteen times (204 MB,
-  now 85).
+  now 86).
 - **Drawn instanced.** Every loop is baked at load to a few poses (312 in all), a texture of half floats with a
   place and a normal for every point of every pose; an instance carries place, heading, two pairs of poses and how
   far between them, size and coat, and the vertex shader blends. Nothing is skinned on the processor, unlike the

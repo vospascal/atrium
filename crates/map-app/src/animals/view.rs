@@ -52,10 +52,15 @@ pub struct Shadow {
     pub height: f32,
 }
 
-/// The animals of a frame: for each species its near and far instances, and the shadows of all.
+/// Where in [`Drawing::batches`] an animal is: by species, then near or far, then its own coat or the other.
+pub fn batch(species: usize, far: bool, other_coat: bool) -> usize {
+    species * 4 + usize::from(far) * 2 + usize::from(other_coat)
+}
+
+/// The animals of a frame: for each species its near and far instances in each coat, and the shadows of all.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Drawing {
-    /// By `species * 2 + far`.
+    /// By [`batch`].
     pub batches: Vec<Vec<Instance>>,
     pub shadows: Vec<Shadow>,
     /// Those in the air, which are drawn as the birds of the sky are (`birds::flying`).
@@ -117,7 +122,7 @@ pub fn frame<'a>(
     sky: Sky,
 ) -> Drawing {
     let mut drawing = Drawing {
-        batches: vec![Vec::new(); ALL.len() * 2],
+        batches: vec![Vec::new(); ALL.len() * 4],
         shadows: Vec::new(),
         aloft: Vec::new(),
     };
@@ -158,7 +163,7 @@ pub fn frame<'a>(
             let position = [state.east as f32, state.north as f32, surface as f32 - sink];
             let far = pixels < NEAR_FROM;
             if alpha > 0.0 {
-                drawing.batches[member.species * 2 + usize::from(far)].push(instance(
+                drawing.batches[batch(member.species, far, member.other_coat)].push(instance(
                     &state,
                     position,
                     member.size,

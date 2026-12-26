@@ -822,3 +822,4 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `animals-swans-walk-ashore-tiles@279.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
 - 2026-12-26 `animals-wild-ones-together-tiles@20.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
 - 2026-12-26 `every-animal-in-a-line-on-sand-tiles@0.png`: each coat has its scan's own colours, with no spots from the far side, and the light shades it by a gain instead of mixing white in
+- 2026-12-26 `animals-cows-of-two-coats-tiles@20.png`: New: a herd of twelve with both coats, three brown-and-white as Pascal's scan and nine black-and-white, chosen for good by each cow's own seed

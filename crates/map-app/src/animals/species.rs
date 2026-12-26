@@ -33,6 +33,8 @@ pub struct Species {
     /// The model drawn close, and the light one drawn small.
     pub near: &'static [u8],
     pub far: &'static [u8],
+    /// The picture some of them have in place of the model's own.
+    pub other_coat: Option<Coat>,
     /// Nose to tail: how large it is on the screen.
     pub length: f32,
     /// The soft shadow under it: half its length and half its width.
@@ -57,6 +59,12 @@ pub struct Species {
     pub flies: Option<crate::birds::Species>,
     /// How it takes a walker and bad weather (`wary.rs`).
     pub wary: Wary,
+}
+
+/// A second coat of a species on the same models: its picture (a PNG file) and the share of the animals that have it.
+pub struct Coat {
+    pub picture: &'static [u8],
+    pub share: f32,
 }
 
 /// Where a species lives and how many of it there are.

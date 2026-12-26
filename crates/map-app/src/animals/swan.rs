@@ -9,6 +9,7 @@ pub static SPECIES: Species = Species {
     name: "swan",
     near: include_bytes!("../../../../art/map/animals/swan.glb"),
     far: include_bytes!("../../../../art/map/animals/swan-far.glb"),
+    other_coat: None,
     length: 1.2,
     shadow: [0.5, 0.26],
     bird: true,

@@ -18,7 +18,7 @@ pub(crate) struct Target {
 }
 
 struct Mesh {
-    bind_group: wgpu::BindGroup,
+    poses: wgpu::TextureView,
     uvs: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -61,10 +61,12 @@ pub(crate) struct Painter {
     pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
-    /// By `species * 2 + far`, as `Drawing::batches`.
+    /// By `species * 2 + far`.
     meshes: Vec<Option<Mesh>>,
-    /// By species: its near and far forms are painted with the same picture.
+    /// By `species * 2 + other coat`: its near and far forms are painted with the same pictures.
     pictures: Vec<Option<Picture>>,
+    /// A mesh with a picture, and its instances, by `view::batch`.
+    painted: Vec<Option<wgpu::BindGroup>>,
     instances: Vec<Instances>,
     shadows: Instances,
 }
@@ -120,8 +122,9 @@ impl Painter {
             shadow_pipeline,
             sampler,
             meshes: (0..ALL.len() * 2).map(|_| None).collect(),
-            pictures: (0..ALL.len()).map(|_| None).collect(),
-            instances: (0..ALL.len() * 2).map(|_| Instances::default()).collect(),
+            pictures: (0..ALL.len() * 2).map(|_| None).collect(),
+            painted: (0..ALL.len() * 4).map(|_| None).collect(),
+            instances: (0..ALL.len() * 4).map(|_| Instances::default()).collect(),
             shadows: Instances::default(),
         }
     }
@@ -148,32 +151,58 @@ impl Painter {
     ) {
         let nothing = Drawing::default();
         let drawing = drawing.unwrap_or(&nothing);
-        for (place, held) in self.instances.iter_mut().enumerate() {
+        for place in 0..self.instances.len() {
             let batch: &[Instance] = drawing.batches.get(place).map_or(&[], Vec::as_slice);
-            if !batch.is_empty() && self.meshes[place].is_none() {
-                let species = ALL[place / 2];
-                let bytes = if place % 2 == 0 {
-                    species.near
-                } else {
-                    species.far
-                };
-                let baked = pose::bake(bytes).expect("the built-in animals bake");
-                let picture = self.pictures[place / 2]
-                    .get_or_insert_with(|| Picture::new(device, queue, &baked.colour));
-                self.meshes[place] = Some(mesh(
-                    device,
-                    queue,
-                    &self.layout,
-                    &self.sampler,
-                    &picture.view,
-                    &baked,
-                ));
+            if !batch.is_empty() && self.painted[place].is_none() {
+                self.painted[place] = Some(self.paint(device, queue, place));
             }
-            held.write(device, queue, bytemuck::cast_slice(batch), batch.len());
+            self.instances[place].write(device, queue, bytemuck::cast_slice(batch), batch.len());
         }
         let shadows: &[Shadow] = &drawing.shadows;
         self.shadows
             .write(device, queue, bytemuck::cast_slice(shadows), shadows.len());
+    }
+
+    /// The mesh and the picture of the animals at `place` (`view::batch`), each made if nothing has asked for it yet.
+    fn paint(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        place: usize,
+    ) -> wgpu::BindGroup {
+        let species = ALL[place / 4];
+        let own_coat = place / 4 * 2;
+        let mesh = self.meshes[place / 2].get_or_insert_with(|| {
+            let far = place / 2 % 2 == 1;
+            let bytes = if far { species.far } else { species.near };
+            let baked = pose::bake(bytes).expect("the built-in animals bake");
+            self.pictures[own_coat]
+                .get_or_insert_with(|| Picture::new(device, queue, &baked.colour));
+            mesh(device, queue, &baked)
+        });
+        let picture = self.pictures[own_coat + place % 2].get_or_insert_with(|| {
+            let coat = species.other_coat.as_ref().expect("an animal of a coat");
+            let image = Image::from_png(coat.picture).expect("the built-in coats are pictures");
+            Picture::new(device, queue, &image)
+        });
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("animal"),
+            layout: &self.layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&picture.view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&mesh.poses),
+                },
+            ],
+        })
     }
 
     /// The shadows `prepare` took, for the passes to draw by the sun (`passes_gpu.rs`): their buffer and how many.
@@ -194,27 +223,31 @@ impl Painter {
         drawn: bool,
     ) {
         // any species' group will do for the shadows, which read none of it
-        let Some(any) = self.meshes.iter().flatten().next() else {
+        let Some(any) = self.painted.iter().flatten().next() else {
             return;
         };
         pass.set_bind_group(1, view, &[]);
         if drawn && self.shadows.count > 0 {
             if let Some(buffer) = &self.shadows.buffer {
                 pass.set_pipeline(&self.shadow_pipeline);
-                pass.set_bind_group(0, &any.bind_group, &[]);
+                pass.set_bind_group(0, any, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..6, 0..self.shadows.count);
             }
         }
         pass.set_pipeline(&self.pipeline);
-        for (mesh, instances) in self.meshes.iter().zip(&self.instances) {
-            let (Some(mesh), Some(buffer)) = (mesh, &instances.buffer) else {
+        for (place, instances) in self.instances.iter().enumerate() {
+            let (Some(painted), Some(mesh), Some(buffer)) = (
+                &self.painted[place],
+                &self.meshes[place / 2],
+                &instances.buffer,
+            ) else {
                 continue;
             };
             if instances.count == 0 {
                 continue;
             }
-            pass.set_bind_group(0, &mesh.bind_group, &[]);
+            pass.set_bind_group(0, painted, &[]);
             pass.set_vertex_buffer(0, mesh.uvs.slice(..));
             pass.set_vertex_buffer(1, buffer.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -419,14 +452,7 @@ fn write(
     );
 }
 
-fn mesh(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    layout: &wgpu::BindGroupLayout,
-    sampler: &wgpu::Sampler,
-    picture: &wgpu::TextureView,
-    baked: &Baked,
-) -> Mesh {
+fn mesh(device: &wgpu::Device, queue: &wgpu::Queue, baked: &Baked) -> Mesh {
     let buffer = |contents: &[u8], usage: wgpu::BufferUsages| {
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("animal mesh"),
@@ -448,28 +474,8 @@ fn mesh(
     let halves: Vec<[u16; 4]> = baked.poses.iter().map(|texel| texel.map(half)).collect();
     write(queue, &poses, 0, bytemuck::cast_slice(&halves), size, 8);
 
-    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("animal"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(picture),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: wgpu::BindingResource::Sampler(sampler),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: wgpu::BindingResource::TextureView(
-                    &poses.create_view(&wgpu::TextureViewDescriptor::default()),
-                ),
-            },
-        ],
-    });
     Mesh {
-        bind_group,
+        poses: poses.create_view(&wgpu::TextureViewDescriptor::default()),
         uvs: buffer(bytemuck::cast_slice(&baked.uvs), wgpu::BufferUsages::VERTEX),
         indices: buffer(
             bytemuck::cast_slice(&baked.indices),

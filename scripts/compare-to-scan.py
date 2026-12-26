@@ -28,6 +28,7 @@ colour the scan has nowhere near that place, however light a facet was painted (
 why; how sharp the skin is (`edges`, the mean step between two pixels of the sheet); how much of the outline differs.
 """
 
+import copy
 import math
 import os
 import subprocess
@@ -410,12 +411,13 @@ def shared_texels(model):
     return count > 1
 
 
-def foreign(scan, model, kind, reach=AROUND):
+def foreign(scan, model, black, reach=AROUND):
     """How much of the model's skin behind the neck has a colour the scan has nowhere near that place, lighter or
     darker by as much as a facet is painted being the same colour; how much of that lies on texels two pieces of skin
-    share; and how much of all the skin does, and how much is black, never painted."""
+    share; and how much of all the skin does, and how much is black, never painted. `black` is for a cow whose patches
+    were painted black (`black-coat.py`)."""
     points, _, colours = scan.sampled(60000)
-    if kind == "cow":
+    if black:
         colours = blackened(colours)
     tree = KDTree(len(points))
     for index, point in enumerate(points):
@@ -492,8 +494,15 @@ if checking:
         scan = Animal(os.path.join(scans, SCANS[kind][0] + ".glb"), kind)
         near, far = (Animal(f"art/map/animals/{name}.glb", kind) for name in (kind, kind + "-far"))
         laid_onto(scan, near)
-        for name, model, reach, bound in ((kind, near, AROUND, BOUND), (kind + "-far", far, FAR_AROUND, FAR_BOUND)):
-            wrong, _, _, black = foreign(scan, model, kind, reach)
+        painted = kind == "cow"
+        judged = [(kind, near, painted, AROUND, BOUND), (kind + "-far", far, painted, FAR_AROUND, FAR_BOUND)]
+        if painted:
+            # the same model in its other coat
+            brown = copy.copy(near)
+            brown.texels = read("art/map/animals/cow-brown.png")[:, :, :3]
+            judged.append(("cow-brown", brown, False, AROUND, BOUND))
+        for name, model, painted, reach, bound in judged:
+            wrong, _, _, black = foreign(scan, model, painted, reach)
             said = f"{wrong * 100.0:.1f} % of the skin foreign of at most {bound * 100.0:g}"
             print(f"{name}: {said}, {black * 100.0:.1f} % black")
             if wrong > bound:
@@ -515,7 +524,7 @@ for kind in kinds:
     measure("scan", scan, ends)
     for name, model in models:
         measure(name, model, ends)
-        wrong, of_it, shared, black = (share * 100.0 for share in foreign(scan, model, kind))
+        wrong, of_it, shared, black = (share * 100.0 for share in foreign(scan, model, kind == "cow"))
         print(f"  {name}: {wrong:.1f} % of the skin foreign, {of_it:.0f} % of that on shared texels; ", end="")
         print(f"{shared:.1f} % of all the skin is, {black:.1f} % is black")
     rows = []

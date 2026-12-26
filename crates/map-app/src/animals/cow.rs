@@ -1,14 +1,22 @@
-//! Cows: black-and-white, 1.45 m at the back. A herd grazes a pasture field, 6 to 8 a hectare (IPLO, README).
+//! Cows: black-and-white and, some, brown-and-white, 1.45 m at the back. A herd grazes a pasture field, 6 to 8 a hectare (IPLO, README).
 //! Speeds and spacing by eye.
 
 use super::habitat::GRAZE;
-use super::species::{Clip, Home, Species};
+use super::species::{Clip, Coat, Home, Species};
 use super::wary::{Foul, Wary};
+
+/// How many are brown-and-white: of the 990,090 Holstein cows kept for breeding in the Netherlands 161,058 are red
+/// (Wageningen's list of breeds of Dutch farm animals, 2026).
+const BROWN: f32 = 0.16;
 
 pub static SPECIES: Species = Species {
     name: "cow",
     near: include_bytes!("../../../../art/map/animals/cow.glb"),
     far: include_bytes!("../../../../art/map/animals/cow-far.glb"),
+    other_coat: Some(Coat {
+        picture: include_bytes!("../../../../art/map/animals/cow-brown.png"),
+        share: BROWN,
+    }),
     length: 2.4,
     shadow: [1.15, 0.5],
     bird: false,
