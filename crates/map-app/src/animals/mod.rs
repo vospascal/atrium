@@ -9,11 +9,16 @@
 
 mod behaviour;
 mod body;
+mod brackish;
 mod cow;
 mod earshot;
+#[cfg(test)]
+mod feet_tests;
 mod flight;
 mod foul;
 mod fox;
+#[cfg(test)]
+mod fresh_tests;
 mod goose;
 mod gpu;
 #[cfg(test)]

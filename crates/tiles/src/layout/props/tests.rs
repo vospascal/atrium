@@ -123,9 +123,7 @@ fn faults(layout: &Layout) -> Vec<Fault> {
                 if !held.contains_key(&key(from)) || !held.contains_key(&key(to)) {
                     fault("does not meet a post");
                 }
-                // a polder's stile may stand on a dam between ditches instead
                 if prop.kind() == PropKind::Stile
-                    && !site.ditched(from)
                     && !(bayed.contains(&key(from)) && bayed.contains(&key(to)))
                 {
                     fault("has no fence on both sides of it");

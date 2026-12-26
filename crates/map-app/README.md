@@ -1410,6 +1410,17 @@ animals to be in the game, moving so that they look natural, with everything sti
   shallow water beside dry pasture or damp grass, gently sloping, with no reed, path, fence, tall growth or quay on
   the way, and nobody else's. It is chosen after every animal of the chunk is placed, so no other moved for it. Six
   times in ten that it leaves its spot it goes there, for two rounds, and in half of the second ones it lies down. A walker sends it back to the water.
+- **No water bird is on the sea's water or within 50 m of it** (`animals/brackish.rs`; Pascal: "ducks never be near river
+  in to sea"): the sea, a creek, a slufter, and a river, canal, ditch or stream as far up as the tide reaches, 250 m. It
+  is the ground's own flag (`SWIM`, `WATERSIDE`, `SHORE`), so none is put there, paddles there or flees there. What each
+  may be on: **mallard and mute swan** fresh water away from the sea's, and the low bank beside it at their place ashore;
+  **goose** pasture, also by the sea, and that same fresh water; **heron** the shallows of water the
+  tide does not reach, up to 0.3 m deep, and 3 m of its bank; **grey seal** sandbanks and beaches, the one animal of the
+  sea; **stork, hare, fox, roe deer, sheep and cow** dry ground only.
+- **Feet are on the ground or on the bed, never on the water** (Pascal: "heron is standing on the water"). What is drawn over
+  water is its surface, so an animal in it is let down by the water's depth, and one that swims no further than it floats
+  (`view::sunk`): a goose wades until it is afloat. The heron stands no deeper than 0.3 m: its model's hip is at 37 cm and
+  its belly at 34. The others flee over nothing deeper than 5 cm.
 - **An animal looks before it turns**: in a turn on the spot the head goes first (a mammal's in one glide, a
   bird's in two quick steps), then the shoulders, then the hindquarters. It is not a loop of the rig: the shader
   bends the points ahead of the shoulders and behind the hips, by weights worked out from the standing pose
@@ -1461,6 +1472,15 @@ which the near form (45 px) and the shadow (5 px) are drawn, and that sizes diff
 
 Decisions that look wrong and are right:
 
+- **A heron needs room for its feet, not for its body.** Asked for the clear disk of the other animals, 1 of 391 found a
+  place in the shallows, which are mostly a strip a metre wide. How deep it is there is looked at between the samples too:
+  at a sample of 0.3 m the ground beside it was 0.4 m under. It looks for a place in the water first, and takes only one
+  with four ways of sixteen to walk off by (without, a walker cornered 32 of 101).
+- **What is the sea's water is asked of the tide, not of the shader's share of the sea.** That share is 0 from 32 m up a river's
+  mouth on: the mallards off the sandbank that Pascal saw, 70 m up, had none, and swam where the tide falls. The 50 m is
+  past where that blend reaches (45 m on the diagonal), so no bird's water has any of the sea's look, and it takes the ditch
+  behind a sea dike too. A chunk looks 50 m into those beside it, and like their trees and fences it does not notice when
+  only they are painted.
 - **A field's small slivers keep no animals of their own.** A part of a field under 3500 m² (where it runs over a
   chunk's side) hands its share to the field's largest part; without it a lone sheep stood 30 m from its flock.
 - **A clear disk is measured with the whole half diagonal of a sample** (0.71 m). With less, one mallard in a few
@@ -1484,12 +1504,17 @@ Decisions that look wrong and are right:
 
 Checked (`animals/tests.rs`, ignored, four sizes and forty seeds, the three coasts in turn): every animal on its
 own ground at eight times, none inside another, one kind to a field, the stocking within the published range,
-and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals. Ashore
-(`animals/shore_tests.rs`, 160 maps): 232 of 3077 groups of mallards and 20 of 336 pairs of swans have a place there
-(reeds, paths, steep banks and tall growth take the rest, and that a group goes as one shape). All but four of the
-mallards went within 1600 s, a group with a place is ashore 29 % of the time and 216 s at the longest; no bird walked a bank steeper than 0.6 m
-a metre. Every one got back to its water, and each of the 223 groups a walker met ashore did too, and was back in its life in
-284 s at most.
+and over twenty minutes of four maps no jump, spin or sliding step, the same map and time the same animals. Away from
+the sea (`animals/fresh_tests.rs`, 160 maps, ten minutes of each bird's life and every sample it could flee over): none;
+before, 2355 of 9495 mallards and swans were put on the sea's water, 447 within 50 m of it, and 18 got there later. Feet
+(`animals/feet_tests.rs`, the same maps and minutes, and `reaction_tests.rs` for every animal that flees a walker): each stands
+on the ground or the bed, in water no deeper than its kind goes into; before, 264 of 344 herons stood on the water, and 53
+mallards and a swan for a moment as they came ashore. 98 of 303 herons now wade. Ashore
+(`animals/shore_tests.rs`, 160 maps): 148 of 2160 groups of mallards and 17 of 273 pairs of swans have a place there
+(reeds, paths, steep banks and tall growth take the rest, and that a group goes as one shape). All but one of the
+mallards went within 1600 s, a group with a place is ashore 29 % of the time and 214 s at the longest; no bird walked a bank steeper than 0.6 m
+a metre. Every one got back to its water, and each of the 138 groups a walker met ashore did too, and was back in its life in
+278 s at most.
 
 **What it costs** (2026-12-25, M-series Mac, 2560x1720, `animals-across-a-wide-land-tiles`, 590 animals
 drawn): 0.08 ms a frame on the processor and 0.03 ms or less on the graphics card, which is the noise of the
@@ -1518,7 +1543,7 @@ has enough of its ground; a piece looks only at itself, so painting changes only
 
 | | ground (metres by eye) | how rare | what it does |
 |---|---|---|---|
-| heron | fresh water up to 0.3 m deep, and the bank 2 m round it | alone, 1 of 3 by 3 pieces in 7 of 10 | stands, draws its neck in, watches, a few slow steps, a stab |
+| heron | fresh water up to 0.3 m deep that no tide reaches, and the bank 3 m round it | alone, 1 of 3 by 3 pieces in 6 of 10 | stands, draws its neck in, watches, a few slow steps, a stab |
 | white stork | pasture, meadow, hay and damp ground | one or two, 1 of 4 by 4 in 6 of 10 | walks slowly with its head down, stops, looks up |
 | brown hare | pasture, crops and the dunes' grass (tall meadow grass hides it) | one or two, 1 piece in 5 | sits low and feeds, sits up, hops, seldom runs |
 | red fox | open land within 14 m of a wood, fence, dike or dune | alone, 1 of 5 by 5 in 8 of 10 | trots along the edge, stops to look into the open, sits |
@@ -1545,7 +1570,7 @@ has enough of its ground; a piece looks only at itself, so painting changes only
 - **A seal plants no foot**, so the check that walking feet do not slide leaves it out; it heaves along on its
   belly.
 
-Checked with the rest (`animals/tests.rs`): every animal on its ground, the heron never in water over 0.35 m,
+Checked with the rest (`animals/tests.rs`): every animal on its ground, the heron never in water over 0.3 m,
 none inside another or a fence, and the most of each on a map (one fox on a 30 by 26 map, at most eight on 70 by
 70).
 

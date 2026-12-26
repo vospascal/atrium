@@ -236,7 +236,8 @@ fn water_birds_walk_ashore_on_a_low_bank_and_not_on_a_steep_one() {
         let habitat = Arc::new(Habitat::new(piece.corner(), |column, row| {
             let lake = (40..80).contains(&column) && (40..80).contains(&row);
             Sample {
-                swim: lake.then_some(1.0),
+                swim: lake,
+                depth: if lake { 1.0 } else { 0.0 },
                 wild: if lake { 0 } else { bank },
                 ..Sample::default()
             }

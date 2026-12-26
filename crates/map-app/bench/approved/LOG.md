@@ -852,3 +852,13 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-26 `animals-flee-hare-tiles@8.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
 - 2026-12-26 `animals-flee-hare-tiles@9.7.png`: the fences moved and the hare flees sooner, by another way: sitting up at 8 s, running at 9.7 s, seen from nearer
 - 2026-12-26 `animals-hare-on-open-land-tiles@20.png`: the fences moved and the hare with them: the camera is on it again, from nearer
+- 2026-12-26 `animals-heron-by-a-ditch-tiles@20.png`: The heron stands on the bed with the water across its legs, not on the surface; aimed near and low so its legs show
+- 2026-12-26 `animals-geese-by-the-water-tiles@20.png`: Aimed near and low so the geese's feet on the grass show; the same flock at the same moment
+- 2026-12-26 `animals-on-a-pond-and-a-lake-tiles@20.png`: Aimed near and low so the water's line on the mallards and swans shows; the same birds at the same moment
+- 2026-12-26 `animals-flee-geese-tiles@24.png`: Aimed near and low, at the moments the geese run, wade in and float: they go into the water by its depth
+- 2026-12-26 `animals-flee-geese-tiles@28.png`: Aimed near and low, at the moments the geese run, wade in and float: they go into the water by its depth
+- 2026-12-26 `animals-flee-geese-tiles@31.png`: Aimed near and low, at the moments the geese run, wade in and float: they go into the water by its depth
+- 2026-12-26 `animals-swans-walk-ashore-tiles@123.png`: Aimed nearer so the swans' feet show; they come ashore on the bed, and water by the sea is no longer theirs
+- 2026-12-26 `animals-swans-walk-ashore-tiles@130.png`: Aimed nearer so the swans' feet show; they come ashore on the bed, and water by the sea is no longer theirs
+- 2026-12-26 `animals-swans-walk-ashore-tiles@142.png`: Aimed nearer so the swans' feet show; they come ashore on the bed, and water by the sea is no longer theirs
+- 2026-12-26 `animals-swans-walk-ashore-tiles@279.png`: Aimed nearer so the swans' feet show; they come ashore on the bed, and water by the sea is no longer theirs

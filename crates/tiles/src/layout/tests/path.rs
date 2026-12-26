@@ -181,9 +181,6 @@ fn check_path(map: &TileMap, seed: u64) -> Option<Found> {
         (gates_needed, bridges_needed),
         "seed {seed}: crossings with no door or water line"
     );
-    for crossing in &path.crossings {
-        assert!((crossing.direction.length() - 1.0).abs() < 1e-9);
-    }
     Some(Found {
         gates,
         straight_bridges,

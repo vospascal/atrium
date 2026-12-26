@@ -12,7 +12,7 @@ use std::sync::Arc;
 use atrium_tiles::Piece;
 
 use super::behaviour::{Kept, HOMEWARD, PADDLE_REACH};
-use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, EDGE, GRAZE, SWIM, WATERSIDE};
+use super::habitat::{mix, place_hash, Habitat, Part, ACROSS, EDGE, GRAZE, SWIM, WADE, WATERSIDE};
 use super::route::Route;
 use super::species::{Clip, Home, Species, ALL};
 
@@ -358,6 +358,24 @@ fn clear_radius(species: &Species, water: bool) -> f32 {
     species.wander + if water { 0.1 } else { species.length * 0.45 }
 }
 
+/// How deep a bird that wades likes to stand at least, in metres (by eye).
+const IN_THE_SHALLOWS: f32 = 0.08;
+
+/// A bird that wades stands where it can get away from a walker who comes from any side but one, on foot: this many of
+/// sixteen ways lead off for so many metres.
+const WAYS_OFF: usize = 4;
+const OFF_FOR: f64 = 5.0;
+
+/// How many of sixteen ways lead off from a place over ground of `mask`, with room for a bird.
+fn ways_off(habitat: &Habitat, at: (f64, f64), mask: u16) -> usize {
+    let open = |turn: &i32| {
+        let way = f64::from(*turn) * std::f64::consts::FRAC_PI_8;
+        let to = |far: f64| (at.0 + way.cos() * far, at.1 + way.sin() * far);
+        habitat.corridor(to(1.0), to(OFF_FOR), 0.6, mask) && habitat.clear(at.0, at.1, 0.0, mask)
+    };
+    (0..16).filter(open).count()
+}
+
 /// Up to `count` places in one part, loosely `spacing` apart round one of its samples.
 #[allow(clippy::too_many_arguments)]
 fn gather(
@@ -371,11 +389,17 @@ fn gather(
     random: &mut Random,
 ) -> Vec<(f64, f64)> {
     let corner = habitat.corner();
-    let radius = clear_radius(species, mask == SWIM);
+    let wades = mask == WADE;
+    let radius = if wades {
+        species.wander
+    } else {
+        clear_radius(species, mask == SWIM)
+    };
     let spacing = f64::from(species.spacing);
     let mut best: Vec<(f64, f64)> = Vec::new();
     // a flock that grazes beside water settles near its edge, if it finds room there
     let waterside = matches!(species.home, Home::Waterside { .. });
+    // and one that wades stands in the shallows, if there are any with room, or else on the bank
     for attempt in 0..80 {
         let cell = cells[(random.unit() * cells.len() as f64) as usize % cells.len()] as usize;
         let anchor = (
@@ -402,11 +426,13 @@ fn gather(
                 && (0.0..ACROSS as f64).contains(&row)
                 && on(column as usize, row as usize);
             if on_it
+                && !(wades && attempt < 60 && habitat.depth(at.0, at.1) < IN_THE_SHALLOWS)
                 && found
                     .iter()
                     .all(|other| (at.0 - other.0).hypot(at.1 - other.1) >= spacing * NEAREST)
                 && habitat.clear(at.0, at.1, radius, mask)
                 && keeps_off(taken, at, at, radius)
+                && (!wades || ways_off(habitat, at, species.wary.over) >= WAYS_OFF)
             {
                 found.push(at);
             }

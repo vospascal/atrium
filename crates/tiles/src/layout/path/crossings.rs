@@ -70,9 +70,9 @@ fn intersection(first: (Point, Point), second: (Point, Point)) -> Option<Point> 
 }
 
 /// Where the path (the points of its warped line) goes through the border that
-/// stands in the door of `hex` in `direction`, and which way it runs there: the
-/// crossing of the path with the chain that has the door, nearest to `door`,
-/// which is where the path would go through the door if the border did.
+/// stands in the door of `hex` in `direction`: the crossing of the path with the
+/// chain that has the door, nearest to `door`, which is where the path would go
+/// through the door if the border did.
 /// `None` if no chain has the door, or the path does not cross it.
 pub(super) fn gate_on_border(
     chains: &[Chain],
@@ -80,7 +80,7 @@ pub(super) fn gate_on_border(
     direction: usize,
     path_line: &[Point],
     door: Point,
-) -> Option<(Point, Point)> {
+) -> Option<Point> {
     let key = hex.door_key(direction);
     let chain = chains.iter().find(|chain| {
         chain
@@ -96,7 +96,7 @@ pub(super) fn gate_on_border(
     if chain.closed && chain.line.len() > 2 {
         segments.push((chain.line[chain.line.len() - 1], chain.line[0]));
     }
-    let mut best: Option<(f64, Point, Point)> = None;
+    let mut best: Option<(f64, Point)> = None;
     for pair in path_line.windows(2) {
         if pair[0].distance(door) > SPACING && pair[1].distance(door) > SPACING {
             continue;
@@ -106,24 +106,23 @@ pub(super) fn gate_on_border(
                 continue;
             };
             let distance = point.distance(door);
-            if best.is_none_or(|(nearest, _, _)| distance < nearest) {
-                let along = pair[1] - pair[0];
-                best = Some((distance, point, along * (1.0 / along.length())));
+            if best.is_none_or(|(nearest, _)| distance < nearest) {
+                best = Some((distance, point));
             }
         }
     }
-    best.map(|(_, point, direction)| (point, direction))
+    best.map(|(_, point)| point)
 }
 
 /// Where a path (the points of its warped line) crosses the `lines` inside
-/// `hex`, nearest the hex's centre, and which way the path runs there. There is
-/// an odd number of crossings when the path enters and leaves the hex on
-/// different sides of the line; `None` only if rounding hides them all.
+/// `hex`, nearest the hex's centre. There is an odd number of crossings when the
+/// path enters and leaves the hex on different sides of the line; `None` only if
+/// rounding hides them all.
 pub(super) fn bridge_on_line<'a>(
     hex: Hex,
     path_line: &[Point],
     lines: impl Iterator<Item = &'a Line>,
-) -> Option<(Point, Point)> {
+) -> Option<Point> {
     let centre = hex.centre();
     let corners = [hex.corner_points().to_vec()];
     let near = |segment: &[Point]| {
@@ -131,7 +130,7 @@ pub(super) fn bridge_on_line<'a>(
             .iter()
             .any(|point| point.distance(centre) <= SPACING)
     };
-    let mut best: Option<(f64, Point, Point)> = None;
+    let mut best: Option<(f64, Point)> = None;
     for line in lines {
         let mut segments: Vec<(Point, Point)> = line
             .points
@@ -150,15 +149,13 @@ pub(super) fn bridge_on_line<'a>(
                     continue;
                 }
                 let distance = point.distance(centre);
-                if best.is_none_or(|(nearest, _, _)| distance < nearest) {
-                    let along = pair[1] - pair[0];
-                    let direction = along * (1.0 / along.length());
-                    best = Some((distance, point, direction));
+                if best.is_none_or(|(nearest, _)| distance < nearest) {
+                    best = Some((distance, point));
                 }
             }
         }
     }
-    best.map(|(_, point, direction)| (point, direction))
+    best.map(|(_, point)| point)
 }
 
 /// The gates and bridges of a path that is only a line, as a way drawn by hand is: a bridge
@@ -201,17 +198,12 @@ pub(super) fn along_line(path_line: &[Point], lines: &[Line], chains: &[Chain]) 
         if length == 0.0 {
             continue;
         }
-        let direction = (pair[1] - pair[0]) * (1.0 / length);
         for (kind, segments) in &crossable {
             for segment in segments {
                 if let Some(point) = intersection(*segment, (pair[0], pair[1])) {
                     found.push((
                         before + pair[0].distance(point),
-                        Crossing {
-                            kind: *kind,
-                            point,
-                            direction,
-                        },
+                        Crossing { kind: *kind, point },
                     ));
                 }
             }

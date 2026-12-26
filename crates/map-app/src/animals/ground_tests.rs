@@ -2,8 +2,9 @@
 //! what lies rests on the ground and does not hover over it. What is drawn between two poses is a mix of them, so it is
 //! no lower than the lower of the two.
 
+use super::habitat::WADE_DEPTH;
 use super::pose::share_of;
-use super::species::{Clip, ALL};
+use super::species::{Clip, Species, ALL};
 use crate::model::ModelPoint;
 use crate::skeleton::Rigged;
 
@@ -93,6 +94,32 @@ fn no_part_of_an_animal_at_rest_is_in_the_ground() {
             .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_heron_in_the_deepest_water_it_wades_in_has_its_body_dry() {
+    let heron = Species::named("heron").map(|index| ALL[index]).unwrap();
+    let rigged = Rigged::read(heron.near).unwrap();
+    let smallest = 1.0 - heron.size_spread;
+    let followed = rigged.followed();
+    for clip in [Clip::Stand, Clip::Look, Clip::Sleep, Clip::GrazeWalk] {
+        let made = rigged.clip(clip.name()).unwrap();
+        for key in 0..clip.keys() {
+            let pose = rigged.pose(made, share_of(clip, key) * made.seconds());
+            let body = followed.iter().zip(rigged.skinned(&pose));
+            let body: Vec<f32> = body
+                .filter(|(bone, _)| **bone == "Body")
+                .map(|(_, point)| point.position[1] * smallest)
+                .collect();
+            let wet = body.iter().filter(|height| **height < WADE_DEPTH).count();
+            // the tips of its plumes hang lower
+            assert!(
+                wet * 50 <= body.len(),
+                "{wet} points of {}, {clip:?} {key}",
+                body.len()
+            );
+        }
+    }
 }
 
 #[test]

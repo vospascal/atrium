@@ -52,13 +52,11 @@ pub(crate) enum CrossingKind {
     },
 }
 
-/// A gate or a bridge, where it is and which way the path runs there.
+/// A gate or a bridge, and where it is.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Crossing {
     pub(crate) kind: CrossingKind,
     pub(crate) point: Point,
-    /// A unit vector along the path.
-    pub(crate) direction: Point,
 }
 
 #[derive(Debug)]
@@ -283,15 +281,6 @@ fn lay(terrain: &Terrain, world: &World, hexes: Vec<Hex>) -> Option<Path> {
     control.push(door_point(end.door_key(end_door)));
 
     let moved: Vec<Point> = control.iter().map(|point| warp.apply(*point)).collect();
-    let along = |index: usize| {
-        let direction = moved[index + 1] - moved[index - 1];
-        let length = direction.length();
-        if length == 0.0 {
-            Point::new(1.0, 0.0)
-        } else {
-            direction * (1.0 / length)
-        }
-    };
     let sampled = curve::sample(&control, false);
     let warped: Vec<Point> = sampled
         .points
@@ -356,11 +345,11 @@ fn lay(terrain: &Terrain, world: &World, hexes: Vec<Hex>) -> Option<Path> {
             );
             // A winding line that turns at the centre passes through the warped
             // centre, as the path does; any other has to be found by intersection.
-            let (point, direction) = if water.straight {
+            let point = if water.straight {
                 crossings::bridge_on_line(*hex, &line, lines.iter().filter(|line| line.straight))
-                    .unwrap_or((moved[at], along(at)))
+                    .unwrap_or(moved[at])
             } else if through_centre {
-                (moved[at], along(at))
+                moved[at]
             } else {
                 let kind = grounds.kind(*hex);
                 crossings::bridge_on_line(
@@ -368,12 +357,11 @@ fn lay(terrain: &Terrain, world: &World, hexes: Vec<Hex>) -> Option<Path> {
                     &line,
                     lines.iter().filter(|line| Some(line.kind) == kind),
                 )
-                .unwrap_or((moved[at], along(at)))
+                .unwrap_or(moved[at])
             };
             crossings.push(Crossing {
                 kind: CrossingKind::Bridge { width: water.width },
                 point,
-                direction,
             });
             held.push(vec![point]);
         }
@@ -383,13 +371,11 @@ fn lay(terrain: &Terrain, world: &World, hexes: Vec<Hex>) -> Option<Path> {
                 let at = 2 + 2 * index;
                 // The gate is in the fence or the hedge, which no longer runs
                 // through the door but wherever it was smoothed or made straight to.
-                let (point, direction) =
-                    crossings::gate_on_border(chains, *hex, door, &line, moved[at])
-                        .unwrap_or((moved[at], along(at)));
+                let point = crossings::gate_on_border(chains, *hex, door, &line, moved[at])
+                    .unwrap_or(moved[at]);
                 crossings.push(Crossing {
                     kind: CrossingKind::Gate,
                     point,
-                    direction,
                 });
                 held.push(vec![point]);
             }

@@ -180,6 +180,13 @@ flying stork being one bird; mallards and swans walk ashore where a bank lets th
 "Animals"; checks over 160 maps in `animals/wing_tests.rs` and `shore_tests.rs`; scenarios
 `animals-storks-take-wing-tiles`, `animals-swans-walk-ashore-tiles`). Open: the five flying models listed there.
 
+Mallards, swans and swimming geese keep 50 m from the sea's water and the tide's reach up a river (2026-12-26, README,
+"Animals"; check over 160 maps in `animals/fresh_tests.rs`). Open: a tile of sea painted just over a chunk's side does not
+move the birds of the chunk beside it until that is drawn again.
+
+Every animal's feet are on the ground or on the water's bed, and a heron wades in at most 0.3 m (2026-12-26, README; check over
+160 maps in `animals/feet_tests.rs`). Open: on the start maps geese go onto the water only from a walker, never by themselves.
+
 Four small faults (2026-12-25), each with a check that finds every animal with it: nothing that lies or sits is in the ground
 (`animals/ground_tests.rs`), no pose jumps from one frame to the next in any animal's life (`animals/smooth_tests.rs`), a stork
 points into a crosswind (`birds/tests.rs`). Open: a grazing cow's muzzle and a walking water bird's trailing foot go into the
@@ -1353,7 +1360,8 @@ map-app README, "Timber"). By the sun each part throws the shadow of its
 own shape. No fence crosses, doubles or folds back on another on any start map,
 none stands on a dike, a field's fence is smoothed as a path is, and the rails of a gate at a bridge reach the water
 (2026-12-26; the check is in `layout/props/tests/meetings.rs`, bench `timber-dike-fork-tiles`,
-`timber-dike-with-a-path-tiles` and `timber-gate-on-a-dam-tiles`). Open: an open gate's leaf is not checked against the
+`timber-dike-with-a-path-tiles` and `timber-gate-on-a-dam-tiles`). Every gate and stile has fence or water on both
+sides (2026-12-26). Open: an open gate's leaf is not checked against the
 fence beside it; a post at a chunk's edge is turned by the bays of its own chunk only; a bay is straight, so over a hump
 its rails sink in; a fence reads as bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
 walking on a bridge's deck; the woven reed screen; props built for the whole map on each layout (see "Left over on

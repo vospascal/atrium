@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use super::behaviour::{Sky, State};
 use super::body::{turned, TICK};
+use super::feet_tests::Feet;
 use super::flight::{apart, Point};
 use super::foul::Weather;
 use super::habitat::mix;
@@ -237,6 +238,9 @@ fn follow(
             }
             if !map.is(at.0, at.1, reactions.may_be(herd, index)) {
                 wrong.push(format!("{what}off its ground"));
+            }
+            if let Some(why) = Feet::of(map, herd, index, state).wrong() {
+                wrong.push(format!("{what}{why}"));
             }
             if map.fences.iter().any(|&line| {
                 (line.0 .0 - at.0).abs() < 8.0 && goes_over((old.east, old.north), at, line)

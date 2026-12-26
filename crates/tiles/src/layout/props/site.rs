@@ -228,6 +228,14 @@ impl<'a> Site<'a> {
         }
     }
 
+    /// Whether there is water, or the map's rim, `reach` off `point` on any side.
+    pub(super) fn water_round(&self, point: Point, reach: f64) -> bool {
+        (0..16).any(|turn| {
+            let (sine, cosine) = (f64::from(turn) * std::f64::consts::PI / 8.0).sin_cos();
+            self.wet(point + Point::new(cosine, sine) * reach)
+        })
+    }
+
     /// Whether `point` is where ditches or canals drain the land, so that they are its fences.
     pub(super) fn ditched(&self, point: Point) -> bool {
         let mut found = false;

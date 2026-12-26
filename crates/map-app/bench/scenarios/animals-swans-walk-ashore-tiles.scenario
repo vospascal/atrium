@@ -7,7 +7,7 @@ map:
    pa la la pa
   pa la la pa
    pa pa pa pa
-camera: view=27,-28,14 tilt=45 turn=0
+camera: view=24.8,-26.5,12 tilt=64 turn=20
 wind:   3,225
 hour:   15
 times:  123,130,142,279

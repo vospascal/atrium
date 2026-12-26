@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::line::crossing;
+use super::site::Site;
 use crate::point::Point;
 use crate::prop::{Prop, PropKind};
 
@@ -19,6 +20,13 @@ const STUB: f64 = 1.2;
 
 /// A fence shorter than this, in metres, that comes to no other, no gate and no stile is left out.
 const SHORTEST_ALONE: f64 = 6.0;
+
+/// A gate or a stile stands where the fence on both sides of it goes on by at least this, in metres, a bay and a half,
+/// or comes to water before that.
+const GOES_ON: f64 = 3.6;
+
+/// A post this near to water, in metres, stands at it.
+const AT_WATER: f64 = 0.6;
 
 /// A post within this of the line of a bay, in metres, stands on it.
 const ON_RAILS: f64 = 0.05;
@@ -335,7 +343,7 @@ impl Built {
         ));
     }
 
-    /// The gate or stile put up last is kept only if a fence comes to stand on both sides of it.
+    /// The gate or stile put up last is kept only if a fence goes on on both sides of it (`GOES_ON`).
     pub(super) fn opens_a_fence(&mut self) {
         // it is what was pushed last, after any posts of its own
         self.opened.push(self.props.len() - 1);
@@ -367,39 +375,63 @@ impl Built {
             .collect()
     }
 
-    /// The bays, but those in `dropped`, of the fences that are short and come to no gate and no stile, by
-    /// their place in `props`, each with its posts: a few metres of fence by themselves keep nothing in.
-    fn strays(&self, dropped: &HashSet<usize>) -> Vec<(usize, [(u64, u64); 2])> {
-        let mut at_post: HashMap<_, Vec<usize>> = HashMap::new();
+    /// The bays, gates and stiles, but those in `dropped`, by the posts they end at.
+    fn by_post(&self, dropped: &HashSet<usize>) -> HashMap<(u64, u64), Vec<usize>> {
+        let mut by_post: HashMap<_, Vec<usize>> = HashMap::new();
         let mut bars: Vec<usize> = self.bars.values().flatten().copied().collect();
         bars.retain(|index| !dropped.contains(index));
         bars.sort_unstable();
-        for index in &bars {
-            for end in <[Point; 2]>::from(ends(&self.props[*index])) {
-                at_post.entry(key(end)).or_default().push(*index);
+        for index in bars {
+            for end in <[Point; 2]>::from(ends(&self.props[index])) {
+                by_post.entry(key(end)).or_default().push(index);
             }
         }
-        let (mut seen, mut strays) = (HashSet::new(), Vec::new());
+        by_post
+    }
+
+    /// What hangs together with the post at `from`, bay by bay, but for `without`: their places in `props`.
+    fn joined(
+        &self,
+        by_post: &HashMap<(u64, u64), Vec<usize>>,
+        from: Point,
+        without: Option<usize>,
+    ) -> Vec<usize> {
+        let mut seen: HashSet<usize> = without.into_iter().collect();
+        let (mut fence, mut open) = (Vec::new(), vec![from]);
+        while let Some(post) = open.pop() {
+            for &index in by_post.get(&key(post)).into_iter().flatten() {
+                if seen.insert(index) {
+                    fence.push(index);
+                    open.extend(<[Point; 2]>::from(ends(&self.props[index])));
+                }
+            }
+        }
+        fence
+    }
+
+    /// How long the bays among `fence` are together, in metres.
+    fn length(&self, fence: &[usize]) -> f64 {
+        let bays = fence.iter().filter(|index| self.is_bay(**index));
+        bays.map(|index| ends(&self.props[*index]))
+            .map(|(from, to)| from.distance(to))
+            .sum()
+    }
+
+    /// The bays, but those in `dropped`, of the fences that are short and come to no gate and no stile, by
+    /// their place in `props`, each with its posts: a few metres of fence by themselves keep nothing in.
+    fn strays(&self, dropped: &HashSet<usize>) -> Vec<(usize, [(u64, u64); 2])> {
+        let by_post = self.by_post(dropped);
+        let mut bars: Vec<usize> = by_post.values().flatten().copied().collect();
+        bars.sort_unstable();
+        let (mut seen, mut strays) = (HashSet::<usize>::new(), Vec::new());
         for first in bars {
-            if !seen.insert(first) {
+            if seen.contains(&first) {
                 continue;
             }
-            let (mut fence, mut next) = (vec![first], 0);
-            while next < fence.len() {
-                let (from, to) = ends(&self.props[fence[next]]);
-                for other in [from, to].iter().flat_map(|end| &at_post[&key(*end)]) {
-                    if seen.insert(*other) {
-                        fence.push(*other);
-                    }
-                }
-                next += 1;
-            }
-            let length: f64 = fence
-                .iter()
-                .map(|index| ends(&self.props[*index]))
-                .map(|(from, to)| from.distance(to))
-                .sum();
-            if length < SHORTEST_ALONE && fence.iter().all(|index| self.is_bay(*index)) {
+            let fence = self.joined(&by_post, ends(&self.props[first]).0, None);
+            seen.extend(&fence);
+            if self.length(&fence) < SHORTEST_ALONE && fence.iter().all(|index| self.is_bay(*index))
+            {
                 strays.extend(fence.into_iter().map(|index| {
                     let (from, to) = ends(&self.props[index]);
                     (index, [key(from), key(to)])
@@ -409,35 +441,48 @@ impl Built {
         strays
     }
 
-    /// The props, less the stubs, the strays, the gates and stiles that opened a line whose fence did not come to stand on
-    /// both sides of them after all, and the posts that were only theirs.
-    pub(super) fn finish(mut self) -> Vec<Prop> {
+    /// The first of the gates and stiles that opened a line, but those in `dropped`, with no fence on one side of it that
+    /// goes on.
+    fn unclosed(&self, site: &Site, dropped: &HashSet<usize>) -> Option<usize> {
+        let by_post = self.by_post(dropped);
+        let at_water = |index: &usize| {
+            let (from, to) = ends(&self.props[*index]);
+            site.water_round(from, AT_WATER) || site.water_round(to, AT_WATER)
+        };
+        let closed = |index: usize, post: Point| {
+            let fence = self.joined(&by_post, post, Some(index));
+            self.length(&fence) >= GOES_ON || fence.iter().any(at_water)
+        };
+        let mut opened = self.opened.iter().copied();
+        opened.find(|index| {
+            let (from, to) = ends(&self.props[*index]);
+            !(dropped.contains(index) || closed(*index, from) && closed(*index, to))
+        })
+    }
+
+    /// The props, less the stubs, the strays, the gates and stiles that opened a line whose fence does not go on on both
+    /// sides of them after all, and the posts that were only theirs.
+    pub(super) fn finish(mut self, site: &Site) -> Vec<Prop> {
         let mut dropped = HashSet::new();
         let mut lone_ends = HashSet::new();
         for (index, end) in self.stubs() {
             dropped.insert(index);
             lone_ends.insert(key(end));
         }
-        let bayed: HashSet<_> = (0..self.props.len())
-            .filter(|index| self.is_bay(*index) && !dropped.contains(index))
-            .flat_map(|index| {
-                let (from, to) = ends(&self.props[index]);
-                [key(from), key(to)]
-            })
-            .collect();
+        // one dropped may have been all that another's fence went on to
+        while let Some(index) = self.unclosed(site, &dropped) {
+            dropped.insert(index);
+        }
+        let bayed = self.by_post(&dropped);
         // a gate's posts are its own: a fence that ends on one of a gate dropped needs a post there
         let mut orphaned = Vec::new();
-        for &index in &self.opened {
-            let prop = &self.props[index];
-            let ends = <[Point; 2]>::from(ends(prop));
-            if !ends.iter().all(|end| bayed.contains(&key(*end))) {
-                dropped.insert(index);
-                for end in ends {
-                    if !bayed.contains(&key(end)) {
-                        lone_ends.insert(key(end));
-                    } else if prop.kind() == PropKind::Gate {
-                        orphaned.push(Prop::post((end.x, end.y)));
-                    }
+        for index in self.opened.iter().filter(|index| dropped.contains(index)) {
+            let prop = &self.props[*index];
+            for end in <[Point; 2]>::from(ends(prop)) {
+                if !bayed.contains_key(&key(end)) {
+                    lone_ends.insert(key(end));
+                } else if prop.kind() == PropKind::Gate {
+                    orphaned.push(Prop::post((end.x, end.y)));
                 }
             }
         }

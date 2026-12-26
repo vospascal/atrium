@@ -1,12 +1,10 @@
-//! The gates, stiles and junction posts a path calls for that no fence's own opening gives: a gate on the
-//! dam where a path comes off its bridge into a polder's field, one where a path comes into such a field
-//! through its ditch line, and a post where two paths meet.
+//! The gates and junction posts a path calls for that no fence's own opening gives: a gate on the dam where a path
+//! comes off its bridge into a polder's field, and a post where two paths meet.
 
 use super::built::Built;
 use super::line::crossing;
 use super::runs::{stretch_stands, string, Opening};
 use super::site::{grazed, Site};
-use crate::layout::CrossingKind;
 use crate::point::Point;
 use crate::prop::{Prop, PropKind, RAIL_BAY_METRES};
 use crate::way::WayKind;
@@ -119,29 +117,6 @@ pub(super) fn dam_gates(site: &Site, bridges: &[Prop], built: &mut Built) {
             string(site, PropKind::RailBay, from, beside, built);
             string(site, PropKind::RailBay, to, beyond, built);
             break;
-        }
-    }
-}
-
-/// Where a path comes through a polder's ditch line into a grazed field and no run of fence opened for it.
-/// A path through a hedge gets nothing: the map draws no hedge to hang a gate in.
-pub(super) fn field_gates(site: &Site, built: &mut Built) {
-    for path in &site.layout.paths {
-        for crossing in &path.crossings {
-            let at = crossing.point;
-            if crossing.kind != CrossingKind::Gate || built.opening_near(at, 4.0) {
-                continue;
-            }
-            let into_field = site.ditched(at)
-                && [1.5, -1.5]
-                    .iter()
-                    .any(|far| grazed(site.ground(at + crossing.direction * *far)));
-            if into_field {
-                let opening = Opening::for_path(site, path.kind, at);
-                if let Some((from, to)) = across(site, opening, at, crossing.direction, built) {
-                    opening.stand(built, from, to);
-                }
-            }
         }
     }
 }

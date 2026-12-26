@@ -5,7 +5,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use super::behaviour::{Sky, State};
-use super::herds::Herd;
+use super::herds::{Herd, Member};
 use super::pose;
 use super::reactions::Reactions;
 use super::species::{Clip, ALL};
@@ -159,8 +159,11 @@ pub fn frame<'a>(
             if alpha <= 0.0 && dark <= 0.0 {
                 continue;
             }
-            let sink = species.measures().waterline * state.wet * member.size;
-            let position = [state.east as f32, state.north as f32, surface as f32 - sink];
+            let position = [
+                state.east as f32,
+                state.north as f32,
+                surface as f32 - sunk(herd, member, &state),
+            ];
             let far = pixels < NEAR_FROM;
             if alpha > 0.0 {
                 drawing.batches[batch(member.species, far, member.other_coat)].push(instance(
@@ -183,6 +186,22 @@ pub fn frame<'a>(
         }
     }
     drawing
+}
+
+/// How far under the ground as it is drawn, over water the water, an animal's feet are, in metres: on the bed, or as deep as
+/// it floats. Beside the water the drawn ground slopes from the bank to the water's surface, and the bed is under it by the
+/// depth mixed as its height is.
+pub(super) fn sunk(herd: &Herd, member: &Member, state: &State) -> f32 {
+    let species = ALL[member.species];
+    let depth =
+        (herd.habitat.as_ref()).map_or(0.0, |habitat| habitat.depth(state.east, state.north));
+    if species.swims() {
+        let afloat = species.measures().waterline * member.size;
+        let walking = depth.min(afloat);
+        walking + (afloat - walking) * state.wet
+    } else {
+        depth
+    }
 }
 
 /// How high it is in what it does, as a share of its standing height: lying it is half as high.
