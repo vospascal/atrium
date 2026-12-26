@@ -87,9 +87,11 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    (Texel's is 150 m, which gives 13 tiles a side; the generator's own spacing of 29.44 m gives 68), and the
    datum, since a tile's height is metres above the water with nothing below 0 and this ground lies some 30 to
    110 m above NAP with no open water. Not planned further.
-   Perhaps 5 by 5 km (Pascal, minutes later: "Might be oke to do 5x5 km"): at the generator's own spacing that is
-   170 tiles a side, nearly three times the tiles of the largest map measured (100x100); at tiles of 50 m it is
-   100 a side. Measure a layout and a frame at that size before choosing.
+   Perhaps 5 by 5 km (Pascal, minutes later: "Might be oke to do 5x5 km"): at real size (a tile is 29.4 m) that is
+   170 tiles a side, 28,900 tiles, between the two Texels that were measured whole on 2026-12-20 (the table under
+   "could you try rebuilding texel to scale": 21,256 tiles loaded in 11.8 s and drew in 19 ms with 7.7 GB; 38,365
+   in 22 s, 33 ms, 14 to 16 GB). Those are from before the savings of 2026-12-25, so measure again before choosing.
+   Texel is in proportion, not at real size (a tile stands for 150 or 75 m); 2 by 2 km at real size is 4,600 tiles.
 
 **Open on what is built (each section has the whole list):**
 
