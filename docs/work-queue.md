@@ -1160,7 +1160,7 @@ frame of 300 ms to 8 ms. Still on the frame's thread:
 - After an edit, each chunk that arrives is given to the GPU: about 2 ms a chunk, of which the 1.3 of its meshes
   are a worker's since the far ground mesh (what is left is not measured again); landmarks, walls and surroundings are
   placed again. Not measured by `--bench-hitch`, which paints nothing.
-- Timber props are built for the whole map on every layout (`layout/props`, tiles): 50 to 180 ms at 100x100
+- Timber props are built for the whole map on every layout (`layout/props`, tiles): 65 to 190 ms at 100x100
   on the layout's thread, not the frame's. Per piece it needs fence runs that do not cross pieces.
 - A window's `screenshot` makes the derived maps on the window's thread, to be exact: a few hundred ms, once.
 - Once, the first time: the day panel's texture 1 ms.
@@ -1283,8 +1283,10 @@ chose weeping ones for the lanes).
 
 Fences, gates, stiles, junction posts and bridges from models after Pascal's scans (tiles README, "Timber props";
 map-app README, "Timber"). By the sun each part throws the shadow of its
-own shape. No fence crosses, doubles or folds back on another on any start map (2026-12-26; the check is in
-`layout/props/tests/meetings.rs`, bench `timber-dike-fork-tiles`). Open: an open gate's leaf is not checked against the
+own shape. No fence crosses, doubles or folds back on another on any start map,
+none stands on a dike, a field's fence is smoothed as a path is, and the rails of a gate at a bridge reach the water
+(2026-12-26; the check is in `layout/props/tests/meetings.rs`, bench `timber-dike-fork-tiles`,
+`timber-dike-with-a-path-tiles` and `timber-gate-on-a-dam-tiles`). Open: an open gate's leaf is not checked against the
 fence beside it; a post at a chunk's edge is turned by the bays of its own chunk only; a bay is straight, so over a hump
 its rails sink in; a fence reads as bare posts from a little way off (wire is gone beyond some 40 m across a 1600-pixel view, rails beyond 100 m);
 walking on a bridge's deck; the woven reed screen; props built for the whole map on each layout (see "Left over on

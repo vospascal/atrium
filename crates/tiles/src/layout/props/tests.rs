@@ -240,12 +240,13 @@ fn closed(layout: &Layout) -> (usize, usize) {
         }
         for pair in chain.line.windows(2) {
             for at in along(pair[0], pair[1], 1.0) {
-                // where no fence can stand: water, a trunk, a path's edge, a cliff
+                // where no fence can stand: water, a trunk, a path's edge, a cliff, a dike
                 if site.ditched(at)
                     || site.wet(at)
                     || site.trunk(at, 1.0).is_some()
                     || site.path_edge(at, 2.0) < 1.5
                     || site.drop_near(at).is_some()
+                    || !site.off_dikes(at, 0.0)
                 {
                     continue;
                 }

@@ -29,7 +29,7 @@ fn field_borders(site: &Site, built: &mut Built) {
         }
         let rule = Rule {
             make: Make::ByPath,
-            set_back: true,
+            border: true,
             keep: &|point| !site.ditched(point),
         };
         runs::run(site, &whole(&chain.line, chain.closed), &rule, built);
@@ -51,7 +51,7 @@ fn path_sides(site: &Site, built: &mut Built) {
             };
             let rule = Rule {
                 make: Make::Rail,
-                set_back: false,
+                border: false,
                 keep: &keep,
             };
             for part in beside(&path.line, side, clear) {
@@ -67,7 +67,7 @@ fn dike_feet(site: &Site, built: &mut Built) {
     let keep = |point: Point| grazed(site.ground(point));
     let rule = Rule {
         make: Make::Rail,
-        set_back: false,
+        border: false,
         keep: &keep,
     };
     // where dikes meet or bend, the foot of the one is under the other

@@ -38,6 +38,19 @@ const SHARPEST: f64 = 30.0;
 const ZIGZAG: f64 = 40.0;
 const ZIGZAG_WITHIN: f64 = 1.5;
 
+/// A dike's foot is fenced off from its slope: a bay may lie this far up it, in metres.
+const UP_A_DIKE: f64 = 0.15;
+
+/// How far a path is kept clear before a bridge's end, and beside its deck for the handrail, in metres.
+const APPROACH: f64 = 2.0;
+const HANDRAIL: f64 = 0.15;
+
+/// The rails beside a gate at a bridge end this near to the water, in metres: stock would walk round them.
+const AT_WATER: f64 = 0.6;
+
+/// A gate this near to a bridge's end, in metres, is the bridge's.
+const AT_BRIDGE: f64 = 3.0;
+
 /// The side of the cells the timber is looked up in, in metres: longer than any bay or gate.
 const CELL: f64 = 4.0;
 
@@ -263,6 +276,9 @@ pub(super) fn faults(site: &Site, props: &[Prop]) -> Vec<(&'static str, Point)> 
         if doubled {
             faults.push(("a fence runs along another", middle));
         }
+        if along(bar.from, bar.to, 0.2).any(|at| !site.off_dikes(at, -UP_A_DIKE)) {
+            faults.push(("a bay climbs a dike", middle));
+        }
         if site.path_edge(middle, 1.0) < -IN_PATH {
             faults.push(("a bay lies in a path", middle));
         }
@@ -273,18 +289,71 @@ pub(super) fn faults(site: &Site, props: &[Prop]) -> Vec<(&'static str, Point)> 
             continue;
         }
         let (from, to) = ends(prop);
-        let way = to - from;
-        let side = Point::new(-way.y, way.x) * (prop.width() / 2.0 / way.length().max(1e-9));
-        let rim = [from + side, to + side, to - side, from - side];
+        let way = (to - from) * (1.0 / from.distance(to).max(1e-9));
+        let deck = |past: f64, beside: f64| {
+            let side = Point::new(-way.y, way.x) * (prop.width() / 2.0 + beside);
+            let (from, to) = (from - way * past, to + way * past);
+            [from + side, to + side, to - side, from - side]
+        };
+        let gate = near_bars(&bars, from, to).find(|bar| {
+            let middle = (bar.from + bar.to) * 0.5;
+            bar.kind == PropKind::Gate && middle.distance(from).min(middle.distance(to)) < AT_BRIDGE
+        });
+        for post in gate.iter().flat_map(|gate| [gate.from, gate.to]) {
+            if !comes_to_water(site, &bars, post) {
+                faults.push(("a gate at a bridge can be walked round", post));
+            }
+        }
         for bar in near_bars(&bars, from, to) {
-            if (0..4)
-                .any(|corner| crosses((bar.from, bar.to), (rim[corner], rim[(corner + 1) % 4])))
-            {
-                faults.push(("a bay crosses a bridge", (bar.from + bar.to) * 0.5));
+            let middle = (bar.from + bar.to) * 0.5;
+            if over(bar, deck(0.0, HANDRAIL)) {
+                faults.push(("a fence crosses a bridge", middle));
+            } else if bar.is_bay() && over(bar, deck(APPROACH, -HANDRAIL)) {
+                faults.push(("a bay crosses the way onto a bridge", middle));
             }
         }
     }
     faults
+}
+
+/// Whether the fence from a gate's post at `post` goes on to the water, or to more than a rail or three.
+fn comes_to_water(site: &Site, bars: &[Bar], post: Point) -> bool {
+    let (mut here, mut gone) = (post, Vec::new());
+    for _ in 0..4 {
+        let Some((index, next)) = bars.iter().enumerate().find_map(|(index, bar)| {
+            let next = if bar.from.distance(here) < 0.01 {
+                bar.to
+            } else if bar.to.distance(here) < 0.01 {
+                bar.from
+            } else {
+                return None;
+            };
+            (bar.is_bay() && !gone.contains(&index)).then_some((index, next))
+        }) else {
+            return !gone.is_empty()
+                && (0..16).any(|turn| {
+                    let angle = f64::from(turn) * std::f64::consts::PI / 8.0;
+                    site.wet(here + Point::new(angle.cos(), angle.sin()) * AT_WATER)
+                });
+        };
+        gone.push(index);
+        here = next;
+    }
+    true
+}
+
+/// Whether a bar lies in the four-sided place `rim`, whole or in part.
+fn over(bar: &Bar, rim: [Point; 4]) -> bool {
+    let inside = |at: Point| {
+        (0..4).all(|corner| {
+            let (start, end) = (rim[corner], rim[(corner + 1) % 4]);
+            // the rim goes round with the clock
+            (end.x - start.x) * (at.y - start.y) - (end.y - start.y) * (at.x - start.x) < 0.0
+        })
+    };
+    inside(bar.from)
+        || inside(bar.to)
+        || (0..4).any(|corner| crosses((bar.from, bar.to), (rim[corner], rim[(corner + 1) % 4])))
 }
 
 /// The bars that may reach the deck from `from` to `to`.

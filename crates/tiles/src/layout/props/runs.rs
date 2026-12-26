@@ -12,19 +12,20 @@ use crate::point::Point;
 use crate::prop::{
     PropKind, NARROW_GATE_METRES, RAIL_BAY_METRES, STILE_METRES, WIDE_GATE_METRES, WIRE_BAY_METRES,
 };
+use crate::smoothing::smoothed_through;
 use crate::way::WayKind;
 
 /// How far a straight stretch of fence may lie from the line it stands for, in metres.
 const STRAIGHT_WITHIN: f64 = 0.35;
-
-/// A fence set back from a cliff's edge is evened over so many steps on either side of a place.
-const EVENED_OVER: usize = 8;
 
 /// Ground that rises or falls more than this over one step is too steep to fence: a bank or a cliff.
 const STEEP_METRES: f64 = 0.8;
 
 /// The most one end of a bay may stand over the other, in metres.
 const STEEPEST_BAY_METRES: f64 = 1.6;
+
+/// A straight bay may cut this far into the foot of a dike that bends, in metres.
+const UP_A_DIKE: f64 = 0.1;
 
 /// A fence keeps this far off a path's edge, in metres, but where it opens for that path.
 const PATH_CLEAR: f64 = 0.15;
@@ -107,8 +108,8 @@ pub(super) enum Make {
 
 pub(super) struct Rule<'a> {
     pub(super) make: Make,
-    /// Whether the fence stands back from a cliff's edge.
-    pub(super) set_back: bool,
+    /// Whether the line is a field's border, whose fence stands back from a cliff's edge and is smoothed.
+    pub(super) border: bool,
     /// Whether the line is fenced at a point.
     pub(super) keep: &'a dyn Fn(Point) -> bool,
 }
@@ -155,13 +156,10 @@ fn crossed(site: &Site, line: &Measured) -> Vec<Crossed> {
 
 /// `line` moved back from any cliff's edge, in as many parts as it can be: the fence then has its crossings
 /// where it stands, not where the line it stands for ran. Each point finds its own way back, a metre at a time
-/// in one of eight directions, so what they make together is ragged and folds: a fence is strung along the
-/// middle of it.
+/// in one of eight directions, so what they make together is ragged and folds.
 fn set_back(site: &Site, line: &[Point]) -> Vec<Vec<Point>> {
-    // each with whether it was moved
-    let mut parts: Vec<Vec<(Point, bool)>> = vec![Vec::new()];
-    for start in Measured::new(line).steps() {
-        let mut here = start;
+    let mut parts: Vec<Vec<Point>> = vec![Vec::new()];
+    for mut here in Measured::new(line).steps() {
         for _ in 0..12 {
             let Some(way) = site.drop_near(here) else {
                 break;
@@ -170,52 +168,26 @@ fn set_back(site: &Site, line: &[Point]) -> Vec<Vec<Point>> {
         }
         if site.drop_near(here).is_none() {
             if let Some(part) = parts.last_mut() {
-                part.push((here, here != start));
+                part.push(here);
             }
         } else if parts.last().is_some_and(|part| !part.is_empty()) {
             parts.push(Vec::new());
         }
     }
     parts
-        .iter()
-        .map(|part| {
-            unfolded(
-                &evened(&evened(part))
-                    .into_iter()
-                    .map(|(point, _)| point)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect()
 }
 
-/// The points of a line, those with a moved one near by each put in the middle of its neighbours, and then
-/// moved themselves.
-fn evened(line: &[(Point, bool)]) -> Vec<(Point, bool)> {
-    (0..line.len())
-        .map(|index| {
-            // as many on both sides, so that an end stays where it is
-            let reach = EVENED_OVER.min(index).min(line.len() - 1 - index);
-            let near = &line[index - reach..=index + reach];
-            if !near.iter().any(|(_, moved)| *moved) {
-                return line[index];
-            }
-            let sum = near
-                .iter()
-                .fold(Point::new(0.0, 0.0), |sum, (point, _)| sum + *point);
-            (sum * (1.0 / near.len() as f64), true)
-        })
-        .collect()
-}
-
-/// Builds the fence along `line` as `rule` says.
+/// Builds the fence along `line` as `rule` says. A field's border has corners, and is ragged where it is set
+/// back: its fence is smoothed as a path's line is. The line beside a path or a dike comes from a smooth one,
+/// and smoothed again it would cut into the dike it goes round.
 pub(super) fn run(site: &Site, line: &[Point], rule: &Rule, built: &mut Built) {
-    if rule.set_back && line.len() >= 2 {
-        for part in set_back(site, line) {
-            along(site, &part, rule, built);
-        }
-    } else {
+    if !rule.border {
         along(site, line, rule, built);
+        return;
+    }
+    for part in set_back(site, line) {
+        let smooth = smoothed_through(&unfolded(&part), &[]);
+        along(site, &unfolded(&smooth), rule, built);
     }
 }
 
@@ -385,7 +357,8 @@ fn placed(site: &Site, at: Point, rule: &Rule, near_opening: bool) -> Option<Poi
         }
     }
     let clear = near_opening || site.path_edge(here, 1.0) > PATH_CLEAR;
-    (clear && !site.wet(here) && !site.built_on(here, 5.0)).then_some(here)
+    (clear && !site.wet(here) && !site.built_on(here, 5.0) && site.off_dikes(here, 0.0))
+        .then_some(here)
 }
 
 /// The corners of `run` with every stretch between two kept ones within `STRAIGHT_WITHIN` of it
@@ -413,8 +386,8 @@ fn corners(run: &[Point]) -> Vec<Point> {
         .collect()
 }
 
-/// Whether a bay may run from `from` to `to`: not up a bank, dry all along, clear of trunks, buildings
-/// and paths.
+/// Whether a bay may run from `from` to `to`: not up a bank or a dike, dry all along, clear of trunks,
+/// buildings and paths.
 pub(super) fn bay_stands(site: &Site, from: Point, to: Point) -> bool {
     let length = from.distance(to);
     let steps = (length / 0.2).ceil().max(1.0) as usize;
@@ -432,7 +405,10 @@ pub(super) fn bay_stands(site: &Site, from: Point, to: Point) -> bool {
         && level
         && (0..=steps).all(|step| {
             let at = from + (to - from) * (step as f64 / steps as f64);
-            !site.wet(at) && site.trunk(at, 0.4).is_none() && !site.built_on(at, 4.0)
+            !site.wet(at)
+                && site.trunk(at, 0.4).is_none()
+                && !site.built_on(at, 4.0)
+                && site.off_dikes(at, -UP_A_DIKE)
         })
 }
 
