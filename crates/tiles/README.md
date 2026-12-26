@@ -844,8 +844,10 @@ and seed give the same props. A prop is in the piece its middle is on and in tha
   a stile 1 m; a footbridge at least 1.2 m (Hampshire County Council, footbridge guidance).
 
 Decisions that look wrong and are right: the line is set back from a cliff *before* its crossings with paths are
-found, or a stile is left standing alone where the fence no longer is; a fence's gate or stile is kept only with a bay
-at each end; a path through a hedge gets no gate, because nothing draws the hedge it would hang in; a bridge over wide
+found, or a stile is left standing alone where the fence no longer is; a fence's gate or stile is kept only where the
+fence goes on on both sides of it by a bay and a half or comes to water, and where it is dropped the path goes past the
+fence's end; a path through a hedge gets no gate, because nothing draws the hedge it would hang in, and nor does one
+that comes into a polder's field where no fence is; a bridge over wide
 water may lie some metres off the crossing where the path bends, and only its ends are on the path; a line set off to
 one side (`line.rs`, `beside`) is trimmed by its distance from the line it came from, not by looking for where it
 crosses itself: on the inside of a bend tighter than the offset it swings back over itself, and at a fork of dikes it
@@ -865,10 +867,13 @@ dikes; 30,020 bays stood on a dike, along its crest beside the path or up its sl
 could be walked round. Now none (`tests/meetings.rs`, which also finds zigzags, needless gaps, bays in a path and bays
 across the way onto a bridge). **Count the gates and stiles after a change of these rules:** a rule a little too
 strict takes a bay from beside a stile, the stile goes with it, and the map has fewer faults for having no stiles
-(once 0 of 1,843, once 436). **Smoothing alone was not the fix:** put on the first placing it took the doubled bays
-from 9,073 to 777, the sharp corners from 13,605 to 2,514 and the crossings from 6,281 to 1,200, but left the zigzags
-(9,112 to 8,962) and 20,709 bays on dikes. **A check finds only what it was told of:** the fences on dikes and the
-open gates were seen on the bench, after the first checks had passed on every map.
+(once 0 of 1,843, once 436). On 53 of 480 maps 137 sides of gates and stiles closed nothing, and no check saw it until
+one asked what each gate closes. 130 of them came of a rule that put a gate wherever a path came into a polder's field
+"through its ditch line": no ditch lay beside any of them in the 48 maps looked at, and the rule and its 78 gates are
+gone. **Smoothing alone was not the fix:** put on the first placing it took the doubled bays from 9,073 to 777, the
+sharp corners from 13,605 to 2,514 and the crossings from 6,281 to 1,200, but left the zigzags (9,112 to 8,962) and
+20,709 bays on dikes. **A check finds only what it was told of:** the fences on dikes and the open gates were seen on
+the bench, after the first checks had passed on every map.
 
 Known gaps: a gate's open leaf is not checked against the fence beside it; two trunks close together on a line leave a
 gap of a step; the props are recomputed for the whole layout on every change (30x26: 5 to 12 ms, 100x100: 65 to 190

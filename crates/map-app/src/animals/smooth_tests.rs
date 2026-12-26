@@ -196,7 +196,8 @@ fn no_pose_jumps_on_a_lake_or_a_meadow() {
         let habitat = Habitat::new(piece.corner(), |column, _| {
             if column < 32 {
                 Sample {
-                    swim: Some(0.6),
+                    swim: true,
+                    depth: 0.6,
                     ..Sample::default()
                 }
             } else {

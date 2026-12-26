@@ -1,7 +1,7 @@
 //! How the timber of a map meets: no fence crosses, doubles or folds back on another, and none runs through a
-//! gate, a stile or a bridge.
+//! gate, a stile or a bridge, and every gate and stile has what it closes on both sides.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::super::runs::{bay_stands, gentle};
 use super::super::site::Site;
@@ -50,6 +50,13 @@ const AT_WATER: f64 = 0.6;
 
 /// A gate this near to a bridge's end, in metres, is the bridge's.
 const AT_BRIDGE: f64 = 3.0;
+
+/// Less fence than this, in metres, is a piece that keeps nothing in: two bays and a half.
+const LEAST_FENCE: f64 = 6.0;
+
+/// The fence beside a gate or a stile goes on by at least this, in metres, a bay and a half, before it ends where the
+/// field does.
+const GOES_ON: f64 = 3.6;
 
 /// The side of the cells the timber is looked up in, in metres: longer than any bay or gate.
 const CELL: f64 = 4.0;
@@ -284,6 +291,26 @@ pub(super) fn faults(site: &Site, props: &[Prop]) -> Vec<(&'static str, Point)> 
         }
     }
 
+    let mut alone = vec![true; bars.len()];
+    for (index, bar) in bars.iter().enumerate() {
+        if !bar.is_bay() {
+            for post in [bar.from, bar.to] {
+                if !goes_on(site, &bars, near, index, post) {
+                    faults.push(("a gate or a stile has nothing to close beside it", post));
+                }
+            }
+        } else if alone[index] {
+            let fence = joined(&bars, near, None, [bar.from, bar.to]);
+            for part in &fence {
+                alone[*part] = false;
+            }
+            if fence.iter().all(|part| bars[*part].is_bay()) && length(&bars, &fence) < LEAST_FENCE
+            {
+                faults.push(("a piece of fence stands alone", bar.from));
+            }
+        }
+    }
+
     for prop in props {
         if !matches!(prop.kind(), PropKind::Bridge | PropKind::PlankBridge) {
             continue;
@@ -316,6 +343,51 @@ pub(super) fn faults(site: &Site, props: &[Prop]) -> Vec<(&'static str, Point)> 
     faults
 }
 
+/// The bars that hang together with `posts`, post by post, but for `without`.
+fn joined<I: Iterator<Item = usize>>(
+    bars: &[Bar],
+    near: impl Fn(Point) -> I,
+    without: Option<usize>,
+    posts: impl IntoIterator<Item = Point>,
+) -> BTreeSet<usize> {
+    let mut found = BTreeSet::new();
+    let mut open: Vec<Point> = posts.into_iter().collect();
+    while let Some(post) = open.pop() {
+        for index in near(post).filter(|index| Some(*index) != without) {
+            let (from, to) = (bars[index].from, bars[index].to);
+            let holds = from.distance(post).min(to.distance(post)) < 0.01;
+            if holds && found.insert(index) {
+                open.extend([from, to]);
+            }
+        }
+    }
+    found
+}
+
+/// How much fence `parts` are together, in metres, their gates and stiles aside.
+fn length(bars: &[Bar], parts: &BTreeSet<usize>) -> f64 {
+    let bays = parts.iter().map(|part| &bars[*part]);
+    bays.filter(|bar| bar.is_bay())
+        .map(|bar| bar.from.distance(bar.to))
+        .sum()
+}
+
+/// Whether what the gate or stile `opening` closes goes on from its post at `post`: fence enough, or water at the
+/// post or where a shorter piece of fence from it ends.
+fn goes_on<I: Iterator<Item = usize>>(
+    site: &Site,
+    bars: &[Bar],
+    near: impl Fn(Point) -> I,
+    opening: usize,
+    post: Point,
+) -> bool {
+    let fence = joined(bars, near, Some(opening), [post]);
+    let mut posts = fence
+        .iter()
+        .flat_map(|part| [bars[*part].from, bars[*part].to]);
+    length(bars, &fence) >= GOES_ON || posts.any(|post| site.water_round(post, AT_WATER))
+}
+
 /// Whether the fence from a gate's post at `post` goes on to the water, or to more than a rail or three.
 fn comes_to_water(site: &Site, bars: &[Bar], post: Point) -> bool {
     let (mut here, mut gone) = (post, Vec::new());
@@ -330,11 +402,7 @@ fn comes_to_water(site: &Site, bars: &[Bar], post: Point) -> bool {
             };
             (bar.is_bay() && !gone.contains(&index)).then_some((index, next))
         }) else {
-            return !gone.is_empty()
-                && (0..16).any(|turn| {
-                    let angle = f64::from(turn) * std::f64::consts::PI / 8.0;
-                    site.wet(here + Point::new(angle.cos(), angle.sin()) * AT_WATER)
-                });
+            return !gone.is_empty() && site.water_round(here, AT_WATER);
         };
         gone.push(index);
         here = next;

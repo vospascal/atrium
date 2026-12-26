@@ -1,4 +1,4 @@
-shows:  A grey heron alone by fresh water: standing still, neck drawn in or out, now and then a slow step or a stab
+shows:  A grey heron alone in the shallows of a pool: it stands on the bed and the water cuts its legs; now and then a slow step or a stab
 scene:  tiles
 animals: on
 map:
@@ -28,7 +28,7 @@ map:
     se  se  se  sa  sa  he+ he+ sa  wo  wo  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he+ he  he  he  he  he+ he+ he+ he+ he+
   se  se  se  se  sa  sa  he+ sa  sa  wo  pa  pa  bu  bu  bu  bu  bu  bu  bu  bu  pa  he  he  he  he  he+ he+ he+ he+ he+
     se  se  se  sa  sa  sa+ sa  sa  wo  wo  di  di  di  di  di  di  di  di  di  di  he  he  he  he+ he+ he+ he+ he+ he+ he+
-camera: view=166,-205,14 tilt=45 turn=0
+camera: view=166,-204.1,3 tilt=68 turn=300
 wind:   4,225
 hour:   18.0
 times:  20

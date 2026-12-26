@@ -11,6 +11,7 @@
 
 use atrium_tiles::{Heights, Piece, Pieces, PropKind, TileKind, WaterKind, TIDE_RANGE_METRES};
 
+use super::brackish;
 use crate::plants;
 
 /// Samples along a side, both sides counted.
@@ -18,7 +19,7 @@ pub const ACROSS: usize = Heights::ACROSS;
 
 /// A sample an animal can graze.
 pub const GRAZE: u16 = 1;
-/// A sample a water bird can swim on.
+/// A sample a water bird can swim on: fresh water, and none the sea's comes into or that is near it (`brackish.rs`).
 pub const SWIM: u16 = 2;
 /// Fresh water a heron can stand in, and the bank by it.
 pub const WADE: u16 = 4;
@@ -44,16 +45,20 @@ pub const ROUGH: u16 = 1024;
 pub const SEA: u16 = 2048;
 /// A tree's trunk: what an animal stands in the lee of.
 pub const TRUNK: u16 = 4096;
-/// The reeds, the shallows and the bank by fresh water: what a goose pushes through on its way to the water, and does
-/// not graze.
+/// The reeds, the shallows and the bank by fresh water, away from the sea's (`brackish.rs`): what a goose pushes through
+/// on its way to the water, and does not graze.
 pub const SHORE: u16 = 8192;
 /// Where a duck or a swan walks ashore: the shallows of fresh water, the bank beside it and short grass, nowhere
-/// steep, tall or on a path.
+/// steep, tall or on a path, nor near the sea's water (`brackish.rs`).
 pub const WATERSIDE: u16 = 16384;
 
-/// How deep a heron stands, and how far off the water its bank goes, in metres (by eye: its legs are 45 cm).
-const WADE_DEPTH: f32 = 0.3;
+/// How deep a heron stands, in metres: its model's hip is at 37 cm, and it keeps its feathers dry.
+pub(super) const WADE_DEPTH: f32 = 0.3;
+/// How deep the water may be over the ground of an animal that keeps its feet dry, in metres: a bank's wet rim.
+pub(super) const DRY_DEPTH: f32 = 0.05;
+/// How far off the water its bank goes, and a heron's, in metres (by eye).
 const BANK: u8 = 2;
+const WADERS_BANK: u8 = 3;
 /// How far from an edge a fox keeps, how far from a wood a roe deer, and how far up a beach a seal, in metres (by
 /// eye).
 const ALONG_EDGE: u8 = 14;
@@ -66,6 +71,9 @@ const BEACH_HEIGHT: f32 = 1.0;
 const DUNES_FROM: f32 = 1.5;
 /// How much the ground may rise in a metre where an animal runs (by eye: a dike's side, no cliff).
 const STEEPEST: f32 = 0.7;
+
+/// How deep the water is at most that a duck or a swan walks ashore through, in metres (by eye).
+const SHALLOWS: f32 = 0.3;
 
 /// How much water a bird swims in at least, in metres.
 pub(super) const SWIM_DEPTH: f32 = 0.1;
@@ -88,8 +96,10 @@ const SAMPLE_REACH: f32 = 0.71;
 pub struct Sample {
     /// Pasture free for an animal: no water, path, dike, pool, reed, trunk or landmark.
     pub graze: bool,
-    /// The depth of fresh water here, where a bird could swim.
-    pub swim: Option<f32>,
+    /// Whether a water bird can swim here (`SWIM`).
+    pub swim: bool,
+    /// How deep the fresh water is here, in metres.
+    pub depth: f32,
     /// The flags of the animals seldom seen (`WADE` to `HAUL`).
     pub wild: u16,
     /// How far the tide has to have fallen from high water before this is dry, in metres.
@@ -129,7 +139,7 @@ pub struct Habitat {
     /// The north-west corner, metres east and north.
     corner: (f64, f64),
     flags: Vec<u16>,
-    /// The depth of the water at each sample in centimetres, at most 255.
+    /// The depth of the fresh water at each sample in centimetres, at most 255.
     depths: Vec<u8>,
     /// `Sample::covered` in centimetres; empty where no sample is under the sea.
     covered: Vec<u8>,
@@ -172,10 +182,10 @@ impl Habitat {
                     covered.resize(ACROSS * ACROSS, 0);
                     covered[index] = (told.covered * 100.0).ceil().min(255.0) as u8;
                 }
-                if let Some(depth) = told.swim {
+                if told.swim {
                     flags[index] |= SWIM;
-                    depths[index] = (depth * 100.0).clamp(0.0, 255.0) as u8;
                 }
+                depths[index] = (told.depth * 100.0).round().clamp(0.0, 255.0) as u8;
             }
         }
         let waters = connected(corner, &flags, SWIM);
@@ -347,6 +357,17 @@ impl Habitat {
                         .is_some_and(|height| height >= DUNES_FROM));
         }
         let bank = within(&fresh, BANK);
+        // where the tide does not come, a heron's: what stands in the tide's water would be in the air or under it as it goes
+        let still: Vec<bool> = (fresh.iter().enumerate())
+            .map(|(index, fresh)| {
+                *fresh
+                    && water.is_some_and(|water| water.tide(index % ACROSS, index / ACROSS) == 0.0)
+            })
+            .collect();
+        let still_bank = within(&still, WADERS_BANK);
+        let deepest =
+            deepest_round(|column, row| water.map_or(0.0, |water| water.depth(column, row)));
+        let near_the_sea = brackish::near_the_sea(pieces, piece);
         let by_wood = within(&wood, FROM_COVER);
         let by_edge = within(&edge, ALONG_EDGE);
         let by_sea = within(&sea, UP_THE_BEACH);
@@ -365,12 +386,13 @@ impl Habitat {
                 if taken[index] || fenced[index] {
                     continue;
                 }
-                if (reed[index] || bank[index]) && !bridged[index] {
+                if (reed[index] || bank[index]) && !bridged[index] && !near_the_sea[index] {
                     *flags |= SHORE;
                 }
                 if reed[index] {
                     continue;
                 }
+                let mut low_bank = false;
                 if water_here.is_none() && !grounds.in_a_pool(column, row) {
                     *flags |= run_over(kind, height);
                     let steep = [(column.wrapping_sub(1), row), (column, row.wrapping_sub(1))]
@@ -379,7 +401,8 @@ impl Habitat {
                         .filter(|&(column, row)| column < ACROSS && row < ACROSS)
                         .filter_map(|(column, row)| heights?.at(column, row))
                         .any(|beside| (beside - height).abs() > STEEPEST);
-                    if steep {
+                    low_bank = *flags & LAND != 0 && !steep;
+                    if steep || deepest[index] > DRY_DEPTH {
                         *flags &= !(LAND | WOOD | ROUGH);
                     }
                 }
@@ -396,8 +419,12 @@ impl Habitat {
                 }
                 if let Some(water) = water.filter(|_| water_here.is_some()) {
                     let depth = water.depth(column, row);
-                    if fresh[index] && depth <= WADE_DEPTH && !bridged[index] {
-                        *flags |= WADE | WATERSIDE;
+                    if fresh[index] && depth <= SHALLOWS && !bridged[index] && !near_the_sea[index]
+                    {
+                        *flags |= WATERSIDE;
+                    }
+                    if still[index] && deepest[index] <= WADE_DEPTH && !bridged[index] {
+                        *flags |= WADE;
                     }
                     let share = water.tide(column, row);
                     let falls =
@@ -416,13 +443,12 @@ impl Habitat {
                     continue;
                 }
                 let dike = grounds.on_a_dike(column, row);
-                if bank[index] {
+                if still_bank[index] && deepest[index] <= WADE_DEPTH {
                     *flags |= WADE;
                 }
                 let short = matches!(kind, Some(TileKind::Pasture | TileKind::Damp))
-                    || bank[index] && *flags & (WOOD | ROUGH) == 0;
-                // `LAND` is not where it is steep
-                if short && !dike && *flags & LAND != 0 {
+                    || bank[index] && run_over(kind, height) & (WOOD | ROUGH) == 0;
+                if short && low_bank && !dike && !near_the_sea[index] {
                     *flags |= WATERSIDE;
                 }
                 if !dike
@@ -466,18 +492,9 @@ impl Habitat {
         let mut habitat = Habitat::new(corner, |column, row| {
             let index = row * ACROSS + column;
             let water_here = water.and_then(|water| water.kind(column, row));
-            let swim = match water_here {
-                Some(
-                    WaterKind::Lake
-                    | WaterKind::Pond
-                    | WaterKind::Stream
-                    | WaterKind::Ditch
-                    | WaterKind::Canal,
-                ) => water
-                    .map(|water| water.depth(column, row))
-                    .filter(|depth| *depth >= SWIM_DEPTH && !bridged[index]),
-                _ => None,
-            };
+            let depth = water
+                .filter(|_| fresh[index])
+                .map_or(0.0, |water| water.depth(column, row));
             let graze = grounds.at(column, row) == Some(TileKind::Pasture)
                 && water_here.is_none()
                 && !grounds.on_a_dike(column, row)
@@ -488,7 +505,8 @@ impl Habitat {
                 && off_path[index] >= OFF_PATH;
             Sample {
                 graze,
-                swim,
+                swim: depth >= SWIM_DEPTH && !bridged[index] && !near_the_sea[index],
+                depth,
                 wild: wild[index],
                 covered: covered[index],
             }
@@ -571,7 +589,7 @@ impl Habitat {
             .is_some_and(|index| self.flags[index] & mask != 0)
     }
 
-    /// The depth of the water at a point, mixed between the samples round it, 0 on land.
+    /// The depth of the fresh water at a point, mixed between the samples round it, 0 on land.
     pub fn depth(&self, east: f64, north: f64) -> f32 {
         self.mixed(&self.depths, east, north, 100.0)
     }
@@ -713,6 +731,37 @@ fn within(marked: &[bool], steps: u8) -> Vec<bool> {
     reached
 }
 
+/// How deep the water is at the deepest over the ground nearest each sample, in metres, from how deep it is over each:
+/// mixed between them it is so at the ground's middle, at a corner or halfway along a side of it.
+fn deepest_round(over: impl Fn(usize, usize) -> f32) -> Vec<f32> {
+    let over: Vec<f32> = (0..ACROSS * ACROSS)
+        .map(|index| over(index % ACROSS, index / ACROSS))
+        .collect();
+    let mut deepest = over.clone();
+    let mut mean = |samples: &[usize]| {
+        let depth = samples.iter().map(|&at| over[at]).sum::<f32>() / samples.len() as f32;
+        for &at in samples {
+            deepest[at] = deepest[at].max(depth);
+        }
+    };
+    for row in 0..ACROSS {
+        for column in 0..ACROSS {
+            let at = row * ACROSS + column;
+            let (east, south) = (column + 1 < ACROSS, row + 1 < ACROSS);
+            if east {
+                mean(&[at, at + 1]);
+            }
+            if south {
+                mean(&[at, at + ACROSS]);
+            }
+            if east && south {
+                mean(&[at, at + 1, at + ACROSS, at + ACROSS + 1]);
+            }
+        }
+    }
+    deepest
+}
+
 /// Marks the samples within `reach` of the straight way from `from` to `to`.
 fn mark_line(
     marked: &mut [bool],
@@ -819,7 +868,12 @@ mod tests {
     fn scene() -> Habitat {
         Habitat::new((0.0, 0.0), |column, row| Sample {
             graze: !(40..=50).contains(&column) && !(99..=101).contains(&row),
-            swim: (40..=50).contains(&column).then_some(1.0),
+            swim: (40..=50).contains(&column),
+            depth: if (40..=50).contains(&column) {
+                1.0
+            } else {
+                0.0
+            },
             ..Sample::default()
         })
     }

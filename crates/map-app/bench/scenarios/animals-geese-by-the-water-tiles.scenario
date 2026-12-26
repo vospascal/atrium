@@ -1,4 +1,4 @@
-shows:  A flock of geese grazing on the grass beside a lake, some of them swimming on it
+shows:  A flock of geese grazing on the grass beside a lake, their feet on the ground
 scene:  tiles
 animals: on
 map:
@@ -7,7 +7,7 @@ map:
   la la la pa pa pa
    la la la la pa pa
   la la la la la la
-camera: view=26,-36,60 tilt=45 turn=0
+camera: view=18.5,-32,8 tilt=66 turn=180
 wind:   4,225
 hour:   15
 times:  20
