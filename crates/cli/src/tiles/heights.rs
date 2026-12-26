@@ -8,7 +8,8 @@
 //!    `judge` counts it: land the sheets do not reach is not counted (it gets no number), and a sea tile
 //!    with data beside a land tile is the picture's coast one tile off, not a wrong fit.
 //! 2. `tally`: every pixel with data goes to the hexagon it lies in (`Place::at`, the layout's own
-//!    hexagons), and a tile's height is the mean of its pixels, none when under half of its area has data.
+//!    hexagons), and a tile's height is the mean of its pixels; on a map with a sea none when under half of its area
+//!    has data (`least_share`).
 //! 3. `Datum`: the metres above NAP become metres above the map's water, which is NAP 0 where the map has a sea
 //!    and the lowest tile where it has none, and are drawn as small as the lengths are when `--in-proportion`
 //!    says so.
@@ -46,7 +47,8 @@ usage: atrium-cli tiles heights --ahn <folder> --map <file> [--tile-metres <metr
                            and the lines of any other tile kept)
 
 Finds where the map lies on the Dutch grid, prints how well the data's land agrees with the map's land
-and sea, and gives each land tile the mean height of the data inside it. It refuses to write when the
+and sea, and gives each land tile the mean height of the data inside it (on a map with a sea only where the data has
+at least half of the tile). It refuses to write when the
 agreement is under 90 % for either land or sea.
 ";
 
@@ -197,7 +199,13 @@ fn run(arguments: &Arguments) -> Result<(), String> {
         ));
     }
     let kinds: HashMap<Place, TileKind> = map.places().collect();
-    let means = means_of(&tallies, &kinds, &frame, sheets[0].pixel);
+    let means = means_of(
+        &tallies,
+        &kinds,
+        &frame,
+        sheets[0].pixel,
+        least_share(has_sea),
+    );
     let datum = Datum {
         base: arguments
             .base
@@ -749,19 +757,33 @@ pub(super) struct TileHeight {
     pub(super) cut: bool,
 }
 
-/// The mean of the data, in metres above NAP, of each land tile that has data over at least half of its area.
+/// The share of its ground a land tile must have in the data for its mean to be its height. Beside a sea the
+/// data may be a strip of beach or a flat measured at low tide, so under half says nothing of the tile. With no
+/// sea what is missing is a pond, a house or a hole in the data, and any of it is truer than no number: the
+/// tile would keep the generator's height, a metre or so, and be a pit in a hill (50 m deep on the Posbank).
+fn least_share(has_sea: bool) -> f64 {
+    if has_sea {
+        0.5
+    } else {
+        0.0
+    }
+}
+
+/// The mean of the data, in metres above NAP, of each land tile that has data over at least `least_share` of
+/// its area.
 pub(super) fn means_of(
     tallies: &HashMap<Place, Tally>,
     kinds: &HashMap<Place, TileKind>,
     frame: &Frame,
     pixel: f64,
+    least_share: f64,
 ) -> Vec<(Place, f64)> {
     let whole = frame.area() / (pixel * pixel);
     let mut means: Vec<(Place, f64)> = tallies
         .iter()
         .filter(|(place, tally)| {
             kinds.get(place).is_some_and(|kind| !kind.is_water())
-                && f64::from(tally.count) * 2.0 >= whole
+                && f64::from(tally.count) >= whole * least_share
         })
         .map(|(place, tally)| (*place, tally.sum / f64::from(tally.count)))
         .collect();
@@ -938,10 +960,14 @@ mod tests {
                 count: 100
             }
         );
-        // a tile with under half of its ground in the data has none
+        // a tile with under half of its ground in the data has none beside a sea, and its mean inland
         let kinds: HashMap<Place, TileKind> =
             HashMap::from([(Place::new(3, 4), TileKind::Pasture)]);
-        assert!(means_of(&tallies, &kinds, &frame, 5.0).is_empty());
+        assert!(means_of(&tallies, &kinds, &frame, 5.0, least_share(true)).is_empty());
+        assert_eq!(
+            means_of(&tallies, &kinds, &frame, 5.0, least_share(false)),
+            [(Place::new(3, 4), 4.0)]
+        );
     }
 
     #[test]
@@ -961,7 +987,10 @@ mod tests {
             (Place::new(0, 0), TileKind::Crop),
             (Place::new(0, 1), TileKind::Sea),
         ]);
-        let heights = heights_of(&means_of(&tallies, &kinds, &frame, 5.0), Datum::NAP);
+        let heights = heights_of(
+            &means_of(&tallies, &kinds, &frame, 5.0, least_share(true)),
+            Datum::NAP,
+        );
         assert_eq!(
             heights.len(),
             1,
@@ -982,7 +1011,10 @@ mod tests {
             }
         });
         let tallies = tally(std::slice::from_ref(&above), &frame);
-        let heights = heights_of(&means_of(&tallies, &kinds, &frame, 5.0), Datum::NAP);
+        let heights = heights_of(
+            &means_of(&tallies, &kinds, &frame, 5.0, least_share(true)),
+            Datum::NAP,
+        );
         assert!((heights[0].1.metres - 4.0).abs() < 0.2, "{heights:?}");
     }
 
@@ -1268,7 +1300,7 @@ mod tests {
         );
         let kinds: HashMap<Place, TileKind> = map.places().collect();
         let heights = heights_of(
-            &means_of(&tallies, &kinds, &frame, sheets[0].pixel),
+            &means_of(&tallies, &kinds, &frame, sheets[0].pixel, least_share(true)),
             Datum::NAP,
         );
         assert!(heights.iter().all(|(place, _)| !kinds[place].is_water()));
