@@ -134,11 +134,13 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   degrees looking at the same point. `L` goes between things drawn by their size on the screen and everything in
   full ("Drawn by size on the screen"), and `Q` steps the quality, low, medium, high ("Quality"). `R` steps the share of the pixels the world is drawn
   at ("The world at fewer pixels"), and `U` turns vsync off and on. The **Layers** button in the bottom left corner of the map opens a panel of
-  what the map shows, as a map app's layers are (Pascal, 2026-12-13): the look (everything), the drawing (the generator's
-  blueprint, without the living water, the grass, the trees or the occlusion) and each debug view. A layer is
+  what the map shows, as a map app's layers are (Pascal, 2026-12-13): the look (everything), the ground (the look's painted
+  ground without what grows and stands on it), the drawing (the generator's SVG as it is) and each debug view ("Three layers of the same
+  map", below). A layer is
   the switches the keys and the `world` tool have, not a mode of its own: choosing one sets them (`Layer::change`), and
   the button shows what they read back as (`Layer::of`), so `G` turning the grass off is seen in it too. The same from
   the tool (`world {"layer": "drawing"}`, whose answer says the layer) and with `--picture` (`--layer flow`). `G` turns the grass and its flowers on and off ("Grass and flowers"),
+  with shift the painting of the ground (`world {"ground_paint": false}`, `--no-ground-paint`),
   `H` moves the day's clock to the next whole hour, the sun and the tide together, from noon, and shift-`H`
   gives the drawing's own light back; `T` runs or stands the clock and shift-`T` steps its speed ("The day's
   clock", below). `Y` turns the sound of the map on and off, with shift it goes from headphones to the 5.1 and back ("Sound", below), `J` turns the timber on and off, the fences, gates, stiles and bridges ("Timber", below), `W` turns the living water (below) on and off, `D` goes to the next debug view of the water ("Debug views", below), `F` steps the depth of field and `O` turns the occlusion on and off ("Passes over the frame"). The wind
@@ -156,6 +158,36 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   waits for the display, so the count is at most its rate (120 here). The `world` tool says the same reading
   as `frames` (left out headless).
 - No spot is shown under the pointer while a drag is turning or moving.
+
+### Three layers of the same map (2026-12-26)
+
+Pascal: "we still need the old one as well so just introduce that back as a separate data layer". The `drawing` layer had
+become the look's ground: the shader that lays the drawing on the relief is the one that paints fields, heath and rock over
+it, so every ground that got a look took its contour lines out of the layer that was there to show them.
+
+- **`drawing`** is the generator's drawing on the relief and nothing else: flat colours, its own shade of the slope, contour
+  lines and heights. It is one switch, `Screen::set_ground_paint(false)`, and a pipeline of its own (`drawing_main` in
+  `shader.wgsl`) that reads the picture and returns it. Not a branch in `water.wgsl`: what the look grows next cannot get
+  into a shader it is not in.
+- **`ground`** is the painted ground without living water, plants, trees, timber, birds, animals or occlusion. The
+  landmarks stay in it: they have no switch.
+- **The painting has its numbers whether the water lives or not** (`Draw::GroundPaint`). They came with the living water
+  before, so with that off from the start every colour of `water.look` was 0 and a wood's floor was black.
+- **`drawing` has its own light, on a clear dry day**, whatever the hour and the weather are set to: an evening's
+  colour, a cloud's shadow or wet ground is painted over the drawing as much as a field is. The controls keep what they
+  were set to, for the look. It has no landmarks: a landmark stands on a painted footing.
+- **No drawn trees in it.** The generator draws the crowns only in its whole-map SVG; the pieces the app draws leave
+  them out, since they stand. A wood is its flat colour and its edge.
+- **How near the lines are read** (a window 1440 wide, from above): everything at 300 m across, the index lines and their
+  numbers to about 600 m, hardly any of it with a whole start map in sight. On slate the brown of the lines is faint and
+  the numbers carry it.
+- **The check finds the class** (`the_drawing_layer_is_the_generators_drawing`): three seeds of each coast from straight
+  above, at an evening hour in a shower, each pixel's ground looked up in resvg's own picture of the generator's SVG. It
+  fails on a shade of 3 per cent over one field of 75 m, and tries that itself.
+- **What it costs**: `clouds-over-mixed-land-tiles` at 2560x1720 is 1.3 ms a frame in `drawing` (0.4 on the GPU), 3.7 in `ground`
+  (2.7) and 9.8 in the look (8.5). A chunk shown only in `drawing` needs its picture and its mesh (place and picture
+  coordinate); not the water's fields and cover, the plants' field, the trees' stand, the timber or
+  the mesh's marks for the painting. All of them are still held: letting them go for far land is in `docs/work-queue.md`.
 
 ## How it is built
 
@@ -202,7 +234,7 @@ Decisions are pure and tested without a window or a GPU; the window and the GPU 
 | `palette.rs`, `palette_svg.rs` | the rows and the SVG they are drawn from |
 | `by_size.rs`, `tree_forms.rs` | what is drawn of a thing by its size on the screen: whether, its thin parts, which form; and the trees, the first kind: their forms, their sizes largest first, what is drawn of a chunk's |
 | `scale_bar.rs`, `scale_bar_svg.rs` | the scale in the corner: the metres its line stands for, where its buttons are, a step of the zoom; and its picture |
-| `layers.rs`, `layers_svg.rs` | the layers' button in the bottom left corner: the layers (the look, the drawing, each debug view), what choosing one changes, where each button is; and its picture |
+| `layers.rs`, `layers_svg.rs` | the layers' button in the bottom left corner: the layers (the look, the ground, the drawing, each debug view), what choosing one changes, where each button is; and its picture |
 | `command_line.rs`, `shortcut.rs`, `page_frame.rs` | argument parsing, key shortcuts, the frame of the whole drawing (`--seams` only) |
 | `renderer.rs`, `gpu.rs`, `offscreen.rs`, `app.rs`, `workers.rs`, `pipeline.rs`, `piece_draw.rs`, `parallel.rs`, `rasterise.rs`, `seams.rs` | carry it out |
 
@@ -2504,7 +2536,8 @@ rain, as `weather: 0.45`; without it the sky is clear. `pins` (optional)
 holds other values of the weather, as `pins: temperature=9,humidity=1`. `weather-at: seed,day,hour` (optional) works the
 weather and the wind out for that time instead, but for what the other lines hold, and lights the scene by its hour
 ("The weather over time"). `hour` (optional) lights the scene by
-the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `sketch` (optional) is a path from
+the sun at that hour of the day ("Day and night"); without it the light is the drawing's own. `layer` (optional) shows
+a layer of the map instead of the look, as `layer: drawing`. `sketch` (optional) is a path from
 the repository's root and the part of it (left, top, right, bottom as fractions) shown beside the
 picture on the sheet. `camera` is `view=east,north,metres across` (north is up on the page and the
 generator's page does not begin at 0: print `Staged::extent`, or use the numbers of a scenario that is

@@ -13,6 +13,7 @@
 //! times:  0, 1.5
 //! passes: dof=tilt ao=on
 //! quality: low
+//! layer:  drawing
 //! sketch: docs/sketches/dutch-3d-layouts-poldermolen-and-dunes.png crop=0.52,0.53,0.95,0.66
 //! ```
 //!
@@ -30,6 +31,7 @@ use crate::animals::{Placed, Walk};
 use crate::bench::shape::Shape;
 use crate::birds::{Bird, Species as BirdSpecies};
 use crate::by_size::Quality;
+use crate::layers::Layer;
 use crate::passes::{DepthOfField, Passes};
 use crate::weather::{weather_at, Moment, Pins, Quantity, Weather, A_USUAL_MAP};
 use crate::wind::Wind;
@@ -109,6 +111,8 @@ pub struct Scenario {
     /// judges a look in full, and its pictures are so small that at low every tree in them would
     /// have the far form's leaves.
     pub quality: Quality,
+    /// The layer it shows (`layer:`, `layers.rs`), whose switches are set; what the bench has on without.
+    pub layer: Option<Layer>,
 }
 
 /// The extension of a scenario file.
@@ -141,6 +145,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
     let mut sketch = None;
     let mut passes = None;
     let mut quality = None;
+    let mut layer = None;
     let mut in_map = false;
     for (index, raw) in text.lines().enumerate() {
         let line_number = index + 1;
@@ -275,6 +280,12 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
                 }
                 hour = Some(asked);
             }
+            "layer" => {
+                once(layer.is_some())?;
+                layer = Some(Layer::from_name(value).ok_or_else(|| {
+                    fail(line_number, format!("layer is one of {}, not `{value}`", Layer::names()))
+                })?);
+            }
             "tide" => {
                 once(tide.is_some())?;
                 let asked: f64 = value.parse().map_err(|_| {
@@ -316,7 +327,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
             other => {
                 return Err(fail(
                     line_number,
-                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, animal, animals, walker, camera, wind, weather, weather-at, pins, hour, tide, times, passes, quality, sketch)"),
+                    format!("`{other}` is not a key (shows, scene, map, seed, area, shape, tree, bird, birds, animal, animals, walker, camera, wind, weather, weather-at, pins, hour, tide, times, passes, quality, layer, sketch)"),
                 ))
             }
         }
@@ -388,6 +399,7 @@ pub fn parse(name: &str, text: &str) -> Result<Scenario, String> {
         sketch,
         passes: passes.unwrap_or(Passes::NONE),
         quality: quality.unwrap_or(Quality::High),
+        layer,
     };
     Ok(match weather_at {
         Some(moment) => scenario.at(moment),

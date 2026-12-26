@@ -310,6 +310,18 @@ fn picture_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return textureSample(picture, picture_sampler, fragment.uv);
 }
 
+// A chunk's ground as the generator drew it, its shade of the slope in the picture already, with nothing painted over it.
+// The picture is transparent outside the map's outline: its alpha decides how many of a pixel's samples it covers, and
+// the colour, which it holds multiplied by it, is given back as it was.
+@fragment
+fn drawing_main(fragment: Fragment) -> @location(0) vec4<f32> {
+    let texel = textureSample(picture, picture_sampler, fragment.uv);
+    if (texel.a <= 0.0) {
+        discard;
+    }
+    return vec4<f32>(texel.rgb / texel.a, texel.a);
+}
+
 @fragment
 fn flat_main(fragment: Fragment) -> @location(0) vec4<f32> {
     return fragment.colour;

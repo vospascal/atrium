@@ -314,6 +314,7 @@ impl World for Headless {
             ao: self.screen.passes().occlusion,
             look: crate::look::merged_json(self.screen.look(), self.screen.frame_look()),
             sizes: self.screen.steps(),
+            ground_paint: self.screen.ground_paint(),
             plants: self.screen.plants(),
             trees: self.screen.trees(),
             timber: self.screen.timber(),
@@ -380,33 +381,13 @@ impl World for Headless {
         self.clock
             .change(0.0, change.time, change.paused, change.rate)?;
         change.change_weather(&mut self.screen, false);
-        if let Some(living) = change.living_water {
-            self.screen.set_living(living);
-        }
-        if let Some(debug) = change.debug {
-            self.screen.set_debug(debug);
-        }
+        change.change_switches(&mut self.screen);
         if let Some((water, frame)) = looks {
             self.screen.set_look(std::sync::Arc::new(water));
             self.screen.set_frame_look(std::sync::Arc::new(frame));
         }
         if let Some(steps) = change.sizes {
             self.screen.set_steps(steps);
-        }
-        if let Some(plants) = change.plants {
-            self.screen.set_plants(plants);
-        }
-        if let Some(trees) = change.trees {
-            self.screen.set_trees(trees);
-        }
-        if let Some(timber) = change.timber {
-            self.screen.set_timber(timber);
-        }
-        if let Some(birds) = change.birds {
-            self.screen.set_sky_birds(birds);
-        }
-        if let Some(animals) = change.animals {
-            self.screen.set_animals(animals);
         }
         if let Some(hour) = change.hour {
             self.screen.set_hour(hour);
@@ -426,13 +407,6 @@ impl World for Headless {
             self.screen.set_day(crate::daytime::Day {
                 playing: change.day_playing.unwrap_or(day.playing),
                 speed: change.day_speed.unwrap_or(day.speed),
-            });
-        }
-        if change.dof.is_some() || change.ao.is_some() {
-            let now = self.screen.passes();
-            self.screen.set_passes(crate::passes::Passes {
-                dof: change.dof.unwrap_or(now.dof),
-                occlusion: change.ao.unwrap_or(now.occlusion),
             });
         }
         self.screen.set_seconds(self.clock.seconds(0.0) as f32);

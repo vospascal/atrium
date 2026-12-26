@@ -97,6 +97,16 @@ pub fn toggle_occlusion(world: &mut dyn World) -> Result<bool, String> {
     Ok(on)
 }
 
+/// Shift+`G`: the ground's painting on and off, the generator's bare drawing without it. Returns whether it is painted now.
+pub fn toggle_ground_paint(world: &mut dyn World) -> Result<bool, String> {
+    let on = !world.state().ground_paint;
+    world.change_state(&StateChange {
+        ground_paint: Some(on),
+        ..StateChange::default()
+    })?;
+    Ok(on)
+}
+
 /// `G`: the small plants (the grass and its flowers) on and off. Returns whether they are drawn now.
 pub fn toggle_plants(world: &mut dyn World) -> Result<bool, String> {
     let on = !world.state().plants;

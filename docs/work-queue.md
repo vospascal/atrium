@@ -96,10 +96,11 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    always need to keep all of it in memory when far away we could just show the manor lords idea of maps more like
    svg"; then: "queue first then yes memory part good idea but our should not be paper but svg"). After the rest of
    this list, in this order:
-   - **The clean drawing as a layer again** (started the same day, out of order, because it is a fault: the
-     `drawing` layer had become the look's ground with its textures, without contour lines, and woods were black):
-     the generator's SVG on the relief with its contour lines and heights, nothing painted over it, beside a layer
-     of the textured ground.
+   - **The clean drawing as a layer again: built** (the same day, out of order, because it was a fault: the
+     `drawing` layer had become the look's ground with its textures, without contour lines, and woods were black).
+     `drawing` is the generator's SVG on the relief with its contour lines and heights, `ground` the look's painted
+     ground (map-app README, "Three layers of the same map"). A frame of it is 1.3 ms where the look's is 9.8; a
+     chunk shown only so needs its picture and mesh. Everything is still held for every chunk.
    - **Far chunks hold only that drawing.** Step 2 of "What the numbers favoured first" below: by the figures of
      2026-12-20 a chunk holds 3.1 to 3.7 MB and its picture is 0.1 MB of it; the meshes, the water's fields, the
      trees and the plants' fields (2.7 of 75 m Texel's 6.2 GB) need not be held for a chunk that is far. The

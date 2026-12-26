@@ -244,9 +244,11 @@ enum Run {
     Stretch {
         vertices: Range<u32>,
     },
-    /// A chunk's ground; `living` when the water is to be painted over it where the chunk has any.
+    /// A chunk's ground; `painted` when it is painted over its drawing, and `living` when the water is too where the
+    /// chunk has any.
     Mesh {
         surface: Surface,
+        painted: bool,
         living: bool,
     },
     Solid {
@@ -315,6 +317,8 @@ pub struct Renderer {
     by_looks: bool,
     ground_layouts: GroundLayouts,
     /// Opaque and see-through triangles in the world.
+    /// The chunks' meshes with their pictures and nothing painted over them.
+    drawing_pipeline: wgpu::RenderPipeline,
     solid_pipeline: wgpu::RenderPipeline,
     rain_pipeline: wgpu::RenderPipeline,
     cloud_map: CloudMap,
@@ -1466,6 +1470,18 @@ impl Renderer {
         };
         let ground_pipelines =
             GroundPipelines::by_looks(device, &shader, &ground_layouts, target_format);
+        let drawing_pipeline = pipeline(
+            "the drawing on the ground",
+            &ground_layouts.dry,
+            "vertex_world",
+            &[Some(world_vertices.clone())],
+            "drawing_main",
+            None,
+            wgpu::ColorWrites::COLOR,
+            Depth::Solid,
+            true,
+            None,
+        );
         let solid_pipeline = pipeline(
             "world solid",
             &world_flat_layout,
@@ -1753,6 +1769,7 @@ impl Renderer {
             ground_pipelines,
             by_looks: false,
             ground_layouts,
+            drawing_pipeline,
             solid_pipeline,
             rain_pipeline,
             cloud_map,
@@ -2686,22 +2703,23 @@ impl Renderer {
                 .queue
                 .write_buffer(&self.view_buffer, 0, bytemuck::bytes_of(&view));
         }
+        let look = draws.iter().find_map(|draw| match draw {
+            Draw::GroundPaint(look) => Some(look),
+            _ => None,
+        });
         // a new wind is a few hundred bytes written over the old: nothing else changes with it
-        let (wind, look, shelter, tides) = match draws.iter().find_map(|draw| match draw {
+        let (wind, shelter, tides) = match draws.iter().find_map(|draw| match draw {
             Draw::Water {
                 carried,
-                look,
                 shelter,
                 tides,
                 days_since_storm,
                 ..
-            } => Some(((carried.wind(), *days_since_storm), look, shelter, *tides)),
+            } => Some(((carried.wind(), *days_since_storm), shelter, *tides)),
             _ => None,
         }) {
-            Some((wind, look, shelter, tides)) => {
-                (Some(wind), Some(look), Some(shelter), Some(tides))
-            }
-            None => (None, None, None, None),
+            Some((wind, shelter, tides)) => (Some(wind), Some(shelter), Some(tides)),
+            None => (None, None, None),
         };
         // the map's tides of the sea's current, after the shelter's place: they change with the days since a
         // storm
@@ -3091,12 +3109,22 @@ impl Renderer {
                             pass.draw(vertices.clone(), 0..1);
                         }
                     }
-                    Run::Mesh { surface, living } => {
+                    Run::Mesh {
+                        surface,
+                        painted,
+                        living,
+                    } => {
                         let (key, image) = match *surface {
                             Surface::Chunk(key) => (key, self.chunks.get(&key)),
                             Surface::Detail(key) => (key, self.details.get(&key)),
                         };
-                        if let (Some(image), Some(looks)) = (image, self.grounds.looks(key)) {
+                        if let (Some(image), false) = (image, *painted) {
+                            pass.set_pipeline(&self.drawing_pipeline);
+                            pass.set_bind_group(0, &image.bind_group, &[]);
+                            pass.set_bind_group(1, &self.view_group, &[]);
+                            self.grounds.draw(&mut pass, key);
+                        } else if let (Some(image), Some(looks)) = (image, self.grounds.looks(key))
+                        {
                             let rough = if *living && self.waters.contains_key(&key) {
                                 self.rough_sea()
                             } else {
@@ -3384,7 +3412,7 @@ impl Renderer {
         let mut walking = false;
         let mut runs = Vec::new();
         let mut view = None;
-        let mut living = false;
+        let (mut painted, mut living) = (false, false);
         let world_vertex = |vertex: &WorldVertex| WorldGpuVertex {
             position: vertex.position,
             uv: [0.0, 0.0],
@@ -3520,6 +3548,7 @@ impl Renderer {
                 // (in a shower as many as its heart has: the shader leaves out those of where it rains less)
                 Draw::Rain(heaviest) => runs.push(Run::Rain(rain::streaks(*heaviest, walking))),
                 Draw::WetGround(_) => {}
+                Draw::GroundPaint(_) => painted = true,
                 Draw::Water {
                     seconds,
                     tide_fall,
@@ -3537,6 +3566,7 @@ impl Renderer {
                 // (with the mesh `GroundsGpu::hold` has for it)
                 Draw::Mesh { surface, .. } => runs.push(Run::Mesh {
                     surface: *surface,
+                    painted,
                     living,
                 }),
                 Draw::GroundOutOfSight(_) => {}

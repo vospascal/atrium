@@ -8,7 +8,7 @@ use super::{read, ToolError};
 use crate::by_size::{Quality, Steps};
 use crate::control::world::{StateChange, World};
 use crate::debug_view::DebugView;
-use crate::layers::Layer;
+use crate::layers::{Layer, Switches};
 use crate::passes::DepthOfField;
 use crate::weather::{forecast, Pins, Quantity, LAST_DAY, MOST_TOLD_SECONDS};
 
@@ -37,6 +37,7 @@ pub(super) struct Arguments {
     /// `low`, `medium` or `high` (`by_size::Quality`): its steps, under any `sizes` also given.
     quality: Option<String>,
     sizes: Option<Sizes>,
+    ground_paint: Option<bool>,
     plants: Option<bool>,
     trees: Option<bool>,
     timber: Option<bool>,
@@ -227,9 +228,10 @@ fn change_of(arguments: &Arguments, pins: Pins, steps: Steps) -> Result<StateCha
         ao: arguments.ao.or(layer.ao),
         look: arguments.look.clone(),
         sizes,
+        ground_paint: arguments.ground_paint.or(layer.ground_paint),
         plants: arguments.plants.or(layer.plants),
         trees: arguments.trees.or(layer.trees),
-        timber: arguments.timber,
+        timber: arguments.timber.or(layer.timber),
         birds: arguments.birds.or(layer.birds),
         sound: arguments.sound,
         sound_on,
@@ -255,13 +257,14 @@ pub(super) fn run(world: &mut dyn World, arguments: Value) -> Result<Value, Tool
     }
     let state = world.state();
     let quality = Quality::of(&state.sizes).map(Quality::name);
-    let layer = Layer::of(
-        state.debug,
-        state.living_water,
-        state.plants,
-        state.ao,
-        state.trees,
-    )
+    let layer = Layer::of(&Switches {
+        debug: state.debug,
+        ground_paint: state.ground_paint,
+        living_water: state.living_water,
+        plants: state.plants,
+        occlusion: state.ao,
+        trees: state.trees,
+    })
     .name();
     let mut answer =
         json!({"world": world.kind(), "state": state, "quality": quality, "layer": layer});
@@ -356,6 +359,7 @@ mod tests {
         let change = change_of(&arguments, Pins::default(), Steps::USUAL).unwrap();
         assert_eq!(
             (
+                change.ground_paint,
                 change.living_water,
                 change.plants,
                 change.ao,
@@ -363,6 +367,7 @@ mod tests {
                 change.trees
             ),
             (
+                Some(false),
                 Some(false),
                 Some(true),
                 Some(false),
@@ -372,7 +377,10 @@ mod tests {
         );
         let arguments: Arguments = read(json!({"layer": "satellite"})).unwrap();
         let refused = change_of(&arguments, Pins::default(), Steps::USUAL).unwrap_err();
-        assert!(refused.contains("look, drawing, depth"), "{refused}");
+        assert!(
+            refused.contains("look, ground, drawing, depth"),
+            "{refused}"
+        );
     }
 
     #[test]

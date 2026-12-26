@@ -392,6 +392,12 @@ impl Bench {
                             eprintln!("{why}");
                         }
                     }
+                } else if text == "G" {
+                    // a capital, which is the key with shift, is the ground's painting
+                    if let Some(show) = &mut self.show {
+                        let on = show.ground_paint_toggled();
+                        eprintln!("the ground's painting: {}", if on { "on" } else { "off" });
+                    }
                 } else if text.eq_ignore_ascii_case("g") {
                     if let Some(show) = &mut self.show {
                         let on = show.plants_toggled();
@@ -483,7 +489,7 @@ impl ApplicationHandler for Bench {
                 });
                 self.load();
                 eprintln!(
-                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers, Q the quality (low, medium, high), H an hour later by the sun (shift-H the drawing's light), V the tide an hour later (shift-V high water), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted, E a person standing under the pointer (the arrows then walk and turn, Shift runs, a drag looks round) and E again the map"
+                    "keys: ] next scenario, [ previous, space pause, left and right step the time, up and down slower and faster, + - and , . the wind, W the living water, G the grass and its flowers (shift-G the ground's painting over its drawing), Q the quality (low, medium, high), H an hour later by the sun (shift-H the drawing's light), V the tide an hour later (shift-V high water), 0 the scenario's camera, R read the shader again, Esc quits; the camera as in the map's window: the left drag turns and tilts, the right or middle drag and two fingers move along the ground, Option and two fingers turn and tilt, the wheel and a pinch zoom, T between straight down and tilted, E a person standing under the pointer (the arrows then walk and turn, Shift runs, a drag looks round) and E again the map"
                 );
             }
             Err(why) => {

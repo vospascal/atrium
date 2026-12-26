@@ -1,6 +1,7 @@
 //! The layers: what the map shows, picked from a button in the bottom left corner of the map, as a map
-//! app's layers are (Pascal, 2026-12-13). The look is everything; the drawing is the generator's
-//! blueprint with no shader painted over it; and each debug view (`debug_view.rs`) is a layer too, so
+//! app's layers are (Pascal, 2026-12-13). The look is everything; the ground is the look's ground without what
+//! stands on it; the drawing is the generator's blueprint as it is, with nothing painted over it (Pascal,
+//! 2026-12-26: "we still need the old one as well"); and each debug view (`debug_view.rs`) is a layer too, so
 //! that what a shader is given is a click away. Pure: which layer the world shows, what choosing one
 //! changes, and where each button is, which the picture (`layers_svg.rs`) and a click agree on. Sizes
 //! are logical pixels.
@@ -12,22 +13,38 @@
 use crate::control::world::StateChange;
 use crate::debug_view::DebugView;
 
+/// The switches a layer is read back from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Switches {
+    pub debug: DebugView,
+    pub ground_paint: bool,
+    pub living_water: bool,
+    pub plants: bool,
+    pub occlusion: bool,
+    pub trees: bool,
+}
+
 /// What the map shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layer {
     /// Everything: the living water, the grass, the trees, the occlusion.
     Look,
-    /// The drawing alone: the generator's blueprint, without the living water, the grass, the trees or
-    /// the occlusion.
+    /// The painted ground alone: the look without the living water, what stands on the ground or the occlusion.
+    Ground,
+    /// The generator's drawing alone, laid on the relief: its flat colours, its water, its contour lines and their
+    /// heights, by its own light.
     Drawing,
     /// A debug view in place of the water's look, or a pass's (never `DebugView::Off`).
     Debug(DebugView),
 }
 
+/// The layers that are a map, each a tile in the panel.
+pub const MAPS: [Layer; 3] = [Layer::Look, Layer::Ground, Layer::Drawing];
+
 impl Layer {
-    /// Every layer, in the order the panel shows them: the two maps, then the debug views.
+    /// Every layer, in the order the panel shows them: the maps, then the debug views.
     pub fn all() -> impl Iterator<Item = Layer> {
-        [Layer::Look, Layer::Drawing].into_iter().chain(
+        MAPS.into_iter().chain(
             DebugView::ALL
                 .into_iter()
                 .filter(|view| *view != DebugView::Off)
@@ -35,19 +52,17 @@ impl Layer {
         )
     }
 
-    /// The layer the switches show: a debug view if one is on, the drawing if the living water, the
-    /// grass, the occlusion and the trees are all off, and otherwise the look.
-    pub fn of(
-        debug: DebugView,
-        living_water: bool,
-        plants: bool,
-        occlusion: bool,
-        trees: bool,
-    ) -> Layer {
-        if debug != DebugView::Off {
-            Layer::Debug(debug)
-        } else if !living_water && !plants && !occlusion && !trees {
+    /// The layer the switches show: a debug view if one is on; with the grass, the occlusion and the trees off the
+    /// drawing if the ground is not painted (no living water is drawn over it then, whether it is on or not), and the
+    /// ground if it is and the living water is off; and otherwise the look.
+    pub fn of(switches: &Switches) -> Layer {
+        let bare = !switches.plants && !switches.occlusion && !switches.trees;
+        if switches.debug != DebugView::Off {
+            Layer::Debug(switches.debug)
+        } else if bare && !switches.ground_paint {
             Layer::Drawing
+        } else if bare && !switches.living_water {
+            Layer::Ground
         } else {
             Layer::Look
         }
@@ -56,19 +71,22 @@ impl Layer {
     /// What choosing it changes. A debug view changes only the view: the water's shader draws it
     /// whether the water lives or not.
     pub fn change(self) -> StateChange {
-        let shaders = |on: bool| StateChange {
+        let map = |ground_paint: bool, on: bool| StateChange {
+            ground_paint: Some(ground_paint),
             living_water: Some(on),
             plants: Some(on),
             ao: Some(on),
             trees: Some(on),
+            timber: Some(on),
             birds: Some(on),
             animals: Some(on),
             debug: Some(DebugView::Off),
             ..StateChange::default()
         };
         match self {
-            Layer::Look => shaders(true),
-            Layer::Drawing => shaders(false),
+            Layer::Look => map(true, true),
+            Layer::Ground => map(true, false),
+            Layer::Drawing => map(false, false),
             Layer::Debug(view) => StateChange {
                 debug: Some(view),
                 ..StateChange::default()
@@ -79,6 +97,7 @@ impl Layer {
     pub fn name(self) -> &'static str {
         match self {
             Layer::Look => "look",
+            Layer::Ground => "ground",
             Layer::Drawing => "drawing",
             Layer::Debug(view) => view.name(),
         }
@@ -142,7 +161,7 @@ const SECTION_GAP: f64 = 12.0;
 const CHIPS_TOP: f64 = PADDING + TILE_HEIGHT + TILE_LABEL + SECTION_GAP;
 
 fn rows() -> usize {
-    Layer::all().count().saturating_sub(2).div_ceil(COLUMNS)
+    (Layer::all().count() - MAPS.len()).div_ceil(COLUMNS)
 }
 
 /// How wide and tall the panel is.
@@ -183,7 +202,7 @@ pub fn places() -> Vec<(Layer, [f64; 4])> {
     Layer::all()
         .enumerate()
         .map(|(index, layer)| {
-            let place = if index < 2 {
+            let place = if index < MAPS.len() {
                 [
                     PADDING + index as f64 * (TILE_WIDTH + TILE_GAP),
                     PADDING,
@@ -191,7 +210,8 @@ pub fn places() -> Vec<(Layer, [f64; 4])> {
                     TILE_HEIGHT,
                 ]
             } else {
-                let (row, column) = ((index - 2) / COLUMNS, (index - 2) % COLUMNS);
+                let chip = index - MAPS.len();
+                let (row, column) = (chip / COLUMNS, chip % COLUMNS);
                 [
                     PADDING + column as f64 * (CHIP_WIDTH + CHIP_GAP),
                     CHIPS_TOP + row as f64 * (CHIP_HEIGHT + CHIP_GAP),
@@ -226,10 +246,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_layers_are_the_two_maps_and_every_debug_view_once_by_name() {
+    fn the_layers_are_the_maps_and_every_debug_view_once_by_name() {
         let names: Vec<_> = Layer::all().map(Layer::name).collect();
-        assert_eq!(names[..2], ["look", "drawing"]);
-        assert_eq!(names.len(), DebugView::ALL.len() + 1, "every view but off");
+        assert_eq!(names[..3], ["look", "ground", "drawing"]);
+        assert_eq!(names.len(), DebugView::ALL.len() + 2, "every view but off");
         for layer in Layer::all() {
             assert_eq!(Layer::from_name(layer.name()), Some(layer));
         }
@@ -243,26 +263,66 @@ mod tests {
             // from a world with everything on, and from one with everything off
             for start in [true, false] {
                 let change = layer.change();
-                let living = change.living_water.unwrap_or(start);
-                let plants = change.plants.unwrap_or(start);
-                let occlusion = change.ao.unwrap_or(start);
-                let trees = change.trees.unwrap_or(start);
-                let debug = change.debug.unwrap_or(DebugView::Off);
-                assert_eq!(
-                    Layer::of(debug, living, plants, occlusion, trees),
-                    layer,
-                    "{layer:?} from {start}"
-                );
+                let switches = Switches {
+                    debug: change.debug.unwrap_or(DebugView::Off),
+                    ground_paint: change.ground_paint.unwrap_or(start),
+                    living_water: change.living_water.unwrap_or(start),
+                    plants: change.plants.unwrap_or(start),
+                    occlusion: change.ao.unwrap_or(start),
+                    trees: change.trees.unwrap_or(start),
+                };
+                assert_eq!(Layer::of(&switches), layer, "{layer:?} from {start}");
             }
         }
-        // the grass off alone is still the look, and so are the trees off alone
+    }
+
+    #[test]
+    fn one_switch_by_hand_goes_from_a_map_to_the_one_it_then_is() {
+        let look = Switches {
+            debug: DebugView::Off,
+            ground_paint: true,
+            living_water: true,
+            plants: true,
+            occlusion: true,
+            trees: true,
+        };
+        // the grass off alone is still the look, and so are the trees off alone and the bare drawing under trees
+        for by_hand in [
+            Switches {
+                plants: false,
+                ..look
+            },
+            Switches {
+                trees: false,
+                ..look
+            },
+            Switches {
+                ground_paint: false,
+                ..look
+            },
+        ] {
+            assert_eq!(Layer::of(&by_hand), Layer::Look);
+        }
+        let ground = Switches {
+            living_water: false,
+            plants: false,
+            occlusion: false,
+            trees: false,
+            ..look
+        };
+        assert_eq!(Layer::of(&ground), Layer::Ground);
+        let drawing = Switches {
+            ground_paint: false,
+            ..ground
+        };
+        assert_eq!(Layer::of(&drawing), Layer::Drawing);
+        // no living water is drawn over the bare drawing
         assert_eq!(
-            Layer::of(DebugView::Off, true, false, true, true),
-            Layer::Look
-        );
-        assert_eq!(
-            Layer::of(DebugView::Off, true, true, true, false),
-            Layer::Look
+            Layer::of(&Switches {
+                living_water: true,
+                ..drawing
+            }),
+            Layer::Drawing
         );
     }
 

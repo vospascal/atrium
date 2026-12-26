@@ -40,6 +40,7 @@ pub fn run(
     state.screen.set_debug(request.debug);
     state.screen.set_passes(request.passes);
     state.screen.set_steps(request.steps);
+    state.screen.set_ground_paint(request.ground_paint);
     state.screen.set_plants(request.plants);
     state.screen.set_trees(request.trees);
     state.screen.set_timber(request.timber);

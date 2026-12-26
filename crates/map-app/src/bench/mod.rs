@@ -412,6 +412,185 @@ mod tests {
             assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
         }
 
+        /// The generator's drawing of a map, each piece's SVG drawn by resvg at a pixel to the metre and nothing of
+        /// the app's in between: what the drawing layer is judged against.
+        struct Drawn(std::collections::BTreeMap<atrium_tiles::Piece, crate::image::Image>);
+
+        impl Drawn {
+            const MARGIN: u32 = 2;
+
+            fn of(map: &atrium_tiles::TileMap, seed: u64) -> Drawn {
+                let side = atrium_tiles::Piece::SIDE;
+                let pieces = atrium_tiles::Layout::new(map, seed).pieces();
+                let names: Vec<_> = pieces.fingerprints().map(|(piece, _)| piece).collect();
+                let pixels = side as u32 + 2 * Drawn::MARGIN;
+                Drawn(
+                    names
+                        .into_iter()
+                        .map(|piece| {
+                            let tree = crate::rasterise::parse(pieces.svg(piece).unwrap()).unwrap();
+                            let scale = side / crate::rasterise::size(&tree).0;
+                            let shift = f64::from(Drawn::MARGIN);
+                            let picture = crate::rasterise::draw(
+                                &tree,
+                                [scale, shift, shift],
+                                pixels,
+                                pixels,
+                                None,
+                            );
+                            (piece, picture.unwrap())
+                        })
+                        .collect(),
+                )
+            }
+
+            /// The colour at a point, between the four pixels round it; `None` off the map and at its edge.
+            fn at(&self, (east, north): (f64, f64)) -> Option<[f64; 3]> {
+                let side = atrium_tiles::Piece::SIDE;
+                let (column, row) = ((east / side).floor(), (-north / side).floor());
+                let picture = self
+                    .0
+                    .get(&atrium_tiles::Piece::new(column as i32, row as i32))?;
+                let margin = f64::from(Drawn::MARGIN) - 0.5;
+                let (x, y) = (east - column * side + margin, -north - row * side + margin);
+                let mut colour = [0.0; 3];
+                for (step_x, step_y) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+                    let (at_x, at_y) = (x.floor() + step_x, y.floor() + step_y);
+                    let share = (1.0 - (x - at_x).abs()) * (1.0 - (y - at_y).abs());
+                    let first = 4 * (at_y as usize * picture.width as usize + at_x as usize);
+                    let pixel = &picture.pixels[first..first + 4];
+                    if pixel[3] < 255 {
+                        return None;
+                    }
+                    for (sum, channel) in colour.iter_mut().zip(pixel) {
+                        *sum += share * f64::from(*channel);
+                    }
+                }
+                Some(colour)
+            }
+        }
+
+        /// How far a picture from above is from the drawing: the share of its pixels that are off by more than
+        /// `LINE_OFF`, which a line missing or laid over is, and the share of its squares of `SQUARE` pixels whose mean
+        /// is off by more than `TINT_OFF`, which a tint is, and noise and a line's soft edge are not.
+        fn off_the_drawing(
+            show: &show::Show,
+            picture: &crate::image::Image,
+            drawn: &Drawn,
+        ) -> [f64; 2] {
+            const SQUARE: u32 = 8;
+            const LINE_OFF: f64 = 12.0;
+            const TINT_OFF: f64 = 2.0;
+            let (mut pixels, mut pixels_off, mut squares, mut squares_off) = (0, 0, 0, 0);
+            for top in (0..picture.height).step_by(SQUARE as usize) {
+                for left in (0..picture.width).step_by(SQUARE as usize) {
+                    let mut sums = [0.0; 3];
+                    let mut judged = 0;
+                    for y in top..(top + SQUARE).min(picture.height) {
+                        for x in left..(left + SQUARE).min(picture.width) {
+                            let Some(wanted) = show
+                                .metres_at(f64::from(x) + 0.5, f64::from(y) + 0.5)
+                                .and_then(|at| drawn.at(at))
+                            else {
+                                continue;
+                            };
+                            let first = 4 * (y * picture.width + x) as usize;
+                            let off: [f64; 3] = std::array::from_fn(|channel| {
+                                f64::from(picture.pixels[first + channel]) - wanted[channel]
+                            });
+                            judged += 1;
+                            pixels_off += i32::from(off.iter().any(|off| off.abs() > LINE_OFF));
+                            for (sum, off) in sums.iter_mut().zip(off) {
+                                *sum += off;
+                            }
+                        }
+                    }
+                    pixels += judged;
+                    // (a square at the map's edge has the rim's wall in it)
+                    if judged == SQUARE * SQUARE {
+                        squares += 1;
+                        let most = TINT_OFF * f64::from(judged);
+                        squares_off += i32::from(sums.iter().any(|sum| sum.abs() > most));
+                    }
+                }
+            }
+            assert!(squares > 1000, "the map fills the picture");
+            [
+                f64::from(pixels_off) / f64::from(pixels),
+                f64::from(squares_off) / f64::from(squares),
+            ]
+        }
+
+        /// **The drawing layer is the generator's drawing and nothing else**, on every coast and over a few seeds: from
+        /// straight above, each pixel's ground is looked up in resvg's own picture of the generator's SVG. What the look
+        /// grows next must not creep into it, and neither must the hour, the weather or the living water, which are set
+        /// here to what paints the most.
+        #[test]
+        #[ignore = "needs a GPU adapter: cargo test -p atrium-map -- --ignored"]
+        fn the_drawing_layer_is_the_generators_drawing() {
+            use crate::layers::Layer;
+            use atrium_tiles::{Coast, Start, TileMap};
+
+            let Some(mut show) = headless_or_loud_skip((600, 400)) else {
+                return;
+            };
+            let base = scenario::load_all(&scenarios_directory()).unwrap()[0].clone();
+            let mut failures = Vec::new();
+            for coast in Coast::ALL {
+                for seed in 1..=3 {
+                    let map =
+                        TileMap::started(&Start::new(20, 16).unwrap().with_coast(coast), seed);
+                    let mut scenario = base.clone();
+                    scenario.scene = scenario::Scene::Tiles {
+                        map: map.to_string(),
+                        seed,
+                    };
+                    scenario.camera = scenario::Camera {
+                        east: 290.0,
+                        north: -200.0,
+                        metres_across: 560.0,
+                        tilt_degrees: 0.0,
+                        turn_degrees: 0.0,
+                        walking: false,
+                    };
+                    scenario.hour = Some(19.5);
+                    scenario.weather = Some(crate::weather::Weather::of_sky(0.6, 8.0));
+                    scenario.layer = Some(Layer::Drawing);
+                    let drawn = Drawn::of(&map, seed);
+                    show.load(&scenario).unwrap();
+                    let mut picture = show.picture(0.0, scenario.wind).unwrap();
+                    let name = format!("{} {seed}", coast.name());
+                    let [lines, tinted] = off_the_drawing(&show, &picture, &drawn);
+                    if lines > MOST_LINES_OFF || tinted > MOST_TINTED {
+                        failures.push(format!(
+                            "{name}: {lines:.4} of the pixels, {tinted:.4} of the squares"
+                        ));
+                    }
+                    // and the check sees a shade of 3 per cent over one field
+                    for y in 160..240 {
+                        for x in 260..340 {
+                            let first = 4 * (y * picture.width + x) as usize;
+                            for channel in &mut picture.pixels[first..first + 3] {
+                                *channel = (f64::from(*channel) * 0.97).round() as u8;
+                            }
+                        }
+                    }
+                    let [_, tinted] = off_the_drawing(&show, &picture, &drawn);
+                    if tinted <= MOST_TINTED {
+                        failures.push(format!(
+                            "{name}: a tinted field passes, {tinted:.4} of the squares"
+                        ));
+                    }
+                }
+            }
+            assert!(failures.is_empty(), "\n{}\n", failures.join("\n"));
+        }
+
+        /// What the drawing layer may be off the drawing (`off_the_drawing`) where the ground is steep under a picture
+        /// laid on it from above: 0.0043 of the pixels and 0.0112 of the squares were, at most, when this was written.
+        const MOST_LINES_OFF: f64 = 0.01;
+        const MOST_TINTED: f64 = 0.02;
+
         /// How many pixels of the drawing's water colour a picture may hold by chance.
         const MOST_FLAT: usize = 12;
 

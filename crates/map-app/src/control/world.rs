@@ -15,7 +15,7 @@ use crate::debug_view::DebugView;
 use crate::gesture::Button;
 use crate::image::Image;
 use crate::palette::Choice;
-use crate::passes::DepthOfField;
+use crate::passes::{DepthOfField, Passes};
 use crate::requests::MapSource;
 use crate::scale_bar::{Bar, Step};
 use crate::screen::Screen;
@@ -84,6 +84,8 @@ pub struct WorldState {
     /// From what size on the screen, in pixels, a thing, a line of it and its full form are drawn
     /// (`by_size.rs`); all 0 draws everything in full.
     pub sizes: Steps,
+    /// Whether the ground is painted over the generator's drawing (`Screen::set_ground_paint`).
+    pub ground_paint: bool,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.
@@ -155,6 +157,7 @@ pub struct StateChange {
     /// Keys of the water's look and the frame's to set (`look.rs`), as the tool was given them.
     pub look: Option<serde_json::Map<String, serde_json::Value>>,
     pub sizes: Option<Steps>,
+    pub ground_paint: Option<bool>,
     pub plants: Option<bool>,
     pub trees: Option<bool>,
     pub timber: Option<bool>,
@@ -181,6 +184,30 @@ pub struct StateChange {
 }
 
 impl StateChange {
+    /// What it changes of what `screen` shows: its layers' switches (`Layer::change`) and the others like them.
+    pub fn change_switches(&self, screen: &mut Screen) {
+        let mut switch = |to: Option<bool>, set: fn(&mut Screen, bool)| {
+            if let Some(on) = to {
+                set(screen, on);
+            }
+        };
+        switch(self.ground_paint, Screen::set_ground_paint);
+        switch(self.living_water, Screen::set_living);
+        switch(self.plants, Screen::set_plants);
+        switch(self.trees, Screen::set_trees);
+        switch(self.timber, Screen::set_timber);
+        switch(self.birds, Screen::set_sky_birds);
+        switch(self.animals, Screen::set_animals);
+        if let Some(debug) = self.debug {
+            screen.set_debug(debug);
+        }
+        let now = screen.passes();
+        screen.set_passes(Passes {
+            dof: self.dof.unwrap_or(now.dof),
+            occlusion: self.ao.unwrap_or(now.occlusion),
+        });
+    }
+
     /// What it changes of the weather of `screen`, once nothing of the change is refused. With `keeps_ground` the land
     /// gets wet and dries from what it is (`Running::pin`).
     pub fn change_weather(&self, screen: &mut Screen, keeps_ground: bool) {

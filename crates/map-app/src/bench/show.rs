@@ -54,6 +54,29 @@ pub struct Show {
     /// The person's own weather, kept by a scenario that says none.
     weather: Weather,
     tide: f64,
+    /// The person's own switches of what a scenario with a `layer:` has set its own way, kept the same way.
+    before_layer: Option<Kept>,
+}
+
+/// What the person set on the screen that stays across a scenario: the ground's painting, the water, the plants and
+/// the debug view.
+#[derive(Clone, Copy)]
+struct Kept {
+    ground_paint: bool,
+    living: bool,
+    plants: bool,
+    debug: DebugView,
+}
+
+impl Kept {
+    fn of(screen: &Screen) -> Kept {
+        Kept {
+            ground_paint: screen.ground_paint(),
+            living: screen.living(),
+            plants: screen.plants(),
+            debug: screen.debug(),
+        }
+    }
 }
 
 impl Show {
@@ -82,6 +105,7 @@ impl Show {
             hour: None,
             weather: Weather::default(),
             tide: 0.0,
+            before_layer: None,
         };
         show.screen.without_controls();
         show
@@ -153,13 +177,13 @@ impl Show {
         alter(&mut staged);
         let made = started.elapsed();
         let started = Instant::now();
-        // what the person set on the screen stays across a scenario: the water, the plants, the hour, the wind,
-        // the debug view, the look
-        let (living, plants, wind, debug, look, frame_look) = (
-            self.screen.living(),
-            self.screen.plants(),
+        // what the person set on the screen stays across a scenario: its switches, the hour, the wind, the look
+        let kept = self
+            .before_layer
+            .take()
+            .unwrap_or_else(|| Kept::of(&self.screen));
+        let (wind, look, frame_look) = (
             self.screen.wind(),
-            self.screen.debug(),
             self.screen.look().clone(),
             self.screen.frame_look().clone(),
         );
@@ -169,8 +193,9 @@ impl Show {
             self.scale_factor,
         );
         self.screen.without_controls();
-        self.screen.set_living(living);
-        self.screen.set_plants(plants);
+        self.screen.set_ground_paint(kept.ground_paint);
+        self.screen.set_living(kept.living);
+        self.screen.set_plants(kept.plants);
         // a scenario that says its hour is judged by it; one that says none keeps the person's
         self.screen.set_hour(scenario.hour.or(self.hour));
         // the same for the tide: a scenario that says none keeps the person's
@@ -201,7 +226,7 @@ impl Show {
         }
         self.screen.set_walker(scenario.walker);
         self.screen.set_only_bird(scenario.only_bird);
-        self.screen.set_debug(debug);
+        self.screen.set_debug(kept.debug);
         self.screen.set_look(look);
         self.screen.set_frame_look(frame_look);
         // a scenario that has passes of its own is judged with them; one that has none keeps the person's
@@ -210,6 +235,10 @@ impl Show {
         } else {
             scenario.passes
         });
+        if let Some(layer) = scenario.layer {
+            layer.change().change_switches(&mut self.screen);
+            self.before_layer = Some(kept);
+        }
         self.screen.set_steps(scenario.quality.steps());
         let camera = scenario.camera;
         self.screen.open_with(Opening {
@@ -309,6 +338,12 @@ impl Show {
         self.screen.water_toggled();
     }
 
+    /// The ground at a pixel of the picture, metres east and north (`Screen::metres_at`).
+    #[cfg(test)]
+    pub fn metres_at(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        self.screen.metres_at(x, y)
+    }
+
     /// `B`: the birds of the sky on and off, until the next scenario, which says its own. Returns whether they
     /// come now.
     pub fn birds_toggled(&mut self) -> bool {
@@ -321,6 +356,13 @@ impl Show {
     pub fn animals_toggled(&mut self) -> bool {
         let on = !self.screen.animals_on();
         self.screen.set_animals(on);
+        on
+    }
+
+    /// Shift+`G`: the ground's painting over its drawing on and off. Returns whether it is painted now.
+    pub fn ground_paint_toggled(&mut self) -> bool {
+        let on = !self.screen.ground_paint();
+        self.screen.set_ground_paint(on);
         on
     }
 

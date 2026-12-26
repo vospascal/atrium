@@ -155,9 +155,12 @@ pub enum Draw {
     /// The camera the world things that follow are seen from, and from what size on the screen
     /// their shaders draw a detail (`by_size.rs`).
     View(Camera, Steps),
+    /// The ground that follows is painted over its drawing (`water.wgsl`), with the look's numbers (`look.rs`).
+    /// Without it the ground is the generator's drawing and nothing else.
+    GroundPaint(Arc<Look>),
     /// The living water that follows, at `seconds` of its clock, under the world's wind: the
-    /// ground that follows has the water of its chunk painted over it. Without it the ground is the
-    /// drawing's alone.
+    /// painted ground that follows has the water of its chunk painted over it too. Without it the water is the
+    /// drawing's.
     Water {
         seconds: f32,
         /// How far the sea stands below high water, in metres (`tide.rs`).
@@ -165,8 +168,6 @@ pub enum Draw {
         /// The wind, and what has gone by with it (`carried.rs`).
         carried: Carried,
         debug: DebugView,
-        /// The look's numbers (`look.rs`).
-        look: Arc<Look>,
         /// Where the sea's waves get to under that wind (`shelter.rs`).
         shelter: Arc<Shelter>,
         /// The tides the map's sea current was solved at (`sea_current.rs`).
@@ -367,6 +368,8 @@ pub struct Frame<'a> {
     pub day_panel: Option<PixelRect>,
     /// Where the stats panel's picture is, in physical pixels, while it is shown and drawn.
     pub stats: Option<PixelRect>,
+    /// The look the ground is painted with over its drawing, or `None` for the drawing alone, its water too.
+    pub ground_paint: Option<Arc<Look>>,
     /// The living water, or `None` for the drawing's water.
     pub water: Option<LivingWater>,
     /// The weather, of which a clear sky draws nothing.
@@ -404,15 +407,14 @@ pub struct ScaleBar {
     pub strokes: Vec<PixelRect>,
 }
 
-/// The living water of a frame: its time in seconds, the wind it is under, what is shown of it, its
-/// look's numbers (`look.rs`) and where the sea's waves get to under that wind (`shelter.rs`).
+/// The living water of a frame: its time in seconds, the wind it is under, what is shown of it and where the
+/// sea's waves get to under that wind (`shelter.rs`).
 #[derive(Debug, Clone)]
 pub struct LivingWater {
     pub seconds: f32,
     pub tide_fall: f32,
     pub carried: Carried,
     pub debug: DebugView,
-    pub look: Arc<Look>,
     pub shelter: Arc<Shelter>,
     pub tides: CurrentTides,
     pub days_since_storm: Option<u32>,
@@ -432,13 +434,15 @@ pub fn draw_list(frame: &Frame) -> Vec<Draw> {
         if let Some(seen) = frame.wet_ground.clone() {
             draws.push(Draw::WetGround(seen));
         }
+        if let Some(look) = frame.ground_paint.clone() {
+            draws.push(Draw::GroundPaint(look));
+        }
         if let Some(water) = frame.water.clone() {
             draws.push(Draw::Water {
                 seconds: water.seconds,
                 tide_fall: water.tide_fall,
                 carried: water.carried,
                 debug: water.debug,
-                look: water.look,
                 shelter: water.shelter,
                 tides: water.tides,
                 days_since_storm: water.days_since_storm,
@@ -1318,6 +1322,7 @@ mod tests {
             trees: true,
             timber: true,
             light: None,
+            ground_paint: None,
             water: None,
             weather: Weather::default(),
             clouds: CloudWords::default(),
@@ -1353,6 +1358,7 @@ mod tests {
         Tint,
         Passes,
         WorldScale,
+        GroundPaint,
         Water,
         Over,
     }
@@ -1363,6 +1369,7 @@ mod tests {
             .filter(|draw| !matches!(draw, Draw::GroundOutOfSight(_)))
             .map(|draw| match draw {
                 Draw::View(..) => Thing::View,
+                Draw::GroundPaint(_) => Thing::GroundPaint,
                 Draw::Water { .. } => Thing::Water,
                 Draw::Quad { slot, .. } | Draw::Ground { slot, .. } => Thing::Picture(*slot),
                 Draw::Mesh { .. } => Thing::Chunk,
@@ -1512,14 +1519,12 @@ mod tests {
         let camera = camera(50.0, 0.0);
         let mut with = frame(Some(&camera), &[], &[]);
         let carried = Carried::since_the_start(Wind::new(8.0, 90.0).unwrap(), None);
-        let look = look::WATER.defaults();
         let shelter = Arc::new(Shelter::open());
         with.water = Some(LivingWater {
             seconds: 2.5,
             tide_fall: 0.7,
             carried,
             debug: DebugView::Depth,
-            look: look.clone(),
             shelter: shelter.clone(),
             tides: CurrentTides::default(),
             days_since_storm: None,
@@ -1533,7 +1538,6 @@ mod tests {
                 tide_fall: 0.7,
                 carried,
                 debug: DebugView::Depth,
-                look,
                 shelter,
                 tides: CurrentTides::default(),
                 days_since_storm: None,

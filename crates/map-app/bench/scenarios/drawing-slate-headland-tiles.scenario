@@ -1,0 +1,17 @@
+shows:  The drawing layer, the generator's drawing as it is, on a slate headland: the slate's flat fill with the contour lines and their heights over the turf and the cliffs' tops, and nothing of the painted rock, the turf's tint or the surf
+scene:  tiles
+seed:   1
+map:
+  pa pa pa sl sl sl sl sl sl pa pa pa pa
+   pa pa sl sl sl sl sl sl sl sl pa pa pa
+  se se sl sl sl sl sl sl sl se se se se
+   se se se se sl sl sl se se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se se sl+ sl+ sl+ se se se se se
+  se se se se sl+ sl+ sl+ se se se se se se
+   se se se sl+ sl+ se sl+ sl+ se se se se
+  se se se se se se se se se se se se se
+camera: view=230,-130,330 tilt=30 turn=0
+wind:   4,225
+layer:  drawing
+times:  0

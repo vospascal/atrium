@@ -25,7 +25,7 @@ use crate::ground_shadow::GroundShadows;
 use crate::hover::{self, Hover};
 use crate::image::Image;
 use crate::land::Land;
-use crate::layers::{self, Layer};
+use crate::layers::{self, Layer, Switches};
 use crate::look::{self, Look};
 use crate::palette;
 use crate::passes::{self, Passes};
@@ -244,6 +244,8 @@ pub struct Screen {
     trees: bool,
     /// Whether the fences, gates, stiles and bridges are drawn.
     timber: bool,
+    /// Whether the ground is painted over its drawing.
+    ground_paint: bool,
     /// The hour of the day the light is the sun's of; the drawing's own light when `None`.
     hour: Option<f64>,
     /// The tide in hours after high water: 0, high water, is the drawing's sea.
@@ -369,6 +371,7 @@ impl Screen {
             plants: true,
             trees: true,
             timber: true,
+            ground_paint: true,
             hour: None,
             tide: 0.0,
             day: crate::daytime::Day::default(),
@@ -655,6 +658,22 @@ impl Screen {
 
     pub fn plants(&self) -> bool {
         self.plants
+    }
+
+    /// Whether the ground is painted over its drawing (`water.wgsl`): the fields, the heath, the rock, the sand and the
+    /// living water. Without it the map is shown by the drawing's own light on a clear dry day, whatever its hour and
+    /// its weather.
+    pub fn set_ground_paint(&mut self, ground_paint: bool) {
+        self.ground_paint = ground_paint;
+    }
+
+    pub fn ground_paint(&self) -> bool {
+        self.ground_paint
+    }
+
+    /// Whether the ground shown is the generator's drawing alone. (A debug view is the painting's shaders'.)
+    fn shows_the_drawing(&self) -> bool {
+        !self.ground_paint && self.debug == DebugView::Off
     }
 
     /// Whether the fences, gates, stiles and bridges are drawn.
@@ -1126,13 +1145,14 @@ impl Screen {
 
     /// The layer the map shows, read from its switches (`Layer::of`).
     pub fn layer(&self) -> Layer {
-        Layer::of(
-            self.debug,
-            self.living,
-            self.plants,
-            self.passes.occlusion,
-            self.trees,
-        )
+        Layer::of(&Switches {
+            debug: self.debug,
+            ground_paint: self.ground_paint,
+            living_water: self.living,
+            plants: self.plants,
+            occlusion: self.passes.occlusion,
+            trees: self.trees,
+        })
     }
 
     /// The layers' button: the panel opens, or closes.
@@ -1634,14 +1654,17 @@ impl Screen {
     }
 
     /// The sky's colours at the hour, the day's with the drawing's own light (`sky.rs`), under `clouds`.
-    fn sky_colours(&self, clouds: &CloudWords) -> crate::sky::Colours {
-        let elevation = self
-            .hour
-            .map(|hour| crate::sun::Sun::at(hour).elevation.to_degrees());
+    fn sky_colours(
+        &self,
+        hour: Option<f64>,
+        weather: &Weather,
+        clouds: &CloudWords,
+    ) -> crate::sky::Colours {
+        let elevation = hour.map(|hour| crate::sun::Sun::at(hour).elevation.to_degrees());
         crate::sky::under_a_layer(
             crate::sky::colours(&self.frame_look, elevation),
             clouds.deep(),
-            self.weather().one_layer() as f32,
+            weather.one_layer() as f32,
         )
     }
 
@@ -2059,20 +2082,26 @@ impl Screen {
             crate::birds::flying(&self.birds, &sky, &aloft, seconds, wind)
         });
         let animals = (!animals.is_empty()).then(|| Arc::new(animals));
-        let light = self.hour.map(Light::at);
+        // the bare drawing is shown by its own light on a clear dry day: an hour's light, a cloud's shadow, wet ground
+        // or fog would be painted over it as much as a field's colour is
+        let drawing = self.shows_the_drawing();
+        let plain_day = Weather::default();
+        let sky = if drawing { &plain_day } else { self.weather() };
+        let hour = self.hour.filter(|_| !drawing);
+        let light = hour.map(Light::at);
         let [east, north, up] = crate::trees::light_direction();
         let clouds = CloudWords::of(
-            self.weather(),
+            sky,
             self.carried.clouds(f64::from(self.seconds)),
             light.as_ref(),
             [east, north, up],
         );
-        let sky_colours = self.sky_colours(&clouds);
-        let showers = Showers::of(self.weather(), self.clouds_drift());
+        let sky_colours = self.sky_colours(hour, sky, &clouds);
+        let showers = Showers::of(sky, self.clouds_drift());
         let mut shower = showers.words();
-        let mut weather = *self.weather();
+        let mut weather = *sky;
         let mut wet_ground = None;
-        if self.weather.wets_the_ground() {
+        if self.weather.wets_the_ground() && !drawing {
             // each place has its own water, or none has any
             weather = weather.with_dry_ground();
             wet_ground = self.wet_ground.seen().cloned();
@@ -2100,7 +2129,8 @@ impl Screen {
                 })
                 .collect::<Vec<_>>(),
             terrain: &self.terrain,
-            landmarks,
+            // (a landmark stands on a footing that is painted)
+            landmarks: if drawing { &[] } else { landmarks },
             casters,
             props: &self.props,
             birds: &birds.drawn,
@@ -2157,27 +2187,29 @@ impl Screen {
             shower,
             heaviest_rain: showers.heaviest(),
             wet_ground,
+            ground_paint: (!drawing).then(|| self.look.clone()),
             // a debug view is drawn with the water's shader whether the water lives or not
-            water: (self.living || self.debug.for_water() != DebugView::Off).then(|| LivingWater {
-                seconds: self.seconds,
-                tide_fall: crate::tide::fall(self.tide) as f32,
-                carried: self.carried,
-                debug: self.debug.for_water(),
-                look: self.look.clone(),
-                shelter: crate::frame_spans::timed("shelter", || {
-                    self.sheltered
-                        .under(self.carried.wind().towards(), self.worker.as_ref())
-                }),
-                tides: self.map_sea.tides,
-                days_since_storm: self.map_sea.days_since_storm,
-            }),
+            water: (!drawing && (self.living || self.debug.for_water() != DebugView::Off)).then(
+                || LivingWater {
+                    seconds: self.seconds,
+                    tide_fall: crate::tide::fall(self.tide) as f32,
+                    carried: self.carried,
+                    debug: self.debug.for_water(),
+                    shelter: crate::frame_spans::timed("shelter", || {
+                        self.sheltered
+                            .under(self.carried.wind().towards(), self.worker.as_ref())
+                    }),
+                    tides: self.map_sea.tides,
+                    days_since_storm: self.map_sea.days_since_storm,
+                },
+            ),
             passes: camera.as_ref().and_then(|camera| {
                 let view = camera.pass_view();
                 let lamps = crate::landmarks::lamps_told(
                     self.lamps
                         .get_or_init(|| crate::landmarks::lamps_on(&self.terrain)),
                     f64::from(self.seconds),
-                    self.hour.map_or(0.0, |hour| Light::at(hour).lamps),
+                    light.map_or(0.0, |light| light.lamps),
                     [view.position[0], view.position[1]],
                     crate::waves::sea_slope(self.wind().speed()),
                 );
@@ -2192,24 +2224,24 @@ impl Screen {
                     lamps,
                     clouds,
                     // (shade keeps at least as much dew as the sun)
-                    (self.weather().shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
+                    (sky.shade_dew() > 0.0 || self.debug == DebugView::Dew).then(|| {
                         let [full, gone, ..] = self.steps.detail_words();
                         passes::DewOnGrass {
                             shaded: crate::frame_spans::timed("dew shade", || self.dew_shaded()),
-                            shade: self.weather().shade_dew() as f32,
+                            shade: sky.shade_dew() as f32,
                             detail: [full, gone],
                         }
                     }),
                     (showers.uneven(), covers),
-                    self.weather(),
+                    sky,
                 )
                 .map(|plan| {
                     let towards = light.and_then(|light| light.shade.and(light.towards));
                     let plan = plan
                         .in_wind(&self.carried, self.seconds)
-                        .in_weather(self.weather())
+                        .in_weather(sky)
                         .in_showers(shower)
-                        .lit_by(self.lightning().as_ref());
+                        .lit_by(self.lightning().filter(|_| !drawing).as_ref());
                     let plan = if plan.fog {
                         let fall = crate::tide::fall(self.tide) as f32;
                         let air = self.carried.air(f64::from(self.seconds));
@@ -2669,8 +2701,8 @@ pub(crate) mod tests {
         arrive(&mut screen, 0);
         assert_eq!(
             screen.draws(&[], &[], &[], None).len(),
-            7,
-            "a frame has the camera, the passes, the weather, the clock of the living water and no chunk drawn yet"
+            8,
+            "a frame has the camera, the passes, the weather, the ground's look, the clock of the living water and no chunk drawn yet"
         );
         let key = Piece::new(0, -1);
         assert!(screen.chunk_arrived(key, &some_land()));
@@ -2883,6 +2915,46 @@ pub(crate) mod tests {
     /// Where the start map's sea is, in the west: the piece with the most water in it is near it.
     fn sea_in_the_west() -> (f64, f64) {
         (110.0, -64.0)
+    }
+
+    /// The painting has colours of its own in the look (a wood's floor, a rock): without them it is black.
+    #[test]
+    fn the_ground_is_given_its_look_whether_the_water_lives_or_not_and_the_bare_drawing_no_weather()
+    {
+        let mut screen = screen();
+        arrive(&mut screen, 1);
+        screen.set_hour(Some(19.5));
+        let pins = Pins::default()
+            .with(Quantity::CloudCover, 0.6)
+            .and_then(|pins| pins.with(Quantity::Rain, 4.0))
+            .unwrap();
+        screen.pin_weather(&pins, false);
+        let holds = |screen: &Screen, wanted: fn(&Draw) -> bool| {
+            screen.draws(&[], &[], &[], None).iter().any(wanted)
+        };
+        for living in [true, false] {
+            screen.set_living(living);
+            assert!(holds(&screen, |draw| matches!(draw, Draw::GroundPaint(_))));
+        }
+        let over_the_drawing = |draw: &Draw| {
+            matches!(
+                draw,
+                Draw::GroundPaint(_)
+                    | Draw::Water { .. }
+                    | Draw::Light(_)
+                    | Draw::Tint(_)
+                    | Draw::Rain(_)
+                    | Draw::WetGround(_)
+                    | Draw::Modelled(..)
+            ) || matches!(draw, Draw::Weather(weather, ..) if *weather != Weather::default())
+        };
+        screen.set_living(true);
+        assert!(holds(&screen, |draw| matches!(draw, Draw::Rain(_))));
+        screen.set_ground_paint(false);
+        assert!(!holds(&screen, over_the_drawing));
+        // a debug view is the painting's shaders'
+        screen.set_debug(DebugView::Depth);
+        assert!(holds(&screen, |draw| matches!(draw, Draw::Water { .. })));
     }
 
     #[test]
