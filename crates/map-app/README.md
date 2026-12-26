@@ -102,15 +102,8 @@ pointer). **None of it has been tried by hand**: the logic is tested (`gesture.r
   degrees, as the light's) and the others by eye inside civil twilight and the golden hour. The light's tint, which
   darkens the land as the eye adapts, is taken off the sky in the passes' compose (where nothing was drawn): a
   sunset's sky is far brighter than the land under it, and tinted it came out grey. The far land fades into the
-  horizon's colour by Koschmieder's law, keeping exp(-3.912 d / V) of its own, with V the visibility
-  (`haze_visibility`, 10 km, a hazy summer day: 21 % haze at 600 m, 44 % at 1.5 km); a walk always runs the passes
-  for it. Past the map's edge the land and the sea go on (`surroundings.rs`, Pascal 2026-12-13: the slab's edge was a
-  line round the world against the haze): from every outer side of the rim a strip falls from the surface to 0 within
-  150 m and lies flat out to 3 km past the map, its far corners carried straight out from the map's middle so that
-  neighbouring strips share them. The sea's colour where the rim is at 0, the land's elsewhere (`surroundings_sea`,
-  `surroundings_land`). The strip's near edge follows the surface at every bend along the side, as the wall's top
-  does: a straight edge between two corners floated over a dip in a dune, and the sky showed under it. A side whose way
-  out of its tile crosses the outline (a hole, a deep bay) has none. While walking the spare hexagons a tile could be
+  horizon's colour with its distance, and past the map's edge the land and the sea go on ("Land past the map's edge, and
+  the haze of a walk"). While walking the spare hexagons a tile could be
   painted on are not drawn: from eye height they were white wedges where the land goes on.
   `view` takes `zoom: "in" | "out" | "whole"` and its answer has `scale` (`says`, `metres`, `pixels`). The buttons
   and the panel with the number are one picture, drawn again only when the number changes (a millisecond,
@@ -4715,6 +4708,7 @@ spot for exactly its inputs, so approved pictures do not depend on any of it.
 | dew's shade (`dew_shade.rs`) | the next quarter hour, a chunk | 22 to 47 ms | a write of one byte a place |
 | fog's ground (`fog_field.rs`) | the tide 0.25 m, a chunk | 49 ms | a write |
 | day panel's picture (`day_panel_svg.rs`) | what it says changes | 2 ms | a small write |
+| land past the map (`surroundings/`), walking only | the chunks, the rim, the seed, the sea's colour | 13 to 18 ms on a 20x16 map, a larger one not measured | a new vertex buffer |
 
 The ground's shadow was the large one, and nobody had it on a list: the sun moves every frame of a running clock and
 the field was compared with it exactly, so it was made whole on the frame's thread every frame, 450 ms on a 100x100
@@ -4875,12 +4869,80 @@ tile just painted is flat and unclouded until its chunk is redrawn. A raining sk
 the CIE's overcast sky is three times as bright overhead ([CIE](https://cie.co.at/node/4086)), and that is not drawn. The clouds seen are one flat layer: toward the horizon they are streaks, not
 heaps.
 
+## Land past the map's edge, and the haze of a walk (2026-12-26)
+
+In a walk the land and the sea go on past the map to the horizon, each thing paler and bluer by the air before it. It is
+the first round of the look after Manor Lords (`docs/work-queue.md`): painted, with real light, at real size. Pascal saw
+the pictures and the bench window and had it merged. Scenarios: `far-view-over-a-polder-walk-tiles`,
+`far-view-along-the-dunes-walk-tiles`, `far-view-over-chalk-downs-walk-tiles`, `far-view-of-cornish-headlands-walk-tiles`.
+
+**The land** (`surroundings/`) is a function of the map's seed, its rim and the heights there:
+
+- **What stands along a side goes on past it** (`land.rs`, `ground.rs`): straight on for 90 m, then fields and woods in lots
+  of 110 to 390 m, their kinds taken from the rim that way. The near edge follows the map's surface at every bend.
+- **The country is told by the rim's kinds** (`country.rs`): slate gives Cornwall's plateau and hills, chalk gives downs and a
+  low weald, anything else is low country. **A polder gets no hills.** The hills' heights are of real places, named there.
+- **The coast goes on in its own line** (`shore.rs`, `coast.rs`), as a strip of its own out to 13 km: beach and foredune, or a
+  cliff. The grid's cells are far too wide for a beach.
+- **Woods, hedges, rows of trees and villages** (`stands.rs`) out to 9 km: over a flat horizon they are all there is to see.
+- **The ground curves away**, with the usual bending of light, out to 40 km.
+
+**The haze** is Koschmieder's law in `passes.wgsl`: a thing keeps `exp(-3.912 d / V)` of its own and takes the horizon's
+colour for the rest. `V` is **the weather's own visibility** (`haze.rs`), so there is no second number for it: 22 km at a
+humidity of 60 %, 47 km at 33 %. It takes out more blue than red, so far land goes blue before it goes pale.
+`frame.look`'s `haze_visibility` (10 km) is only the haziest this clear air gets; what a damper day adds lies near the
+ground and is the fog's ("Fog and mist"), and the two together are the weather's number. A walk always runs the passes for it.
+
+| haze at | 300 m | 600 m | 1 km | 3 km | 8 km |
+|---|---|---|---|---|---|
+| V = 10 km | 11 % | 21 % | 32 % | 69 % | 96 % |
+| V = 22 km | 5 % | 10 % | 16 % | 41 % | 76 % |
+| V = 47 km | 2 % | 5 % | 8 % | 22 % | 49 % |
+
+| what | figure | source |
+|---|---|---|
+| Horizon | 3.86 km times the root of the eye's height in metres: 5.3 km from 1.9 m, 17 from 20 m, 30 from 60 m | [Young, San Diego State University](https://aty.sdsu.edu/explain/atmos_refr/horizon.html) |
+| Lost to sight | at 2 % contrast | Koschmieder 1924, [WMO guide](https://old.wmo.int/extranet/pages/prog/www/IMOP/publications/CIMO-Guide/Prelim_2018_ed/8_I_9_en_MR_tc.pdf) |
+| Haze by colour | (wavelength / 0.55 um)^-q, q 1.3 from 6 to 50 km seen, 1.6 over it: red 0.87, green 1, blue 1.25 | Kruse, as given by [Kim, McArthur and Korevaar 2001](https://www.ece.mcmaster.ca/~hranilovic/woc/resources/local/spie2000b.pdf) |
+| Far land takes the sky's colour | the air between adds its own scattered light | [AMS glossary](https://glossary.ametsoc.org/wiki/Aerial_perspective) |
+
+By eye: the tones, the lots' sizes, how far the coasts swing, how much of the sun's modelling far land takes
+(`FAR_MODELLED`), its patches (`FAR_PATCH`), the sea's tone (`surroundings_sea`).
+
+**Cost**: about 0.1 ms a frame at 2560x1720, and no scene's frame got slower (seven scenes, the least of four rounds before
+and after). One mesh of 79,000 to 135,000 triangles, made on the worker ("What never runs on the frame's thread"). From
+above it is neither made nor drawn, and the two scenes looked at from above came out byte for byte the same.
+
+**Checked** (`surroundings/tests.rs`): no hole against the map's edge, nothing over the map's own land, and past each side
+the kinds along it, on 375 maps (three coasts; forty seeds at three sizes, and only five at 100x100). That test is ignored
+for its length; the everyday one takes nine small maps.
+
+### Decisions that look wrong and are right
+
+- **The map's own far side hardly pales.** It is 120 to 340 m off in the four scenarios, where clear air takes 2 to 6 %. No
+  haze was added to make up for it: depth comes from what stands kilometres off, from a higher spot, or from a hazier day.
+- **The coast is not carried straight out from the map's middle.** It was, and turned off its own line by up to 45 degrees, so
+  that a walker on a beach saw land reach out into the sea.
+- **A wood that is not the rim's own going on begins 420 m out** (`WOODS_FROM`): nearer, a flat wall of crowns stands beside the
+  map's own trees and is seen to be one.
+- **Parts of the ground hang down 12 m where they meet** (`HEM`), and the near edge lies 5 cm under the surface: without them
+  slivers of sky showed along the joints.
+- **Kruse's rule for under 6 km is left out**: the paper that gives it says it may be wrong, and a mist is the fog's, and grey.
+- **A side whose way out crosses the outline** (a hole, a deep bay) has no land past it.
+
+### Known gaps
+
+- The nearest land past the edge is flat patches with straight edges, bare of plants, so the map's edge still shows close by.
+- Far things throw no shadow.
+- The far sea is one flat tone; the living sea ends at the map's edge.
+- From low ground one near ridge often hides all that lies behind it (the chalk and Cornish scenarios).
+
 ## Fog and mist (2026-12-25)
 
 Step 2 of `docs/realistic-weather-plan.md`. A fog is a layer that lies on the ground, drawn for every pixel in the
 pass that composes the frame, so it is the same for land, water, trees, models and birds, from above and in a walk.
-The damp's haze (humid air that is not a fog) goes the same way; the walk's clear haze (`haze_visibility`) is as
-it was, and rain's haze in a walk too.
+The damp's haze (humid air that is not a fog) goes the same way; a walk's clear haze and the rain's are the passes' own
+("Land past the map's edge, and the haze of a walk", "Rain").
 
 - **One rule** (`fog.rs`, `fog.wgsl`): what is seen through air of optical depth `τ` keeps `exp(-τ)` of its own
   colour and is the air's colour for the rest; air in which one sees `V` metres takes `3.912 / V` a metre.

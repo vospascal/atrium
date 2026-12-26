@@ -81,8 +81,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    Changing to the drawn map when zoomed out far: first not wanted, then wanted for big maps (same day); it is item 7.
    Its first round is merged (2026-12-26, on Pascal's word after the pictures and the bench window): land that goes on
    past the map's edge to the horizon (`surroundings/`), and a walk's haze by the weather's own visibility, bluer before it
-   is paler (`haze.rs`). 0.1 ms a frame at 2560x1720; views from above are unchanged. Left: the README's line on
-   `surroundings.rs` is of what was replaced, the nearest land past the edge is flat patches with straight edges, the
+   is paler (`haze.rs`). 0.1 ms a frame at 2560x1720; views from above are unchanged. README, "Land past
+   the map's edge, and the haze of a walk". Left: the nearest land past the edge is flat patches with straight edges, the
    ground just past the edge is bare of plants, far things throw no shadow, and the far sea is one flat tone.
 6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the forst of the
    Postbank", then "Might be oke to do 5x5 km", then "We could do 150 now might be just fine to at least start with"). Built:
@@ -1749,8 +1749,8 @@ window (the person button places them with a circle on the ground like a map app
 under the pointer; the arrows walk at 6 m/s, Pascal's pace, and turn; a drag looks round; a 60 degree lens and eyes at
 1.9 m, Pascal's; `walk.rs`). Round 3 done: a drawn sky over the horizon while walking (`sky.rs`), which follows the hour
 (day, low sun, dusk, night, by the sun's elevation; the light's tint taken off it), and the far land fading into its
-haze by Koschmieder's law (`haze_visibility` in `frame.look`). Round 4: past the map's edge the land and the sea go
-on to 3 km in flat tones (`surroundings.rs`), falling from the edge to 0 m within 150 m; the spare hexagons are not
+haze by Koschmieder's law. Round 4: past the map's edge the land and the sea go on, since 2026-12-26 to the horizon
+(`surroundings/`; README, "Land past the map's edge, and the haze of a walk"); the spare hexagons are not
 drawn while walking. To be judged by Pascal. And the walking path is bare earth (Pascal: the grass covered it): the
 pieces carry the paths' lines (`Pieces::paths`), and nothing grows within half its drawn width and its edge
 (`plants::on_the_path`), so the drawing's dry-earth colour shows. Drawing your own paths, as in a city builder (the
