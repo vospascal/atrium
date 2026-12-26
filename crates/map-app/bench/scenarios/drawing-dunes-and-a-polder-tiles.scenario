@@ -1,0 +1,16 @@
+shows:  The drawing layer, the generator's drawing as it is, on a Dutch strip from the sea to a lake: a beach, sanes, pasture with a ditch, a wood, a dike. Flat colours, the drawing's own shade of the slope, contour lines with their heights over the sanes and the dike; no pattern of a field, no plant, no tree standing, no living water, and the drawing's own light at an hour and in a shower that would colour the look
+scene:  tiles
+seed:   3
+map:
+  se se sa sa sa pa pa pa dk la
+   se se sa sa sa pa pa pa dk la
+  se se sa sa sa di di di dk la
+   se se sa sa pa pa wo pa dk la
+  se se sa sa pa wo wo pa dk la
+   se se sa sa sa pa pa pa dk la
+camera: view=150,-75,300 tilt=35 turn=0
+wind:   6,225
+weather: 0.6,8
+hour:   19.5
+layer:  drawing
+times:  0

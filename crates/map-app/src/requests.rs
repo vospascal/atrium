@@ -74,6 +74,8 @@ pub struct PictureRequest {
     pub passes: crate::passes::Passes,
     /// From what size on the screen things are drawn (`by_size.rs`).
     pub steps: crate::by_size::Steps,
+    /// Whether the ground is painted over the generator's drawing (`--no-ground-paint` leaves the drawing alone).
+    pub ground_paint: bool,
     /// Whether the small plants are drawn (`plants.rs`).
     pub plants: bool,
     /// Whether the trees and their shadows are drawn.

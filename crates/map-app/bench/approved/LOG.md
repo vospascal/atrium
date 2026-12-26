@@ -811,3 +811,5 @@ Each picture is the one that was looked at and kept. It proves the look is uncha
 - 2026-12-25 `animals-wild-ones-together-tiles@20.png`: an animal's own ground shadow no longer falls on its body: the hard line half way up a lying one is gone, the shadows on the ground are as they were
 - 2026-12-25 `every-animal-in-a-line-on-sand-tiles@0.png`: an animal's own ground shadow no longer falls on its body: the hard line half way up a lying one is gone, the shadows on the ground are as they were
 - 2026-12-25 `animals-lying-down-on-sand-tiles@0.png`: new: every kind that lies down or sits, legs on the ground and no shadow of its own across a body
+- 2026-12-26 `drawing-dunes-and-a-polder-tiles@0.png`: the drawing layer as the generator draws it: flat colours, contour lines and heights over the dunes, no field pattern, plant or tree, and no evening or shower over it
+- 2026-12-26 `drawing-slate-headland-tiles@0.png`: the drawing layer on slate: the flat fill with its contour lines and heights, no painted rock, turf tint or surf

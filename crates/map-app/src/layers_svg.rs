@@ -15,8 +15,8 @@ const TEXT: &str = "#2b2b26";
 const OUTLINE: &str = "#00000033";
 
 /// A small picture of what a layer shows, in the rectangle `[left, top, width, height]`: a field, a
-/// stream and two trees for the look, the paper with a field's outline and a height line for the
-/// drawing, false colours for a debug view. Drawn by hand, not taken from the map: it says which
+/// stream and two trees for the look, the field's tufts and furrows for the ground, the paper with a field's outline
+/// and a height line for the drawing, false colours for a debug view. Drawn by hand, not taken from the map: it says which
 /// kind of layer it is.
 fn swatch(svg: &mut String, layer: Layer, [left, top, width, height]: [f64; 4]) {
     // a clip of its own place: a layer's swatch is in the button and in the panel, at two sizes
@@ -50,6 +50,34 @@ fn swatch(svg: &mut String, layer: Layer, [left, top, width, height]: [f64; 4]) 
                     width * x,
                     height * y,
                     height * 0.17
+                );
+            }
+        }
+        Layer::Ground => {
+            let _ = writeln!(
+                svg,
+                "<rect width=\"{width}\" height=\"{height}\" fill=\"#a9a55c\"/><path d=\"M{} 0 L{width} 0 L{width} {height} L{} {height} Z\" fill=\"#b57f86\"/>",
+                width * 0.6,
+                width * 0.42
+            );
+            // rows on the one field, patches on the other
+            for row in 0..4 {
+                let along = 0.68 + 0.11 * f64::from(row);
+                let _ = writeln!(
+                    svg,
+                    "<path d=\"M{} 0 L{} {height}\" stroke=\"#d9bf7c\" stroke-width=\"2\"/>",
+                    width * along,
+                    width * (along - 0.18)
+                );
+            }
+            for (x, y) in [(0.12, 0.25), (0.34, 0.45), (0.16, 0.7), (0.4, 0.12)] {
+                let _ = writeln!(
+                    svg,
+                    "<ellipse cx=\"{}\" cy=\"{}\" rx=\"{}\" ry=\"{}\" fill=\"#8f9150\"/>",
+                    width * x,
+                    height * y,
+                    width * 0.09,
+                    height * 0.08
                 );
             }
         }
@@ -125,7 +153,7 @@ pub fn write(open: bool, shown: Layer) -> String {
             let [left, top, place_width, place_height] = place;
             let chosen = layer == shown;
             match layer {
-                Layer::Look | Layer::Drawing => {
+                Layer::Look | Layer::Ground | Layer::Drawing => {
                     swatch(&mut svg, layer, place);
                     if chosen {
                         let _ = writeln!(
@@ -229,7 +257,10 @@ mod tests {
 
     #[test]
     fn every_picture_of_it_is_drawn_by_resvg() {
-        for layer in [Layer::Look, Layer::Drawing, Layer::Debug(DebugView::Depth)] {
+        for layer in layers::MAPS
+            .into_iter()
+            .chain([Layer::Debug(DebugView::Depth)])
+        {
             for open in [false, true] {
                 let image =
                     rasterise::draw_svg(&write(open, layer), 2.0).expect("an svg resvg reads");

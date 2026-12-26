@@ -111,6 +111,9 @@ pub fn redraw_command(
         state.dof.name(),
         if state.ao { "on" } else { "off" }
     ));
+    if !state.ground_paint {
+        command.push_str(" --no-ground-paint");
+    }
     if !state.plants {
         command.push_str(" --no-plants");
     }
@@ -255,6 +258,7 @@ mod tests {
             plants: false,
             trees: false,
             timber: false,
+            ground_paint: false,
             birds: false,
             animals: false,
             sound: false,
@@ -325,7 +329,11 @@ mod tests {
             "and the whole weather"
         );
         assert!(
-            !picture.plants && !picture.trees && !picture.birds && !picture.animals,
+            !picture.ground_paint
+                && !picture.plants
+                && !picture.trees
+                && !picture.birds
+                && !picture.animals,
             "and what was off is off"
         );
         assert_eq!(

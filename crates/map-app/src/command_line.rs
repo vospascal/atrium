@@ -39,7 +39,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
                   [--no-generated-path] [--way <kind>=<east>,<north>:<east>,<north>[:...]]... [--storm <days>]
                   [--unrefreshed | --patched] [--seams] [--time <seconds>] [--start ...] [--coast ...] [--seed ...]
                   [--file ...] [--timings] [--no-water] [--by-size on|off|<pixels>,...]
-                  [--quality low|medium|high] [--no-plants] [--no-trees] [--no-timber] [--no-birds] [--no-animals] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
+                  [--quality low|medium|high] [--no-ground-paint] [--no-plants] [--no-trees] [--no-timber] [--no-birds] [--no-animals] [--layer <name>] [--hour <0 to 24>] [--tide <hours>]
                   [--world-scale <0.5 to 1>]
 
   --start      the size of the start map, at least 20x16 (default 30x26)
@@ -114,6 +114,7 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
   --quality    with --picture: how far out the cheaper far forms of the grass (one triangle) and the trees
                (fewer, larger leaves) begin: low (the default, as the window starts) from furthest out, medium
                from half as far, high never (the Q key steps through them in the window)
+  --no-ground-paint  with --picture: the generator's drawing as it is, with nothing painted over the ground (Shift+G)
   --no-plants  with --picture: without the grass and its flowers on the ground
   --no-trees   with --picture: without the trees and their shadows
   --no-animals with --picture: without the sheep, cows, ducks, swans and geese (the A key in the window)
@@ -121,8 +122,9 @@ usage: atrium-map [--start <columns>x<rows> | --blank [<kind>]] [--coast dutch|c
   --no-birds   with --picture: without the birds that come into the view while the map is seen from afar (the B
                key in the window)
   --layer      with --picture: what the map shows, as the layers' button in the window's bottom left picks it:
-               look (everything), drawing (the generator's blueprint without the living water, the grass, the
-               trees or the occlusion), or a debug view by its name (as --debug)
+               look (everything), ground (the painted ground, without the living water and what stands on it),
+               drawing (the generator's drawing as it is: flat colours, contour lines and their heights), or a
+               debug view by its name (as --debug)
   --hour       with --picture: the hour of the day the light is the sun's of, local solar time (12 is
                the sun due south); without it the light is the drawing's own
   --tide       with --picture: the tide, in hours after high water (0, the drawing's sea, up to 12.42); at
@@ -312,6 +314,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
     let mut debug = DebugView::Off;
     let mut passes = crate::passes::Passes::START;
     let mut steps = crate::by_size::Steps::default();
+    let mut ground_paint = true;
     let mut plants = true;
     let mut trees = true;
     let mut timber = true;
@@ -645,6 +648,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 picture_option_seen = Some("--no-trees");
                 trees = false;
             }
+            "--no-ground-paint" => {
+                picture_option_seen = Some("--no-ground-paint");
+                ground_paint = false;
+            }
             "--no-timber" => {
                 picture_option_seen = Some("--no-timber");
                 timber = false;
@@ -669,8 +676,10 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                     })?
                     .change();
                 living_water = change.living_water.unwrap_or(living_water);
+                ground_paint = change.ground_paint.unwrap_or(ground_paint);
                 plants = change.plants.unwrap_or(plants);
                 trees = change.trees.unwrap_or(trees);
+                timber = change.timber.unwrap_or(timber);
                 birds = change.birds.unwrap_or(birds);
                 animals = change.animals.unwrap_or(animals);
                 passes.occlusion = change.ao.unwrap_or(passes.occlusion);
@@ -924,6 +933,7 @@ pub fn parse(arguments: impl IntoIterator<Item = String>) -> Result<Command, Str
                 debug,
                 passes,
                 steps,
+                ground_paint,
                 plants,
                 trees,
                 timber,
@@ -1082,10 +1092,12 @@ mod tests {
             Ok(Command::Picture { picture, .. }) => picture,
             _ => panic!("a picture"),
         };
-        let drawing = picture(&["--picture", "a.png", "--layer", "drawing"]);
-        assert!(
-            !drawing.living_water && !drawing.plants && !drawing.passes.occlusion && !drawing.trees
-        );
+        for (layer, ground_paint) in [("ground", true), ("drawing", false)] {
+            let bare = picture(&["--picture", "a.png", "--layer", layer]);
+            assert_eq!(bare.ground_paint, ground_paint);
+            assert!(!bare.living_water && !bare.plants && !bare.passes.occlusion && !bare.trees);
+            assert!(!bare.timber && !bare.birds && !bare.animals);
+        }
         let flow = picture(&["--picture", "a.png", "--no-plants", "--layer", "flow"]);
         assert_eq!(flow.debug, DebugView::Flow);
         assert!(!flow.plants, "a debug view leaves the other switches");

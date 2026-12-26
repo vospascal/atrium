@@ -92,6 +92,8 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    "could you try rebuilding texel to scale": 21,256 tiles loaded in 11.8 s and drew in 19 ms with 7.7 GB; 38,365
    in 22 s, 33 ms, 14 to 16 GB). Those are from before the savings of 2026-12-25, so measure again before choosing.
    Texel is in proportion, not at real size (a tile stands for 150 or 75 m); 2 by 2 km at real size is 4,600 tiles.
+7. The clean drawing as a layer again is built (2026-12-26): `drawing` is the generator's SVG on the relief, `ground` the
+   look's painted ground (map-app README, "Three layers of the same map"). Far chunks still hold everything.
 
 **Open on what is built (each section has the whole list):**
 

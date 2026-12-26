@@ -410,9 +410,17 @@ impl ApplicationHandler<Event> for App {
                             println!("ambient occlusion {}", if on { "on" } else { "off" });
                         }
                     }
-                    // `G`: the grass and its flowers on and off; `H`: the day's clock an hour on, the sun
+                    // `G`: the grass and its flowers on and off, with shift the ground's painting; `H`: the day's clock an hour on, the sun
                     // and the tide together, with shift the drawing's own light again
-                    if !command && !event.repeat && character.eq_ignore_ascii_case("g") {
+                    if !command
+                        && !event.repeat
+                        && character.eq_ignore_ascii_case("g")
+                        && self.modifiers.shift_key()
+                    {
+                        if let Ok(on) = keys::toggle_ground_paint(self) {
+                            println!("the ground's painting: {}", if on { "on" } else { "off" });
+                        }
+                    } else if !command && !event.repeat && character.eq_ignore_ascii_case("g") {
                         if let Ok(on) = keys::toggle_plants(self) {
                             println!("grass and flowers: {}", if on { "on" } else { "off" });
                         }
