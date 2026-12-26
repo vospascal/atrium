@@ -85,18 +85,22 @@ And the stormy sea's old faults and the tree colour before sunrise (`claude/weat
    the map's edge, and the haze of a walk". Left: the nearest land past the edge is flat patches with straight edges, the
    ground just past the edge is bare of plants, far things throw no shadow, and the far sea is one flat tone.
 6. A map of the Posbank (Pascal, 2026-12-26: "I would like when al is done to do a 2x2 km heath and big part of the forst of the
-   Postbank", then "Might be oke to do 5x5 km", then "We could do 150 now might be just fine to at least start with"). Built:
-   `art/map/tiles/posbank.map`, 5 by 5 km at 150 m a tile, 1 359 tiles (wood 904, heath 383, pasture 59, sand 11, crop 2), made by
-   `tiles landuse` and `tiles heights --in-proportion` (tiles README, "An inland box from the same two commands"); it loads in
-   under a second. Not looked at by Pascal yet. For him to choose:
-   - The heights: in proportion (committed: true slopes, but the relief is as high as one tree) or the real metres (the same command
-     without `--in-proportion`: the hills show, five times too steep, up to 40 degrees).
-   - 150 m a tile or real size, where hills and trees are both right. 2 by 2 km of the heath at real size (box
-     `197300,448000,199300,450000`, `--tile-metres 29.44`) is 5 412 tiles, loads in 2.6 s and takes 2.9 GB; not committed. 5 by 5 km at
-     real size is about 34,000 tiles, by that some 16 s and 15 to 18 GB (not tried).
+   Postbank", then "Might be oke to do 5x5 km", then "We could do 150 now might be just fine to at least start with"; the first
+   box was too far north: "i was hoping more for the area around 52.02660786056496, 6.017119551193971"). Built, both centred on
+   that point (tiles README, "An inland box from the same two commands"), neither looked at by Pascal yet:
+   - `art/map/tiles/posbank.map`, 5 by 5 km at 150 m a tile, 1 359 tiles (wood 777, heath 311, pasture 202, crop 36, lake 22, sand 10,
+     orchard 1), heights in proportion: true slopes, but the relief is as high as one tree and the hills hardly show. It lays out in
+     0.6 s and takes 0.9 GB.
+   - `art/map/tiles/posbank-heath.map`, the 2 by 2 km in its middle at real size, 5 412 tiles (heath 2 852, wood 2 134, pasture 408,
+     sand 16, lake 2), real heights: hills and trees both right. 2.5 s and 2.9 GB.
+   For him to choose: which of the two; and for the 5 km the heights in proportion or the real metres (the same command without
+   `--in-proportion`: the hills and the view over the river plain show, up to 39 degrees steep where the world has 9). 5 by 5 km at real
+   size is about 34 000 tiles, by that some 16 s and 15 to 18 GB (not tried).
    Its look lacks: pine and beech woods (one wood kind, though the generator knows the species), the sandy paths and roads (TOP10NL
-   has them as `wegdeel`, not read), drift sand that is not dune, heather that blooms only in August, ponds above the
-   one water level, and the red deer, the sheep flock and the Highland cattle.
+   has them as `wegdeel`, not read), villages and the pavilion, drift sand that is not dune, heather that is a low shrub and blooms only
+   in August, single pines and birches on the heath, ponds above the one water level, a drawn hedge (now a flat dark stripe round
+   the pastures), a map's edge that does not fall off in a saw on high land, and the red deer, the sheep flock and the
+   Highland cattle.
 7. A big map held by what is seen, and the clean drawing for what is far (Pascal, 2026-12-26: "I wonder why we
    always need to keep all of it in memory when far away we could just show the manor lords idea of maps more like
    svg"; then: "queue first then yes memory part good idea but our should not be paper but svg"). After the rest of

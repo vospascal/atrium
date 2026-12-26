@@ -397,32 +397,43 @@ fn painted(area: (f64, f64, f64, f64), ground: &[Feature], water: &[Feature]) ->
 }
 
 /// The kind of each tile the raster reaches: the class with the most cells in the tile's hexagon, a tile
-/// of only ignored cells being pasture (a yard, a street, a village).
+/// of only ignored cells being pasture (a yard, a street, a village). With no sea a lake must have as many cells as the
+/// ignored ones: a village tile with one cell of a pond in it was a lake, and with heights a pit in the village.
+/// Texel's maps have such lakes too (3 tiles, 37 at 75 m), but there the rule also makes land in the sea.
 fn kinds(cover: &Raster<Class>, frame: &Frame) -> HashMap<Place, TileKind> {
     let mut counts: HashMap<Place, [u32; 9]> = HashMap::new();
-    let mut whole: HashSet<Place> = HashSet::new();
+    let mut ignored: HashMap<Place, u32> = HashMap::new();
     for row in 0..cover.rows {
         for column in 0..cover.columns {
             let (east, north) = cover.centre(column, row);
             let place = frame.place_at(east, north);
-            whole.insert(place);
+            let not_counted = ignored.entry(place).or_default();
             let class = cover.get(column, row);
             if let Some(index) = Class::COUNTED.iter().position(|counted| *counted == class) {
                 counts.entry(place).or_default()[index] += 1;
+            } else {
+                *not_counted += 1;
             }
         }
     }
-    whole
+    let sea = Class::COUNTED.iter().position(|class| *class == Class::Sea);
+    let has_sea = sea.is_some_and(|sea| counts.values().any(|counts| counts[sea] > 0));
+    ignored
         .into_iter()
-        .map(|place| (place, tile_kind(counts.get(&place))))
+        .map(|(place, ignored)| {
+            let against_a_lake = if has_sea { 0 } else { ignored };
+            (place, tile_kind(counts.get(&place), against_a_lake))
+        })
         .collect()
 }
 
-/// The kind of a tile with these cell counts (in the order of `Class::COUNTED`).
-fn tile_kind(counts: Option<&[u32; 9]>) -> TileKind {
+/// The kind of a tile with these cell counts (in the order of `Class::COUNTED`) which is no lake
+/// of fewer cells than `against_a_lake`.
+fn tile_kind(counts: Option<&[u32; 9]>, against_a_lake: u32) -> TileKind {
     let mut best: Option<(u32, usize)> = None;
     for (index, count) in counts.into_iter().flatten().enumerate() {
-        if *count > 0 && best.is_none_or(|(most, _)| *count > most) {
+        let outweighed = Class::COUNTED[index] == Class::Lake && *count < against_a_lake;
+        if *count > 0 && !outweighed && best.is_none_or(|(most, _)| *count > most) {
             best = Some((*count, index));
         }
     }
@@ -698,18 +709,26 @@ mod tests {
     fn a_tile_is_the_class_with_most_cells_and_a_tile_of_ignored_cells_is_pasture() {
         // The order of `Class::COUNTED`: grass, crop, orchard, wood, heath, sand, marsh, lake, sea.
         assert_eq!(
-            tile_kind(Some(&[1, 0, 0, 5, 0, 4, 0, 0, 3])),
+            tile_kind(Some(&[1, 0, 0, 5, 0, 4, 0, 0, 3]), 0),
             TileKind::Wood
         );
         assert_eq!(
-            tile_kind(Some(&[0, 0, 0, 0, 0, 3, 0, 0, 3])),
+            tile_kind(Some(&[0, 0, 0, 0, 0, 3, 0, 0, 3]), 0),
             TileKind::Sand
         );
-        assert_eq!(tile_kind(Some(&[0; 9])), TileKind::Pasture);
-        assert_eq!(tile_kind(None), TileKind::Pasture);
+        assert_eq!(tile_kind(Some(&[0; 9]), 0), TileKind::Pasture);
+        assert_eq!(tile_kind(None, 5), TileKind::Pasture);
         assert_eq!(
-            tile_kind(Some(&[2, 0, 0, 0, 0, 1, 3, 0, 0])),
+            tile_kind(Some(&[2, 0, 0, 0, 0, 1, 3, 0, 0]), 0),
             TileKind::Marsh
+        );
+        // a village with a pond in it is no lake, and a pond among yards is one
+        let pond = [0, 0, 0, 0, 0, 0, 0, 3, 0];
+        assert_eq!(tile_kind(Some(&pond), 60), TileKind::Pasture);
+        assert_eq!(tile_kind(Some(&pond), 3), TileKind::Lake);
+        assert_eq!(
+            tile_kind(Some(&[0, 0, 0, 2, 0, 0, 0, 3, 0]), 60),
+            TileKind::Wood
         );
     }
 
@@ -951,22 +970,33 @@ mod tests {
     }
 
     #[test]
-    fn the_posbank_is_heath_and_wood_with_no_sea_and_no_lake_and_every_tile_has_a_height() {
-        let (text, tiles) = island("posbank");
-        assert_eq!(tiles.len(), 1359);
-        // Water stands at 0, so a lake here would be a pit in a hill.
-        assert!(tiles.values().all(|kind| !kind.is_water()));
-        let count = |kind: TileKind| tiles.values().filter(|found| **found == kind).count();
-        assert!(count(TileKind::Heath) * 100 > tiles.len() * 25);
-        assert!(count(TileKind::Wood) * 100 > tiles.len() * 60);
-        let heights: Vec<f64> = text
-            .lines()
-            .filter(|line| line.starts_with("height "))
-            .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
-            .collect();
-        assert_eq!(heights.len(), tiles.len());
-        // The base is the lowest tile's height down to a whole metre.
-        assert!(heights.iter().copied().fold(f64::MAX, f64::min) < 1.0);
+    fn the_posbank_maps_are_heath_and_wood_with_no_sea_and_every_tile_of_land_has_a_height() {
+        // What water there is: the river and its lake in the lowest corner, and one pond.
+        for (name, size, lakes, wood, heath) in [
+            ("posbank", 1359, 22, 55, 20),
+            ("posbank-heath", 5412, 2, 35, 50),
+        ] {
+            let (text, tiles) = island(name);
+            assert_eq!(tiles.len(), size, "{name}");
+            assert!(tiles.values().all(|kind| !kind.is_sea()), "{name}");
+            let water = tiles.values().filter(|kind| kind.is_water()).count();
+            assert_eq!(water, lakes, "{name}");
+            let count = |kind: TileKind| tiles.values().filter(|found| **found == kind).count();
+            assert!(count(TileKind::Wood) * 100 > size * wood, "{name}");
+            assert!(count(TileKind::Heath) * 100 > size * heath, "{name}");
+            // A tile with no height keeps the generator's, which is a pit in a hill.
+            let heights: Vec<f64> = text
+                .lines()
+                .filter(|line| line.starts_with("height "))
+                .map(|line| line.rsplit(' ').next().unwrap().parse().unwrap())
+                .collect();
+            assert_eq!(heights.len(), size - water, "{name}");
+            // The base is the lowest tile's height down to a whole metre.
+            assert!(
+                heights.iter().copied().fold(f64::MAX, f64::min) < 1.0,
+                "{name}"
+            );
+        }
     }
 
     #[test]
