@@ -1337,6 +1337,13 @@ animals to be in the game, moving so that they look natural, with everything sti
   birds also Swim, Float, Dabble, Preen, Sleep) and writes `art/map/animals/<species>.glb` (500 triangles) and
   `<species>-far.glb` (120), each with a picture of 512 pixels. The model says how far its own steps carry it and
   how deep it floats.
+- **To see what the making of a model lost**, `scripts/compare-to-scan.py` lays each animal beside its scan from the
+  map's own camera, from the side and from above: both in one light, the pictures' colour alone, the two outlines and
+  what the app draws, one sheet a kind and one of all, and prints what it measures (its docstring says what). The
+  scans are not in git; `<scans>` is the folder that has `fox.glb` and the rest:
+  `/Applications/Blender.app/Contents/MacOS/Blender -b -P scripts/compare-to-scan.py -- <scans> <folder> [<kind> ...]
+  [--app target/release/atrium-map] [--trial <model.glb>]`. A colour of ours that the scan has nowhere near that place
+  (`foreign`) is a fault of the bake, not of the triangles or the size of the picture.
 - **The animals belong to the map**, not to the view (the birds do): which live where follows from the ground and
   the seed, and what each does from that and the clock, so a bench picture of them can be approved. A field or a
   water that runs over several chunks is one (`herds::join`); painting a tile remakes the herds only of the
